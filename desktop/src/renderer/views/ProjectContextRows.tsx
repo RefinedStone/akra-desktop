@@ -1,17 +1,35 @@
 // 설정에서 프로젝트 맥락을 켜고, 잠그고, 잊는 자리이다 (plan 65 V2, #4589). 고른 시안은 `scenarios/65-context-settings` 의 A 이다.
 import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { CLAUDE_HOST } from "../../shared/bridge";
 import { locale, t } from "../../shared/i18n";
 import type { ListedProject, Project } from "../../shared/projectContext";
 import { useAkraSurface } from "../akra/akraSurface";
 import { askConfirm } from "../design/askConfirm";
 import { Icon } from "../design/icons";
-import { type ContextSettings, type ContextView, openContextSettings, phaseOf, useContextLink } from "./projectContextSettings";
+import { remoteHostKey, useDesktopStore } from "../session/desktopStore";
+import { storedRemoteWriteHosts, useUiStore } from "../session/uiStore";
+import { type ContextSettings, type ContextView, openContextSettings, phaseOf, stopClaudeTalks, useContextLink } from "./projectContextSettings";
 import type { SettingRow } from "./SettingsDialog";
 import "./projectContext.css";
 
 const noChanges = () => () => undefined;
 const nothing = () => null;
+
+const useClaudeShown = () => useUiStore((state) => state.remoteWriteHosts.includes(CLAUDE_HOST));
+
+/**
+ * "Claude Code 대화" 를 끈 사람의 기록은 읽지 않는다 (#4585). 그 설정은 이 앱에만 있으므로, 접속할 때와 끌 때 Gateway 에 한
+ * 동의를 거둔다. 다시 켜도 동의는 돌아오지 않는다.
+ */
+export function useClaudeTalksSwitch(): void {
+  const link = useContextLink((state) => state.link);
+  const shown = useClaudeShown();
+  useEffect(() => {
+    // 다른 창에서 켠 것은 이 창이 아직 모를 수 있다.
+    if (link && !shown && !storedRemoteWriteHosts().includes(CLAUDE_HOST)) void stopClaudeTalks(link);
+  }, [link, shown]);
+}
 
 /** 상태에 답한 로컬 Gateway 가 있을 때만 한 줄이 있다. */
 export function useProjectContextRows(): SettingRow[] {
@@ -32,7 +50,7 @@ export function useProjectContextRows(): SettingRow[] {
   }, [link]);
   const view = useSyncExternalStore(source?.subscribe ?? noChanges, source?.getSnapshot ?? nothing);
   if (!link || !source || !view) return [];
-  return [{ id: "project-context", group: "chat", label: t("projectContext.title"), hint: t("projectContext.source"), words: t("projectContext.words"),
+  return [{ id: "project-context", group: "chat", label: t("projectContext.title"), hint: view.status.claudeTalks ? t("projectContext.sourceBoth") : t("projectContext.source"), words: t("projectContext.words"),
     control: <>
       <span className="muted" data-testid="context-state">{view.unread ? t("projectContext.unsure") : view.status.enabled ? t("common.on") : t("common.off")}</span>
       <Panel source={source} view={view} />
@@ -74,6 +92,7 @@ function Panel({ source, view }: { source: ContextSettings; view: ContextView })
     {enabled && <Reading source={source} view={view} />}
     {!enabled && picks && <strong>{t("projectContext.choose")}</strong>}
     {(enabled || picks) && <p className="context-note"><Icon name="lock" />{t("projectContext.lockHint")}</p>}
+    {(enabled || picks) && <ClaudeTalks source={source} view={view} />}
     {waiting ? <p role="status">{waiting}</p> : note && <p role={note.failed ? "alert" : "status"} data-testid="context-note">{note.text}</p>}
     {(enabled || picks) && <Projects key={String(enabled)} source={source} view={view} />}
     {!enabled && picks && <div className="context-bar context-end">
@@ -99,6 +118,31 @@ function Intro({ source, view: { status: { progress } } }: { source: ContextSett
     <p className="context-note"><Icon name="lock" />{returning ? t("projectContext.kept") : t("projectContext.first")}</p>
     <div><button type="button" className="button primary" onClick={source.begin} data-testid="context-begin">{t("projectContext.begin")}<Icon name="chevronRight" size={14} /></button></div>
   </>;
+}
+
+/**
+ * 이 PC 의 Claude Code 대화이다 (#4585). 무엇을 읽고 어디로 보내는지 적힌 글을 보고 답하기 전에는 읽지 않는다.
+ * "Claude Code 대화" 를 켠 사람에게만 묻는다. 이미 동의한 것은 언제나 거둘 수 있다.
+ */
+function ClaudeTalks({ source, view: { status: { enabled, claudeTalks }, doing } }: { source: ContextSettings; view: ContextView }) {
+  const offered = useDesktopStore((state) => remoteHostKey(state).split(",").includes(CLAUDE_HOST));
+  const shown = useClaudeShown();
+  if (claudeTalks === undefined || !(claudeTalks || (offered && shown))) return null;
+  const busy = doing !== null || undefined;
+  if (!enabled) return <label className="context-pick context-claude">
+    <input type="checkbox" checked={claudeTalks} aria-disabled={busy} aria-describedby="context-claude-hint" onChange={(event) => void source.readClaude(event.target.checked)} data-testid="context-claude" />
+    <span className="context-name">{t("projectContext.claude")}<small id="context-claude-hint">{t("projectContext.claudeHint")}</small></span>
+  </label>;
+  const change = async () => {
+    if (busy) return;
+    if (claudeTalks || await askConfirm([t("projectContext.claudeConfirm"), t("projectContext.claudeHint"), t("projectContext.claudeLocked")].join("\n\n"), t("projectContext.claude"))) void source.readClaude(!claudeTalks);
+  };
+  return <div className="context-bar context-claude">
+    <span>{claudeTalks ? t("projectContext.claudeOn") : t("projectContext.claudeOff")}</span>
+    <button type="button" aria-disabled={busy} onClick={() => void change()} data-testid="context-claude">
+      {doing === "claude" ? t("projectContext.claudeChanging") : claudeTalks ? t("projectContext.claudeStop") : t("projectContext.claude")}
+    </button>
+  </div>;
 }
 
 const PHASES = {

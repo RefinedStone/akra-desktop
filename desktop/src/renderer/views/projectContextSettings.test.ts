@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { PROJECT_CHANGED, PROJECT_DISABLED, PROJECT_METHODS as methods, type ContextStatus, type ListedProject, type ReadProgress } from "../../shared/projectContext";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
-import { type ContextSettings, linkContextSettings, openContextSettings, phaseOf, useContextLink } from "./projectContextSettings";
+import { type ContextSettings, linkContextSettings, openContextSettings, phaseOf, stopClaudeTalks, useContextLink } from "./projectContextSettings";
 
 const contract = JSON.parse(raw);
 const progress = (state: ReadProgress["state"], readTalks: number, failedTalks = 0, totalTalks = 9): ReadProgress => ({ state, readTalks, failedTalks, totalTalks });
@@ -22,6 +22,7 @@ function setup(first: ContextStatus = { enabled: false, progress: progress("read
       server.projects = server.projects.map((each) => params.lockedProjects.includes(each.project.id) ? project(each.project.id, true) : each);
       server.status = { ...server.status, enabled: params.enabled };
     }
+    if (method === methods.setClaude) server.status = { ...server.status, claudeTalks: params.read };
     if (method === methods.setReading) server.status = { ...server.status, progress: { ...server.status.progress, state: params.reading ? "reading" : "stopped" } };
     if (method === methods.clearIndex) server.status = { ...server.status, progress: progress("stopped", 0) };
     if (method === methods.forget) server.projects = server.projects.filter((each) => each.project.id !== params.projectId);
@@ -89,6 +90,70 @@ it("reads only the status while off, shows the projects first, and turns on once
   expect(g.sent(methods.configure)).toEqual([{ enabled: true, lockedProjects: ["a"] }]);
   expect(g.view()).toMatchObject({ status: { enabled: true }, picks: null, doing: null, note: null });
   expect(g.view().projects!.map((each) => each.project.locked)).toEqual([true, false, true]);
+});
+
+it("asks for Claude Code conversations while choosing, reads the list again, and takes the answer back on cancel", async () => {
+  const g = setup({ ...contract.methods.status.result });
+  await settle();
+  g.source.begin();
+  await settle();
+  g.source.pick(["a"], true);
+  g.server.projects = [...g.server.projects, project("claude-only")];
+  let done = () => {};
+  g.answer((method) => method === methods.setClaude ? new Promise((resolve) => { done = () => resolve(undefined); }) : undefined);
+  void g.source.readClaude(true);
+  void g.source.turnOn();
+  g.source.cancel();
+  await settle();
+  expect([g.view().status.claudeTalks, g.view().doing, g.sent(methods.configure)]).toEqual([false, "claude", []]);
+  done();
+  await settle();
+  expect(g.view()).toMatchObject({ status: { enabled: false, claudeTalks: true }, doing: null, note: null });
+  expect([ids(g.view().projects), [...g.view().picks!]]).toEqual([["a", "b", "c", "claude-only"], ["a"]]);
+
+  g.answer(() => undefined);
+  g.source.cancel();
+  await settle();
+  expect([g.sent(methods.setClaude), g.sent(methods.configure)]).toEqual([[{ read: true }, { read: false }], []]);
+  expect(g.view()).toMatchObject({ status: { enabled: false, claudeTalks: false }, picks: null, projects: null });
+  // 답한 것이 없으면 거둘 것도 없다.
+  g.source.begin();
+  await settle();
+  g.source.cancel();
+  await settle();
+  expect(g.sent(methods.setClaude)).toHaveLength(2);
+});
+
+it("shows the answer about Claude Code only after the Gateway took it, and says what stays when it stops", async () => {
+  const g = setup({ ...contract.methods.configure.result });
+  await settle();
+  g.answer((method) => { if (method === methods.setClaude) throw new JsonRpcError(-32603, "project storage error"); });
+  await g.source.readClaude(true);
+  expect(g.view()).toMatchObject({ status: { claudeTalks: false }, note: { failed: true } });
+  g.answer(() => undefined);
+  await g.source.readClaude(true);
+  expect(g.view()).toMatchObject({ status: { enabled: true, claudeTalks: true }, note: null });
+  await g.source.readClaude(false);
+  expect(g.view().status.claudeTalks).toBe(false);
+  expect(g.view().note).toMatchObject({ failed: false, text: expect.stringContaining("이미 읽은 말은 계속 찾을 수 있습니다") });
+});
+
+it("takes back an answer when Claude Code is off, and never turns context on or asks twice", async () => {
+  for (const [status, sent] of [
+    [contract.methods.setClaude.result, [{ read: false }]],
+    [{ ...contract.methods.status.result, claudeTalks: true }, [{ read: false }]],
+    [contract.methods.configure.result, []],
+    // Claude 를 모르는 Gateway 이다.
+    [{ enabled: true, progress: progress("done", 9) }, []],
+  ] as const) {
+    const g = setup(status);
+    await stopClaudeTalks(useContextLink.getState().link!);
+    expect([g.sent(methods.setClaude), g.sent(methods.configure)]).toEqual([sent, []]);
+    expect(g.server.status.enabled).toBe(status.enabled);
+  }
+  const unknown = setup(undefined, undefined, () => { throw new JsonRpcError(-32601, "unknown"); });
+  await stopClaudeTalks(useContextLink.getState().link!);
+  expect(unknown.sent(methods.setClaude)).toEqual([]);
 });
 
 it("keeps the choices that still exist when the list changed, and is still off", async () => {

@@ -1,4 +1,5 @@
 // 화면 시험: 설정에서 프로젝트 맥락을 켜고, 잠그고, 잊는다 (plan 65 V2, #4589). 숨긴 제품 창이 가짜 Gateway 에 묻는다.
+// Claude Code 대화는 무엇을 읽는지 보고 답한 뒤에만 읽게 한다 (#4585).
 // 프로젝트 300개와 대화 수는 모두 지어낸 것이다. 턴과 모델 요청을 보내지 않는다.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -29,10 +30,17 @@ const totalOf = (projects) => projects.reduce((sum, each) => sum + each.talks, 0
 
 /** `support`: 맥락을 모르는 Gateway, 답하지 않는 Gateway, 아는 Gateway 이다. */
 let support = "unknown", enabled = false, projects = [], progress, refuse, hold;
+/** Claude Code 를 읽어도 된다는 답이다. 없으면 그 대화를 모르는 Gateway 이다. */
+let claude;
+const hosts = [];
+const CLAUDE_ONLY = "p-claude";
+const status = () => ({ enabled, progress, ...(claude !== undefined && { claudeTalks: claude }) });
 let asked = [];
 const stale = { error: { code: -32000, message: "project_context_stale" } };
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.BASIC_RECORDING], {
   projectContext: true,
+  hosts,
+  appServer: (method, _params, _id, host) => host === "claude" && method === "thread/list" ? { result: { data: [], nextCursor: null } } : undefined,
   onRequest(method) { if (/^turn\/|^akra\/dots\/(send|throw)$|^akra\/project\/(find|lend|piece)/.test(method)) throw new Error(method); },
   // 설정 뒤의 Akra 화면은 작업에 답하는 Gateway 에서만 있다.
   work(method) { assert.equal(method, "akra/work/read"); return { result: { answering: true, works: [], said: [] } }; },
@@ -43,7 +51,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.BAS
     if (support === "silent") return { result: {}, replyAfter: new Promise(() => {}) };
     const replyAfter = name === "status" || name === "list" ? undefined : hold;
     const answer = () => {
-      if (name === "status") return { result: { enabled, progress } };
+      if (name === "status") return { result: status() };
       if (name === "list") return { result: { projects, pieces: [] } };
       if (refuse) { const error = refuse; refuse = undefined; return error; }
       if (name === "configure") {
@@ -51,10 +59,22 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.BAS
         projects = projects.map((each) => params.lockedProjects.includes(each.project.id) ? { ...each, project: { ...each.project, locked: true } } : each);
         enabled = params.enabled;
         if (enabled) progress = { ...progress, totalTalks: totalOf(projects) };
-        return { result: { enabled, progress } };
+        else claude &&= false;
+        return { result: status() };
       }
-      if (name === "reading") { progress = { ...progress, state: params.reading ? "reading" : "stopped" }; return { result: { enabled, progress } }; }
-      if (name === "index/clear") { progress = { state: "stopped", readTalks: 0, failedTalks: 0, totalTalks: progress.totalTalks }; return { result: { enabled, progress } }; }
+      if (name === "claude") {
+        // 켜기 전에는 답한 동안에만 보인다. 켠 뒤에는 잠근 채로 더하고, 그만 읽어도 목록에 남는다.
+        claude = params.read;
+        const others = projects.filter((each) => each.project.id !== CLAUDE_ONLY);
+        if (claude && others.length === projects.length) projects = [...projects, listed(CLAUDE_ONLY, "claude-only", 4, { locked: enabled })];
+        if (!claude && !enabled) projects = others;
+        progress = { ...progress, totalTalks: totalOf(projects) };
+        // 진짜 Gateway 처럼 다른 창에도 알린다.
+        setImmediate(() => gateway.sendAppServerNotification("akra/project/changed", {}));
+        return { result: status() };
+      }
+      if (name === "reading") { progress = { ...progress, state: params.reading ? "reading" : "stopped" }; return { result: status() }; }
+      if (name === "index/clear") { progress = { state: "stopped", readTalks: 0, failedTalks: 0, totalTalks: progress.totalTalks }; return { result: status() }; }
       const found = projects.find((each) => each.project.id === params.projectId);
       if (found?.project.generation !== params.expectedGeneration) return stale;
       if (name === "lock") { found.project = { ...found.project, locked: params.locked }; return { result: found.project }; }
@@ -67,7 +87,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.BAS
   },
 });
 const reset = (language) => {
-  support = "ok"; enabled = false; projects = sampleProjects(language); refuse = hold = undefined; asked = [];
+  support = "ok"; enabled = false; projects = sampleProjects(language); refuse = hold = claude = undefined; asked = [];
   progress = { state: "reading", readTalks: 0, failedTalks: 0, totalTalks: 0 };
 };
 const sent = (name) => asked.filter((each) => each.name === name).map((each) => each.params);
@@ -125,12 +145,19 @@ const launch = async (language) => {
   await theme("light");
   await at("settings-open").waitFor({ timeout: 30_000 });
 };
+/** 설정의 "Claude Code 대화" 이다. */
+const showClaude = async (on) => {
+  await at("settings-nav-connect").click();
+  await at("settings-row-remote-write-claude").getByRole("checkbox").setChecked(on);
+  await at("settings-nav-chat").click();
+};
 const quit = async () => { assert.deepEqual(errors, []); await hidden.assertHidden("end"); const own = app; app = undefined; await closeApp(own); };
 
 try {
   await launch("ko");
 
   // 맥락을 모르거나 답하지 않는 Gateway 에서는 설정 창이 앞과 같다.
+  await until(() => asked.length > 0, "a connection asks once whether an answer about Claude Code must be taken back");
   asked = [];
   await open();
   await until(() => asked.length > 0, "the status is asked");
@@ -354,6 +381,84 @@ try {
   await at("context-begin").waitFor();
   passed("turning off keeps what was saved, and old locks are shown as locked");
 
+  // Claude Code 대화이다. 앞의 Gateway 는 그것을 모르므로 묻지 않았다. 아는 Gateway 라도 "Claude Code 대화" 를 켠 사람에게만 묻는다.
+  assert.equal(await at("context-claude").count(), 0);
+  await close();
+  claude = false; hosts.push("claude"); asked = [];
+  gateway.disconnectClients();
+  await until(() => asked.length > 0, "the new connection asks the status");
+  await open();
+  await at("context-begin").click();
+  await at("context-all").filter({ hasText: "전체 297" }).waitFor();
+  assert.equal(await at("context-claude").count(), 0);
+  await showClaude(true);
+  assert.equal(await at("context-claude").isChecked(), false);
+  for (const part of ["터미널에서 한 것까지 읽고", "검색용 사본을 이 컴퓨터에만 저장합니다", "답을 만드는 Codex에도 보냅니다"]) assert.ok((await page.locator("#context-claude-hint").innerText()).includes(part), part);
+  await shot("ko-wide-light-8-claude-ask");
+  assert.equal(sent("claude").length, 0);
+  await at("context-claude").click();
+  await at("context-all").filter({ hasText: "전체 298" }).waitFor();
+  assert.equal(await at("context-claude").isChecked(), true);
+  await at("context-search").fill("claude-only");
+  await at(`context-lock-${CLAUDE_ONLY}`).check();
+  await place().getByText("Codex와 Claude Code에서 나눈 대화를 읽고").waitFor();
+  await shot("ko-wide-light-9-claude-projects");
+  await at("context-cancel").click();
+  await at("context-begin").waitFor();
+  assert.deepEqual([sent("claude"), sent("configure"), claude], [[{ read: true }, { read: false }], [], false]);
+  passed("Claude Code projects can be locked before anything is on, and cancelling takes the answer back");
+
+  await at("context-begin").click();
+  await at("context-claude").click();
+  await at("context-all").filter({ hasText: "전체 298" }).waitFor();
+  await at("context-search").fill("claude-only");
+  await at(`context-lock-${CLAUDE_ONLY}`).check();
+  await at("context-turn-on").click();
+  await stateIs("켜짐");
+  assert.deepEqual(sent("configure"), [{ enabled: true, lockedProjects: [CLAUDE_ONLY] }]);
+  await place().getByText("Claude Code 대화도 읽습니다.").waitFor();
+  await shot("ko-wide-light-10-claude-on");
+  await at("context-claude").click();
+  await at("context-note").getByText("이미 읽은 말은 계속 찾을 수 있습니다").waitFor();
+  await place().getByText("Claude Code 대화는 읽지 않습니다.").waitFor();
+  assert.equal(await at(`context-forget-${CLAUDE_ONLY}`).count(), 1, "a project that was read can still be forgotten");
+  await shot("ko-wide-light-11-claude-stopped");
+  asked = [];
+  await at("context-claude").click();
+  const claudeQuestion = await at("confirm").innerText();
+  for (const part of ["터미널에서 한 것까지 읽고", "답을 만드는 Codex에도 보냅니다", "잠근 채로 더합니다"]) assert.ok(claudeQuestion.includes(part), part);
+  await shot("ko-wide-light-12-claude-confirm");
+  await answerConfirm(false);
+  assert.equal(sent("claude").length, 0);
+  release = holdReplies();
+  await at("context-claude").click();
+  await answerConfirm(true);
+  await at("context-claude").filter({ hasText: "바꾸는 중…" }).waitFor();
+  await place().getByText("Claude Code 대화는 읽지 않습니다.").waitFor();
+  release();
+  await place().getByText("Claude Code 대화도 읽습니다.").waitFor();
+  assert.deepEqual(sent("claude"), [{ read: true }]);
+  passed("a person who already uses context is asked first, and can stop at any time");
+
+  // "Claude Code 대화" 를 끄면 동의도 거둔다. 맥락은 그대로 켜져 있다.
+  await showClaude(false);
+  await until(() => sent("claude").length === 2, "turning Claude Code off takes the answer back");
+  await until(async () => await at("context-claude").count() === 0, "nothing is asked while Claude Code is off");
+  await stateIs("켜짐");
+  claude = true; asked = [];
+  gateway.disconnectClients();
+  await until(() => sent("claude").length === 1, "an answer that stayed on the Gateway is taken back on the next connection");
+  assert.deepEqual([sent("claude"), sent("configure"), enabled], [[{ read: false }], [], true]);
+  await stateIs("켜짐");
+  await showClaude(true);
+  await at("context-claude").waitFor();
+  await page.waitForTimeout(200);
+  assert.deepEqual([sent("claude").length, claude], [1, false]);
+  await at("context-turn-off").click();
+  await answerConfirm(true);
+  await stateIs("꺼짐");
+  passed("turning Claude Code off stops the reading without turning context off, and turning it on asks again");
+
   // 어두운 테마와 좁은 창이다. 큰 글자에서도 넘치지 않는다.
   const narrow = async (language, words) => {
     await theme("dark");
@@ -393,6 +498,7 @@ try {
   // 영어이다. 화면에 한국어가 남지 않는다.
   await launch("en");
   reset("en");
+  claude = false;
   await open();
   await stateIs("Off");
   await place().getByText("keeps a searchable copy only on this computer").waitFor();
@@ -400,10 +506,19 @@ try {
   await at("context-begin").click();
   await at("context-lock-p-0").check();
   await at("context-picked").getByText("1 project to lock").waitFor();
+  await at("context-claude").click();
+  await at("context-all").filter({ hasText: "All 301" }).waitFor();
   await shot("en-wide-light-2-choose");
   await at("context-turn-on").click();
   await stateIs("On");
+  await place().getByText("Claude Code conversations are read too.").waitFor();
   await shot("en-wide-light-3-reading");
+  await at("context-claude").click();
+  await at("context-note").getByText("To delete it, forget the project.").waitFor();
+  await at("context-claude").click();
+  assert.doesNotMatch(await at("confirm").innerText() + await place().innerText(), /[가-힣]/);
+  await shot("en-wide-light-5-claude-confirm");
+  await answerConfirm(false);
   await at("context-forget-p-1").click();
   const asks = await at("confirm").innerText();
   for (const part of ["Deleted: what was saved from 2 conversations", "Kept: the original conversations and files", "cannot be undone"]) assert.ok(asks.includes(part), part);
