@@ -15,7 +15,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::ClaudeHost;
-use super::records::{ClaudeRecords, HEAD_BYTES, Stamp, is_automated, millis, prompt, said};
+use super::records::{
+    ClaudeRecords, HEAD_BYTES, Stamp, is_automated, is_conversation, millis, prompt, said,
+};
+use super::store::TurnRecord;
 use super::turns::{Branch, rows};
 use crate::adapter::outbound::app_server::thread_transcript::own_words;
 use crate::application::port::outbound::thread_transcript_port::{
@@ -122,7 +125,10 @@ impl TalkSourcePort for ClaudeTalks {
     }
 
     fn talk_after(&self, talk_id: &str, position: Option<&str>) -> Result<TalkPage> {
-        let ours = self.host.state().sessions();
+        let (ours, own_turns) = {
+            let host = self.host.state();
+            (host.sessions(), host.own_turns(talk_id))
+        };
         let ours = ours.iter().find(|(_, thread_id)| *thread_id == talk_id);
         let session_id = ours.map(|(session_id, _)| session_id.as_str());
         let (path, stamp) = session_id
@@ -145,7 +151,7 @@ impl TalkSourcePort for ClaudeTalks {
             Some(opened) => opened,
             None => Opened::read(path, stamp)?,
         };
-        let page = opened.page_after(place)?;
+        let page = opened.page_after(place, &own_turns)?;
         if page.more {
             *lock(&self.opened) = Some(opened);
         }
@@ -174,7 +180,7 @@ impl Opened {
         Ok(Self { path, stamp, lines })
     }
 
-    fn page_after(&self, place: Option<Place>) -> Result<TalkPage> {
+    fn page_after(&self, place: Option<Place>, own_turns: &[TurnRecord]) -> Result<TalkPage> {
         let at = place
             .as_ref()
             .and_then(|place| self.lines.iter().position(|(id, _)| *id == place.line));
@@ -192,10 +198,10 @@ impl Opened {
             file.read_exact(&mut bytes)?;
             // 풀 수 없는 줄 하나가 대화 전체를 막지 않는다. 화면도 그 줄을 뺀다.
             let line: Value = serde_json::from_slice(&bytes).unwrap_or_default();
-            let turn = match place {
-                Some(place) if prompt(&line).is_none() => place.turn,
-                None if prompt(&line).is_none() => String::new(),
-                _ => id.clone(),
+            let turn = if starts_turn(&line) {
+                own_turn(&line, own_turns).unwrap_or(id).to_owned()
+            } else {
+                place.map(|place| place.turn).unwrap_or_default()
             };
             fragments.extend(fragment(&line, &turn, id));
             place = Some(Place {
@@ -218,6 +224,23 @@ impl Opened {
             more,
         })
     }
+}
+
+/// 화면 (`TurnReader`) 과 같은 자리에서 턴이 바뀐다. 안내와 압축 요약은 턴을 시작하지 않는다.
+fn starts_turn(line: &Value) -> bool {
+    is_conversation(line) && prompt(line).is_some()
+}
+
+/// Desktop 에서 보낸 턴은 화면에서 host 가 만든 id 를 쓴다. 기록에는 그 id 가 없으므로 화면과 같이 실행한 시간으로 찾는다.
+fn own_turn<'a>(line: &Value, own_turns: &'a [TurnRecord]) -> Option<&'a String> {
+    line["entrypoint"]
+        .as_str()
+        .filter(|name| is_automated(name))?;
+    let at = millis(line)?;
+    let ran = |turn: &&TurnRecord| {
+        (turn.started_at_ms..=turn.completed_at_ms.unwrap_or(i64::MAX)).contains(&at)
+    };
+    own_turns.iter().rev().find(ran).map(|turn| &turn.id)
 }
 
 /// 사람이나 Claude 가 한 말이면 준다. 줄의 id 는 대화 안에서 하나이고, 앞의 턴은 화면이 그 자리를 여는 데 쓴다.

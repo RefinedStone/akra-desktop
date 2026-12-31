@@ -160,6 +160,13 @@ impl HostState {
             .collect()
     }
 
+    /// 이 host 가 시작한 턴이다. 시작한 차례대로이다.
+    pub(super) fn own_turns(&self, thread_id: &str) -> Vec<TurnRecord> {
+        let thread = self.store.thread(thread_id).into_iter();
+        let turns = thread.flat_map(|thread| &thread.turns);
+        turns.map(|turn| turn.record.clone()).collect()
+    }
+
     pub(super) fn connect(&mut self, outbox: UnboundedSender<String>) -> ConnectionId {
         self.next_connection += 1;
         self.connections.insert(self.next_connection, outbox);
