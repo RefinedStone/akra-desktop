@@ -12,6 +12,8 @@ use akra_services::application::service::project_context::pieces::{
 use sha2::{Digest, Sha256};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+mod search;
+
 const HERE: &str = "p-here";
 const KEYCAP: &str = "p-keycap";
 const SECRET: &str = "p-secret";
@@ -1087,10 +1089,10 @@ fn the_records_only_use_the_room_that_the_speech_leaves() {
 }
 
 /// 실제 장부와 색인이다. 원본의 글만 지어냈다. 비밀 상점은 잠겨 있다.
-fn real(
+fn real<const TALKS: usize>(
     home: &std::path::Path,
     projects: impl Fn() -> Vec<ListedProject> + Send + Sync + 'static,
-    talks: [(&'static str, &'static str, String); 2],
+    talks: [(&'static str, &'static str, String); TALKS],
 ) -> Arc<ProjectContextService> {
     let index = Arc::new(SqliteTalkIndex::open(home).unwrap());
     let originals = talks.clone();

@@ -1,0 +1,462 @@
+//! 넓힌 검색어로 한 번 더 듣기이다 (#4591). 기록과 이름은 모두 지어냈다. 봇은 가짜이고 모델을 부르지 않는다.
+use super::*;
+
+const UNKNOWN: &str = "지금 찾은 기록에는 없습니다";
+/// 색인의 낱말이 아래 `ENGRAVING` 과 하나도 겹치지 않는다.
+const QUESTION: &str = "글자 새기는 방식을 왜 달리했지?";
+const ENGRAVING: &str = "키캡 각인은 염료 승화로 바꿨다";
+
+/// 모른다고 하고 다시 찾을 낱말을 낸 답이다.
+fn unknown(heard: &[u64], terms: &[&str]) -> Value {
+    let mut turn = told(heard, "talk", &[], "", json!([]));
+    turn["reply"] = json!(UNKNOWN);
+    json!({"turns": [turn], "search": [{"number": heard[0], "terms": terms}]})
+}
+
+fn talk(heard: &[u64]) -> Value {
+    json!([told(heard, "talk", &[], "", json!([]))])
+}
+
+fn calls(bot: &Bot) -> usize {
+    bot.requests.lock().unwrap().len()
+}
+
+/// 받은 말의 번호이다.
+fn numbers(input: &Value) -> Vec<u64> {
+    let messages = input["messages"].as_array().unwrap().iter();
+    messages.map(|it| it["number"].as_u64().unwrap()).collect()
+}
+
+fn home(name: &str) -> std::path::PathBuf {
+    let home = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("listen-{name}-{:x}", rand::random::<u64>()));
+    std::fs::create_dir(&home).unwrap();
+    home
+}
+
+/// 실제 장부와 색인이다. 그대로는 못 찾는 물음에 출처를 단 답이 나온다. 잠금은 처음부터이든 첫 답을 기다리는 동안이든 두 번째에도
+/// 찾기 전에 적용된다.
+#[test]
+fn wider_words_find_what_the_question_does_not_and_locks_still_hold() {
+    for locked_meanwhile in [false, true] {
+        setup(|db, bot| {
+            let home = home("wider");
+            let talks = [
+                (
+                    KEYCAP,
+                    "talk-1",
+                    format!("{ENGRAVING}. 레이저는 표면이 녹았다."),
+                ),
+                (SECRET, "talk-2", "비밀 각인은 새벽에 승화한다".to_owned()),
+            ];
+            let past = real(&home, projects, talks);
+            say(&db, QUESTION);
+            let keep = kept("fact", "", ENGRAVING, "t1", "");
+            *bot.outputs.lock().unwrap() = vec![
+                unknown(&[1], &["각인", "승화"]),
+                if locked_meanwhile {
+                    unknown(&[1], &["각인"])
+                } else {
+                    json!([told(&[1], "reply", &["t1"], "p1", keep)])
+                },
+            ];
+            if locked_meanwhile {
+                let past = past.clone();
+                *bot.during.lock().unwrap() = Some(Box::new(move || {
+                    past.lock(LockRequest {
+                        project_id: KEYCAP.into(),
+                        locked: true,
+                        expected_generation: 4,
+                    })
+                    .unwrap();
+                }));
+            }
+            hear_real(&db, &bot, past.clone()).unwrap();
+
+            let said = db.said(0).unwrap();
+            let (answers, _) = akra(&db);
+            assert_eq!((calls(&bot), said[0].text.as_str()), (2, QUESTION));
+            assert_eq!(answers.len(), 1);
+            let inputs = bot.inputs.lock().unwrap();
+            assert_eq!(inputs[0]["records"]["excerpts"], json!([]));
+            assert_eq!(inputs[1]["messages"], inputs[0]["messages"]);
+            assert_eq!(inputs[1]["records"]["locked"], true);
+            let everything =
+                bot.requests.lock().unwrap().join("\n") + &json!([said, *inputs]).to_string();
+            for hidden in ["비밀", SECRET, "새벽", "talk-2"] {
+                assert!(!everything.contains(hidden), "{hidden}");
+            }
+            if locked_meanwhile {
+                // 넓힌 뒤에도 없으면 모른다고 한다. 세 번째는 없다.
+                assert_eq!(answers[0].text, UNKNOWN);
+                assert!(answers[0].read_pieces.is_empty());
+                for hidden in ["키캡", KEYCAP, "염료", "talk-1"] {
+                    assert!(!everything.contains(hidden), "{hidden}");
+                }
+            } else {
+                assert_eq!(answers[0].text, "들었습니다");
+                assert_eq!(answers[0].read_pieces[0].text, ENGRAVING);
+                assert_eq!(answers[0].read_pieces[0].source_ref, "codex:talk-1:item");
+                assert!(!json!(said).to_string().contains(UNKNOWN));
+            }
+            drop((inputs, past));
+            std::fs::remove_dir_all(home).unwrap();
+        });
+    }
+}
+
+/// 실제 찾기의 상한이다. 넓힌 검색어가 더 많이 찾아도 봇은 열 개까지, 모두 합쳐 6,000자까지 받는다.
+#[test]
+fn the_second_call_gets_no_more_records_than_the_first() {
+    setup(|db, bot| {
+        let home = home("limit");
+        let talks: [_; 14] = std::array::from_fn(|at| {
+            let id: &'static str = format!("talk-{at}").leak();
+            (
+                KEYCAP,
+                id,
+                format!("각인 {at}. {}", "염료 승화 ".repeat(120)),
+            )
+        });
+        let past = real(&home, projects, talks);
+        say(&db, QUESTION);
+        *bot.outputs.lock().unwrap() = vec![unknown(&[1], &["각인", "승화"]), talk(&[1])];
+        hear_real(&db, &bot, past.clone()).unwrap();
+        let inputs = bot.inputs.lock().unwrap();
+        let records = &inputs[1]["records"];
+        let excerpts = records["excerpts"].as_array().unwrap();
+        assert!((1..=10).contains(&excerpts.len()), "{}", excerpts.len());
+        assert!(records.to_string().chars().count() <= 6000);
+        drop(past);
+        std::fs::remove_dir_all(home).unwrap();
+    });
+}
+
+#[test]
+fn an_answer_that_needs_no_more_records_is_one_call() {
+    let given = |action: &str, cites: &[&str]| told(&[1], action, cites, "", json!([]));
+    let search = |terms: Value| json!([{"number": 1, "terms": terms}]);
+    let words = || search(json!(["각인"]));
+    let long = "가".repeat(41);
+    for (turn, search) in [
+        // 답했거나, 찾아서 풀 일이 아니면 검색어를 내도 다시 부르지 않는다.
+        (given("reply", &["k1"]), words()),
+        (given("ask", &[]), words()),
+        (given("plan", &[]), words()),
+        // 쓸 검색어가 없다. 봇의 답은 믿지 않는다.
+        (given("talk", &[]), json!([])),
+        (given("talk", &[]), search(json!([]))),
+        (given("talk", &[]), search(json!([" ", long]))),
+        (given("talk", &[]), search(json!("각인"))),
+        (
+            given("talk", &[]),
+            json!([{"number": 9, "terms": ["각인"]}]),
+        ),
+        (given("talk", &[]), json!(["각인", 3, null])),
+    ] {
+        setup(|db, bot| {
+            let piece = piece("piece-1", KEYCAP, ENGRAVING);
+            let past = knows(found(&[HERE, KEYCAP], vec![piece], vec![]));
+            say(&db, "키캡 각인은?");
+            *bot.outputs.lock().unwrap() = vec![json!({"turns": [turn], "search": search})];
+            hear(&db, &bot, past.clone()).unwrap();
+            assert_eq!(calls(&bot), 1, "{search}");
+            assert_eq!(past.state.lock().unwrap().finds.len(), 1);
+            assert_eq!(akra(&db).0[0].text, "들었습니다");
+        });
+    }
+}
+
+/// 꺼져 있거나 자리가 비었으면 검색어를 묻지 않고, 내더라도 쓰지 않는다. 보내는 바이트는
+/// `without_the_past_every_byte_that_is_sent_is_the_same` 이 본다.
+#[test]
+fn without_the_past_no_words_are_asked_and_given_words_do_nothing() {
+    for past in [None, Some(Arc::new(FakeProjectContext::from_fixture()))] {
+        setup(|db, bot| {
+            say(&db, QUESTION);
+            let mut answer = unknown(&[1], &["각인"]);
+            answer["turns"] = json!([turn(&[1], "talk")]);
+            *bot.outputs.lock().unwrap() = vec![answer];
+            match &past {
+                Some(past) => hear(&db, &bot, past.clone()).unwrap(),
+                None => run(&db, &bot).unwrap(),
+            }
+            assert_eq!(calls(&bot), 1);
+            assert!(!bot.requests.lock().unwrap()[0].contains("search"));
+        });
+    }
+}
+
+#[test]
+fn the_words_are_bounded_and_only_change_the_search() {
+    setup(|db, bot| {
+        let past = knows(found(&[HERE, KEYCAP], vec![], vec![]));
+        say(&db, QUESTION);
+        let long = "가".repeat(41);
+        let mut words = vec![long.as_str(), " 각인 ", "각인", ""];
+        words.extend(["b", "c", "d", "e", "f", "g", "h", "i", "j"]);
+        *bot.outputs.lock().unwrap() = vec![unknown(&[1], &words), talk(&[1])];
+        hear(&db, &bot, past.clone()).unwrap();
+        let finds = &past.state.lock().unwrap().finds;
+        let first = FindRequest {
+            query: QUESTION.into(),
+            terms: vec![],
+            current_project: Some(HERE.into()),
+            granted_projects: vec![],
+        };
+        let terms = ["각인", "b", "c", "d", "e", "f", "g", "h"].map(String::from);
+        let second = FindRequest {
+            terms: terms.to_vec(),
+            ..first.clone()
+        };
+        assert_eq!(*finds, [first, second]);
+        // 마지막 부름은 검색어를 묻지 않는다. 앞의 답과 검색어를 봇에게 돌려주지도 않는다.
+        let sent = bot.requests.lock().unwrap();
+        assert!(sent[0].contains("search:") && !sent[1].contains("search"));
+        assert!(!sent[1].contains(UNKNOWN));
+        assert!(!bot.inputs.lock().unwrap()[1].to_string().contains("각인"));
+    });
+}
+
+/// 첫 답은 사실이라고 하지 않고 적지도 않는다. 말은 남고, 다시 시도하면 처음부터 듣는다.
+#[test]
+fn a_second_call_that_fails_keeps_the_speech_and_not_the_first_answer() {
+    setup(|db, bot| {
+        let read = piece("piece-1", KEYCAP, ENGRAVING);
+        let past = knows(found(&[KEYCAP], vec![], vec![]));
+        db.save(&mut work(), WorkChange::default()).unwrap();
+        say(&db, QUESTION);
+        // 출처 없이 답하면서 검색어를 냈다.
+        let mut claim = unknown(&[1], &["각인"]);
+        claim["turns"][0]["action"] = json!("reply");
+        claim["turns"][0]["reply"] = json!("레이저가 싸서 그렇습니다");
+        *bot.outputs.lock().unwrap() = vec![
+            claim,
+            Value::Null,
+            unknown(&[1], &["각인"]),
+            json!([told(&[1], "reply", &["k1"], "p1", json!([]))]),
+        ];
+        let service = ListenService::new(db.clone(), bot.clone(), bot.clone());
+        let listen = || {
+            let wait = Duration::from_millis(300);
+            let quiet = AtomicBool::new(false);
+            service.drain(&context(Some(past.clone())), &quiet, wait, || 2, || ())
+        };
+        let before = db.works().unwrap();
+        assert!(listen().is_err());
+        let said = db.said(0).unwrap();
+        assert_eq!((calls(&bot), said.len()), (2, 1));
+        assert_eq!(service.owed().unwrap(), said);
+        // 듣기는 보낸 수와 시도를 쓰지 않는다.
+        assert_eq!(db.works().unwrap(), before);
+        assert!(db.attempts(None).unwrap().is_empty());
+
+        past.state.lock().unwrap().found.pieces = vec![read.clone()];
+        listen().unwrap();
+        assert_eq!(calls(&bot), 4);
+        let (answers, _) = akra(&db);
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0].read_pieces, [read]);
+        assert!(service.owed().unwrap().is_empty());
+        assert!(!json!(db.said(0).unwrap()).to_string().contains("레이저"));
+    });
+}
+
+/// 함께 온 말 가운데 모자란 말만 다시 듣는다. 차례는 그대로이다.
+#[test]
+fn only_the_speech_that_lacks_records_is_heard_again_and_the_order_stays() {
+    setup(|db, bot| {
+        let read = piece("piece-1", KEYCAP, "상자는 종이로 한다");
+        let past = knows(found(&[KEYCAP], vec![read], vec![]));
+        for text in ["안녕", QUESTION, "상자는?"] {
+            say(&db, text);
+        }
+        let mut first = unknown(&[2], &["각인"]);
+        let turns = first["turns"].as_array_mut().unwrap();
+        turns.insert(0, told(&[1], "talk", &[], "", json!([])));
+        turns.push(told(&[3], "reply", &["k1"], "p1", json!([])));
+        *bot.outputs.lock().unwrap() = vec![first, talk(&[2])];
+        let wider = past.clone();
+        *bot.during.lock().unwrap() = Some(Box::new(move || {
+            let more = piece("piece-2", KEYCAP, ENGRAVING);
+            wider.state.lock().unwrap().found.pieces = vec![more];
+        }));
+        hear(&db, &bot, past).unwrap();
+        let inputs = bot.inputs.lock().unwrap();
+        let heard: Vec<_> = inputs.iter().map(numbers).collect();
+        assert_eq!(heard, [vec![1, 2, 3], vec![2]]);
+        let (answers, notes) = akra(&db);
+        let order: Vec<_> = answers.iter().map(|it| it.answers[0]).collect();
+        assert_eq!(order, [1, 2, 3]);
+        // 앞의 부름이 준 기록으로 답한 말은 그 기록을 출처로 남긴다.
+        assert_eq!(answers[2].read_pieces[0].piece_id, "piece-1");
+        // 새로 찾은 것은 답보다 먼저 보인다.
+        let shown: Vec<_> = notes.iter().map(|it| &it.read_pieces[0].piece_id).collect();
+        assert_eq!(shown, ["piece-1", "piece-2"]);
+        assert!(notes[1].number < answers[1].number);
+    });
+}
+
+/// 다시 부르는 까닭이 겹쳐도 한 말은 많아야 두 번이다: 빠뜨림, 모자란 기록, 그 사이에 바뀐 일.
+#[test]
+fn no_speech_is_called_three_times() {
+    let missed = "아직 듣지 못함";
+    let two = |first: &str, second: &str| {
+        json!([
+            told(&[1], first, &[], "", json!([])),
+            told(&[2], second, &[], "", json!([]))
+        ])
+    };
+    for (outputs, answers) in [
+        // 두 번째에도 모자라다고 하거나, 답을 빠뜨렸다.
+        (
+            [unknown(&[1, 2], &["각인"]), unknown(&[1, 2], &["승화"])],
+            vec![UNKNOWN],
+        ),
+        (
+            [unknown(&[1, 2], &["각인"]), json!([])],
+            vec![missed, missed],
+        ),
+        // 빠뜨려서 다시 부른 말은 더 찾지 않는다.
+        ([json!([]), unknown(&[1, 2], &["각인"])], vec![UNKNOWN]),
+        // 앞의 말 때문에 함께 다시 부른 말을 이번에는 빠뜨렸다.
+        (
+            [talk(&[2]), json!([two("talk", "talk")[0]])],
+            vec!["들었습니다", missed],
+        ),
+    ] {
+        setup(|db, bot| {
+            let past = knows(found(&[KEYCAP], vec![], vec![]));
+            say(&db, QUESTION);
+            say(&db, "그리고 색은?");
+            *bot.outputs.lock().unwrap() = outputs.to_vec();
+            hear(&db, &bot, past).unwrap();
+            assert_eq!(calls(&bot), 2);
+            let said = akra(&db).0;
+            let texts: Vec<_> = said.iter().map(|it| it.text.as_str()).collect();
+            assert_eq!(texts, answers);
+        });
+    }
+    // 답하는 동안 일이 두 번 바뀌었다. 말은 남는다. 맥락이 없으면 전처럼 한 번 더 부른다.
+    for on in [true, false] {
+        setup(|db, bot| {
+            db.save(&mut work(), WorkChange::default()).unwrap();
+            say(&db, "누구나 쓰게 하자");
+            let mut decide = turn(&[1], "decide");
+            if on {
+                decide = told(&[1], "decide", &[], "", json!([]));
+            }
+            decide["workId"] = json!("w-1");
+            decide["answers"] = json!([{"decisionId":"d-who","answer":"누구나"}]);
+            *bot.outputs.lock().unwrap() = vec![json!([decide]); 3];
+            *bot.revise.lock().unwrap() = Some(db.clone());
+            let (again, ledger) = (bot.clone(), db.clone());
+            *bot.during.lock().unwrap() = Some(Box::new(move || {
+                *again.revise.lock().unwrap() = Some(ledger);
+            }));
+            let heard = if on {
+                hear(&db, &bot, knows(found(&[HERE], vec![], vec![])))
+            } else {
+                run(&db, &bot)
+            };
+            assert_eq!(heard.is_err(), on);
+            let answers = akra(&db).0.len();
+            assert_eq!((calls(&bot), answers), if on { (2, 0) } else { (3, 1) });
+        });
+    }
+}
+
+/// 첫 답과 두 번째 부름 사이에도 끄거나 멈출 수 있다.
+#[test]
+fn turning_off_or_stopping_between_the_calls_leaves_the_speech() {
+    for off in [false, true] {
+        setup(|db, bot| {
+            let past = knows(found(&[KEYCAP], vec![], vec![]));
+            say(&db, QUESTION);
+            say(&db, "안녕");
+            let mut first = unknown(&[1], &["각인"]);
+            let hello = told(&[2], "talk", &[], "", json!([]));
+            first["turns"].as_array_mut().unwrap().push(hello);
+            *bot.outputs.lock().unwrap() = vec![first, talk(&[1])];
+            let stop = Arc::new(AtomicBool::new(false));
+            let (settings, other, stopped) = (bot.clone(), past.clone(), stop.clone());
+            *bot.during.lock().unwrap() = Some(Box::new(move || {
+                if off {
+                    settings.settings.lock().unwrap().on.clear();
+                    stopped.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                let more = piece("piece-1", KEYCAP, ENGRAVING);
+                other.state.lock().unwrap().found.pieces = vec![more];
+            }));
+            let service = ListenService::new(db.clone(), bot.clone(), bot.clone());
+            // 두 번째에 찾은 것을 보인 뒤, 그 답을 기다리는 동안 멈춘다.
+            let shown = || stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            let wait = Duration::from_millis(300);
+            let context = context(Some(past));
+            service.drain(&context, &stop, wait, || 2, shown).unwrap();
+            assert_eq!(calls(&bot), if off { 1 } else { 2 });
+            assert!(akra(&db).0.is_empty());
+            assert_eq!(service.owed().unwrap().len(), 2);
+        });
+    }
+}
+
+/// 첫 답을 기다리는 동안 맥락을 껐다. 두 번째 글은 맥락이 없을 때와 같은 바이트이고 답은 사실을 말하지 않는다.
+#[test]
+fn turning_the_past_off_between_the_calls_sends_no_records() {
+    let mut plain = String::new();
+    setup(|db, bot| {
+        say(&db, QUESTION);
+        *bot.outputs.lock().unwrap() = vec![json!([turn(&[1], "talk")])];
+        run(&db, &bot).unwrap();
+        plain = bot.requests.lock().unwrap()[0].clone();
+    });
+    setup(|db, bot| {
+        let past = knows(found(&[KEYCAP], vec![], vec![excerpt(KEYCAP, "파란 샘플")]));
+        say(&db, QUESTION);
+        *bot.outputs.lock().unwrap() = vec![unknown(&[1], &["각인"]), json!([turn(&[1], "talk")])];
+        let off = past.clone();
+        *bot.during.lock().unwrap() = Some(Box::new(move || {
+            off.state.lock().unwrap().status.enabled = false;
+        }));
+        hear(&db, &bot, past).unwrap();
+        assert_eq!(calls(&bot), 2);
+        assert_eq!(bot.requests.lock().unwrap()[1], plain);
+        assert_eq!(akra(&db).0[0].text, "들었습니다");
+    });
+}
+
+/// 단추로 고른 말도 다시 찾는다. 찾는 말은 처음의 물음이고, 고른 프로젝트의 기록만 준다.
+#[test]
+fn a_chosen_project_stays_chosen_in_the_second_call() {
+    setup(|db, bot| {
+        let past = knows(found(&[HERE, KEYCAP], vec![], vec![]));
+        say(&db, QUESTION);
+        *bot.outputs.lock().unwrap() = vec![
+            json!([told(&[1], "ask", &[], "", json!([]))]),
+            unknown(&[3], &["각인"]),
+            json!([told(&[3], "reply", &["k1"], "p1", json!([]))]),
+        ];
+        hear(&db, &bot, past.clone()).unwrap();
+        pick(&db, "키캡", KEYCAP);
+        let wider = past.clone();
+        *bot.during.lock().unwrap() = Some(Box::new(move || {
+            wider.state.lock().unwrap().found.pieces = vec![
+                piece("piece-1", HERE, "글자는 작게 한다"),
+                piece("piece-2", KEYCAP, ENGRAVING),
+            ];
+        }));
+        hear(&db, &bot, past.clone()).unwrap();
+        let finds = &past.state.lock().unwrap().finds;
+        assert!(finds.iter().all(|it| it.query == QUESTION));
+        assert_eq!(finds[2].terms, ["각인"]);
+        let inputs = bot.inputs.lock().unwrap();
+        let records = &inputs[2]["records"];
+        assert_eq!(inputs[2]["messages"], inputs[1]["messages"]);
+        assert_eq!(records["projects"].as_array().unwrap().len(), 1);
+        assert_eq!(records["pieces"].as_array().unwrap().len(), 1);
+        assert_eq!(akra(&db).0[1].read_pieces[0].piece_id, "piece-2");
+    });
+}
