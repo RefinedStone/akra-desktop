@@ -50,7 +50,7 @@ pub(super) struct Reader {
 }
 
 impl TalkSourcePort for Reader {
-    fn talks(&self) -> anyhow::Result<Vec<Talk>> {
+    fn talks(&self, go_on: &dyn Fn() -> bool) -> anyhow::Result<Vec<Talk>> {
         let listed = {
             let mut d = self.fake.data.lock().unwrap();
             d.lists += 1;
@@ -65,6 +65,7 @@ impl TalkSourcePort for Reader {
         if let Some(hook) = hook {
             hook();
         }
+        anyhow::ensure!(go_on(), "the list was stopped");
         let failed = &self.fake.data.lock().unwrap().errors;
         anyhow::ensure!(!failed.contains(&source_key(self.provider, "")), "no list");
         Ok(listed)

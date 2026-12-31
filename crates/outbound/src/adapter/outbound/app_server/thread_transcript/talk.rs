@@ -46,7 +46,7 @@ fn item_id(entry: &Value) -> Result<String> {
 
 impl TalkSourcePort for AppServerThreadTranscript {
     /// 블로킹 호출이다. `text_after` 와 같다.
-    fn talks(&self) -> Result<Vec<Talk>> {
+    fn talks(&self, _go_on: &dyn Fn() -> bool) -> Result<Vec<Talk>> {
         block_on(read_talks(self.upstream.as_ref()))
     }
 

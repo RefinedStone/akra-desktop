@@ -363,3 +363,24 @@ fn looking_again_reads_nothing_while_the_context_is_off() {
     s.look_again().unwrap();
     assert_eq!(f.data.lock().unwrap().lists, 0);
 }
+
+/// 턴이 시작하면 읽던 쪽만 버린다. 잊기는 도는 목록으로 지울 대화를 찾으므로, 동의가 그대로이면 목록은 이어진다.
+#[test]
+fn a_withdrawal_stops_the_claude_list_that_runs_and_a_turn_does_not() {
+    for withdrawn in [false, true] {
+        let (s, f) = two_projects(true);
+        consent(&f, true);
+        let (collector, person) = (Arc::downgrade(&s), Arc::downgrade(&f));
+        *f.on_list.lock().unwrap() = Some(Arc::new(move || {
+            let fake = person.upgrade().unwrap();
+            let listed = fake.data.lock().unwrap().listed.last().copied();
+            if listed == Some(TalkProvider::Claude) {
+                collector.upgrade().unwrap().interrupt().unwrap();
+                consent(&fake, !withdrawn);
+            }
+        }));
+        let ids = s.source_ids(&project("garden", "/fixture/garden")).unwrap();
+        let all = ["claude:two", "codex:one"];
+        assert_eq!(ids, all[usize::from(withdrawn)..]);
+    }
+}

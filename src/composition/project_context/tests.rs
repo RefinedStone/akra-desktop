@@ -90,7 +90,7 @@ impl Codex {
 }
 
 impl TalkSourcePort for Codex {
-    fn talks(&self) -> Result<Vec<Talk>> {
+    fn talks(&self, _go_on: &dyn Fn() -> bool) -> Result<Vec<Talk>> {
         self.lists.fetch_add(1, Ordering::SeqCst);
         pass(&self.listing);
         let ready = *self.readiness.borrow() == GatewayUpstreamReadiness::Ready;

@@ -463,7 +463,7 @@ fn the_list_has_the_folders_of_what_a_person_talked_about() {
 
     pc.host_has("claude-first", "desktop", &[]);
     let talks = pc.talks();
-    let listed = talks.talks().unwrap();
+    let listed = talks.talks(&|| true).unwrap();
     let shown: Vec<_> = listed[..3]
         .iter()
         .map(|talk| (&*talk.id, &*talk.cwd, talk.updated_at))
@@ -487,7 +487,12 @@ fn the_list_has_the_folders_of_what_a_person_talked_about() {
     // 다음 목록에서는 첫 글을 쓴 기록도 대화이고, 지운 기록은 없다.
     write("empty", 5_000, &[user("u1", "", "물음")]);
     std::fs::remove_file(pc.file("talk")).unwrap();
-    let ids: Vec<_> = talks.talks().unwrap().into_iter().map(|it| it.id).collect();
+    let ids: Vec<_> = talks
+        .talks(&|| true)
+        .unwrap()
+        .into_iter()
+        .map(|it| it.id)
+        .collect();
     assert_eq!(ids[..2], ["claude-empty", "claude-first"]);
 }
 
@@ -496,5 +501,23 @@ fn the_list_has_the_folders_of_what_a_person_talked_about() {
 fn a_pc_without_records_has_no_talks() {
     let pc = Pc::new();
     std::fs::remove_dir_all(pc.0.join("claude")).unwrap();
-    assert_eq!(pc.talks().talks().unwrap(), []);
+    assert_eq!(pc.talks().talks(&|| true).unwrap(), []);
+}
+
+/// 도는 동안 사람이 동의를 거두면 다음 파일부터 열지 않는다. 반만 본 목록은 주지 않는다.
+#[test]
+fn a_stopped_list_opens_no_other_file() {
+    let pc = Pc::new();
+    for talk in ["one", "two", "three", "four"] {
+        pc.write(talk, &[user("u1", "", "물음")]);
+    }
+    let talks = pc.talks();
+    let asked = std::cell::Cell::new(0);
+    let stopped = talks.talks(&|| {
+        asked.set(asked.get() + 1);
+        asked.get() <= 2
+    });
+    assert!(stopped.is_err());
+    assert_eq!((asked.get(), lock(&talks.heads).len()), (3, 2));
+    assert_eq!(talks.talks(&|| true).unwrap().len(), 4);
 }

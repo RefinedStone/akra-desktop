@@ -651,6 +651,7 @@ impl ProjectContextCollectService {
 
     /// 동의가 없으면 Claude 의 기록을 열지 않는다. `asked` 는 아직 장부에 적지 않은 사람의 답이고, 없으면 장부를 따른다.
     fn inventory(&self, asked: Option<ContextStatus>) -> ContextResult<Vec<Entry>> {
+        let epoch = self.state()?.epoch;
         let ledger = self.store.status().map_err(storage)?;
         // 동의가 아직 장부에 없다: 켜기 전이거나, 이미 켠 사람이 지금 동의한다.
         let consenting = asked.is_some_and(|it| it.claude_talks) && !ledger.claude_talks;
@@ -662,7 +663,14 @@ impl ProjectContextCollectService {
             if claude && !consenting && !self.store.status().map_err(storage)?.claude_talks {
                 continue;
             }
-            let listed = match reader.reader.talks() {
+            // 파일을 하나 열기 전마다 본다. 거두기는 답하기 전에 `epoch` 를 바꾸므로, 그대로이면 장부를 다시 읽지 않는다.
+            let go_on = || {
+                !claude
+                    || consenting
+                    || self.state().is_ok_and(|state| state.epoch == epoch)
+                    || self.store.status().is_ok_and(|now| now.claude_talks)
+            };
+            let listed = match reader.reader.talks(&go_on) {
                 Ok(listed) => listed,
                 // Codex 의 대화는 그대로 읽는다. 동의할 때는 보일 목록이 없으므로 거절한다.
                 Err(_) if claude && !consenting => continue,
