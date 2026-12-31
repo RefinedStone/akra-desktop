@@ -227,9 +227,9 @@ async fn an_attempt_that_never_started_does_not_stop_the_review_of_the_next_one(
         let (mut world, context) = World::lends(Engine::Codex);
         if granted {
             // 잠긴 프로젝트의 것을 이번 한 번 허락했다.
-            let mut state = context.state.lock().unwrap();
-            state.listed.projects[1].project.locked = true;
-            drop(state);
+            context.state.lock().unwrap().listed.projects[1]
+                .project
+                .locked = true;
             let host = world.connect(context.clone());
             assert_eq!(world.run(), Step::AskPerson);
             world.choose(&host, true).await;

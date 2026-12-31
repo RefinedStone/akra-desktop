@@ -2,7 +2,6 @@
 use super::*;
 use crate::adapter::outbound::db::sqlite_project_context_store::SqliteProjectContextStore;
 use crate::application::port::conversation_stream::ConversationStreamSender;
-use crate::application::port::inbound::planning_task_tool_port::PlanningTaskToolPort;
 use crate::application::port::outbound::parallel_agent_worker_port::{
     ParallelAgentWorkerStartAuthorization, ParallelAgentWorkerStreamRequest,
 };

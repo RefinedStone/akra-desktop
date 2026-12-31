@@ -346,7 +346,7 @@ fn work_with_an_essential_criterion_is_not_called_done() {
 
     let (launched, events) =
         kernel.dispatch(Arc::new(CompletingParallelAgentWorkerPort::default()));
-    assert_eq!(launched, [task_id.clone()]);
+    assert_eq!(launched, std::slice::from_ref(&task_id));
     finished(&events);
 
     assert_eq!(kernel.runtime().distributor_queue_records.len(), 1);
