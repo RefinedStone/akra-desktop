@@ -2236,13 +2236,15 @@ fn questions_that_are_asked_again_fit_on_the_card_and_are_answered_by_speech() {
     }
 }
 
-/// 듣는 봇이 지난 기록을 보고 적은 답은 그 기록의 프로젝트와 함께 가려진다. 사람의 말에 그대로 있는 답은 사람의 것이다 (#4637).
+/// 듣는 봇이 지난 기록을 보고 적은 답은 그 기록의 프로젝트와 함께 가려진다. 사람의 말 전체와 같은 답은 사람의 것이다
+/// (#4637).
 #[test]
 fn an_answer_that_the_listening_bot_took_from_the_past_goes_with_its_project() {
     let ask = "저장 위치";
     for (speech, own) in [
         ("지난번 샘플처럼 해 줘", false),
-        ("샘플은 로컬에 둔다. 그렇게 해 줘", true),
+        ("샘플은 로컬에 둔다. 가 아니라 지난번처럼", false),
+        (BORROWED, true),
     ] {
         for forgotten in [false, true] {
             let world = with_context(plan("person", json!([person(ask, &["서버"])])));

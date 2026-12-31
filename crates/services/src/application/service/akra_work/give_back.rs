@@ -163,8 +163,8 @@ impl GiveBackService<'_> {
         Ok(false)
     }
 
-    /// 마지막 답만 있다. 빌린 답 그대로인 것, 잠긴 프로젝트에서 온 것, 봇에게 맡긴 것은 이 일에서 정한 것이 아니다. 잠긴 답의
-    /// 글이 섞였으면 사람이 고른 답이어도 옮기지 않는다.
+    /// 마지막 답만 있다. 빌린 답 그대로인 것, 듣는 봇이 다른 프로젝트를 보고 적은 것, 잠긴 프로젝트에서 온 것, 봇에게 맡긴 것은 이
+    /// 일에서 정한 것이 아니다. 잠긴 답의 글이 섞였으면 사람이 고른 답이어도 옮기지 않는다.
     fn decisions(
         &self,
         now: &Now,
@@ -179,6 +179,8 @@ impl GiveBackService<'_> {
             let mut others = unclean.hidden_from(&it.id).into_iter();
             !it.locked
                 && past_piece(it).is_none()
+                // 그 글은 원래의 기록에 있다. 여기에 적으면 나중에 그 프로젝트를 잠가도 남는다.
+                && !unclean.heard_elsewhere(&it.id, &project.id)
                 && it.answer.as_deref() != Some(DELEGATED)
                 && others.all(|id| id == project.id)
         });

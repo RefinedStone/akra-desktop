@@ -7,7 +7,7 @@ mod repository;
 mod search;
 
 use decisions::{Choice, change_decisions};
-pub(super) use decisions::{DELEGATED, change_decision, is_option};
+pub(super) use decisions::{DELEGATED, change_decision, is_option, is_said};
 use records::{Past, Question, Records};
 pub use repository::RepositoryIssue;
 
@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::output_schema::output_schema;
-use super::unclean::{Locks, Projects, heard};
+use super::unclean::{Locks, Projects, heard, said_again};
 use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
 use crate::application::port::outbound::akra_work_store_port::{
@@ -816,6 +816,10 @@ impl ListenService {
             changes = change_decisions(&mut work, &answers, self.ledger.as_ref())?;
             said.text.extend(decisions::left_hidden(&work, card));
             changes.extend(heard(&before, &work, saw, &goal, turn.heard[0], at));
+            let same = answers.iter().filter(|it| is_said(&goal, &it.answer));
+            let same = same.map(|it| (it.decision_id.as_str(), it.answer.as_str()));
+            let known = self.ledger.attempts(Some(&work.id))?;
+            changes.extend(said_again(&before, known, &same.collect::<Vec<_>>()));
         } else {
             let settings = self.settings.load();
             if !settings.allows(Engine::Codex, None) || !work.budget.reserve_send(at) {

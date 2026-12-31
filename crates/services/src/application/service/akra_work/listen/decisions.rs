@@ -119,7 +119,12 @@ pub(in super::super) fn is_option(work: &Work, id: &str, answer: &str) -> bool {
     options.any(|it| it.label.trim() == answer.trim())
 }
 
-/// 사람의 말에 없는 글을 그 말로 바꾼다. 바꾼 것이 있는지 답한다. 말만 읽어서는 무엇을 정했는지 모르면 없다.
+/// 사람의 말 전체가 그 답이다. 말의 일부이면 듣는 봇이 고른 글이다: "로컬은 말고" 에도 "로컬" 이 있다.
+pub(in super::super) fn is_said(speech: &str, answer: &str) -> bool {
+    speech.trim() == answer.trim()
+}
+
+/// 사람의 말과 다른 글을 그 말로 바꾼다. 바꾼 것이 있는지 답한다. 말만 읽어서는 무엇을 정했는지 모르면 없다.
 pub(super) fn as_said(work: &Work, answers: &mut [Choice], speech: &str) -> Option<bool> {
     let mut changed = false;
     for it in answers {
@@ -130,7 +135,7 @@ pub(super) fn as_said(work: &Work, answers: &mut [Choice], speech: &str) -> Opti
         if !clear(&decision.ask, &it.answer, speech) {
             return None;
         }
-        if !speech.contains(it.answer.trim()) {
+        if !is_said(speech, &it.answer) {
             it.answer = speech.trim().into();
             changed = true;
         }
