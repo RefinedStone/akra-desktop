@@ -219,13 +219,13 @@ export function openContextSettings(link: ContextLink) {
       for (const id of ids) if (locked) picks.add(id); else picks.delete(id);
       set({ ...view, picks });
     },
-    turnOn: () => write("turnOn", async () => {
+    turnOn: async () => view?.projects ? write("turnOn", async () => {
       const lockedProjects = [...view?.picks ?? []];
       const status = statusOf(await request(methods.configure, { enabled: true, lockedProjects } satisfies ConfigureParams));
       if (!status.enabled) throw new Error("project context is still off");
       return { status, picks: null,
         projects: view?.projects?.map((each) => lockedProjects.includes(each.project.id) ? { ...each, project: { ...each.project, locked: true } } : each) ?? null };
-    }),
+    }) : undefined,
     turnOff: () => write("turnOff", async () => {
       const status = statusOf(await request(methods.configure, { enabled: false, lockedProjects: [] } satisfies ConfigureParams));
       if (status.enabled) throw new Error("project context is still on");
@@ -252,7 +252,8 @@ export function openContextSettings(link: ContextLink) {
       const status = await askClaude(read);
       // 답을 기다리는 동안 설정을 닫았다.
       if (stopped && read && !status.enabled) await askClaude(false);
-      return { status, note: status.enabled && !read ? { failed: false, text: t("projectContext.claudeStopped") } : null };
+      // 켜기 전의 목록은 이 답으로 달라진다. 새 목록을 보기 전에는 켤 수 없다: 잠글 것을 보지 못한 채로 켜게 된다.
+      return { status, projects: status.enabled ? view!.projects : null, note: status.enabled && !read ? { failed: false, text: t("projectContext.claudeStopped") } : null };
     }),
     /** 켜지 않고 닫으면 고르면서 한 동의도 거둔다. 거두지 못하면 `begin` 이 거둔다. */
     dispose() {
