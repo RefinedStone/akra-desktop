@@ -1,7 +1,8 @@
-import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, LISTENING, type AnswerParams, type ReadResult, type Said, type SayParams, type SayResult, type StopResult, type WorkView } from "../../shared/akraWork";
+import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, LISTENING, type AnswerParams, type AssignmentParams, type ReadResult, type Said, type SayParams, type SayResult, type StopResult, type WorkView } from "../../shared/akraWork";
 import { PROJECT_CHANGED, type ProjectChanged } from "../../shared/projectContext";
 import { isDefiniteRejection, JsonRpcError, type JsonRpcClient } from "../rpc/jsonRpcClient";
 import { AkraWriteNotSent, installAkraSurface, useAkraSurface, type AkraSurfaceSource, type Resend } from "./akraSurface";
+import { currentAssignment } from "./manyProjects";
 import { connectContext, type ContextSource } from "./contextSource";
 
 type Room = NonNullable<WorkView["dotRoom"]>;
@@ -58,6 +59,8 @@ function settle(storage: Journal, id: string, number: number) {
 
 function combine(previous: ReadResult, next: ReadResult): ReadResult {
   if (!Array.isArray(next?.said) || !Array.isArray(next.works)) throw new Error("Invalid Akra snapshot");
+  if (next.projects !== undefined && (!Array.isArray(next.projects) || !Array.isArray(next.parts) ||
+      !next.others || !Number.isSafeInteger(next.lockChanges) || next.lockChanges! < 0)) throw new Error("Invalid project snapshot");
   const lines = new Map(previous.said.map(line => [line.number, line]));
   for (const line of next.said) {
     if (!Number.isSafeInteger(line.number) || line.number <= 0 || typeof line.text !== "string") throw new Error("Invalid speech number");
@@ -66,6 +69,8 @@ function combine(previous: ReadResult, next: ReadResult): ReadResult {
   return {
     answering: next.answering === true, listening: LISTENING.find(state => state === next.listening),
     oldCodex: typeof next.oldCodex === "string" ? next.oldCodex : undefined,
+    // 말만 증분이다. 빈 탭은 켜짐이고 네 칸이 없을 때만 이전 화면이다.
+    ...(next.projects !== undefined && { projects: next.projects, others: next.others, lockChanges: next.lockChanges, parts: next.parts }),
     works: next.works, said: [...lines.values()].sort((a, b) => a.number - b.number),
   };
 }
@@ -167,6 +172,22 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
     return offers;
   }
 
+  // 새 목록을 기다리는 동안 앞의 답과 한 장, 선택지, 이름을 표시하지 않는다.
+  // 사용자가 직접 한 말과 보내지 않은 글은 보존한다.
+  function invalidate(seen: number) {
+    lockChanges = seen;
+    whole = true;
+    if (snapshot.projects === undefined) return;
+    snapshot = {
+      ...snapshot, projects: [], parts: [], works: [], others: { count: 0, working: 0 }, lockChanges,
+      said: snapshot.said.filter(line => line.who === "me").map(line => ({
+        ...line, workspace: null, projectCandidates: undefined, readPieces: undefined,
+      })),
+    };
+    if (isCurrent()) useAkraSurface.setState({ resends: {} });
+    listeners.forEach(listener => listener());
+  }
+
   async function refresh() {
     dirty = true;
     if (reading || disposed) return;
@@ -178,17 +199,35 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
         const before = readJournal(storage).rows.filter(row => !sending.has(row.id));
         if (isCurrent() && Object.keys(useAkraSurface.getState().resends).length) useAkraSurface.setState({ resends: {} });
         const all = whole;
+        const cursor = all ? 0 : after();
+        const started = lockChanges;
         whole = false;
-        const delta = await client.requestBounded<ReadResult>(methods.read, { after: all ? 0 : after() }, waitMs)
+        const delta = await client.requestBounded<ReadResult>(methods.read, { after: cursor }, waitMs)
           .catch((error: unknown) => { whole ||= all; throw error; });
         if (disposed) return;
-        const next = combine(snapshot, delta);
+        if (started !== lockChanges) continue;
+        if (delta.lockChanges !== undefined && delta.lockChanges < lockChanges) {
+          whole = true;
+          throw new Error("Stale project snapshot");
+        }
+        // 알림보다 읽기 답이 앞설 수도 있다. 잠금이 달라진 증분을 옛 말에 붙이지 않는다.
+        if (cursor && (delta.lockChanges !== undefined && delta.lockChanges > lockChanges ||
+            (snapshot.projects === undefined) !== (delta.projects === undefined))) {
+          invalidate(delta.lockChanges ?? lockChanges);
+          dirty = true;
+          continue;
+        }
+        const next = combine(cursor ? snapshot : { works: [], said: [] }, delta);
+        lockChanges = next.lockChanges ?? lockChanges;
+        const accepted = lockChanges;
         await reconcile(next);
         if (disposed) return;
-        snapshot = next;
-        retries = 0;
+        if (accepted !== lockChanges) continue;
         const offers = await resendOffers(dirty ? [] : before, next);
         if (disposed) return;
+        if (accepted !== lockChanges) continue;
+        snapshot = next;
+        retries = 0;
         const resends = dirty ? {} : offers;
         const locks = readJournal(storage).rows;
         if (!uninstall) {
@@ -289,12 +328,24 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
     }
   }
 
+  // 조각은 (발화, 순서, 판)으로 멱등이다. 기록 질문은 원래 발화 번호를 돌려주기도 한다.
+  // 입력창의 전송 장부와 섞지 않고 매번 Gateway에서 읽은 결과로만 화면을 갱신한다.
+  async function assign(params: AssignmentParams) {
+    if (!isCurrent() || !currentAssignment(snapshot, params.assignment)) throw new AkraWriteNotSent();
+    try {
+      const result = await client.requestBounded<SayResult>(methods.say, params, waitMs);
+      if (!Number.isSafeInteger(result?.number) || result.number <= 0) throw new Error("Invalid assignment result");
+    } finally {
+      if (isCurrent()) await refresh();
+    }
+  }
+
   const context = connectContext(client, openTalk);
   const source: AkraSurfaceSource = {
     context,
     getSnapshot: () => snapshot,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-    say: (params, resendId) => write("say", params, params.text, params.workspace, resendId),
+    say: (params, resendId) => "assignment" in params ? assign(params) : write("say", params, params.text, params.workspace, resendId),
     async answer(params, resendId) {
       const choice = currentChoice(params);
       if (!choice) throw new AkraWriteNotSent();
@@ -323,8 +374,10 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
   };
   const unsubscribe = client.onNotification((method, params) => {
     const seen = method === PROJECT_CHANGED ? (params as Partial<ProjectChanged> | undefined)?.lockChanges ?? lockChanges : lockChanges;
-    whole ||= seen !== lockChanges;
-    if (method === AKRA_WORK_CHANGED || seen !== lockChanges) { lockChanges = seen; void refresh(); }
+    if (Number.isSafeInteger(seen) && seen > lockChanges) {
+      invalidate(seen);
+      void refresh();
+    } else if (method === AKRA_WORK_CHANGED) void refresh();
   });
   // The session is also compiled in the headless test target.
   type StorageListener = (event: { key: string | null }) => void;

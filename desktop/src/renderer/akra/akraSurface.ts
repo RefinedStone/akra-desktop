@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import type { AnswerParams, ReadResult, SayParams, StopParams, WorkView } from "../../shared/akraWork";
+import type { AnswerParams, AssignmentParams, ReadResult, SayParams, StopParams, WorkView } from "../../shared/akraWork";
 import { LOCKED_NAME, type ListContextResult, type Piece } from "../../shared/projectContext";
 import type { ContextSource } from "./contextSource";
 import { contextFailure, type ContextFailure, projectOf } from "./contextView";
@@ -11,7 +11,7 @@ import { contextFailure, type ContextFailure, projectOf } from "./contextView";
 export interface AkraSurfaceSource {
   getSnapshot(): ReadResult;
   subscribe(changed: () => void): () => void;
-  say(params: SayParams, resendId?: string): Promise<void>;
+  say(params: SayParams | AssignmentParams, resendId?: string): Promise<void>;
   stop(params: StopParams): Promise<void>;
   answer(params: AnswerParams, resendId?: string): Promise<void>;
   /** Hear the saved words again after a failure. It writes nothing and does not wait for the reply. */

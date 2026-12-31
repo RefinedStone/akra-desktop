@@ -102,3 +102,40 @@
   .akra-composer { padding-left: var(--space-2); padding-right: var(--space-2); }
 }
 .akra-work-select { min-width: 0; margin: 0 var(--space-4) var(--space-2); color: var(--text); background: var(--bg-elevated); border: 1px solid var(--line-strong); border-radius: var(--radius-s); padding: var(--space-1-half) var(--space-2); font: inherit; }
+
+/* 여러 프로젝트. 대화와 한 장이 각각 스크롤되며 탭과 정할 것은 남는다. */
+.akra-workspace[data-many]:not(.akra-alone) { display: grid; grid-template-columns: minmax(0, 44fr) minmax(0, 56fr); grid-template-rows: minmax(0, 1fr); }
+.akra-jumps { display: flex; align-items: center; flex-wrap: wrap; flex: none; gap: var(--space-1-half); max-height: 22%; overflow-y: auto; margin: 0 var(--space-4) var(--space-2); padding: var(--space-2) var(--space-1); border-block: 1px solid var(--line); font-size: var(--text-m); }
+.akra-jumps b { margin-right: var(--space-1); }
+.akra-workspace .akra-jumps button { max-width: 100%; padding: var(--space-1) var(--space-2); font-size: var(--text-m); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.akra-decision { flex: none; display: grid; gap: var(--space-1); padding: var(--space-1); border-radius: var(--radius-m); }
+.akra-decision h3 { font-size: var(--text-m); font-weight: 600; }
+.akra-decision:focus, .akra-projects [role="tabpanel"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.akra-workspace[data-many] .akra-options button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.akra-tab-strip { display: flex; align-items: center; border-bottom: 1px solid var(--line); padding-inline: var(--space-3); gap: var(--space-2); }
+.akra-tabs { display: flex; flex: 1; min-width: 0; gap: var(--space-1); padding-block: var(--space-2); overflow-x: auto; }
+.akra-workspace .akra-tabs button { display: grid; flex: none; max-width: min(88%, 14rem); gap: var(--space-half); text-align: left; padding: var(--space-2); background: transparent; border-color: transparent; }
+.akra-workspace .akra-tabs button:focus-visible { outline-offset: -2px; }
+.akra-workspace .akra-tabs button[aria-selected="true"] { background: var(--bg-active); font-weight: 600; }
+.akra-tabs span { display: block; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.akra-tabs small, .akra-others small { display: block; font-size: var(--text-s); color: var(--text-2); font-weight: 400; }
+.akra-tabs [aria-selected="true"] small { color: var(--accent); }
+.akra-others { max-width: 35%; overflow-wrap: anywhere; }
+.akra-follow { padding: var(--space-2) var(--space-4); }
+.akra-projects .akra-project-hint { margin-inline: var(--space-4); font-size: var(--text-m); line-height: 1.4; color: var(--text-2); }
+.akra-correct { margin-top: var(--space-3); font-size: var(--text-m); }
+.akra-correct summary { cursor: pointer; color: var(--text-2); }
+.akra-correct[open] { display: grid; gap: var(--space-2); }
+.akra-correct .akra-options { margin-top: var(--space-2); }
+@container (max-width: 680px) {
+  .akra-workspace[data-many]:not(.akra-alone) > .akra-column { grid-column: 1 / -1; grid-row: 1; }
+  .akra-workspace[data-many]:not(.akra-alone) > .akra-talk { height: 56%; border: 0; }
+  .akra-workspace[data-many] > .akra-projects { align-self: end; height: 44%; border-top: 1px solid var(--line); }
+  .akra-workspace[data-many] :is(.akra-head, .akra-composer, .akra-follow, .akra-tabs, .akra-jumps) { padding-block: var(--space-1); }
+  .akra-workspace[data-many] .akra-tabs button { padding: var(--space-1) var(--space-2); }
+  .akra-workspace[data-many] .akra-scroll { padding-block: var(--space-1); }
+  .akra-workspace[data-many] .akra-goal { font-size: var(--text-l); }
+  .akra-workspace[data-many] .akra-composer textarea { max-height: min(100px, 16vh); }
+  .akra-projects [role="tabpanel"] { overflow-y: auto; }
+  .akra-projects .akra-sheet { min-height: 90px; }
+}

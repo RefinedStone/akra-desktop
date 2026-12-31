@@ -2,7 +2,8 @@
 // 맥락의 글은 자료이다. 늘 글로만 그린다.
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
-import type { CalledBot, Said, WorkView } from "../../shared/akraWork";
+import { label, owner } from "./manyProjects";
+import type { CalledBot, ProjectView, Said, WorkView } from "../../shared/akraWork";
 import { t, type Key } from "../../shared/i18n";
 import type { Lend, ListContextResult, ListedPiece, Piece, PieceKind, PieceStatus, ReadPiece, SourceKind } from "../../shared/projectContext";
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
@@ -55,14 +56,14 @@ function PieceRow({ piece, status, project, open, children }: { piece: Piece | R
 }
 
 /** 답이 읽은 맥락이다. 목록이 그 뒤에 바뀌어도 답에 적힌 그때의 글을 보인다. */
-export function ReadContext({ pieces, context, open }: { pieces: readonly ReadPiece[]; context: ListContextResult; open: OpenSource }) {
+export function ReadContext({ pieces, context, open, strict }: { strict?: boolean; pieces: readonly ReadPiece[]; context: ListContextResult; open: OpenSource }) {
   const names = [...new Set(pieces.map((piece) => projectName(projectOf(context, piece.projectId))))].filter((name) => name !== null);
   return <details className="akra-read" data-testid="akra-read">
     <summary>{names.length ? t("akra.context.readOf", { projects: names.join(", "), count: pieces.length }) : t("akra.context.read", { count: pieces.length })}</summary>
     <ul>{pieces.map((piece) => {
       const project = projectOf(context, piece.projectId);
       const key = JSON.stringify([piece.projectId, piece.pieceId]);
-      return project?.locked ? <li key={key} className="akra-piece">{t("akra.context.lockedPiece")}</li>
+      return project?.locked || (strict && !project) ? <li key={key} className="akra-piece">{t("akra.context.lockedPiece")}</li>
         : <PieceRow key={key} piece={piece} status={piece.status} project={projectName(project)} open={open} />;
     })}</ul>
   </details>;
@@ -166,12 +167,12 @@ const DOING: Partial<Record<CalledBot["state"], BotKey>> = {
 };
 
 /** 구조 보기이다: 남는 맥락과, 일하고 사라지는 봇. */
-export function ContextMap({ said, works, context, source }: { said: readonly Said[]; works: readonly WorkView[]; context: ContextSnapshot; source: ContextSource }) {
+export function ContextMap({ said, works, context, source, projects }: { projects?: readonly ProjectView[]; said: readonly Said[]; works: readonly WorkView[]; context: ContextSnapshot; source: ContextSource }) {
   const [lends, setLends] = useState<readonly Lend[] | "failed">([]);
   const [again, setAgain] = useState(0);
   const bots = works.flatMap((view) => (view.bots ?? []).map((bot) => ({
-    ...bot, home: projectOfWork(context, view.work)?.id,
-    name: `${workProjectName(context, view.work)} ${t(ROLE[bot.role])}`,
+    ...bot, home: projects ? owner(projects, view.work)?.id : projectOfWork(context, view.work)?.id,
+    name: `${projects ? label(owner(projects, view.work)) : workProjectName(context, view.work)} ${t(ROLE[bot.role])}`,
     what: view.work.chunks.find((chunk) => chunk.id === bot.chunkId && !hidesText(context, view, chunk.id))?.title ?? view.work.goal,
   })));
   const attempts = JSON.stringify(bots.map((bot) => bot.attemptId));
@@ -183,7 +184,7 @@ export function ContextMap({ said, works, context, source }: { said: readonly Sa
     return () => { shown = false; };
   }, [source, attempts, context, again]);
   const lent = lends === "failed" ? [] : lends;
-  const shelves = [...new Set([...talkedProjects(said), ...lent.map(({ piece }) => piece.projectId)])]
+  const shelves = (projects ? projects.map(p => p.id) : [...new Set([...talkedProjects(said), ...lent.map(({ piece }) => piece.projectId)])])
     .flatMap((id) => projectOf(context, id) ?? []).filter((project) => !project.locked);
   return <div className="akra-map-columns" data-testid="akra-map">
     <section className="akra-column"><h2>{t("akra.context.title")} <span className="akra-dim">{t("akra.map.kept")}</span></h2>
@@ -211,7 +212,7 @@ export function ContextMap({ said, works, context, source }: { said: readonly Sa
           <p>{bot.what}{DOING[bot.state] && <span className="akra-dim"> · {t(DOING[bot.state]!)}</span>}</p>
           <ul className="akra-lent" aria-label={t("akra.map.lent")}>{lent.filter((lend) => lend.attemptId === bot.attemptId).map(({ piece }) => {
             const project = projectOf(context, piece.projectId), other = piece.projectId !== bot.home, name = projectName(project);
-            const text = project?.locked ? null : wordsOf(piece);
+            const text = project?.locked || (projects && !project) ? null : wordsOf(piece);
             return <li key={JSON.stringify([piece.projectId, piece.pieceId])} data-other={other || undefined} title={text ?? undefined}>
               {other && name && <b>{t("akra.map.lentFrom", { project: name })} </b>}{text ?? (other ? null : t("akra.context.lockedPiece"))}</li>;
           })}</ul>
