@@ -16,15 +16,18 @@ export interface SearchModelRelease {
   readonly pace: DownloadPace;
 }
 
-const COMMIT = "614241f622f53c4eeff9890bdc4f31cfecc418b3";
-const from = (path: string) => `https://huggingface.co/intfloat/multilingual-e5-small/resolve/${COMMIT}/${path}`;
+const COMMIT = "761b726dd34fb83930e26aab4e9ac3899aa1fa78";
+const from = (path: string) => `https://huggingface.co/${path}`;
 
-/** Gateway 도 같은 커밋, 크기, SHA-256 만 쓴다. 라이선스는 MIT 이다. */
+/**
+ * Gateway 도 같은 커밋, 크기, SHA-256 만 쓴다. 모델은 intfloat/multilingual-e5-small (MIT) 이고, `model.onnx` 는 Xenova 가 그것을 줄인
+ * 파일이다. 무게가 7비트라서 VNNI 가 없는 x86 에서도 같은 벡터가 나온다. intfloat 의 int8 파일은 그렇지 않다.
+ */
 export const SEARCH_MODEL: SearchModelRelease = {
   commit: COMMIT,
   files: [
-    { name: "model.onnx", source: from("onnx/model_qint8_avx512_vnni.onnx"), bytes: 118_346_824, sha256: "dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88" },
-    { name: "tokenizer.json", source: from("tokenizer.json"), bytes: 17_082_730, sha256: "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39" },
+    { name: "model.onnx", source: from(`Xenova/multilingual-e5-small/resolve/${COMMIT}/onnx/model_quantized.onnx`), bytes: 118_308_185, sha256: "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193" },
+    { name: "tokenizer.json", source: from("intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/tokenizer.json"), bytes: 17_082_730, sha256: "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39" },
   ],
   spare: 200_000_000,
   pace: { stallMs: 20_000, retryWaitsMs: [1_000, 2_000, 4_000, 8_000, 16_000] },

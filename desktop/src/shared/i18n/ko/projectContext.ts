@@ -23,7 +23,7 @@ export const projectContext = {
   "projectContext.model.title": "뜻으로도 찾기.",
   "projectContext.model.why": "같은 낱말이 없어도 뜻이 비슷한 지난 대화를 찾습니다. 검색 모델을 한 번 받아야 합니다.",
   "projectContext.model.download": "검색 모델 받기 ({size}MB)",
-  "projectContext.model.confirm": "검색 모델을 받을까요?\n\n받는 것: multilingual-e5-small ({size}MB, MIT 라이선스). 한 번만 받습니다.\n받는 곳: Hugging Face (huggingface.co). 이 PC의 IP 주소가 그곳에 보입니다.\n그곳에 보내지 않는 것: 대화의 글과 질문. 모델은 이 컴퓨터 안에서만 돌아갑니다.\n\n모델은 언제든 지울 수 있습니다.",
+  "projectContext.model.confirm": "검색 모델을 받을까요?\n\n받는 것: multilingual-e5-small ({size}MB, 원본 모델: MIT 라이선스). 한 번만 받습니다.\n받는 곳: Hugging Face (huggingface.co). 이 PC의 IP 주소가 그곳에 보입니다.\n그곳에 보내지 않는 것: 대화의 글과 질문. 모델은 이 컴퓨터 안에서만 돌아갑니다.\n\n모델은 언제든 지울 수 있습니다.",
   "projectContext.model.confirmAction": "모델 받기",
   "projectContext.model.downloading": "검색 모델 받는 중",
   "projectContext.model.received": "{size}MB 중 {received}MB",

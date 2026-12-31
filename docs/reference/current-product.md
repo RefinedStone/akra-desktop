@@ -1925,11 +1925,16 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   - A failure of the Claude Code list or of a read does not stop the Codex conversations.
 - Search: `akra project find --query <text> --json` or `akra/project/find`. A locked project is not searched
   unless it is the current project or the request grants it.
-- Search model: Desktop can download one model (`multilingual-e5-small`, 135 MB, MIT) for a search by meaning. It asks
+- Search model: Desktop can download one model (`multilingual-e5-small`, 135 MB) for a search by meaning. It asks
   for this apart from the other answers, and shows the size, the source (Hugging Face, which sees the IP address), and
   that no conversation text is sent there. It offers this only when the Gateway answers `akra/project/model`; the Gateway
   does not have this request yet.
-  - Only the pinned commit is downloaded, over HTTPS. A file is used only when its size and SHA-256 match. The files go
+  - The model is `intfloat/multilingual-e5-small`, which has the MIT license. `model.onnx` is the 7-bit int8 file that
+    `Xenova/multilingual-e5-small` made from it (`onnx/model_quantized.onnx`). That repository names the original model
+    and does not state a license itself. `tokenizer.json` comes from the original repository. Akra does not ship these
+    files: the PC of the user downloads them from Hugging Face. This file gives the same vectors on x86 processors with
+    and without VNNI.
+  - Only the pinned commits are downloaded, over HTTPS. A file is used only when its size and SHA-256 match. The files go
     to a temporary folder and appear at once as `$AKRA_HOME/search-model/<commit>/`. When the
     connection is lost, or sends nothing for 20 seconds, Desktop continues from the received bytes, up to 5 times. A stopped
     or failed download is deleted. It needs 335 MB of free disk space.

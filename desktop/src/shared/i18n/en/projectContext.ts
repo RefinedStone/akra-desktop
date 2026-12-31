@@ -23,7 +23,7 @@ export const projectContext = {
   "projectContext.model.title": "Search by meaning.",
   "projectContext.model.why": "Finds past conversations with a similar meaning, even without the same words. It needs a search model that you download once.",
   "projectContext.model.download": "Download search model ({size} MB)",
-  "projectContext.model.confirm": "Download the search model?\n\nWhat: multilingual-e5-small ({size} MB, MIT license). You download it once.\nFrom: Hugging Face (huggingface.co). It can see the IP address of this PC.\nNot sent there: your conversations and questions. The model runs only on this computer.\n\nYou can delete the model at any time.",
+  "projectContext.model.confirm": "Download the search model?\n\nWhat: multilingual-e5-small ({size} MB, original model: MIT license). You download it once.\nFrom: Hugging Face (huggingface.co). It can see the IP address of this PC.\nNot sent there: your conversations and questions. The model runs only on this computer.\n\nYou can delete the model at any time.",
   "projectContext.model.confirmAction": "Download model",
   "projectContext.model.downloading": "Downloading the search model",
   "projectContext.model.received": "{received} of {size} MB",
