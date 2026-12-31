@@ -175,6 +175,9 @@ impl SpecialistService<'_> {
         let prompt = prompt::prepare(&unclean.shown(&work), &attempt, &input, models)?;
         let schema = answer::schema(&input);
         attempt.model = attempt.model.filter(|m| models.contains(m));
+        // 원격 확인에 실패하면 아직 부르지 않은 같은 예약(Sending)으로 이어 간다.
+        // 확인하는 사이에 멈추거나 판이 바뀌었으면 바로 뒤의 조건부 저장이 거절한다.
+        self.verify_project(&work)?;
         attempt.state = AttemptState::Thrown;
         self.ledger.save(
             &mut work,
@@ -183,7 +186,6 @@ impl SpecialistService<'_> {
                 ..WorkChange::default()
             },
         )?;
-        self.verify_project(&work)?;
         if let SpecialistInput::PlanWithContext { past, .. } = &input {
             past.revalidate()?;
         }

@@ -487,8 +487,27 @@ async fn startup_requires_the_complete_connection_only_for_enabled_many_projects
 
 #[test]
 fn context_reservations_survive_a_restart_on_either_side_of_put() {
+    use crate::application::port::inbound::project_context_port::{
+        ConfigureRequest, ForgetRequest,
+    };
     use crate::application::port::outbound::akra_work_store_port::{PendingPiece, WorkBatch};
-    for after_put in [false, true] {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Failure {
+        Before,
+        After,
+        Finish,
+        Storage,
+        Disabled,
+        Forgot,
+    }
+    for interruption in [
+        Failure::Before,
+        Failure::After,
+        Failure::Finish,
+        Failure::Storage,
+        Failure::Disabled,
+        Failure::Forgot,
+    ] {
         let context = ContextWorld::new();
         context.turn_on();
         context.collected(3);
@@ -516,8 +535,67 @@ fn context_reservations_survive_a_restart_on_either_side_of_put() {
         store.commit(&batch, Default::default()).unwrap();
         let port = context.context();
         assert!(port.list().unwrap().pieces.is_empty());
-        if after_put {
-            port.put_piece(request).unwrap();
+        match interruption {
+            Failure::Forgot => {
+                port.forget(ForgetRequest {
+                    project_id: project.id,
+                    expected_generation: project.generation,
+                })
+                .unwrap();
+            }
+            Failure::Disabled => {
+                port.configure(ConfigureRequest {
+                    enabled: false,
+                    locked_projects: vec![],
+                })
+                .unwrap();
+                world
+                    .host()
+                    .connect_many_projects(
+                        true,
+                        Some(Arc::new(ReplaceAt {
+                            reads: AtomicUsize::new(0),
+                            allowed: 0,
+                        })),
+                    )
+                    .unwrap();
+                assert_eq!(store.pending_pieces().unwrap().len(), 1);
+                context.turn_on();
+            }
+            Failure::Storage => {
+                let broken =
+                    rusqlite::Connection::open(context.files().join("context.sqlite")).unwrap();
+                broken
+                    .execute_batch("CREATE TABLE broken (id TEXT)")
+                    .unwrap();
+                world
+                    .host()
+                    .connect_many_projects(
+                        true,
+                        Some(Arc::new(ReplaceAt {
+                            reads: AtomicUsize::new(0),
+                            allowed: 0,
+                        })),
+                    )
+                    .unwrap();
+                broken.execute_batch("DROP TABLE broken").unwrap();
+                assert_eq!(store.pending_pieces().unwrap().len(), 1);
+            }
+            Failure::After | Failure::Finish => {
+                port.put_piece(request).unwrap();
+                if interruption == Failure::Finish {
+                    let broken = rusqlite::Connection::open(
+                        work_directory(&world.home.0).join("akra-work.db"),
+                    )
+                    .unwrap();
+                    broken
+                        .execute_batch("CREATE TABLE broken (id TEXT)")
+                        .unwrap();
+                    assert!(store.finish_piece(&id).is_err());
+                    broken.execute_batch("DROP TABLE broken").unwrap();
+                }
+            }
+            Failure::Before => {}
         }
         world.restart(); // 스위치를 켜기 전에는 쓰지 않는다.
         assert_eq!(store.pending_pieces().unwrap().len(), 1);
@@ -530,16 +608,21 @@ fn context_reservations_survive_a_restart_on_either_side_of_put() {
         assert!(store.pending_pieces().unwrap().is_empty());
         world.restart();
         let pieces = port.list().unwrap().pieces;
-        assert_eq!(pieces.len(), 1);
-        assert_eq!(pieces[0].piece.id, id);
+        if interruption == Failure::Forgot {
+            assert!(pieces.is_empty());
+        } else {
+            assert_eq!(pieces.len(), 1);
+            assert_eq!(pieces[0].piece.id, id);
+        }
     }
 }
 
-struct ReplacedAfterFirstRead(AtomicUsize);
+struct ReplaceAt {
+    reads: AtomicUsize,
+    allowed: usize,
+}
 
-impl crate::application::port::outbound::akra_work_project_port::AkraWorkProjectPort
-    for ReplacedAfterFirstRead
-{
+impl crate::application::port::outbound::akra_work_project_port::AkraWorkProjectPort for ReplaceAt {
     fn lock_changes(&self) -> u64 {
         0
     }
@@ -549,7 +632,7 @@ impl crate::application::port::outbound::akra_work_project_port::AkraWorkProject
         _: &crate::domain::akra_work::speech::ProjectKey,
         expected: Option<&WorkRepository>,
     ) -> Result<(String, WorkRepository), RepositoryIssue> {
-        if self.0.fetch_add(1, Ordering::SeqCst) > 0 {
+        if self.reads.fetch_add(1, Ordering::SeqCst) >= self.allowed {
             return Err(RepositoryIssue::Changed);
         }
         Ok(("sample/booking".into(), expected.unwrap().clone()))
@@ -578,7 +661,13 @@ impl crate::application::port::outbound::akra_work_code_port::AkraWorkCodePort f
 #[tokio::test]
 async fn replacing_the_repo_after_a_step_starts_blocks_code_and_bot_and_dot() {
     use crate::domain::akra_work::{attempt::Role, speech::ProjectKey};
-    for role in [Role::Explore, Role::Plan, Role::Build] {
+    for (role, allowed, kernel) in [
+        (Role::Explore, 1, false),
+        (Role::Explore, 2, false), // 파일 목록은 읽었고, 봇을 부르기 직전
+        (Role::Plan, 1, false),
+        (Role::Build, 2, false), // 단계 시작과 저장소 확인 뒤 dot 또는 kernel 을 부르기 직전
+        (Role::Build, 3, true),
+    ] {
         let context = ContextWorld::new();
         context.turn_on();
         context.collected(3);
@@ -589,15 +678,23 @@ async fn replacing_the_repo_after_a_step_starts_blocks_code_and_bot_and_dot() {
             generation: booking.generation,
         });
         work.repository.as_mut().unwrap().workspace = context.folder("sample-booking").into();
-        work.decisions.clear();
         if role != Role::Build {
+            work.decisions.clear();
             work.stage = WorkStage::Deciding;
             work.chunks.clear();
         }
         let mut world = World::cycling(vec![]);
         world.context = Some(context.context());
         world.restart();
-        let projects = Arc::new(ReplacedAfterFirstRead(AtomicUsize::new(0)));
+        if kernel {
+            let mut settings = world.settings.load();
+            settings.on = vec![Engine::Codex];
+            world.settings.save(&settings).unwrap();
+        }
+        let projects = Arc::new(ReplaceAt {
+            reads: AtomicUsize::new(0),
+            allowed,
+        });
         world
             .host()
             .connect_many_projects(true, Some(projects.clone()))
@@ -637,10 +734,60 @@ async fn replacing_the_repo_after_a_step_starts_blocks_code_and_bot_and_dot() {
                 .any(|q| q.text.contains("저장소"))
         })
         .await;
-        assert!(projects.0.load(Ordering::SeqCst) >= 2);
+        assert!(projects.reads.load(Ordering::SeqCst) > allowed);
         assert_eq!(world.work_of("w-1").repository, work.repository);
         assert_eq!(world.dots.sends(), 0);
         assert!(bot.records.lock().unwrap().is_empty());
-        assert_eq!(code.0.load(Ordering::SeqCst), 0);
+        assert!(world.kernel.jobs.lock().unwrap().is_empty());
+        if role == Role::Build {
+            let actual = world.ledger().attempts(Some("w-1")).unwrap();
+            assert!(
+                actual
+                    .iter()
+                    .any(|a| a.engine == if kernel { Engine::Codex } else { Engine::Dot }),
+                "{actual:?}"
+            );
+        }
+        assert_eq!(
+            code.0.load(Ordering::SeqCst),
+            usize::from(role == Role::Explore && allowed == 2)
+        );
+        if role != Role::Build {
+            assert_eq!(world.ledger().attempts(None).unwrap(), attempts);
+            assert_eq!(world.work_of("w-1").budget, work.budget);
+        }
+        if role == Role::Plan {
+            world.stop().await;
+            world.restart();
+            world
+                .host()
+                .connect_many_projects(
+                    true,
+                    Some(Arc::new(ReplaceAt {
+                        reads: AtomicUsize::new(0),
+                        allowed: usize::MAX,
+                    })),
+                )
+                .unwrap();
+            world
+                .host()
+                .start_planning(Arc::new(Recovered), world.settings.clone(), code.clone());
+            cycle::soon(|| !world.ledger().receipts("w-1").unwrap().is_empty()).await;
+            assert_eq!(
+                world.ledger().receipts("w-1").unwrap()[0].attempt_id,
+                "plan-1"
+            );
+            assert_eq!(world.work_of("w-1").budget, work.budget);
+            assert_eq!(world.ledger().attempts(None).unwrap().len(), 1);
+        }
+    }
+}
+
+struct Recovered;
+impl AkraWorkBotPort for Recovered {
+    fn read(&self, _: AkraWorkBotRequest<'_>, _: &AtomicBool, _: Duration) -> Result<String> {
+        Ok(json!({"result":"person","line":"기획","artifact":{"check":"확인","sheet":[],
+            "decisions":[{"ask":"위치","answer":"","by":"person","personAsk":"어디에 보일까요?","source":"","check":"","options":["여기","따로"]}]
+        }}).to_string())
     }
 }
