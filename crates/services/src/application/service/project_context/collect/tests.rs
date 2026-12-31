@@ -837,3 +837,44 @@ fn a_repository_with_a_doubtful_identity_is_locked_until_a_person_unlocks_it() {
         assert!(s.inventory(None).unwrap().len() == if expected.is_some() { 3 } else { 0 });
     }
 }
+
+/// 잊은 저장소의 폴더 `garden` 에서 더 말했다 (#4727). 꺼져 있으면 적지 않는다. 이미 다른 프로젝트에 모은 대화는 그대로 둔다.
+#[test]
+fn a_talk_in_a_forgotten_folder_is_kept_in_the_marker() {
+    for enabled in [false, true] {
+        let (s, f) = fixture(enabled);
+        for id in ["before", "later", "assigned"] {
+            add_talk(&f, TalkProvider::Codex, id, "/fixture/garden", 1);
+        }
+        {
+            let mut d = f.data.lock().unwrap();
+            let garden = d.found[0].project.id.clone();
+            d.forgotten.push(ForgottenProject {
+                project_id: garden,
+                generation: 1,
+                source_ids: vec!["codex:before".into()],
+            });
+            d.projects.push(project("other", "/fixture/other"));
+            let assigned = TalkCheckpoint {
+                provider: TalkProvider::Codex,
+                source_id: "assigned".into(),
+                project_id: "other".into(),
+                generation: 0,
+                cursor: None,
+                complete: true,
+            };
+            d.checkpoints.insert("codex:assigned".into(), assigned);
+        }
+        for _ in 0..2 {
+            let rows = s.list_projects(asked(enabled)).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!((&*rows[0].project.id, rows[0].talks), ("other", 1));
+        }
+        let expected: &[&str] = if enabled {
+            &["codex:before", "codex:later"]
+        } else {
+            &["codex:before"]
+        };
+        assert_eq!(f.data.lock().unwrap().forgotten[0].source_ids, expected);
+    }
+}

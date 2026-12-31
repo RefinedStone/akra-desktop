@@ -747,28 +747,36 @@ impl ProjectContextCollectService {
         let found = self.places.projects(&all);
         let saved = self.store.projects().map_err(storage)?;
         let markers = self.store.forgotten().map_err(storage)?;
+        let mut forgotten_folders = BTreeMap::new();
         // A folder or an identity that was forgotten wins over every project that has it.
         let found = found.into_iter().map(|it| {
             let is_it = |id: &String| it.old_ids.contains(id) || it.project.id == *id;
-            let gone = markers.iter().any(|marker| is_it(&marker.project_id));
+            let gone = markers.iter().find(|marker| is_it(&marker.project_id));
             // The marker has no path. When the repository or its identity is gone, its forgotten talks still tell the folder.
             let by_talks = it.candidates.is_some() || it.is_doubtful;
             let mut here = talks
                 .iter()
                 .filter(|(_, talk)| by_talks && it.folders.contains(&talk.cwd));
-            let gone = gone
-                || here.any(|(source, talk)| {
+            let gone = gone.or_else(|| {
+                here.find_map(|(source, talk)| {
                     let key = source_key(self.sources[*source].provider, &talk.id);
                     markers
                         .iter()
-                        .any(|marker| marker.source_ids.contains(&key))
-                });
+                        .find(|marker| marker.source_ids.contains(&key))
+                })
+            });
+            if let Some(marker) = gone {
+                let folders = it.folders.iter().cloned();
+                forgotten_folders.extend(folders.map(|folder| (folder, &marker.project_id)));
+            }
             // It can be a copy of a locked repository. Other people can change the identity, so it does not tell which one.
             let new = || Project {
                 locked: it.is_doubtful,
                 ..it.project.clone()
             };
-            let project = (!gone).then(|| known(&saved, &it.project).cloned().unwrap_or_else(new));
+            let project = gone
+                .is_none()
+                .then(|| known(&saved, &it.project).cloned().unwrap_or_else(new));
             (it, project)
         });
         let own: Vec<_> = found.collect();
@@ -797,7 +805,15 @@ impl ProjectContextCollectService {
             } else {
                 owner.cloned()
             };
-            let Some(project) = project else { continue };
+            let Some(project) = project else {
+                // The folder can be moved again. Then nothing tells its identity, so the marker keeps the talk itself.
+                let marker = forgotten_folders.get(&talk.cwd);
+                let marker = marker.filter(|_| ledger.enabled && checkpoint.is_none());
+                if let Some(marker) = marker.filter(|_| !forgotten(&markers, "", &key)) {
+                    self.store.forget_talk(marker, &key).map_err(storage)?;
+                }
+                continue;
+            };
             if forgotten(&markers, &project.id, &key) || has_secret(&project) {
                 continue;
             }

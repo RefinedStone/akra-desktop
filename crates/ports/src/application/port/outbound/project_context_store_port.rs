@@ -64,6 +64,8 @@ pub trait ProjectContextStorePort: Send + Sync {
         source_ids: &[String],
     ) -> StoreResult<ForgottenProject>;
     fn forgotten(&self) -> StoreResult<Vec<ForgottenProject>>;
+    /// 잊은 뒤에 그 저장소에서 한 대화의 원본 id 를 표식에 더한다. 잊은 프로젝트가 아니면 아무것도 바꾸지 않는다.
+    fn forget_talk(&self, project_id: &str, source_id: &str) -> StoreResult<()>;
     /// 모으기 (M16) 만 부른다. 켜짐은 바꾸지 않는다: 끈 뒤에 늦게 온 쓰기가 다시 켜지 못한다.
     fn save_progress(&self, progress: &ReadProgress) -> StoreResult<()>;
 }

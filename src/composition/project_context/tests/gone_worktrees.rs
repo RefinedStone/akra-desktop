@@ -12,7 +12,10 @@ const INSIDE: &str = "간판은 종이로 합니다";
 impl World {
     /// 주소가 적힌 대화이다. 글마다 다른 대화이다. 폴더는 `gone` 이면 대화한 뒤에 지웠다.
     fn say_at_address(&self, name: &str, text: &str) {
-        self.say(text, name, &[text]);
+        // 표식에는 원본의 id 가 남는다. 그래서 id 에 말을 쓰지 않는다.
+        let number = [MAIN, COPY, GONE, INSIDE].iter().position(|it| *it == text);
+        let id = format!("talk-{}", number.unwrap());
+        self.say(&id, name, &[text]);
         let mut talks = self.codex.talks.lock().unwrap();
         talks.last_mut().unwrap().talk.repository = RepositoryAddress::parse(SAME);
         if name == "gone" {
