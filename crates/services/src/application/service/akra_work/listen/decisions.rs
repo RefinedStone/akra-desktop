@@ -1,10 +1,12 @@
 //! Apply one utterance as a single work revision. A delegation is scoped to
 //! outstanding questions, never to budget extensions or previously made choices.
+use super::super::unclean;
 use super::{ListenContext, ListenService, reply, retire_chunks};
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, WorkChange,
 };
 use crate::domain::akra_work::attempt::Attempt;
+use crate::domain::akra_work::sheet::SheetBody;
 use crate::domain::akra_work::{DecidedBy, Decision, Said, Work};
 use anyhow::{Context, Result};
 use schemars::JsonSchema;
@@ -80,6 +82,7 @@ pub(super) fn named(text: &str, d: &Decision) -> bool {
 
 /// A response can include just some of the questions. Never accept only some
 /// of the ones explicitly named, or silently drop a question lost to the cap.
+/// A question that the bot may not see does not block the others.
 pub(super) fn complete(
     work: &Work,
     card: &super::Card,
@@ -88,7 +91,9 @@ pub(super) fn complete(
 ) -> bool {
     work.decisions.iter().filter(|d| !d.locked).all(|d| {
         (!named(text, d) || answers.contains(&d.id))
-            && (!open(work, d) || card.decisions.iter().any(|(id, _, _)| id == &d.id))
+            && (!open(work, d)
+                || card.hidden.contains(&d.id)
+                || card.decisions.iter().any(|(id, _, _)| id == &d.id))
     })
 }
 
@@ -214,6 +219,20 @@ pub(super) fn change_decisions(
             .iter()
             .find(|a| a.decision_id == decision.id)
             .context("akra_unknown_decision")?;
+        if let Some(before) = decision.answer.as_ref()
+            && decision.borrowed.is_some()
+        {
+            // 확인 방법은 앞의 답을 보고 쓴 글이다. 고치기 전의 답을 나누는 봇을 거쳐 만드는 봇에게 넘기지 않는다.
+            work.check = None;
+            // 앞의 답을 옮겨 적은 부분은 이제 틀리다. 문장을 고치지 않고 통째로 뺀다.
+            work.sheet.retain(|part| {
+                let SheetBody::Text { text } = &part.body else {
+                    return true;
+                };
+                let mut written = part.title.iter().chain([text]);
+                !written.any(|it| unclean::mentions(it, before))
+            });
+        }
         decision.answer = Some(choice.answer.clone());
         decision.revision = work.revision;
         decision.source = Some("방금 하신 말".into());

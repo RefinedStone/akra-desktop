@@ -492,7 +492,8 @@ async fn only_the_answer_of_the_person_extends_a_spent_budget() {
         .await
         .unwrap();
     soon(|| world.dots.sends() == 1).await;
-    assert!(world.work_of("w-1").questions.is_empty());
+    // 물음은 보낸 다음 걸음에서 지운다.
+    soon(|| world.work_of("w-1").questions.is_empty()).await;
 }
 
 /// 기획, 물음, 답, 쪼개기, 던지기, 검토, 합치기, 전체 검토, 끝이다. 도중에 Gateway 가 다시 켜진다. 멈춘 시계를 쓰려고 듣기만
@@ -781,8 +782,9 @@ async fn the_real_say_entrypoint_plans_with_context_and_never_sends_a_locked_ans
     }
 }
 
+/// 잠근 뒤에는 듣는 봇이 그 물음을 받지 못하므로, 받지 않은 id 로 답해도 바꾸지 않는다. 풀면 말로 고친다.
 #[tokio::test]
-async fn a_person_edits_a_borrowed_answer_even_after_its_project_was_locked() {
+async fn a_person_edits_a_borrowed_answer_by_speech_only_while_its_project_is_unlocked() {
     use crate::domain::project_context::{PieceStatus, ReadPiece};
     let mut world = World::cycling(vec![]);
     world.cycle_on = false;
@@ -806,9 +808,11 @@ async fn a_person_edits_a_borrowed_answer_even_after_its_project_was_locked() {
     open(&world, &bot);
     say(&world, "샘플 저장 화면을 만들어 주세요").await;
     soon(|| planned(&world).is_some_and(|work| work.stage == WorkStage::Doing)).await;
-    context.state.lock().unwrap().listed.projects[0]
-        .project
-        .locked = true;
+    let lock = |locked| {
+        let mut state = context.state.lock().unwrap();
+        state.listed.projects[0].project.locked = locked;
+    };
+    lock(true);
     let work = planned(&world).unwrap();
     let before = work.decisions[0].borrowed.clone();
     bot.will_hear([
@@ -817,6 +821,11 @@ async fn a_person_edits_a_borrowed_answer_even_after_its_project_was_locked() {
         &work.decisions[0].id,
         "샘플은 서버에 둔다.",
     ]);
+    let listened = bot.calls("listen");
+    say(&world, "샘플 저장 위치는 서버로 바꿔 주세요").await;
+    soon(|| bot.calls("listen") > listened && !world.host().has_pending_work()).await;
+    assert_eq!(planned(&world).unwrap(), work);
+    lock(false);
     say(&world, "샘플 저장 위치는 서버로 바꿔 주세요").await;
     soon(|| {
         planned(&world)
@@ -884,13 +893,22 @@ async fn plan_then_correct(
     let work = planned(world).unwrap();
     assert_eq!(work.decisions[0].borrowed, before);
     assert_eq!(work.decisions[0].answer.as_deref(), Some(corrected));
+    // 앞의 답을 보고 쓴 확인 방법은 나누는 봇에게 가지 않는다.
+    assert_eq!(work.check, None);
     assert!(
         work.chunks
             .iter()
             .any(|chunk| chunk.keeps.contains(&past.id))
     );
     world.assert_nothing_went_out();
-    let shown = read(world).await.works.pop().unwrap().work;
+    let view = read(world).await.works.pop().unwrap();
+    // 그 기획이 쓴 글마다 본 프로젝트가 붙는다.
+    let seen = [before.unwrap().project_id];
+    let parts = work.sheet.iter().map(|it| &it.id);
+    let chunks = work.chunks.iter().map(|it| &it.id);
+    let written: Vec<_> = parts.chain(chunks).chain([&past.id]).cloned().collect();
+    assert!(written.iter().all(|id| view.past_projects[id] == seen));
+    let shown = view.work;
     assert_eq!(past_counts(&shown), "채움 0개 · 고침 1개");
     let shown = serde_json::to_string(&shown).unwrap();
     assert!(shown.contains(corrected), "{shown}");
@@ -1244,6 +1262,10 @@ mod fixture_context {
         }
         fn list(&self) -> ContextResult<ListResponse> {
             Ok(self.state.lock().unwrap().listed.clone())
+        }
+        fn known(&self) -> ContextResult<Vec<Project>> {
+            let listed = self.list()?.projects.into_iter();
+            Ok(listed.map(|it| it.project).collect())
         }
         fn find(&self, _: FindRequest) -> ContextResult<FindResponse> {
             Ok(self.state.lock().unwrap().found.clone())

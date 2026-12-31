@@ -1390,6 +1390,11 @@
         "engine": "codex",
         "state": "looking"
       }
-    ]
+    ],
+    "pastProjects": {
+      "plan-1/part/0": [
+        "p-example"
+      ]
+    }
   }
 }

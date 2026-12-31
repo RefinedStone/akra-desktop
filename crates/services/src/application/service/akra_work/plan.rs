@@ -10,8 +10,9 @@ use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use anyhow::{Context, Result};
 
 use super::cycle::{Now, SPENT, Step, WHOLE, put_question, read, save};
-use super::dot_throw::{locked_past, past_piece};
-use super::{PastContext, SpecialistInput, SpecialistRequest, SpecialistService, point_to};
+use super::listen::retire;
+use super::unclean::{Locks, Unclean, clear_sheet, fresh_id, is_fresh, keep_answers};
+use super::{PastContext, SpecialistInput, SpecialistRequest, SpecialistService};
 use crate::application::port::outbound::akra_work_code_port::AkraWorkCodePort;
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStorePort, EngineSettingsPort, WorkChange,
@@ -72,7 +73,7 @@ impl PlanService<'_> {
             AttemptState::Passed if last.role == Role::Explore => {
                 self.reserve(&now, None, Role::Plan)
             }
-            AttemptState::Passed => self.follow(&now, last),
+            AttemptState::Passed => self.follow(&now, last, context),
             // 끄거나 말이 바뀌어 버린 것이다. 실패로 세지 않는다. 나눈 뒤에 결정이 바뀌었으면 검토하기 전에 다시 나눈다.
             AttemptState::Dropped if outdated_review(&now.work, last) => {
                 self.reserve(&now, None, Role::Split)
@@ -101,6 +102,11 @@ impl PlanService<'_> {
         if outdated_review(&work, attempt) {
             return self.close(&work, attempt, AttemptState::Dropped);
         }
+        // 채운 뒤에 잠글 수 있어 부를 때마다 본다. 읽지 못하면 부르지 않고 나중에 다시 본다.
+        let unclean = Locks::new(context).unclean(&work, &now.attempts)?;
+        if unclean.saw(&attempt.id) {
+            return self.start_over(now, attempt, &unclean);
+        }
         // 아직 부르지 않았으므로 그 사이에 바뀐 문장과 결정을 그대로 받는다.
         if attempt.revision != work.revision {
             let mut attempt = attempt.clone();
@@ -109,13 +115,7 @@ impl PlanService<'_> {
         }
         let (facts, unread, paths, code);
         let past;
-        let hidden = hidden(context, &work);
-        let mut returned = now.returned(&work.id);
-        for decision in work.decisions.iter().filter(|it| hidden.contains(&it.id)) {
-            returned
-                .iter_mut()
-                .for_each(|text| point_to(text, decision));
-        }
+        let returned = now.returned(&work.id, &unclean);
         let input = match attempt.role {
             Role::Explore => {
                 let repository = work.repository.as_ref();
@@ -170,7 +170,7 @@ impl PlanService<'_> {
         };
         let Err(error) = self
             .specialist
-            .run_hiding(request, &hidden, cancel, TIMEOUT)
+            .run_without(request, &unclean, cancel, TIMEOUT)
         else {
             return Ok(Step::Moved);
         };
@@ -215,7 +215,12 @@ impl PlanService<'_> {
     }
 
     /// 봇 하나가 끝났다. 사람을 기다리는 물음이 있어도 조사할 것이 있으면 이어서 조사한다. 정할 것이 남아 있으면 나누지 않는다.
-    fn follow(&self, now: &Now, last: &Attempt) -> Result<Step> {
+    fn follow(
+        &self,
+        now: &Now,
+        last: &Attempt,
+        context: Option<&dyn ProjectContextPort>,
+    ) -> Result<Step> {
         let round = now.round(&now.work.id).into_iter();
         let explores = round.filter(|(it, _)| explored(it)).count();
         let looked = |decision: &Decision| {
@@ -239,8 +244,15 @@ impl PlanService<'_> {
         if open.next().is_some() {
             return self.reserve(now, None, Role::Explore);
         }
-        if now.work.decisions.iter().any(|it| it.answer.is_none()) {
-            return self.ask(now, None);
+        let mut open = now.work.decisions.iter().filter(|it| it.answer.is_none());
+        if open.clone().next().is_some() {
+            // 가려진 물음에는 사람이 답할 수 없다. 그 글 없이 다시 기획해 여쭙는다. 잠금을 읽지 못하면 기다린다.
+            let unclean = Locks::new(context).unclean(&now.work, &now.attempts);
+            return if unclean.is_ok_and(|it| open.any(|open| it.hides(&open.id))) {
+                self.reserve(now, None, Role::Plan)
+            } else {
+                self.ask(now, None)
+            };
         }
         let receipt = now.receipt(&last.id).context("akra_receipt_missing")?;
         match (last.role, receipt.result) {
@@ -296,7 +308,7 @@ impl PlanService<'_> {
             Next::Ignore => self.reserve(now, None, Role::Split),
             _ if !now.work.budget.can_send(progress.now) => self.ask(now, Some(SPENT.into())),
             _ => {
-                let why = now.returned(&now.work.id).join("; ");
+                let why = now.returned(&now.work.id, &Unclean::default()).join("; ");
                 let why = format!(
                     "일을 조각으로 나누지 못해 멈췄습니다: {why}. 어떻게 할지 말씀해 주세요."
                 );
@@ -340,27 +352,83 @@ impl PlanService<'_> {
         let count = waiting
             .filter(|chunk| chunk.state == ChunkState::Waiting)
             .count();
-        let said = Said {
-            read_pieces: Vec::new(),
-            project_candidates: Vec::new(),
-            project_id: None,
-            question_number: None,
-            number: 0,
-            who: Speaker::Akra,
-            text: format!(
+        let said = self.said(
+            &work,
+            format!(
                 "만들 것을 조각 {count}개로 나눠 적었습니다. 만들기는 꺼져 있어 시작하지 않았습니다."
             ),
-            at: (self.now)(),
-            work_id: Some(work.id.clone()),
-            workspace: work.repository.as_ref().map(|it| it.workspace.clone()),
-            answers: Vec::new(),
-        };
+        );
         let change = WorkChange {
             said: (!self.building && count > 0).then_some(&said),
             ..WorkChange::default()
         };
         save(self.ledger(), &mut work, change)?;
         Ok(Step::Moved)
+    }
+
+    /// 잠기거나 잊은 프로젝트의 답을 본 봇의 글로는 이어 갈 수 없다. 그 답을 보기 전에 정한 것과, 이미 만들고 있거나 합친 조각이
+    /// 지키는 것만 남기고 다시 기획한다. 부르지 않은 시도의 횟수를 새 시도가 쓴다.
+    fn start_over(&self, now: &Now, attempt: &Attempt, unclean: &Unclean) -> Result<Step> {
+        let mut work = now.work.clone();
+        let revision = work.revision.checked_add(1);
+        work.revision = revision.context("akra_revision_overflow")?;
+        let waiting = |chunk: &Chunk| chunk.state == ChunkState::Waiting;
+        let mut attempts = retire(&mut work, waiting, "다시 기획합니다.", self.ledger())?;
+        // 새로 나눌 조각이 지켜야 하는데 그 글을 보일 수 없으면 새 기획이 정한다.
+        let owed = super::answer::split::owed(&work);
+        let (gone, left): (Vec<_>, Vec<_>) = std::mem::take(&mut work.decisions)
+            .into_iter()
+            .partition(|it| owed.contains(&it.id) && unclean.hides(&it.id));
+        work.decisions = left;
+        let lost = |id: &String| gone.iter().any(|it| it.id == *id);
+        work.questions
+            .retain(|it| !it.decision_id.as_ref().is_some_and(lost));
+        for chunk in &mut work.chunks {
+            chunk.keeps.retain(|it| !lost(it));
+        }
+        put_question(&mut work, WHOLE, None);
+        work.check = None;
+        clear_sheet(&mut work);
+        let by_person = gone.iter().filter(|it| it.by == DecidedBy::Person);
+        let answers: Vec<_> = by_person.filter_map(|it| it.answer.clone()).collect();
+        let again = match answers.len() {
+            0 => String::new(),
+            count => format!(" 정하신 것 {count}개도 필요하면 다시 여쭙습니다."),
+        };
+        keep_answers(&mut work, answers);
+        attempts.push(closed(attempt, AttemptState::Dropped));
+        let model = self.settings.load().plan;
+        attempts.push(Attempt {
+            id: fresh_id(attempt, unclean),
+            ..reserved(&work, now, Role::Plan, model, (self.now)())
+        });
+        let said = self.said(
+            &work,
+            format!("맥락에서 본 프로젝트가 잠겼거나 지워졌습니다. 그 답을 보고 쓴 계획은 버리고 다시 기획합니다.{again}"),
+        );
+        let change = WorkChange {
+            attempts: &attempts,
+            said: Some(&said),
+            ..WorkChange::default()
+        };
+        save(self.ledger(), &mut work, change)?;
+        Ok(Step::Moved)
+    }
+
+    fn said(&self, work: &Work, text: String) -> Said {
+        Said {
+            read_pieces: Vec::new(),
+            project_candidates: Vec::new(),
+            project_id: None,
+            question_number: None,
+            number: 0,
+            who: Speaker::Akra,
+            text,
+            at: (self.now)(),
+            work_id: Some(work.id.clone()),
+            workspace: work.repository.as_ref().map(|it| it.workspace.clone()),
+            answers: Vec::new(),
+        }
     }
 
     /// 물을 것을 한 번 적거나, 까닭이 없어진 물음을 지운다. 그대로면 기다린다.
@@ -454,14 +522,6 @@ impl PlanService<'_> {
     }
 }
 
-/// 지금 잠갔거나 잊은 프로젝트에서 빌린 답이다. 채운 뒤에 잠글 수 있어 부를 때마다 본다. 알 수 없으면 모두 그렇다고 본다.
-fn hidden(context: Option<&dyn ProjectContextPort>, work: &Work) -> Vec<String> {
-    let past = || work.decisions.iter().filter(|it| past_piece(it).is_some());
-    let locked = context.and_then(|port| locked_past(port, past()).ok());
-    let hidden = locked.unwrap_or_else(|| past().collect());
-    hidden.into_iter().map(|it| it.id.clone()).collect()
-}
-
 /// 예산을 센 새 시도이다. 부르는 것은 `PlanService::step` 이다.
 pub(super) fn reserved(
     work: &Work,
@@ -518,14 +578,18 @@ impl Now {
     fn asked(&self) -> Option<&Receipt> {
         let attempts = self.attempts.iter().rev();
         let mut since = attempts
+            .take_while(|it| !is_fresh(it))
             .take_while(|it| it.chunk_id.is_some() || it.state != AttemptState::Passed)
             .filter_map(|it| self.receipt(&it.id));
         since.find(|receipt| receipt.result == ReceiptResult::Asked)
     }
 
     /// 마지막으로 나눈 것을 돌려보낸 까닭이다. 다시 나눈 뒤에는 없다.
-    fn returned(&self, work_id: &str) -> Vec<String> {
+    fn returned(&self, work_id: &str, unclean: &Unclean) -> Vec<String> {
         if let Some(asked) = self.asked() {
+            if unclean.saw(&asked.attempt_id) {
+                return vec!["맡은 봇이 물었다. 그 글은 보일 수 없다.".into()];
+            }
             return vec![format!("맡은 봇이 물었다: {}", asked.line)];
         }
         for (attempt, receipt) in self.round(work_id) {

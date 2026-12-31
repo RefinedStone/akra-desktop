@@ -13,6 +13,7 @@ use crate::application::service::akra_work::answer::plan::show_past;
 use crate::application::service::akra_work::cycle::{MORE, dropped, thrown_by_person};
 use crate::application::service::akra_work::dot_throw::FollowUp;
 use crate::application::service::akra_work::listen::change_decision;
+use crate::application::service::akra_work::unclean::Origins;
 use crate::domain::akra_work::attempt::AttemptState;
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::{ChunkState, Said, Speaker, WorkStage};
@@ -229,13 +230,11 @@ impl AkraWorkHost {
                     }
                     _ => false,
                 };
-                let bots = attempts
-                    .iter()
-                    .filter(|a| {
-                        a.work_id == work.id
-                            && !a.state.is_closed()
-                            && a.state != AttemptState::Passed
-                    })
+                let own: Vec<_> = attempts.iter().filter(|a| a.work_id == work.id).collect();
+                let past_projects = Origins::of(&work, own.iter().copied()).of_texts(&work);
+                let bots = own
+                    .into_iter()
+                    .filter(|a| !a.state.is_closed() && a.state != AttemptState::Passed)
                     .map(|a| CalledBot {
                         attempt_id: a.id.clone(),
                         chunk_id: a.chunk_id.clone(),
@@ -249,6 +248,7 @@ impl AkraWorkHost {
                     dot_room,
                     not_started,
                     bots,
+                    past_projects,
                 }
             })
             .collect();

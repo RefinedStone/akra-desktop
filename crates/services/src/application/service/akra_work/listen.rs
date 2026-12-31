@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::output_schema::output_schema;
+use super::unclean::Locks;
 use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
 use crate::application::port::outbound::akra_work_store_port::{
@@ -128,6 +129,9 @@ struct Card {
     chunks: Vec<card::Progress>,
     #[serde(skip)]
     revision: u64,
+    /// 봇에게 보이지 않은 결정이다.
+    #[serde(skip)]
+    hidden: HashSet<String>,
 }
 
 #[derive(Serialize)]
@@ -564,9 +568,16 @@ impl ListenService {
         let links = card::prioritize(&mut works, pending.clone());
         let more = works.len().saturating_sub(10);
         works.truncate(10);
+        let locks = Locks::new(context.past.as_deref());
         let mut cards = vec![];
         for work in &works {
             let closed = card::closed(work);
+            let attempts = self.ledger.attempts(Some(&work.id))?;
+            // 잠금을 읽지 못해도 사람의 말은 듣는다. 지난 답을 본 봇의 글은 모두 뺀다.
+            let unclean = (locks.unclean(work, &attempts))
+                .or_else(|_| Locks::new(None).unclean(work, &attempts))?;
+            let hidden = work.decisions.iter().map(|it| &it.id);
+            let hidden = hidden.filter(|id| unclean.hides(id));
             let mut card = Card {
                 id: work.id.clone(),
                 closed: closed.then_some(work.stage),
@@ -577,19 +588,22 @@ impl ListenService {
                 chunks: vec![],
                 omitted: 0,
                 revision: work.revision,
+                hidden: hidden.cloned().collect(),
             };
             if !closed {
-                if let Some(latest) = self.ledger.receipts(&work.id)?.pop() {
+                if let Some(latest) = self.ledger.receipts(&work.id)?.pop()
+                    && !unclean.saw(&latest.attempt_id)
+                {
                     card.receipt = cut(&latest.line, 60);
                 }
-                card.bot = self
-                    .ledger
-                    .attempts(Some(&work.id))?
-                    .into_iter()
+                card.bot = attempts
+                    .iter()
                     .rev()
                     .find(|a| !a.state.is_closed() && a.state != AttemptState::Passed)
                     .map(|a| a.role);
-                card.omitted = work.decisions.iter().filter(|d| !d.locked).count();
+                let shown = work.decisions.iter().filter(|d| !d.locked);
+                let shown = shown.filter(|d| !card.hidden.contains(&d.id));
+                card.omitted = shown.count();
             }
             let speech = pending
                 .clone()
@@ -597,7 +611,7 @@ impl ListenService {
                 .flat_map(|s| s.text.chars().chain([' ']))
                 .take(MAX_INPUT)
                 .collect::<String>();
-            if card.fill(work, &speech)? {
+            if card.fill(&unclean.for_listening(work), &speech)? {
                 cards.push(card);
             }
         }

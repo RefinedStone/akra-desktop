@@ -11,6 +11,7 @@ mod output_schema;
 pub mod plan;
 mod prompt;
 pub mod review;
+mod unclean;
 
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -25,7 +26,7 @@ use crate::application::port::outbound::akra_work_store_port::{
 };
 use crate::domain::akra_work::attempt::{Attempt, AttemptState, Finding, PullRef, Receipt, Role};
 use crate::domain::akra_work::engine::{Engine, ModelChoice};
-use crate::domain::akra_work::{Decision, Work, WorkStage};
+use crate::domain::akra_work::{Work, WorkStage};
 use crate::domain::project_context::{
     PieceKind, PieceStatus, Project, ProjectPlace, ReadPiece,
     rules::{MAX_CONTEXT_CHARS, MAX_PIECES},
@@ -33,7 +34,8 @@ use crate::domain::project_context::{
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
-use dot_throw::{contains_text, corrected, reference};
+use dot_throw::{corrected, reference};
+use unclean::Unclean;
 
 pub enum SpecialistInput<'a> {
     /// `unread` 는 탐색이 골랐지만 줄 수 없는 파일이다. `returned` 는 쪼개기나 검토가 이 기획을 돌려보낸 까닭이다.
@@ -113,14 +115,14 @@ impl SpecialistService<'_> {
         cancellation: &AtomicBool,
         timeout: Duration,
     ) -> Result<Receipt> {
-        self.run_hiding(request, &[], cancellation, timeout)
+        self.run_without(request, &Unclean::default(), cancellation, timeout)
     }
 
-    /// `hidden` 은 글을 봇에게 보이지 않을 결정이다.
-    fn run_hiding(
+    /// `unclean` 의 봇이 쓴 글은 요청에 넣지 않는다.
+    fn run_without(
         &self,
         request: SpecialistRequest<'_>,
-        hidden: &[String],
+        unclean: &Unclean,
         cancellation: &AtomicBool,
         timeout: Duration,
     ) -> Result<Receipt> {
@@ -154,7 +156,7 @@ impl SpecialistService<'_> {
         if let SpecialistInput::PlanWithContext { past, .. } = &input {
             past.revalidate()?;
         }
-        let prompt = prompt::prepare(&without(&work, hidden), &attempt, &input, models)?;
+        let prompt = prompt::prepare(&unclean.shown(&work), &attempt, &input, models)?;
         let schema = answer::schema(&input);
         attempt.model = attempt.model.filter(|m| models.contains(m));
         attempt.state = AttemptState::Thrown;
@@ -204,7 +206,7 @@ impl SpecialistService<'_> {
                         .receipts(work_id)?
                         .iter()
                         .any(|r| r.attempt_id == attempt_id)
-                    || !prompt::prepare(&without(&work, hidden), &attempt, &input, models)
+                    || !prompt::prepare(&unclean.shown(&work), &attempt, &input, models)
                         .is_ok_and(|current| attempt.role != Role::Review || current == prompt)
                 {
                     return Err(AkraWorkStoreError::Stale.into());
@@ -509,38 +511,6 @@ impl<'a> PastContext<'a> {
         }
         Ok(())
     }
-}
-
-/// 글에 그대로 옮긴 답을 그 결정을 가리키는 말로 바꾼다. 답을 고치거나 잠근 뒤에 옮긴 글만 남지 않는다. 풀어 쓴 것과 짧은
-/// 것은 코드가 알아볼 수 없다.
-fn point_to(text: &mut String, decision: &Decision) {
-    let lf = |text: &str| text.replace("\r\n", "\n");
-    let answer = decision.answer.as_deref().map(str::trim);
-    if let Some(answer) = answer.filter(|answer| contains_text(text, answer)) {
-        *text = lf(text).replace(&lf(answer), &format!("‘{}’의 답", decision.ask));
-    }
-}
-
-const HIDDEN: &str = "이미 정했습니다. 잠기거나 잊은 프로젝트의 답이라 글은 보이지 않습니다. 다시 묻거나 바꾸지 않습니다.";
-
-/// 봇에게 보일 일이다. `hidden` 의 결정은 정했다는 것만 남긴다. 장부의 답은 그대로이다.
-fn without(work: &Work, hidden: &[String]) -> Work {
-    let mut work = work.clone();
-    for decision in &mut work.decisions {
-        if !hidden.contains(&decision.id) {
-            continue;
-        }
-        let chunks = work.chunks.iter_mut();
-        let written = chunks.flat_map(|chunk| [&mut chunk.title, &mut chunk.task]);
-        for text in written.chain(&mut work.check) {
-            point_to(text, decision);
-        }
-        decision.answer = Some(HIDDEN.into());
-        decision.source = None;
-        decision.check = None;
-        decision.borrowed = None;
-    }
-    work
 }
 
 /// 띄어쓰기·대소문자·끝 물음표만 다른 물음은 하나이다. 의미가 다른 것을 추측으로 합치지 않는다.

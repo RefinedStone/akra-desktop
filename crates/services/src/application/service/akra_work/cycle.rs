@@ -12,11 +12,12 @@ use anyhow::{Context, Result};
 
 use super::dot_throw::{
     BorrowError, DATA_HEADER, DotThrowError, FollowUp, MIN_GAP_MS, fix_recorded, locked_past,
-    locked_texts, past_piece,
+    locked_texts, past_piece, shown_title,
 };
 use super::hand_over::{CODEX_LENT, HandOver, HandOverError, HandOverService};
 use super::look::next_deadline;
 use super::review::{ReviewOutcome, ReviewRequest, ReviewService};
+use super::unclean::{Locks, Origins, Unclean};
 use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, WorkChange,
@@ -130,6 +131,8 @@ tokio::task_local! {
 struct ReviewContext {
     work_id: String,
     port: Option<Arc<dyn ProjectContextPort>>,
+    /// 답을 본 시도를 찾는다.
+    attempts: Vec<Attempt>,
     builders: Vec<String>,
     /// 사람이 잠긴 자료를 허락해서 보낸 시도와 그 프로젝트이다. 옛 장부의 시도이면 허락했는지, 어느 것인지 모른다.
     granted: Vec<(String, Option<String>)>,
@@ -157,6 +160,7 @@ impl ReviewContext {
         Self {
             work_id: now.work.id.clone(),
             port,
+            attempts: now.attempts.clone(),
             builders,
             granted,
             past: decisions
@@ -202,6 +206,13 @@ fn was_lent(attempt: &Attempt) -> bool {
     attempt.id.ends_with(CODEX_LENT) || first.is_some_and(|it| it.text.contains(DATA_HEADER))
 }
 
+/// 지금 보일 수 없는 답을 본 봇의 글이다. 검토에서 뺀다.
+pub(super) fn unclean(work: &Work) -> Result<Unclean> {
+    REVIEW_CONTEXT
+        .try_with(|ctx| Ok(Locks::new(ctx.port.as_deref()).unclean(work, &ctx.attempts)?))
+        .unwrap_or_else(|_| Ok(Unclean::default()))
+}
+
 /// 있으면 맥락을 쓰는 일의 검토이다: 만든 봇의 설명과 빌린 조각을 빼고, 여기 있는 잠긴 글이 들어가면 멈춘다.
 pub(super) fn review_materials(work: &Work) -> Result<Option<Vec<String>>> {
     let locked = REVIEW_CONTEXT
@@ -210,12 +221,12 @@ pub(super) fn review_materials(work: &Work) -> Result<Option<Vec<String>>> {
             ctx.locked_texts()
         })
         .unwrap_or(Ok(None))?;
-    Ok(locked.or_else(|| {
-        work.decisions
-            .iter()
-            .any(|d| d.borrowed.is_some())
-            .then(Vec::new)
-    }))
+    // 꺼도, 잊어도, 보기만 하고 빌리지 않았어도 맥락을 쓴 일이다.
+    let used = REVIEW_CONTEXT.try_with(|ctx| {
+        !Origins::of(work, &ctx.attempts).is_empty() || ctx.attempts.iter().any(was_lent)
+    });
+    let borrowed = work.decisions.iter().any(|d| d.borrowed.is_some());
+    Ok(locked.or_else(|| (borrowed || used.unwrap_or(false)).then(Vec::new)))
 }
 
 impl CycleService<'_> {
@@ -273,7 +284,11 @@ impl CycleService<'_> {
             };
             // 어느 조각의 물음인지 보인다.
             let act = match act {
-                Act::Ask(why) => Act::Ask(format!("\"{}\": {why}", chunk.title)),
+                Act::Ask(why) => {
+                    let sources = self.codex.dots.sources(work, chunk, false);
+                    let title = shown_title(work, chunk, !sources.is_ok_and(|it| it.is_empty()));
+                    Act::Ask(format!("\"{title}\": {why}"))
+                }
                 act => act,
             };
             match self.answer(&work.id, &chunk.id, act, cancel)? {

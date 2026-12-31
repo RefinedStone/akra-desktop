@@ -7,6 +7,7 @@ use anyhow::Result;
 use super::cycle::{self, Now};
 use super::dot_throw::{DATA_HEADER, contains_text, past_piece, protected_text};
 use super::listen::DELEGATED;
+use super::unclean::{Locks, Unclean};
 use crate::application::port::inbound::project_context_port::{
     ListResponse, ProjectContextError, ProjectContextPort, PutPieceRequest,
 };
@@ -91,7 +92,8 @@ impl GiveBackService<'_> {
         let Some(project) = project_of(&now.work, listed) else {
             return Ok(());
         };
-        let mut found = self.decisions(&now, project, said);
+        let unclean = Locks::new(Some(self.context)).unclean(&now.work, &now.attempts)?;
+        let mut found = self.decisions(&now, project, said, &unclean);
         found.extend(self.facts(&now, project)?);
         let partly = now.attempt(&partly_id(work_id));
         let before = partly.map_or(&[][..], |it| &it.findings);
@@ -162,11 +164,22 @@ impl GiveBackService<'_> {
 
     /// 마지막 답만 있다. 빌린 답 그대로인 것, 잠긴 프로젝트에서 온 것, 봇에게 맡긴 것은 이 일에서 정한 것이 아니다. 잠긴 답의
     /// 글이 섞였으면 사람이 고른 답이어도 옮기지 않는다.
-    fn decisions(&self, now: &Now, project: &Project, said: &[Said]) -> Vec<Found> {
+    fn decisions(
+        &self,
+        now: &Now,
+        project: &Project,
+        said: &[Said],
+        unclean: &Unclean,
+    ) -> Vec<Found> {
         let work = &now.work;
         let spoken = Spoken::new(now, said);
         let own = work.decisions.iter().filter(|it| {
-            !it.locked && past_piece(it).is_none() && it.answer.as_deref() != Some(DELEGATED)
+            // 잠기거나 잊은 다른 프로젝트의 답을 본 봇이 물음을 썼으면 이 프로젝트의 기록이 되지 않는다.
+            let mut others = unclean.hidden_from(&it.id).into_iter();
+            !it.locked
+                && past_piece(it).is_none()
+                && it.answer.as_deref() != Some(DELEGATED)
+                && others.all(|id| id == project.id)
         });
         let found = own.filter_map(|decision| {
             let answer = decision.answer.as_ref()?;

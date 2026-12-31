@@ -1,6 +1,7 @@
 use super::SpecialistInput;
 use super::answer::{split::owed, told};
 use super::dot_throw::{contains_text, past_piece, protected_text};
+use super::unclean::Unclean;
 use crate::domain::akra_work::attempt::Attempt;
 use crate::domain::akra_work::engine::ModelChoice;
 use crate::domain::akra_work::{ChunkState, DecidedBy, Work, WorkStage};
@@ -50,6 +51,21 @@ pub(super) fn prepare(
         }
         _ => None,
     };
+    // 기획 쪽은 부르는 곳이 이미 뺐다. 순환 쪽은 검토의 키도 여기서 만들므로 여기서 뺀다.
+    let written = work;
+    let unclean = match input {
+        ReviewPull { .. } | ReviewIntegrated { .. } | DotAsks { .. } => {
+            super::cycle::unclean(work)?
+        }
+        _ => Unclean::default(),
+    };
+    let shown = unclean.shown(work);
+    let work = &shown;
+    // 답을 받은 dot 의 말도 그 답을 본 봇의 글이다.
+    ensure!(
+        !matches!(input, DotAsks { .. }) || !unclean.hides_words(attempt),
+        ProtectedInput
+    );
     let goal = &work.goal;
     let check = &work.check;
     let decisions = &work.decisions;
@@ -181,9 +197,9 @@ pub(super) fn prepare(
     };
     if let Some(texts) = &materials {
         // dot 이 인용해 돌려준 글이나 diff 안에 다시 들어간 잠긴 글도 다른 봇에게 보내지 않는다.
-        ensure!(safe_input(&data, work, texts), ProtectedInput);
+        ensure!(safe_input(&data, written, texts), ProtectedInput);
         if let ReviewPull { diff, .. } | ReviewIntegrated { diff, .. } = input {
-            ensure!(safe_diff(diff, work, texts), ProtectedInput);
+            ensure!(safe_diff(diff, written, texts), ProtectedInput);
         }
     }
     let extra = if matches!(input, PlanWithContext { .. }) {
