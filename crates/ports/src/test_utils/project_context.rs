@@ -21,7 +21,7 @@ pub struct FakeContextState {
     pub now: i64,
     /// 이 이름의 읽기 (`status`, `lends`, `list`, `known`, `find`) 는 실패한다.
     pub fails: Option<&'static str>,
-    /// 이 이름의 읽기 (`known`, `find`, `lends`) 바로 뒤에 한 번 바꾼다. 부르는 쪽은 바꾸기 전의 것으로 글을 준비한다.
+    /// 이 이름의 읽기 (`known`, `find`, `lends`, `list`) 바로 뒤에 한 번 바꾼다. 부르는 쪽은 바꾸기 전의 것으로 글을 준비한다.
     pub after: Option<(&'static str, FakeContextChange)>,
 }
 
@@ -137,9 +137,10 @@ impl ProjectContextPort for FakeProjectContext {
         Ok(state.status)
     }
     fn list(&self) -> ContextResult<ListResponse> {
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         state.reads("list")?;
         let mut listed = state.listed.clone();
+        state.was_read("list");
         if !state.status.enabled {
             listed.pieces.clear();
         }
