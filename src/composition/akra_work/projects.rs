@@ -1,0 +1,173 @@
+//! V3 은 목록에서 지목한 한 프로젝트의 원래 checkout 만 연다 (#4642).
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+
+use crate::adapter::outbound::github::{GithubReviewPollerAdapter, repository::GithubRepository};
+use crate::adapter::outbound::project_places::ProjectPlacesAdapter;
+use crate::application::port::inbound::project_context_port::ProjectContextPort;
+use crate::application::port::outbound::akra_work_project_port::{
+    AkraWorkProjectPort, RepositoryIssue as Issue,
+};
+use crate::application::port::outbound::github_automation_port::parse_github_repository_identity;
+use crate::application::port::outbound::project_places_port::ProjectPlacesPort;
+use crate::domain::akra_work::{WorkRepository, speech::ProjectKey};
+use crate::domain::project_context::{
+    LocalRepositoryId, Project, ProjectPlace, repository_address::RepositoryAddress,
+};
+use crate::{git_subprocess, subprocess};
+
+use super::{ProjectContext, repository, repository_issue, work_repository};
+
+pub(super) struct Projects {
+    pub context: Arc<ProjectContext>,
+    pub home: PathBuf,
+}
+
+impl AkraWorkProjectPort for Projects {
+    fn lock_changes(&self) -> u64 {
+        self.context.lock_changes()
+    }
+
+    fn resolve(
+        &self,
+        key: &ProjectKey,
+        expected: Option<&WorkRepository>,
+    ) -> Result<(String, WorkRepository), Issue> {
+        let before = self.lock_changes();
+        let project = self.selected(key)?;
+        let found = resolve_selected(&project, expected, |origin| {
+            repository::read_repository(&self.home, origin).map_err(repository_issue)
+        })?;
+        // GitHub 을 기다리는 동안 잊거나 잠갔을 수 있다. 맥락을 끈 뒤에도 쓰지 않는다.
+        if self.selected(key)? != project || self.lock_changes() != before {
+            return Err(Issue::ProjectUnavailable);
+        }
+        Ok(found)
+    }
+}
+
+impl Projects {
+    fn selected(&self, key: &ProjectKey) -> Result<Project, Issue> {
+        if !self.context.status().is_ok_and(|s| s.enabled) {
+            return Err(Issue::ProjectUnavailable);
+        }
+        self.context
+            .known()
+            .map_err(|_| Issue::ProjectUnavailable)?
+            .into_iter()
+            .find(|p| p.id == key.id && p.generation == key.generation)
+            .ok_or(Issue::ProjectUnavailable)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Checkout {
+    root: String,
+    local: Option<LocalRepositoryId>,
+}
+
+fn place_path(place: &ProjectPlace) -> &str {
+    match place {
+        ProjectPlace::Repository { workspace, .. } => workspace,
+        ProjectPlace::Folder { path } => path,
+    }
+}
+
+/// 목록의 경로를 첫 번째 것부터 시도하지 않는다. git 공용 폴더의 대표 checkout 이
+/// 자기 자신인 것만 남기고, 같은 곳을 가리키는 junction 과 경로 표기를 하나로 센다.
+fn original(project: &Project) -> Result<Checkout, Issue> {
+    let mut chosen = None;
+    let mut missing = Issue::NoFolder;
+    for place in &project.places {
+        let path = place_path(place);
+        let Some(found) = ProjectPlacesAdapter.repository(path) else {
+            if Path::new(path).is_absolute() && Path::new(path).exists() {
+                missing = Issue::NotGit;
+            }
+            continue;
+        };
+        let root = place_path(&found.place);
+        let real = std::fs::canonicalize(root).map_err(|_| Issue::NoFolder)?;
+        if std::fs::canonicalize(path).ok().as_ref() != Some(&real) || !real.join(".git").exists() {
+            continue; // 딸린 worktree, slot 또는 bare 저장소
+        }
+        let local = match &found.place {
+            ProjectPlace::Repository { repository_id, .. } => Some(repository_id.clone()),
+            ProjectPlace::Folder { .. } => None,
+        };
+        if let ProjectPlace::Repository { repository_id, .. } = place
+            && local.as_ref() != Some(repository_id)
+        {
+            return Err(Issue::Changed);
+        }
+        let checkout = Checkout {
+            root: root.to_owned(),
+            local,
+        };
+        if chosen.as_ref().is_some_and(|other| other != &checkout) {
+            return Err(Issue::Ambiguous);
+        }
+        chosen = Some(checkout);
+    }
+    chosen.ok_or(missing)
+}
+
+/// 읽는 origin, origin 의 모든 push URL, 배달용 push 대상이 하나임을 확인한다.
+/// 원격의 원문이나 git 의 진단에는 인증 정보가 있을 수 있어 밖으로 보내지 않는다.
+fn target(root: &Path) -> Result<String, Issue> {
+    let mut git = git_subprocess::command(["remote", "get-url", "--all", "--", "origin"]);
+    git.current_dir(root)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    let read = subprocess::command_output_with_timeout(
+        &mut git,
+        "git read origin",
+        subprocess::configured_subprocess_timeout(),
+    )
+    .map_err(|_| Issue::NotGitHub)?;
+    let url = std::str::from_utf8(&read.stdout).map_err(|_| Issue::NotGitHub)?;
+    if !read.status.success() || url.lines().count() != 1 {
+        return Err(Issue::NotGitHub);
+    }
+    let origin = parse_github_repository_identity(url.trim()).ok_or(Issue::NotGitHub)?;
+    let push = GithubReviewPollerAdapter::inspection_repository_for_remote(root, "origin")
+        .ok_or(Issue::NotGitHub)?;
+    let delivery =
+        GithubReviewPollerAdapter::review_repository(root).map_err(|_| Issue::NotGitHub)?;
+    let expected =
+        RepositoryAddress::parse(&format!("https://github.com/{push}")).ok_or(Issue::NotGitHub)?;
+    if RepositoryAddress::parse(url).as_ref() != Some(&expected)
+        || !origin.eq_ignore_ascii_case(&push)
+        || !origin.eq_ignore_ascii_case(&delivery)
+    {
+        return Err(Issue::Changed);
+    }
+    Ok(origin)
+}
+
+fn resolve_selected(
+    project: &Project,
+    expected: Option<&WorkRepository>,
+    github: impl FnOnce(&str) -> Result<GithubRepository, Issue>,
+) -> Result<(String, WorkRepository), Issue> {
+    let checkout = original(project)?;
+    if expected.is_some_and(|r| r.workspace.0 != checkout.root) {
+        return Err(Issue::Changed);
+    }
+    let root = Path::new(&checkout.root);
+    let origin = target(root)?;
+    let remote = github(&origin)?;
+    if original(project)? != checkout || target(root)? != origin {
+        return Err(Issue::Changed);
+    }
+    let (name, found) = work_repository(checkout.root, remote)?;
+    // GitHub 의 이름은 바뀔 수 있다. 폴더, 브랜치와 GitHub 의 고유 id 만 견준다.
+    if expected.is_some_and(|known| known != &found) {
+        return Err(Issue::Changed);
+    }
+    Ok((name, found))
+}
+
+#[cfg(test)]
+mod tests;
