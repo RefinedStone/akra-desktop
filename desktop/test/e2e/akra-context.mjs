@@ -22,7 +22,7 @@ const day = (month, date) => new Date(new Date().getFullYear(), month - 1, date,
 const talk = (turn, thread = listed.id) => `codex:${thread}:${JSON.stringify([turn, "item:1"])}`;
 
 const projects = [["keycap", "키캡", 63], ["mallang", "말랭이 체험", 18], ["lunch", LOCKED, 41]].map(([id, name, talks]) => ({
-  project: { id, name, aliases: [], places: [{ kind: "repository", repositoryId: `repo-${id}`, workspace: `/fixture/${id}` }], locked: id === "lunch", generation: 1 }, talks }));
+  project: { id, name, aliases: [], places: [{ kind: "repository", repositoryId: `repo-${id}`, workspace: `C:\\fixture\\${id}` }], locked: id === "lunch", generation: 1 }, talks }));
 const piece = (id, projectId, kind, text, sourceKind, sourceRef, seenAt, extra = {}) =>
   ({ piece: { id, projectId, kind, ask: null, text, sourceKind, sourceRef, sourceVersion: null, seenAt, author: { kind: "akra" }, coveredBy: null, pinned: false, ...extra }, status: "current" });
 let pieces = [
@@ -283,7 +283,8 @@ try {
 
   // 구조 보기에만 봇과 엔진이 있다.
   const view = structuredClone(feature.works[0]);
-  view.work = { ...view.work, project: "말랭이 체험", repository: { id: "repo-mallang", workspace: "/fixture/mallang", baseBranch: "main" }, stage: "doing" };
+  // Gateway 의 값과 같다: 일의 저장소 id 와 이름은 GitHub 의 것이고, 폴더만 목록과 같다. git 은 Windows 의 폴더도 `/` 로 적는다.
+  view.work = { ...view.work, project: "sample/mallang", repository: { id: "R_fixture", workspace: "C:/fixture/mallang", baseBranch: "main" }, stage: "doing" };
   view.bots = [{ attemptId: "attempt-dev", chunkId: view.work.chunks[0]?.id ?? null, role: "build", engine: "codex", state: "looking" }, { attemptId: "attempt-price", chunkId: null, role: "research", engine: "dot", state: "thrown" }];
   works = [view];
   said = [...said, line(13, "me", "후기를 남길 수 있게 해 줘", { workId: view.work.id }), line(14, "akra", "키캡에서 정한 결제 방식도 함께 보고 시작했습니다.", { workId: view.work.id, readPieces: read("m-now", "m-size", "k-pay") })];
@@ -295,9 +296,11 @@ try {
   await at("akra-map-toggle").click();
   const map = at("akra-map"), bots = at("akra-bot");
   await bots.first().getByText("키캡에서 빌림").waitFor();
-  assert.deepEqual(await bots.locator("strong").allInnerTexts(), ["말랭이 체험 개발 봇", "말랭이 체험 리서치 봇"]);
+  assert.deepEqual(await bots.locator("strong").allInnerTexts(), ["sample/mallang 개발 봇", "sample/mallang 리서치 봇"]);
+  // 자기 프로젝트의 맥락은 빌렸다고 하지 않는다.
+  assert.deepEqual(await bots.locator(".akra-lent").evaluateAll((lists) => lists.map((list) => list.querySelectorAll("[data-other]").length)), [2, 0]);
   await bots.first().getByText("잠긴 프로젝트에서 빌림").waitFor();
-  await map.getByText("말랭이 체험 개발 봇이 빌림").first().waitFor();
+  await map.getByText("sample/mallang 개발 봇이 빌림").first().waitFor();
   await map.getByText("잠긴 프로젝트가 있습니다.").waitFor();
   await plain(/조각|토막|장부|색인|영수증|thread|turn:|repo-/);
   await fits();
@@ -354,8 +357,9 @@ try {
   await back();
   await at("akra-edit").waitFor({ state: "detached" });
   const hiddenText = await page.content();
-  for (const secret of ["잠그기 전에 쓰던 글", "말랭이 체험 맥락"]) assert.ok(!hiddenText.includes(secret), secret);
+  for (const secret of ["잠그기 전에 쓰던 글", "말랭이 체험 맥락", "sample/mallang"]) assert.ok(!hiddenText.includes(secret), secret);
   await context.getByText("잠긴 프로젝트가 있습니다.").waitFor();
+  assert.match(await at("akra-work-select").textContent(), /잠긴 프로젝트 · /);
   await at("akra-input").focus();
   projects[1].project.locked = false;
   await back();

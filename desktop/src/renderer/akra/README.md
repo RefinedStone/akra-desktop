@@ -45,6 +45,10 @@ without context. Only an edit that could not be saved because of that is shown.
   its projects. An older pick has no number: it answers each question before it
   that offers its project.
 - A locked project is never named and its context text is not shown.
+- A work belongs to the only project that has its folder as a place. Its
+  repository id and name come from GitHub and never match the list. While the
+  context is on, a work without such a project (also a linked worktree) shows
+  "알 수 없는 프로젝트": its project can be locked.
 - Bots and engines appear only in the structure view.
 
 `test/e2e/akra-context.mjs` checks this in the production window against the

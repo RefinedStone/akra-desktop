@@ -392,7 +392,9 @@ describe("project context", () => {
   it("changes nothing while it is off, and adds only the structure button to a talk without read context", () => {
     for (const snapshot of [talk, ...Object.values(samples)]) expect(view(snapshot, null)).toBe(view(snapshot));
     const button = /<button type="button" aria-pressed="false" data-testid="akra-map-toggle">[^<]*<\/button>/;
-    for (const snapshot of Object.values(samples)) expect(view(snapshot, listed).replace(button, "")).toBe(view(snapshot));
+    // 이 일들의 폴더는 목록에 없다. 잠긴 프로젝트일 수 있으므로 이름만 다르다.
+    const unnamed = (snapshot: ReadResult): ReadResult => ({ ...snapshot, works: snapshot.works.map((each) => ({ ...each, work: { ...each.work, project: "알 수 없는 프로젝트" } })) });
+    for (const snapshot of Object.values(samples)) expect(view(snapshot, listed).replace(button, "")).toBe(view(unnamed(snapshot)));
   });
 
   it("shows what the answer read then, not the piece of now, without bots or engines", () => {
@@ -411,9 +413,10 @@ describe("project context", () => {
     // 고르지 않은 물음이 둘이어도 새 물음의 단추는 누를 수 있다. 고른 말이 물음의 번호를 함께 보낸다.
     expect(view(talk, listed).match(/<button[^>]*data-testid="akra-project-p-example"/g)!.map((button) => button.includes("disabled"))).toEqual([true, false]);
     expect(open).not.toContain("akra-project-p-other");
-    const html = view({ ...talk, works: samples.feature!.works.map((each) => ({ ...each, work: { ...each.work, project: "샘플 프로젝트" } })) }, project(true));
+    const html = view({ ...talk, works: samples.feature!.works.map((each) => ({ ...each, work: { ...each.work, project: "fixture/booking", repository: { ...each.work.repository!, workspace: "C:/fixture/sample" } } })) }, project(true));
     expect(html).toContain("잠긴 프로젝트 맥락 1개");
     expect(html).toContain("잠긴 프로젝트가 있습니다.");
-    for (const secret of ["샘플 프로젝트", "샘플 파일의 현재 상태", "샘플은 로컬에", "sample.txt"]) expect(html).not.toContain(secret);
+    expect(html).toMatch(/<option value="w-1"[^>]*>잠긴 프로젝트 · /);
+    for (const secret of ["샘플 프로젝트", "fixture/booking", "샘플 파일의 현재 상태", "샘플은 로컬에", "sample.txt"]) expect(html).not.toContain(secret);
   });
 });

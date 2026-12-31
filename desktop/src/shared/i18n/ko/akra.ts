@@ -63,6 +63,7 @@ export const akra = {
   "akra.context.readOf": "{projects} 맥락 {count}개",
   "akra.context.none": "아직 모은 맥락이 없습니다.",
   "akra.context.locked": "잠긴 프로젝트",
+  "akra.context.unknownProject": "알 수 없는 프로젝트",
   "akra.context.lockedPiece": "잠긴 프로젝트의 맥락입니다.",
   "akra.context.hasLocked": "잠긴 프로젝트가 있습니다.",
   "akra.context.kind.decision": "결정",
