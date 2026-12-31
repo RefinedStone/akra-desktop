@@ -52,7 +52,9 @@ fake Gateway. `test/e2e/akra-context-gateway.mjs` uses a real Gateway, a real
 ledger, synthetic Codex conversations and a fake bot. Run it by hand: it needs
 `AKRA_GATEWAY_BIN` and `AKRA_CODEX_ENTRY`. It also runs on Windows. Do not
 run it during a build: Akra waits 5 seconds for the records and then answers
-without them, and the test fails.
+without them, and the test fails (#4627). The test keeps the app's
+`akra/kernel/extensions/attach` away from the Gateway: the Gateway would open the
+user's own extension data and not the test's folder (#4629).
 
 ## Source contract for C7
 
