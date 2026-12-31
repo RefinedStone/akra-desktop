@@ -22,6 +22,8 @@ if scenario == "user_mcp":
     assert mcp_off, "MCP must be disabled before first initialize"
 assert 'web_search="disabled"' in sys.argv
 assert 'model_provider="openai"' in sys.argv
+assert "skills.include_instructions=false" in sys.argv
+assert "features.multi_agent_v2=false" in sys.argv
 assert 'chatgpt_base_url="https://chatgpt.com/backend-api/"' in sys.argv
 assert not any(arg.startswith("openai_base_url=") for arg in sys.argv)
 assert all(f"features.{feature}=false" in sys.argv for feature in features)
@@ -56,7 +58,9 @@ for line in sys.stdin:
     if method == "initialized":
         continue
     if method == "initialize":
-        result = {"userAgent": "codex-fixture", "platformFamily": "unix", "platformOs": "linux"}
+        assert params["capabilities"]["experimentalApi"]
+        version = "0.144.6" if scenario == "old_codex" else "0.145.0"
+        result = {"userAgent": f"akra-codex-delegation/{version} (fixture)", "platformFamily": "unix", "platformOs": "linux"}
     elif method == "account/read":
         assert params == {"refreshToken": False}
         if scenario == "auth_refused":
@@ -90,7 +94,8 @@ for line in sys.stdin:
             servers = {"managed_server": {"command": "x", "enabled": True}}
         plugins = {"user-plugin@market": {"enabled": True}} if scenario == "user_mcp" else {}
         result = {"config": {"mcp_servers": servers, "plugins": plugins, "hooks": None,
-                             "features": applied, "web_search": "disabled", "model_provider": "openai",
+                             "features": applied, "skills": {"include_instructions": scenario == "skills_on"},
+                             "web_search": "disabled", "model_provider": "openai",
                              "chatgpt_base_url": "https://chatgpt.com/backend-api/",
                              "openai_base_url": {"wrong_endpoint": "https://example.invalid",
                                                  "pinned_api_endpoint": "https://api.openai.com/v1"}.get(scenario)}}
@@ -102,6 +107,8 @@ for line in sys.stdin:
         assert params["sandbox"] == "read-only"
         assert params["approvalPolicy"] == "never"
         assert params["config"]["web_search"] == "disabled"
+        assert params["config"].get("agents") == (None if scenario == "old_codex" else {"enabled": False})
+        assert params["environments"] == params["runtimeWorkspaceRoots"] == []
         if scenario.startswith("specialist"):
             calls.with_name("thread.json").write_text(json.dumps(params))
         elif params["developerInstructions"]:
@@ -131,6 +138,7 @@ for line in sys.stdin:
     elif method == "turn/start":
         assert params["approvalPolicy"] == "never"
         assert params["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+        assert params["environments"] == params["runtimeWorkspaceRoots"] == []
         assert len(params["input"]) == 1
         if scenario.startswith("specialist"):
             calls.with_name("turn.json").write_text(json.dumps(params))
