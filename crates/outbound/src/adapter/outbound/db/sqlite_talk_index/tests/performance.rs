@@ -1,6 +1,7 @@
 //! Opt-in synthetic measurement; no timing threshold or user data.
+use super::before::{Before, folder, questions, records};
 use super::*;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[test]
 #[ignore = "synthetic 1k/10k corpus measurement; run explicitly with --ignored --nocapture"]
@@ -37,4 +38,89 @@ fn scoped_fts_search_cost() {
             records[0].text.chars().count()
         );
     }
+}
+
+/// The calls of one question, as in `project_context/find.rs`: weights, words, more words, and the words of the found
+/// projects only.
+fn ask(
+    allowed: &[String],
+    weigh: impl FnOnce(),
+    mut find: impl FnMut(&[String], usize) -> Vec<String>,
+) -> Duration {
+    let started = Instant::now();
+    weigh();
+    find(allowed, 10);
+    let found: BTreeSet<_> = find(allowed, 80).into_iter().collect();
+    let candidates: Vec<_> = found.into_iter().take(2).collect();
+    find(&candidates, 10);
+    started.elapsed()
+}
+
+#[test]
+#[ignore = "synthetic 44,890 lines measurement; run explicitly with --release --ignored --nocapture"]
+fn a_question_to_forty_thousand_lines_cost() {
+    const FOLDERS: usize = 101;
+    let home = Home::new();
+    let index = home.open();
+    let records = records(384, 44_890, FOLDERS);
+    for talk in &records {
+        index.put(talk, &checkpoint(&talk[0])).unwrap();
+    }
+    let lengths = records.iter().flatten().map(|it| it.text.chars().count());
+    println!(
+        "lines={} chars={}",
+        lengths.clone().count(),
+        lengths.sum::<usize>()
+    );
+    let allowed: Vec<_> = (0..FOLDERS).filter(|at| *at != 7).map(folder).collect();
+    let questions = &questions(FOLDERS)[..24];
+    let report = |label: &str, mut times: Vec<Duration>| {
+        times.sort_unstable();
+        let (median, slowest) = (times[times.len() / 2], times[times.len() - 1]);
+        println!("{label}: median {median:?}, slowest {slowest:?}");
+    };
+
+    let now = |terms: &Vec<String>| {
+        let weigh = || drop(index.weigh(&allowed, terms).unwrap());
+        ask(&allowed, weigh, |scope, limit| {
+            let request = TalkSearch {
+                allowed_projects: scope.to_vec(),
+                terms: terms.clone(),
+                limit,
+                excerpt_chars: 400,
+            };
+            let found = index.find(&request).unwrap().into_iter();
+            found.map(|it| it.excerpt.project_id).collect()
+        })
+    };
+    report("now", questions.iter().map(now).collect());
+    let after_a_write = |terms| {
+        let line = &records[0][..1];
+        index.put(line, &checkpoint(&line[0])).unwrap();
+        now(terms)
+    };
+    report(
+        "now, each after a write",
+        questions.iter().map(after_a_write).collect(),
+    );
+
+    // One index was kept. The narrower scope took the place of the whole one, so each question read both again.
+    let read = |scope: &[String]| {
+        let read = |tx: &Transaction<'_>| Before::read(tx, scope);
+        index.transact(TransactionBehavior::Deferred, read).unwrap()
+    };
+    let before = |terms: &Vec<String>| {
+        let started = Instant::now();
+        let whole = read(&allowed);
+        let reading = started.elapsed();
+        let weigh = || drop(whole.weigh(terms).unwrap());
+        reading
+            + ask(&allowed, weigh, |scope, limit| {
+                let narrow = (scope.len() < allowed.len()).then(|| read(scope));
+                let index = narrow.as_ref().unwrap_or(&whole);
+                let found = index.find(terms, limit).unwrap().into_iter();
+                found.map(|(address, _)| address.0.clone()).collect()
+            })
+    };
+    report("before", questions.iter().map(before).collect());
 }
