@@ -22,6 +22,7 @@ use crate::adapter::outbound::git::akra_work_code::GitAkraWorkCodeAdapter;
 use crate::adapter::outbound::git::history::GitHistoryAdapter;
 use crate::adapter::outbound::github::review_poller::GithubReviewPollerAdapter;
 use crate::adapter::outbound::project_places::ProjectPlacesAdapter;
+use crate::adapter::outbound::text_embedder::LocalTextEmbedder;
 use crate::application::port::inbound::project_context_port::*;
 use crate::application::port::inbound::turn_activity_port::{
     TurnActivityObserverPort, TurnActivityPort,
@@ -42,6 +43,7 @@ use crate::application::port::outbound::project_context_store_port::{
 use crate::application::port::outbound::talk_index_port::{
     TalkIndexPort, TalkMatch, TalkSearch, TalkTerm,
 };
+use crate::application::port::outbound::text_embedder_port::TextEmbedderPort;
 use crate::application::port::outbound::thread_transcript_port::TalkSourcePort;
 use crate::application::service::akra_work::give_back::GiveBackService;
 use crate::application::service::project_context::collect::{
@@ -131,6 +133,8 @@ pub(crate) struct ProjectContext {
     service: OnceLock<ProjectContextService>,
     collect: Arc<ProjectContextCollectService>,
     sources: Arc<Sources>,
+    /// 검색 모델이다. 사람이 받지 않았으면 벡터를 내지 않는다.
+    embedder: Arc<dyn TextEmbedderPort>,
     /// Codex 의 상태이다. 대화의 목록은 Codex 가 준다.
     readiness: watch::Receiver<GatewayUpstreamReadiness>,
     /// 끄기를 받은 수이다. 켜기는 기다리는 동안 이것이 늘었으면 켜지 않는다.
@@ -199,6 +203,7 @@ impl ProjectContext {
                     said: OnceLock::new(),
                     outside: OnceLock::new(),
                 }),
+                embedder: Arc::new(LocalTextEmbedder::new(home)),
                 readiness,
                 turned_off: AtomicU64::new(0),
                 events,
@@ -263,6 +268,7 @@ impl ProjectContext {
             let owned = self.collect.clone();
             let reading = self.collect.clone();
             let listed = self.collect.clone();
+            let embedder = self.embedder.clone();
             ProjectContextService::new(
                 sources.store.clone(),
                 sources.index.clone(),
@@ -274,6 +280,7 @@ impl ProjectContext {
                     }),
                     source_ids: Box::new(move |project| owned.source_ids(project)),
                     reading: Box::new(move |change| reading.reading(change)),
+                    meaning: Box::new(move |text| embedder.question(text)),
                     list_projects: Box::new(move |asked| listed.list_projects(asked)),
                 },
             )

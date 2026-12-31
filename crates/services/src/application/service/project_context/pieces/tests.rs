@@ -1206,3 +1206,35 @@ fn a_panic_or_a_broken_lock_does_not_stop_the_requests_behind_it() {
     assert!(within_20_seconds(|| requests.is_finished()));
     requests.join().unwrap();
 }
+
+/// 글자에는 봇의 검색어를 쓰고 뜻에는 사람의 말을 쓴다. 모델이 없거나 고장 나면 글자만으로 찾는다.
+#[test]
+fn the_meaning_is_the_one_of_the_words_that_were_said() {
+    let found = |vector: Option<Vec<f32>>| {
+        let (s, f) = service(Data {
+            hits: vec![hit("a", 1.0, "환불은 사흘 전까지")],
+            vector,
+            ..enabled()
+        });
+        let request = FindRequest {
+            terms: vec!["환불".into()],
+            ..query("돈은 언제 돌려주지?")
+        };
+        let found = s.find(request.clone()).unwrap();
+        assert_eq!(f.0.lock().unwrap().embedded.len(), 1);
+        let once = f.0.lock().unwrap().searches.len();
+        s.find_more(request).unwrap();
+        let data = f.0.lock().unwrap();
+        assert!(data.embedded.iter().all(|it| it == "돈은 언제 돌려주지?"));
+        // 다시 들을 때는 처음의 찾기에 두 번을 더 찾고, 모두 같은 뜻으로 찾는다.
+        assert_eq!(data.searches.len(), once * 2 + 2);
+        assert!(data.searches.iter().all(|it| it.terms == ["환불"]));
+        let first = data.searches[0].meaning.clone();
+        assert!(data.searches.iter().all(|it| it.meaning == first));
+        (found, first)
+    };
+    let (letters, none) = found(None);
+    assert_eq!((letters.excerpts.len(), none), (1, None));
+    assert_eq!(found(Some(vec![])), (letters.clone(), None));
+    assert_eq!(found(Some(vec![1.0])), (letters, Some(vec![1.0])));
+}

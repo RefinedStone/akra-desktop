@@ -271,6 +271,7 @@ impl Records {
             source: Box::new(|_, _, _| Ok(None)),
             source_ids: Box::new(|_| Ok(vec![])),
             reading: Box::new(|_| Ok(ReadProgress::default())),
+            meaning: Box::new(|_| Ok(None)),
             list_projects: Box::new(|_| Ok(vec![])),
         };
         Self {

@@ -17,6 +17,19 @@ pub const MAX_MORE_CHARS: usize = 12_000;
 pub const MAX_PIECE_CHARS: usize = 200;
 const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
 
+/// 말을 벡터로 만드는 창의 글자 수이다. 토막의 상한과 같아서 가까운 창을 그대로 보인다.
+const WINDOW_CHARS: usize = 400;
+
+/// 벡터 하나로 만드는 글들과 그 시작 자리 (글자 수) 이다. 반씩 겹치고, 마지막 창은 말의 끝에 맞춘다. 이 모양은 #4567 에서
+/// 잰 것이다.
+pub fn meaning_windows(text: &str) -> Vec<(usize, String)> {
+    let chars: Vec<char> = text.chars().collect();
+    let last = chars.len().saturating_sub(WINDOW_CHARS);
+    let starts = (0..last).step_by(WINDOW_CHARS / 2).chain([last]);
+    let window = |start: usize| chars[start..].iter().take(WINDOW_CHARS).collect();
+    starts.map(|start| (start, window(start))).collect()
+}
+
 /// 이번 요청에만 유효하다. 잠금 탓에 빠진 프로젝트는 존재 여부만 알린다.
 #[derive(Debug)]
 pub struct AllowedProjects<'a> {

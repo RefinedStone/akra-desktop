@@ -27,6 +27,9 @@ pub(super) struct Data {
     pub originals: Vec<String>,
     /// 목록을 물을 때마다 Claude 의 대화도 물었는지이다.
     pub asked_claude: Vec<bool>,
+    /// 모델이 낼 벡터와, 모델이 받은 글이다. 벡터가 비어 있으면 모델이 오류를 낸다.
+    pub vector: Option<Vec<f32>>,
+    pub embedded: Vec<String>,
 }
 
 #[derive(Default)]
@@ -47,8 +50,16 @@ pub(super) fn service(data: Data) -> (ProjectContextService, Arc<Fake>) {
     let originals = fake.clone();
     let collection = fake.clone();
     let listing = fake.clone();
+    let model = fake.clone();
     let inputs = ContextInputs {
         now_ms: Box::new(|| NOW),
+        meaning: Box::new(move |text| {
+            let mut data = model.0.lock().unwrap();
+            data.embedded.push(text.to_owned());
+            let vector = data.vector.clone();
+            anyhow::ensure!(vector.as_ref().is_none_or(|it| !it.is_empty()), "broken");
+            Ok(vector)
+        }),
         source_ids: Box::new(move |_| Ok(originals.call("originals").originals.clone())),
         list_projects: Box::new(move |asked| {
             let mut data = listing.0.lock().unwrap();

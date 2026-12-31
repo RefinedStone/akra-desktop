@@ -534,6 +534,7 @@ fn m7_public_entry_can_preview_enable_with_lock_collect_and_forget() {
             source: Box::new(|_, _, _| Ok(None)),
             source_ids: Box::new(move |project| sources.source_ids(project)),
             reading: Box::new(move |change| reading.reading(change)),
+            meaning: Box::new(|_| Ok(None)),
             list_projects: Box::new(move |enabled| listing.list_projects(enabled)),
         },
     );

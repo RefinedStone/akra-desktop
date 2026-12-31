@@ -22,6 +22,8 @@ pub mod issue_code_validator;
 pub mod issue_assessment_model;
 pub mod issue_work_fake;
 pub mod openai_auxiliary;
+// text_embedder 는 검색 모델을 이 컴퓨터에서 돌려 글의 벡터를 만든다 (#4664).
+pub mod text_embedder;
 // parallel_worker_engine 은 작업자 엔진(Codex, Claude)마다 맞는 adapter 를 고른다.
 pub mod openai_review;
 pub mod parallel_worker_engine;
