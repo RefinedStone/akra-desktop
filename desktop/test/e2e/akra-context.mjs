@@ -50,7 +50,7 @@ let said = [
   line(7, "me", "말랭이 체험", { projectId: "mallang" }),
   line(8, "akra", "예약 페이지까지 됐습니다. 결제가 없어서 아직 돈을 받을 수 없습니다.", { readPieces: read("m-now", "m-size", "l-push") }),
 ];
-let works = [], enabled = false, listFails = false, statusAfter, refuse, says = [], unknownThread = false;
+let works = [], enabled = false, listFails = false, statusAfter, listAfter, refuse, says = [], unknownThread = false;
 const asked = [], turnPages = [];
 const lends = [["attempt-dev", ["k-pay", "m-now", "l-push"]], ["attempt-price", ["m-size"]]];
 const turns = Array.from({ length: 80 }, (_, index) => 80 - index).map((number) => ({
@@ -68,7 +68,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     asked.push({ method, params });
     if (method === "akra/project/status") return { result: { enabled, progress: { state: "done", readTalks: 122, failedTalks: 0, totalTalks: 122 } }, replyAfter: statusAfter };
     if (method === "akra/project/list" && listFails) return { error: { code: -32000, message: "fixture" } };
-    if (method === "akra/project/list") return { result: { projects, pieces: enabled ? pieces : [] } };
+    if (method === "akra/project/list") return { result: { projects: structuredClone(projects), pieces: enabled ? pieces : [] }, replyAfter: listAfter };
     if (method === "akra/project/lends") return { result: { lends: lends.filter(([id]) => params.attemptIds.includes(id))
       .flatMap(([attemptId, ids]) => read(...ids).map((lent) => ({ workId: "w-1", attemptId, piece: lent, at: day(1, 10) }))) } };
     if (!method.startsWith("akra/project/piece/")) return undefined;
@@ -435,6 +435,35 @@ try {
   listFails = false;
   projects[1].project.locked = false;
   await back();
+  await named("sample/mallang");
+  // 읽는 동안 잠갔다. 잠그기 전에 시작한 읽기의 답이 늦게 와도 이름이 한 번도 다시 보이지 않는다.
+  const holdList = async (start) => {
+    let answer;
+    const before = asked.length;
+    listAfter = new Promise((done) => { answer = done; });
+    await start();
+    for (let i = 0; i < 200 && !asked.slice(before).some((each) => each.method === "akra/project/list"); i += 1) await page.waitForTimeout(20);
+    assert.ok(asked.slice(before).some((each) => each.method === "akra/project/list"));
+    return answer;
+  };
+  const answerOld = await holdList(back);
+  projects[1].project.locked = true;
+  changed("project");
+  await named("프로젝트 확인 중");
+  await page.evaluate(() => {
+    globalThis.namedAgain = 0;
+    new MutationObserver(() => { if (document.documentElement.outerHTML.includes("sample/mallang")) globalThis.namedAgain += 1; })
+      .observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
+  const answerNew = await holdList(answerOld);
+  await page.waitForTimeout(200);
+  await named("프로젝트 확인 중");
+  listAfter = undefined;
+  answerNew();
+  await named("잠긴 프로젝트");
+  assert.equal(await page.evaluate(() => globalThis.namedAgain), 0, "the late answer never names the work again");
+  projects[1].project.locked = false;
+  changed("project");
   await named("sample/mallang");
   enabled = false;
   await late();

@@ -27,6 +27,8 @@ export interface ContextSource {
 export function connectContext(client: Pick<JsonRpcClient, "requestBounded" | "onNotification">, openTalk: ContextSource["openTalk"]): ContextSource & { dispose(): void } {
   let snapshot: KnownContext;
   let stopped = false, dirty = false;
+  /** 바뀌었다는 알림의 수이다. */
+  let changes = 0;
   let reading: Promise<void> | undefined;
   let again: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
@@ -45,9 +47,12 @@ export function connectContext(client: Pick<JsonRpcClient, "requestBounded" | "o
     while (dirty && !stopped) {
       dirty = false;
       clearTimeout(again);
+      const before = changes;
       try {
         const { enabled } = await request<ContextStatus>(methods.status, {});
-        publish(enabled ? await request<ListContextResult>(methods.list, {}) : null);
+        const read = enabled ? await request<ListContextResult>(methods.list, {}) : null;
+        // 읽는 동안 바뀌었으면 바뀌기 전의 답일 수 있다. 버리고 다시 읽는다.
+        if (before === changes) publish(read);
       } catch (error) {
         // 맥락을 모르는 Gateway 이다. 이 접속에서는 다시 묻지 않는다.
         if (error instanceof JsonRpcError && error.code === -32601) {
@@ -74,8 +79,9 @@ export function connectContext(client: Pick<JsonRpcClient, "requestBounded" | "o
 
   const unsubscribe = client.onNotification((method) => {
     if (method !== PROJECT_CHANGED) return;
+    changes += 1;
+    doubt();
     if (listeners.size > 0 || reading) void refresh();
-    else doubt();
   });
   return {
     getSnapshot: () => snapshot,
