@@ -55,6 +55,9 @@ pub struct Attempt {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AttemptState {
+    /// V3에서 Codex에 보내지 않았음을 확인하고 자리를 돌려준 예약이다.
+    /// 닫지 않는다. 다시 배정할 때 같은 id와 이미 차감한 횟수를 쓴다.
+    Deferred,
     /// 적었고, 보냈다는 답은 아직 없다.
     Sending,
     /// 맡겼다.
