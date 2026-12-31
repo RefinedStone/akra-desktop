@@ -103,6 +103,7 @@ import { watchPastes } from "./views/pasteNotice";
 import { DiagnosticsDialog } from "./views/DiagnosticsDialog";
 import { announceNewFeatures, NewFeaturesDialog } from "./views/NewFeaturesDialog";
 import { LimitResetContext } from "./views/LimitResetButton";
+import { useClaudeTalksSwitch } from "./views/ProjectContextRows";
 import { SettingsDialog } from "./views/SettingsDialog";
 import { useAppSettings } from "./views/useAppSettings";
 import { useDelegatedChatSettings } from "./views/useDelegatedChatSettings";
@@ -1177,6 +1178,7 @@ export function App() {
     else openThread(threadId);
   }, [openRemoteThread, openThread]);
 
+  useClaudeTalksSwitch();
   const claudeWritable = useUiStore((state) => state.remoteWriteHosts.includes(CLAUDE_HOST)) && claudeConnected;
   const claudeSearch = useMemo<ClaudeSearch | null>(() => claudeConnected ? {
     search: async (term) => await remoteSessions.current.get(CLAUDE_HOST)?.searchThreads(term) ?? [], open: (threadId) => openRemoteThread(CLAUDE_HOST, threadId),

@@ -130,7 +130,8 @@ function storedFlag(key: string): boolean {
 
 const REMOTE_WRITE_HOSTS_KEY = "akra.remoteWriteHosts";
 
-function storedRemoteWriteHosts(): string[] {
+/** 다른 창이 바꾼 것도 보인다. */
+export function storedRemoteWriteHosts(): string[] {
   try {
     const value: unknown = JSON.parse(window.localStorage.getItem(REMOTE_WRITE_HOSTS_KEY) ?? "[]");
     return Array.isArray(value) ? value.filter((host): host is string => isRemoteHostId(host) && host !== DOTS_CLOUD_HOST) : [];

@@ -5,7 +5,7 @@ import { create } from "zustand";
 import { t, type Key } from "../../shared/i18n";
 import {
   PROJECT_CHANGED, PROJECT_DISABLED, PROJECT_METHODS as methods, READ_STATES, type ClearIndexParams, type ConfigureParams, type ContextStatus,
-  type ForgetProjectParams, type ListContextResult, type ListedProject, type LockProjectParams, type Project, type SetReadingParams,
+  type ForgetProjectParams, type ListContextResult, type ListedProject, type LockProjectParams, type Project, type SetClaudeParams, type SetReadingParams,
 } from "../../shared/projectContext";
 import { JsonRpcError, type JsonRpcClient } from "../rpc/jsonRpcClient";
 
@@ -27,6 +27,16 @@ export function linkContextSettings(client: Client): () => void {
   return () => { if (useContextLink.getState().link === link) useContextLink.setState({ link: null }); };
 }
 
+/** 동의한 적이 있으면 거둔다. 맥락을 켜거나 끄지 않는다. */
+export async function stopClaudeTalks({ client }: ContextLink): Promise<void> {
+  try {
+    if ((await client.requestBounded<ContextStatus>(methods.status, {}, WAIT_MS))?.claudeTalks !== true) return;
+    await client.requestBounded(methods.setClaude, { read: false } satisfies SetClaudeParams, WAIT_MS);
+  } catch {
+    // 맥락을 모르는 Gateway 이거나 접속이 끊겼다. 다음 접속에서 다시 한다.
+  }
+}
+
 export type Phase = "off" | "reading" | "retrying" | "cleared" | "paused" | "failed" | "done";
 
 /** 화면의 단계이다. 표는 plan 65 D1 의 M1 계약에 있고, 본보기는 `progressByPhase` 이다. */
@@ -39,7 +49,7 @@ export function phaseOf({ enabled, progress: { state, readTalks, failedTalks, to
   return failedTalks > 0 ? "failed" : "done";
 }
 
-type Doing = "turnOn" | "turnOff" | "lock" | "forget" | "clear" | "reading";
+type Doing = "turnOn" | "turnOff" | "lock" | "forget" | "clear" | "reading" | "claude";
 
 export interface ContextView {
   readonly status: ContextStatus;
@@ -57,7 +67,7 @@ export interface ContextView {
 /** 모양이 다른 답을 켜졌다고 읽지 않는다. */
 function statusOf(value: ContextStatus): ContextStatus {
   const progress = value?.progress;
-  if (typeof value?.enabled !== "boolean" || !READ_STATES.includes(progress?.state)
+  if (typeof value?.enabled !== "boolean" || !["boolean", "undefined"].includes(typeof value.claudeTalks) || !READ_STATES.includes(progress?.state)
       || ![progress.readTalks, progress.failedTalks, progress.totalTalks].every(Number.isSafeInteger)) throw new Error("invalid project context status");
   return value;
 }
@@ -166,6 +176,12 @@ export function openContextSettings(link: ContextLink) {
     }
   }
 
+  const askClaude = async (read: boolean) => {
+    const status = statusOf(await request(methods.setClaude, { read } satisfies SetClaudeParams));
+    if (status.claudeTalks !== read) throw new Error("the Claude Code answer did not change");
+    return status;
+  };
+
   const unsubscribe = client.onNotification((method) => {
     if (method === PROJECT_CHANGED) changedTimer ??= setTimeout(() => { changedTimer = undefined; void refresh(); }, CHANGED_MS);
   });
@@ -181,7 +197,13 @@ export function openContextSettings(link: ContextLink) {
       set({ ...view, picks: new Set(), note: null });
       void refresh();
     },
-    cancel() { if (view && !view.doing) set({ ...view, picks: null, projects: null, note: null }); },
+    /** 켜지 않기로 했으므로 고르면서 한 동의도 거둔다. */
+    cancel() {
+      if (!view || view.doing) return;
+      const chosen = { picks: null, projects: null, note: null };
+      if (view.status.claudeTalks) void write("claude", async () => ({ status: await askClaude(false), ...chosen }));
+      else set({ ...view, ...chosen });
+    },
     pick(ids: readonly string[], locked: boolean) {
       if (!view?.picks || view.doing) return;
       const picks = new Set(view.picks);
@@ -216,6 +238,11 @@ export function openContextSettings(link: ContextLink) {
     setReading: (on: boolean) => write("reading", async () => ({
       status: statusOf(await request(methods.setReading, { reading: on } satisfies SetReadingParams)),
     })),
+    /** 켜기 전에는 목록이 바뀌고, 켠 뒤에는 읽기도 시작하거나 멈춘다. */
+    readClaude: (read: boolean) => write("claude", async () => {
+      const status = await askClaude(read);
+      return { status, note: status.enabled && !read ? { failed: false, text: t("projectContext.claudeStopped") } : null };
+    }),
     dispose() {
       stopped = true;
       clearTimeout(progressTimer);
