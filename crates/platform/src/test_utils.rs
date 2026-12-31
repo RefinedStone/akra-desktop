@@ -4,6 +4,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /*
  * 시험의 git 명령이다. 시험을 돌린 셸의 `GIT_*` 를 물려받지 않는다. git hook 이나 일부 에이전트 환경은 `GIT_DIR`
@@ -97,6 +98,8 @@ pub fn write_executable_script(folder: &Path, name: &str, body: &str) -> PathBuf
 pub fn install_test_runtime_roots() {
     static INSTALL: std::sync::Once = std::sync::Once::new();
     INSTALL.call_once(|| {
+        // 위치보다 먼저 적는다. 위치를 본 다른 thread 는 단위 시험이라는 것도 본다.
+        IS_UNIT_TEST.store(true, Ordering::SeqCst);
         crate::runtime_roots::install(crate::runtime_roots::RuntimeRoots {
             akra_home: || Ok(test_akra_home()),
             codex_home: || Ok(test_akra_home().join("codex-home")),
@@ -106,6 +109,24 @@ pub fn install_test_runtime_roots() {
         })
         .expect("only this helper sets the runtime roots of the unit tests");
     });
+}
+
+static IS_UNIT_TEST: AtomicBool = AtomicBool::new(false);
+
+/// 단위 시험이 사용자의 Akra 홈 대신 쓰는 홈이다. 위치를 정하지 않은 프로세스는 오류를 받는다. `cargo test` 가 함께 만든
+/// 실행 파일은 실제 위치를 정하므로 `None` 이다. 설정은 폴더의 권한을 검사하므로 저장소들이 함께 쓰는
+/// `test_akra_home` 과 나눈다.
+pub fn unit_test_user_home() -> anyhow::Result<Option<PathBuf>> {
+    crate::runtime_roots::ensure_installed()?;
+    // macOS 의 임시 폴더는 길어서 그 아래의 Unix socket 이 길이 제한을 넘는다.
+    let base = if cfg!(target_os = "macos") {
+        PathBuf::from("/private/tmp")
+    } else {
+        std::env::temp_dir()
+    };
+    Ok(IS_UNIT_TEST
+        .load(Ordering::SeqCst)
+        .then(|| base.join(".akra").join("user")))
 }
 
 /*
@@ -167,6 +188,45 @@ pub fn json_payload_contains(value: &serde_json::Value, needle: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 위치는 프로세스에 하나이고 환경은 모든 시험이 함께 쓴다. 그래서 자식 프로세스에서 보고, 사용자의 홈도 가짜로 준다.
+    #[test]
+    fn a_unit_test_never_selects_the_home_of_the_user() {
+        const USER: &str = "AKRA_TEST_USER_HOME";
+        let Some(user) = std::env::var_os(USER).map(PathBuf::from) else {
+            let user = platform_safe_temp_dir().join("akra-test-user");
+            for akra_home in [None, Some(".akra"), Some("own")] {
+                let mut child = Command::new(std::env::current_exe().unwrap());
+                child
+                    .args([
+                        "--exact",
+                        "test_utils::tests::a_unit_test_never_selects_the_home_of_the_user",
+                    ])
+                    .env(USER, &user)
+                    .env("HOME", &user)
+                    .env("USERPROFILE", &user)
+                    .env_remove("AKRA_HOME");
+                if let Some(folder) = akra_home {
+                    child.env("AKRA_HOME", user.join(folder));
+                }
+                let output = child.output().unwrap();
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    output.status.success() && stdout.contains("1 passed"),
+                    "{akra_home:?}: {stdout}"
+                );
+            }
+            return;
+        };
+        let select = crate::configuration::akra_home_dir;
+        let own = user.join("own");
+        let is_own = std::env::var_os("AKRA_HOME").is_some_and(|home| own == PathBuf::from(home));
+        assert_eq!(select().ok(), is_own.then(|| own.clone()));
+        install_test_runtime_roots();
+        let test_home = unit_test_user_home().unwrap().unwrap();
+        assert!(!test_home.starts_with(&user));
+        assert_eq!(select().unwrap(), if is_own { own } else { test_home });
+    }
 
     #[test]
     fn test_git_commands_drop_inherited_repository_routing() {

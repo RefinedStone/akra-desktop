@@ -16,9 +16,10 @@ struct MainBroker {
 }
 impl MainBroker {
     async fn start() -> Self {
-        let run_dir = crate::configuration::akra_home_dir()
-            .unwrap()
-            .join(crate::gateway_endpoint::RUN_DIRECTORY_NAME);
+        // 단위 시험에서는 사용자의 홈이 아니다. 다른 시험이 여기의 설정을 읽으므로 홈부터 사용자만 쓰게 만든다.
+        let home = crate::configuration::akra_home_dir().unwrap();
+        crate::private_directory::ensure_private_directory(&home).unwrap();
+        let run_dir = home.join(crate::gateway_endpoint::RUN_DIRECTORY_NAME);
         let (main, helper) = tokio::io::duplex(128 * 1024);
         let (input, output) = tokio::io::split(helper);
         let task = tokio::spawn(async move { run_io(&run_dir, input, output).await });

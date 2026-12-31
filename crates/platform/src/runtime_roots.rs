@@ -29,6 +29,12 @@ fn installed() -> Result<&'static RuntimeRoots> {
         .context("the runtime roots are not set for this process")
 }
 
+/// 시험 빌드에서 위치를 정하지 않은 프로세스를 거절할 때 쓴다 (`test_utils::unit_test_user_home`).
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn ensure_installed() -> Result<()> {
+    installed().map(drop)
+}
+
 pub fn akra_home() -> Result<PathBuf> {
     (installed()?.akra_home)()
 }

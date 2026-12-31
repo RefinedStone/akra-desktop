@@ -1657,10 +1657,18 @@ fn global_config_path() -> Result<PathBuf> {
 
 /// Akra 의 사용자별 홈 디렉터리이다. `AKRA_HOME` 이 있으면 그 절대 경로를, 없으면 `~/.akra` 를 쓴다.
 pub fn akra_home_dir() -> Result<PathBuf> {
-    match std::env::var_os("AKRA_HOME") {
+    let home = match std::env::var_os("AKRA_HOME") {
         Some(path) => validate_explicit_akra_home(PathBuf::from(path)),
         None => default_akra_home(),
+    }?;
+    // Akra 가 띄운 셸은 `AKRA_HOME` 에 사용자의 홈을 넣는다. 그 셸의 단위 시험도 그 홈을 고르지 못한다.
+    #[cfg(any(test, feature = "test-support"))]
+    if default_akra_home().is_ok_and(|user| user == home)
+        && let Some(home) = crate::test_utils::unit_test_user_home()?
+    {
+        return Ok(home);
     }
+    Ok(home)
 }
 
 /// An explicitly invalid profile must never select a different profile.
