@@ -65,6 +65,25 @@ test("the request that opens the user's own extensions never reaches the Gateway
   await once(app, "close");
 });
 
+test("closing the relay also releases connections that have not upgraded", { timeout: 5000 }, async (t) => {
+  const root = throwawayRoot(BASE);
+  const app = process.platform === "win32" ? `\\\\.\\pipe\\${basename(root)}-opening` : join(root, "opening");
+  const between = relay(app, join(root, "unused"));
+  const pending = connect(app);
+  t.after(() => {
+    pending.destroy();
+    between.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  // 응답을 받아야 서버가 연결을 열었음을 안다. 본문이 오기 전에는 연결이 살아 있다.
+  pending.write("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 8\r\nExpect: 100-continue\r\n\r\n");
+  const [response] = await once(pending, "data");
+  assert.match(response.toString(), /100 Continue/);
+  const closed = once(pending, "close");
+  between.close();
+  await closed;
+});
+
 test("the world is only below folders that the Gateway trusts", { skip: process.platform === "win32" }, () => {
   assertPrivate("/usr");
   assert.throws(() => assertPrivate(realpathSync.native("/tmp")), /others can write to .*tmp/);

@@ -80,7 +80,16 @@ export function relay(endpoint, socket, inspect) {
     }));
   }).listen(endpoint);
   const disconnect = () => { for (const link of links) link.destroy(); };
-  return { withheld: () => withheld, disconnect, close() { server.close(); disconnect(); } };
+  return {
+    withheld: () => withheld,
+    disconnect,
+    close() {
+      server.close();
+      // 창이 연결을 열다 닫히면 아직 upgrade되지 않은 파이프는 links에 없다.
+      server.closeAllConnections();
+      disconnect();
+    },
+  };
 }
 
 export function createWorld({ gateway, codex, workGateway, inspect }) {
