@@ -421,6 +421,18 @@ impl NoopPlanningTaskRepositoryPort {
             .unwrap()
             .insert(workspace_dir.to_string(), task_ids);
     }
+
+    /// 지금부터 `reads` 번째로 작업을 읽은 바로 뒤에 `change` 를 한 번 부른다. 읽기와 쓰기 사이에 낀 변경을 만든다.
+    pub fn after_task_read(
+        &self,
+        workspace_dir: &str,
+        reads: usize,
+        change: impl FnOnce() + Send + 'static,
+    ) {
+        let change = (reads, Box::new(change) as NoopChange);
+        let mut store = noop_change_store().lock().unwrap();
+        store.insert(workspace_dir.to_string(), change);
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -593,11 +605,23 @@ impl PlanningTaskRepositoryPort for NoopPlanningTaskRepositoryPort {
         workspace_dir: &str,
     ) -> Result<Option<PlanningTaskAuthoritySnapshot>> {
         // snapshot은 clone되어 반환되므로 caller가 값을 수정해도 store 내부 상태는 바뀌지 않는다.
-        Ok(noop_task_authority_store()
+        let snapshot = noop_task_authority_store()
             .lock()
             .expect("noop task authority store should not be poisoned")
             .get(workspace_dir)
-            .cloned())
+            .cloned();
+        let due = {
+            let mut store = noop_change_store().lock().unwrap();
+            if let Some((reads, _)) = store.get_mut(workspace_dir) {
+                *reads -= 1;
+            }
+            let now = matches!(store.get(workspace_dir), Some((0, _)));
+            now.then(|| store.remove(workspace_dir)).flatten()
+        };
+        if let Some((_, change)) = due {
+            change();
+        }
+        Ok(snapshot)
     }
 
     // task authority 문서와 큐 투영을 같은 revision으로 저장한다.
@@ -777,6 +801,15 @@ fn noop_direction_authority_store()
 #[cfg(any(test, feature = "test-support"))]
 fn noop_handed_task_store() -> &'static Mutex<BTreeMap<String, Option<BTreeSet<String>>>> {
     static STORE: OnceLock<Mutex<BTreeMap<String, Option<BTreeSet<String>>>>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+type NoopChange = Box<dyn FnOnce() + Send>;
+
+#[cfg(any(test, feature = "test-support"))]
+fn noop_change_store() -> &'static Mutex<BTreeMap<String, (usize, NoopChange)>> {
+    static STORE: OnceLock<Mutex<BTreeMap<String, (usize, NoopChange)>>> = OnceLock::new();
     STORE.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 

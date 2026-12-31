@@ -32,14 +32,14 @@ use crate::application::service::planning::runtime::prompt::PlanningRuntimeProje
 use crate::application::service::planning::shared::handed_work::remove_handed_work;
 use crate::application::service::planning::shared::prompt_sections::PlanningWorkerAuthorityPromptContext;
 use crate::application::service::planning::task_mutation::{
-    PlanningTaskCommandExtraction, PlanningTaskCreateInput, PlanningTaskMutationCommand,
-    PlanningTaskMutationRequest, PlanningTaskMutationService, PlanningTaskMutationSource,
-    PlanningTaskUpdateInput, extract_planning_task_commands,
+    MAX_REVISION_CONFLICT_RETRIES, PlanningTaskCommandExtraction, PlanningTaskCreateInput,
+    PlanningTaskMutationCommand, PlanningTaskMutationRequest, PlanningTaskMutationService,
+    PlanningTaskMutationSource, PlanningTaskUpdateInput, extract_planning_task_commands,
 };
 use crate::diagnostics::event_log;
 use crate::domain::planning::{
-    OriginSessionKind, PlanningOfficialCompletionRefreshContract, PostTurnContinuationPermit,
-    PriorityQueueTask, TaskMutationProvenance, TaskStatus,
+    OriginSessionKind, PlanningMutationRefusal, PlanningOfficialCompletionRefreshContract,
+    PostTurnContinuationPermit, PriorityQueueTask, TaskMutationProvenance, TaskStatus,
 };
 use anyhow::Result;
 use serde_json::json;
@@ -471,6 +471,46 @@ impl PlanningWorkerOrchestrationService {
             }
         }
     }
+    /// 판단에 쓴 revision 으로만 적는다. 그 사이에 장부가 바뀌었으면 `RevisionStale` 이다.
+    fn record_handed_work_done(
+        &self,
+        request: &PlanningOfficialCompletionRefreshRequest<'_>,
+    ) -> Result<bool> {
+        let task_id = &request.contract.completion.task_id;
+        let Some(snapshot) = self
+            .planning_task_repository_port
+            .load_task_authority_snapshot(request.workspace_directory)?
+        else {
+            return Ok(false);
+        };
+        let open = snapshot.task_authority.tasks.iter().any(|task| {
+            let judged_by_person = task.acceptance.iter().any(|item| item.essential);
+            task.id == *task_id && !task.status.is_terminal() && !judged_by_person
+        });
+        if !open {
+            return Ok(false);
+        }
+        let done = PlanningTaskUpdateInput {
+            task_id: task_id.clone(),
+            status: Some(TaskStatus::Done),
+            expected_planning_revision: Some(snapshot.planning_revision),
+            ..Default::default()
+        };
+        let recorded = self
+            .task_mutation_service
+            .apply_commands(PlanningTaskMutationRequest {
+                workspace_directory: request.workspace_directory.to_string(),
+                source: PlanningTaskMutationSource::System,
+                legacy_source_turn_id: None,
+                provenance: TaskMutationProvenance::new(OriginSessionKind::System).with_parent(
+                    request.parent_thread_id.map(str::to_string),
+                    Some(request.contract.completed_turn_id.clone()),
+                ),
+                commands: vec![PlanningTaskMutationCommand::UpdateTask(done)],
+            })?;
+        Ok(recorded.task_authority_changed)
+    }
+
     /// 맡긴 일이 끝나도 계획 작업자를 부르지 않는다 (#4713). 답에는 다른 프로젝트에서 빌린 글이 있을 수 있고, 다음에 할 일은
     /// Gateway 가 정하므로 새 작업을 만들 까닭이 없다. 공식 완료는 턴이 끝나고 커밋이 있는 실행만 여기까지 오므로 kernel 이
     /// 스스로 끝났다고 적는다. 사람이 닫거나 지운 작업은 그대로 둔다. 맡긴 일에는 완료 기준이 없다. 사람이 필수 기준을
@@ -482,40 +522,23 @@ impl PlanningWorkerOrchestrationService {
         refresh_permit: &OfficialCompletionRefreshPermit,
     ) -> Result<PlanningWorkerRunOutcome> {
         refresh_permit.renew_and_verify()?;
-        let task_id = &request.contract.completion.task_id;
         let finish = || {
-            let open = self
-                .planning_task_repository_port
-                .load_task_authority_snapshot(request.workspace_directory)?
-                .is_some_and(|snapshot| {
-                    let mut tasks = snapshot.task_authority.tasks.iter();
-                    tasks.any(|task| {
-                        let judged_by_person = task.acceptance.iter().any(|item| item.essential);
-                        task.id == *task_id && !task.status.is_terminal() && !judged_by_person
-                    })
-                });
-            let commands = open.then(|| {
-                PlanningTaskMutationCommand::UpdateTask(PlanningTaskUpdateInput {
-                    task_id: task_id.clone(),
-                    status: Some(TaskStatus::Done),
-                    ..Default::default()
-                })
-            });
-            let task_authority_changed = open
-                && self
-                    .task_mutation_service
-                    .apply_commands(PlanningTaskMutationRequest {
-                        workspace_directory: request.workspace_directory.to_string(),
-                        source: PlanningTaskMutationSource::System,
-                        legacy_source_turn_id: None,
-                        provenance: TaskMutationProvenance::new(OriginSessionKind::System)
-                            .with_parent(
-                                request.parent_thread_id.map(str::to_string),
-                                Some(request.contract.completed_turn_id.clone()),
-                            ),
-                        commands: commands.into_iter().collect(),
-                    })?
-                    .task_authority_changed;
+            let mut retries = MAX_REVISION_CONFLICT_RETRIES;
+            let task_authority_changed = loop {
+                match self.record_handed_work_done(request) {
+                    // 판단한 뒤에 장부가 바뀌었다. 사람이 그 작업을 고쳤을 수 있으므로 다시 읽고 다시 판단한다.
+                    Err(error)
+                        if retries > 0
+                            && matches!(
+                                PlanningMutationRefusal::find_in(&error),
+                                Some(PlanningMutationRefusal::RevisionStale { .. })
+                            ) =>
+                    {
+                        retries -= 1;
+                    }
+                    recorded => break recorded?,
+                }
+            };
             Ok(PlanningWorkerRunOutcome {
                 runtime_projection: self
                     .runtime_facade
@@ -1359,7 +1382,7 @@ mod tests {
     use crate::application::port::outbound::planning_authority_port::NoopPlanningAuthorityPort;
     use crate::application::port::outbound::planning_task_repository_port::{
         NoopPlanningTaskRepositoryPort, PlanningDirectionAuthorityCommit,
-        PlanningTaskRepositoryPort,
+        PlanningTaskAuthorityCommit, PlanningTaskRepositoryPort,
     };
     use crate::application::port::outbound::planning_worker_port::{
         PlanningWorkerResponse, test_planning_worker_runtime_envelope,
@@ -1998,6 +2021,16 @@ mod tests {
         );
     }
 
+    fn criterion(essential: bool) -> TaskAcceptanceCriterion {
+        TaskAcceptanceCriterion {
+            id: "checked".into(),
+            scenario: "The change passes the check.".into(),
+            channel: TaskAcceptanceChannel::Command,
+            essential,
+            verification_recipe: None,
+        }
+    }
+
     /// 맡긴 일 하나와 보통 작업 하나가 있는 장부이다. 계획 작업자는 부를 때마다 새 작업을 만든다.
     struct HandedLedger {
         workspace: String,
@@ -2157,13 +2190,7 @@ mod tests {
             ledger.mutate(vec![PlanningTaskMutationCommand::UpdateTask(
                 PlanningTaskUpdateInput {
                     task_id: ledger.handed.clone(),
-                    acceptance: Some(vec![TaskAcceptanceCriterion {
-                        id: "checked".into(),
-                        scenario: "The change passes the check.".into(),
-                        channel: TaskAcceptanceChannel::Command,
-                        essential,
-                        verification_recipe: None,
-                    }]),
+                    acceptance: Some(vec![criterion(essential)]),
                     expected_planning_revision: Some(stored.unwrap().unwrap().planning_revision),
                     ..Default::default()
                 },
@@ -2173,6 +2200,46 @@ mod tests {
             assert_eq!(ledger.statuses(), [status, TaskStatus::Ready]);
             assert!(ledger.worker.requests().is_empty());
         }
+    }
+
+    /// 완료를 반영하는 사이의 언제 기준이 더해져도 같다. 판단한 뒤 적기 전에 더해지면 다시 판단한다.
+    #[test]
+    fn a_criterion_that_arrives_while_handed_work_ends_is_not_missed() {
+        let mut ends = Vec::new();
+        for reads in 1..=8 {
+            let ledger = HandedLedger::new("handed-criterion-race");
+            let (workspace, handed) = (ledger.workspace.clone(), ledger.handed.clone());
+            let add_criterion = move || {
+                let repo = NoopPlanningTaskRepositoryPort;
+                let stored = repo.load_task_authority_snapshot(&workspace).unwrap();
+                let mut stored = stored.unwrap();
+                let mut tasks = stored.task_authority.tasks.iter_mut();
+                let task = tasks.find(|task| task.id == handed).unwrap();
+                if task.status.is_terminal() {
+                    return;
+                }
+                task.acceptance = vec![criterion(true)];
+                task.acceptance_revision = 1;
+                let commit = PlanningTaskAuthorityCommit {
+                    observed_planning_revision: Some(stored.planning_revision),
+                    task_authority: &stored.task_authority,
+                    queue_projection: &stored.queue_projection,
+                };
+                repo.commit_task_authority_snapshot(&workspace, commit)
+                    .unwrap();
+            };
+            ledger
+                .repo
+                .after_task_read(&ledger.workspace, reads, add_criterion);
+
+            ledger.complete(&ledger.handed).unwrap();
+            let stored = ledger.repo.load_task_authority_snapshot(&ledger.workspace);
+            let task = stored.unwrap().unwrap().task_authority.tasks.remove(0);
+            let done = task.status == TaskStatus::Done;
+            assert_eq!(done, task.acceptance.is_empty(), "after read {reads}");
+            ends.push(done);
+        }
+        assert!(ends.contains(&true) && ends.contains(&false), "{ends:?}");
     }
 
     /// 다른 작업의 갱신과 고침에서도 같다. 제목도 다른 프로젝트를 본 봇이 쓴 글이다.
