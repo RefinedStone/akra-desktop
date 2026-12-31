@@ -61,6 +61,8 @@ for line in sys.stdin:
     if method == "initialize":
         assert params["capabilities"]["experimentalApi"]
         version = "0.144.6" if scenario.startswith("old_codex") else "0.145.0"
+        if scenario.startswith("specialist_new"):
+            version = "0.179.0"
         result = {"userAgent": f"akra-codex-delegation/{version} (fixture)", "platformFamily": "unix", "platformOs": "linux"}
     elif method == "account/read":
         assert params == {"refreshToken": False}
@@ -120,16 +122,22 @@ for line in sys.stdin:
         assert params["config"]["skills"] == {
             "include_instructions": False, "config": [{"path": "/skills/named/SKILL.md", "enabled": False}]}
         assert params["environments"] == params["runtimeWorkspaceRoots"] == []
-        if scenario.startswith("specialist"):
-            calls.with_name("thread.json").write_text(json.dumps(params))
-        elif params["developerInstructions"]:
+        calls.with_name("thread.json").write_text(json.dumps(params))
+        sources = [str(cwd / "AGENTS.md")] if scenario == "unexpected_instructions" else []
+        if scenario.endswith("global_instructions"):
+            file = profile / "AGENTS.md"
+            file.write_text("invented")
+            sources = [str(file)]
+        if not scenario.startswith("specialist") and params["developerInstructions"]:
             assert "Akra Issue Draft Review" in params["developerInstructions"]
             assert "Trusted title" not in params["developerInstructions"]
             assert params.get("model", "fixture-model") == "fixture-model"
         result = {"thread": {"id": "thread", "path": None}, "cwd": str(cwd),
                   "modelProvider": "openai", "approvalPolicy": "never",
                   "sandbox": {"type": "readOnly", "networkAccess": scenario == "bad_policy"},
-                  "instructionSources": [str(cwd / "AGENTS.md")] if scenario == "unexpected_instructions" else []}
+                  "instructionSources": sources}
+        if scenario == "specialist_new":
+            result["isolatedDynamicTools"] = True
     elif method == "mcpServerStatus/list":
         assert params["threadId"] == "thread"
         assert "limit" not in params

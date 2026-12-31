@@ -18,6 +18,7 @@ fn aliased_temporary_parent_preserves_the_exact_isolated_protocol_cwd() {
         &directory.cwd,
         &home,
         Some("fixture-model"),
+        None,
         ISSUE_DRAFT_REVIEW_SKILL_TEXT,
     )
     .unwrap();

@@ -14,6 +14,9 @@ for name, text in {
     "skills/moonstone/SKILL.md": "---\nname: moonstone\ndescription: moonstone\n---\n\nsunstone\n",
     "agents/moonstone.toml": 'name = "moonstone"\ndescription = "moonstone"\ndeveloper_instructions = "moonstone"\n',
     "memories/memory_summary.md": "moonstone\n",
+    "AGENTS.md": "moonstone\n",
+    "AGENTS.override.md": "moonstone\n",
+    "base.md": "moonstone\n",
 }.items():
     (home / name).parent.mkdir(parents=True, exist_ok=True)
     (home / name).write_text(text)

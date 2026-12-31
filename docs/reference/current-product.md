@@ -1293,6 +1293,10 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   limit of a build still passes. "다시 시도", new speech, or a Gateway start goes on after the update. An issue decision
   then waits for a person. When the version cannot be read, the call goes on, and an older Codex refuses the settings
   that Akra sends. Ordinary conversations have no such minimum.
+- The bots of Akra do not get the user's global `AGENTS.md` or `AGENTS.override.md`, or `instructions` and
+  `model_instructions_file` of the Codex config. Akra gives them its own short base text and today's local date. Codex
+  can leave out the two global files from 0.179.0. With an older Codex and such a file that is not empty, the bots wait,
+  and the screen asks for 0.179.0. The read-only delegation and the issue arbiter still get the global files.
 - Planning (plan 65 C6, #4451): a work that the listener starts from speech is planned by Codex. It only reads, so it
   runs when Codex is on in the engine settings and needs no `cycle-enabled` file. The plan writes the decisions, the
   questions and the sheet. What the code can answer is explored in the base branch of the work, also while a question

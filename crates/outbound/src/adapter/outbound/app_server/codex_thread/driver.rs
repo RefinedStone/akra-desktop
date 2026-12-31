@@ -134,6 +134,7 @@ impl CodexThreadDriver {
                         let request = CodexThreadRequest {
                             effort: None,
                             model: model.as_deref(),
+                            base_instructions: None,
                             developer_instructions: profile.map_or(
                                 "Use the read-only isolated environment. Return text only.",
                                 |profile| profile.developer_instructions,
