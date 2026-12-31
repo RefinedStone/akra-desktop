@@ -479,7 +479,18 @@ async fn startup_requires_the_complete_connection_only_for_enabled_many_projects
                     .request(WORK_READ_METHOD.into(), json!({"after": 0}))
                     .await
                     .unwrap();
-                assert_eq!(read, json!({"said":[],"works":[]}));
+                let expected = if context_on && many {
+                    json!({
+                        "said": [], "works": [], "projects": [], "parts": [],
+                        "others": { "count": 2, "working": 0 }, "lockChanges": 1
+                    })
+                } else {
+                    json!({"said": [], "works": []})
+                };
+                assert_eq!(
+                    read, expected,
+                    "context={context_on} many={many} cycle={cycle}"
+                );
             }
         }
     }

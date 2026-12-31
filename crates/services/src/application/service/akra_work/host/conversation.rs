@@ -1,7 +1,24 @@
 //! Local conversation entry points. Recording speech never waits for a model,
 //! resolves a repository over the network, or grants an engine permission.
 //! The listener reads the recorded speech on its own thread.
+use crate::application::port::inbound::akra_work_host_port::{
+    Listening, OtherProjects, ProjectState, ProjectView, WaitReason, delivery_proof,
+};
+use crate::application::port::inbound::project_context_port::ProjectContextPort;
+use crate::application::port::outbound::akra_work_store_port::WorkSnapshot;
+use crate::domain::akra_work::{
+    Work,
+    sheet::{FactRow, ListRow, SheetBody},
+    speech::{PartState, ProjectKey},
+};
+use crate::domain::project_context::{
+    Project, ProjectPlace,
+    locked_names::{LOCKED_NAME, LockedNames},
+    rules::{is_project, seen_by_writer},
+};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::{AkraWorkHost, refused};
 use crate::application::port::inbound::akra_work_host_port::{
@@ -268,43 +285,81 @@ impl AkraWorkHost {
             return Err(invalid("akra_cursor_invalid"));
         }
         let listening = self.listening();
-        // Read speech first: a concurrent answer can leave a newer work in
-        // this response, never newer speech paired with an older question.
+        if let (Some(port), Some(context), Some(store)) = (
+            self.throws.projects.get(),
+            self.project_context(),
+            self.store.many(),
+        ) {
+            let before = port.lock_changes();
+            let names = start_read(context.clone());
+            // 최근에 말한 순서와 여러 일의 소속은 증분 커서와 무관하다.
+            let mut view = store.snapshot(0).map_err(store_error)?;
+            let catalog = names
+                .recv_timeout(Duration::from_millis(25))
+                .unwrap_or(Catalog::Unavailable);
+            if matches!(catalog, Catalog::Off) && before == port.lock_changes() {
+                view.said.retain(|s| s.number > request.after);
+                self.hide_locked_names(&mut view.said);
+                return Ok(self.response(view, listening));
+            }
+            let mut response = self.tabs(view, listening, request.after, catalog, before);
+            let after = port.lock_changes();
+            if after != before {
+                // 다른 창에서 잠그거나 잊었다. 앞의 이름을 새 번호로 보내지 않는다.
+                let view = store.snapshot(0).map_err(store_error)?;
+                response = self.tabs(view, listening, request.after, Catalog::Unavailable, after);
+            }
+            return Ok(response);
+        }
+        // 옛 Gateway의 장부는 말부터 읽는다. 새 말에 앞선 물음이 붙지 않는다.
         let mut said = self.store.said(request.after).map_err(store_error)?;
         self.hide_locked_names(&mut said);
-        let works = self.store.works().map_err(store_error)?;
-        let attempts = self.store.attempts(None).map_err(store_error)?;
-        let works = works
+        let view = WorkSnapshot {
+            said,
+            works: self.store.works().map_err(store_error)?,
+            attempts: self.store.attempts(None).map_err(store_error)?,
+            ..WorkSnapshot::default()
+        };
+        Ok(self.response(view, listening))
+    }
+
+    fn response(&self, view: WorkSnapshot, listening: Option<Listening>) -> ReadResponse {
+        let mut attempts: BTreeMap<&str, Vec<&super::Attempt>> = BTreeMap::new();
+        for attempt in &view.attempts {
+            attempts.entry(&attempt.work_id).or_default().push(attempt);
+        }
+        let works = view
+            .works
             .into_iter()
             .map(|mut work| {
                 show_past(&mut work);
-                let dot_room = attempts
+                let own = attempts.remove(work.id.as_str()).unwrap_or_default();
+                let dot_room = own
                     .iter()
                     .rev()
-                    .filter(|attempt| attempt.work_id == work.id && attempt.engine == Engine::Dot)
-                    .filter_map(|attempt| attempt.throw.as_ref())
-                    .find(|throw| !throw.dot_id.is_empty() && !throw.room_id.is_empty())
-                    .map(|throw| DotRoom {
-                        dot_id: throw.dot_id.clone(),
-                        room_id: throw.room_id.clone(),
+                    .filter(|a| a.engine == Engine::Dot)
+                    .filter_map(|a| a.throw.as_ref())
+                    .find(|t| !t.dot_id.is_empty() && !t.room_id.is_empty())
+                    .map(|t| DotRoom {
+                        dot_id: t.dot_id.clone(),
+                        room_id: t.room_id.clone(),
                     });
-                // 적었지만 아무도 부르지 않았다. "정하는 중" 이나 "하는 중" 이 아니다.
                 let not_started = match work.stage {
-                    WorkStage::Deciding => {
-                        !attempts.iter().any(|attempt| attempt.work_id == work.id)
-                    }
+                    WorkStage::Deciding => own.is_empty(),
                     WorkStage::Doing => {
                         self.cycle.is_none()
                             && !thrown_by_person(&work)
-                            && work.chunks.iter().all(|chunk| chunk.attempt_id.is_none())
+                            && work.chunks.iter().all(|c| c.attempt_id.is_none())
                     }
                     _ => false,
                 };
-                let own: Vec<_> = attempts.iter().filter(|a| a.work_id == work.id).collect();
                 let past_projects = Origins::of(&work, own.iter().copied()).of_texts(&work);
                 let bots = own
                     .into_iter()
-                    .filter(|a| !a.state.is_closed() && a.state != AttemptState::Passed)
+                    .filter(|a| {
+                        !a.state.is_closed()
+                            && !matches!(a.state, AttemptState::Passed | AttemptState::Deferred)
+                    })
                     .map(|a| CalledBot {
                         attempt_id: a.id.clone(),
                         chunk_id: a.chunk_id.clone(),
@@ -322,7 +377,7 @@ impl AkraWorkHost {
                 }
             })
             .collect();
-        Ok(ReadResponse {
+        ReadResponse {
             delivery_proofs: Default::default(),
             projects: None,
             others: None,
@@ -331,10 +386,449 @@ impl AkraWorkHost {
             answering: self.answering(),
             listening,
             old_codex: self.known_old_codex(),
-            said,
+            said: view.said,
             works,
-        })
+        }
     }
+
+    fn tabs(
+        &self,
+        mut view: WorkSnapshot,
+        listening: Option<Listening>,
+        after: u64,
+        catalog: Catalog,
+        changes: u64,
+    ) -> ReadResponse {
+        let names = Names::for_view(&catalog, &view);
+        let mut parts = std::mem::take(&mut view.parts);
+        let mut tabs: BTreeMap<ProjectKey, Tab> = BTreeMap::new();
+        let owners: BTreeMap<_, _> = view
+            .works
+            .iter()
+            .filter_map(|w| Some((&w.id, w.project_id.as_ref()?)))
+            .collect();
+        for part in &parts {
+            let project = part
+                .project
+                .as_ref()
+                .or_else(|| owners.get(part.work_id.as_ref()?).copied());
+            if let Some(key) = project {
+                let tab = tabs.entry(key.clone()).or_default();
+                tab.spoken = tab.spoken.max(part.id.number);
+                if part.state == PartState::Asking {
+                    tab.raise(ProjectState::Deciding, Some(WaitReason::Answer));
+                }
+            }
+        }
+        for s in view.said.iter().filter(|s| s.who == Speaker::Me) {
+            if let Some(key) = s.work_id.as_ref().and_then(|id| owners.get(id)) {
+                let tab = tabs.entry((*key).clone()).or_default();
+                tab.spoken = tab.spoken.max(s.number);
+            }
+        }
+        view.said.retain(|s| s.number > after);
+        let mut response = self.response(view, listening);
+        let now = (self.now)();
+        let mut unverified = BTreeSet::new();
+        for w in &mut response.works {
+            if let Some(key) = &w.work.project_id {
+                let tab = tabs.entry(key.clone()).or_default();
+                tab.work_ids.push(w.work.id.clone());
+                let (state, reason) = self.status_of(w, now);
+                tab.raise(state, reason);
+            }
+            if !names.checked
+                || w.past_projects
+                    .values()
+                    .flatten()
+                    .any(|id| !names.source(id))
+                || w.work
+                    .project_id
+                    .as_ref()
+                    .is_some_and(|k| !names.present(k))
+            {
+                unverified.insert(w.work.id.clone());
+                hide_derived(&mut w.work);
+            }
+            names.hide_work(&mut w.work);
+        }
+        for s in &mut response.said {
+            let stale = s.work_id.as_ref().is_some_and(|id| unverified.contains(id));
+            names.hide_said(s, stale, &mut response.delivery_proofs);
+        }
+        for part in &mut parts {
+            part.candidates.retain_mut(|candidate| {
+                candidate.name = names.display(&candidate.project);
+                names.present(&candidate.project)
+            });
+            if part.project.as_ref().is_some_and(|key| !names.present(key)) {
+                part.project = None;
+            }
+        }
+        let mut others = OtherProjects {
+            count: names.projects.len(),
+            working: 0,
+        };
+        let mut projects = Vec::new();
+        for (key, tab) in tabs {
+            if !names.present(&key) {
+                continue;
+            }
+            let (state, reason) = tab.status.unwrap_or((ProjectState::Idle, None));
+            if tab.spoken == 0 {
+                // 다른 대화에서 시작한 일은 이 대화의 탭이 아니다.
+                if state == ProjectState::Working && names.checked {
+                    others.working += 1;
+                }
+                continue;
+            }
+            others.count = others.count.saturating_sub(1);
+            let project = ProjectView {
+                name: names.display(&key),
+                id: key.id,
+                generation: key.generation,
+                state,
+                reason: if names.checked {
+                    reason
+                } else {
+                    Some(WaitReason::Unreadable)
+                },
+                work_ids: tab.work_ids,
+            };
+            projects.push((std::cmp::Reverse(tab.spoken), project));
+        }
+        // 동점의 id 순서는 BTreeMap이 정했다.
+        projects.sort_by_key(|(number, _)| *number);
+        response.projects = Some(projects.into_iter().map(|(_, p)| p).collect());
+        response.others = Some(others);
+        response.lock_changes = Some(changes);
+        response.parts = Some(parts);
+        response
+    }
+
+    fn status_of(&self, view: &WorkView, now: i64) -> (ProjectState, Option<WaitReason>) {
+        use ProjectState::{Deciding, Idle, Working};
+        use WaitReason::{Answer, Budget, CycleOff, NotStarted, Place, Repository};
+        let work = &view.work;
+        if matches!(work.stage, WorkStage::Done | WorkStage::Stopped) {
+            return (Idle, None);
+        }
+        if !work.questions.is_empty() {
+            let repository = format!("{}/cycle/repository/", work.id);
+            let reason = if work.questions.iter().any(|q| q.id.starts_with(&repository)) {
+                Repository
+            } else if work.questions.iter().any(|q| {
+                q.options
+                    .iter()
+                    .any(|o| o.id == MORE && q.decision_id.is_none())
+            }) {
+                Budget
+            } else {
+                Answer
+            };
+            return (Deciding, Some(reason));
+        }
+        if self.waiting_for_place(&work.id) {
+            return (Working, Some(Place));
+        }
+        if !work.budget.can_send(now) && view.bots.is_empty() {
+            return (Idle, Some(Budget));
+        }
+        if work.stage != WorkStage::Deciding && self.cycle.is_none() && !thrown_by_person(work) {
+            return (Idle, Some(CycleOff));
+        }
+        if view.not_started {
+            return (Idle, Some(NotStarted));
+        }
+        (Working, None)
+    }
+}
+
+#[derive(Default)]
+struct Tab {
+    spoken: u64,
+    status: Option<(ProjectState, Option<WaitReason>)>,
+    work_ids: Vec<String>,
+}
+
+impl Tab {
+    fn raise(&mut self, state: ProjectState, reason: Option<WaitReason>) {
+        let rank = |s, why: Option<WaitReason>| {
+            (
+                match s {
+                    ProjectState::Deciding => 3,
+                    ProjectState::Working => 2,
+                    ProjectState::Idle => 1,
+                },
+                why.is_some(),
+            )
+        };
+        if self
+            .status
+            .is_none_or(|(s, why)| rank(state, reason) >= rank(s, why))
+        {
+            self.status = Some((state, reason));
+        }
+    }
+}
+
+enum Catalog {
+    Off,
+    Known(Vec<Project>),
+    Unavailable,
+}
+
+/// 목록 읽기와 일 장부 읽기를 겹친다. 목록이 멈춰도 호출을 쌓지 않는다.
+/// list는 대화를 수집하므로 화면의 읽기에서 부르지 않는다.
+fn start_read(port: Arc<dyn ProjectContextPort>) -> std::sync::mpsc::Receiver<Catalog> {
+    static IN_FLIGHT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    if let Ok(permit) = IN_FLIGHT.try_acquire() {
+        let _ = std::thread::Builder::new()
+            .name("akra-known".into())
+            .spawn(move || {
+                let _permit = permit;
+                let result = match port.status() {
+                    Ok(s) if !s.enabled => Catalog::Off,
+                    Ok(_) => port.known().map_or(Catalog::Unavailable, Catalog::Known),
+                    Err(_) => Catalog::Unavailable,
+                };
+                let _ = send.send(result);
+            });
+    }
+    receive
+}
+
+/// 소속을 찾는 표와 보이지 않을 이름은 별개다. 옛 이름으로 소속을 추측하지 않는다.
+struct Names<'a> {
+    checked: bool,
+    projects: BTreeMap<&'a str, &'a Project>,
+    hidden: LockedNames,
+}
+
+impl<'a> Names<'a> {
+    fn for_view(catalog: &'a Catalog, view: &WorkSnapshot) -> Self {
+        let checked = matches!(catalog, Catalog::Known(_));
+        let listed: &[Project] = match catalog {
+            Catalog::Known(list) => list,
+            _ => &[],
+        };
+        let projects: BTreeMap<_, _> = listed.iter().map(|p| (p.id.as_str(), p)).collect();
+        let denied = |key: &ProjectKey| {
+            projects
+                .get(key.id.as_str())
+                .is_none_or(|p| p.generation != key.generation || p.locked)
+        };
+        // 잊으면 맥락의 이름과 폴더도 사라진다. 일 장부와 지난 후보에 남은 표시만 가린다.
+        let mut old = Project {
+            id: String::new(),
+            generation: 0,
+            locked: true,
+            name: String::new(),
+            aliases: vec![],
+            places: vec![],
+        };
+        for work in &view.works {
+            if !checked || work.project_id.as_ref().is_some_and(denied) {
+                old.aliases.push(work.project.clone());
+                if let Some((_, repo)) = work.project.rsplit_once('/') {
+                    old.aliases.push(repo.to_owned());
+                }
+                if let Some(repo) = &work.repository {
+                    old.places.push(ProjectPlace::Folder {
+                        path: repo.workspace.0.clone(),
+                    });
+                }
+            }
+        }
+        for c in view.parts.iter().flat_map(|p| &p.candidates) {
+            if denied(&c.project) {
+                old.aliases.extend(c.name.clone());
+            }
+        }
+        for c in view.said.iter().flat_map(|s| &s.project_candidates) {
+            if projects.get(c.project_id.as_str()).is_none_or(|p| p.locked) {
+                old.aliases.push(c.name.clone());
+            }
+        }
+        let hidden = LockedNames::new(listed.iter().chain([&old]), None, &[]);
+        Self {
+            checked,
+            projects,
+            hidden,
+        }
+    }
+
+    fn project(&self, key: &ProjectKey) -> Option<&Project> {
+        self.projects
+            .get(key.id.as_str())
+            .copied()
+            .filter(|p| p.generation == key.generation)
+    }
+
+    fn present(&self, key: &ProjectKey) -> bool {
+        !self.checked || self.project(key).is_some()
+    }
+
+    fn display(&self, key: &ProjectKey) -> Option<String> {
+        self.project(key)
+            .filter(|p| !p.locked)
+            .map(|p| self.hidden.mask(&p.name))
+    }
+
+    // 조각의 출처에는 세대가 없다. 잊은 뒤 같은 id가 다시 생겨도 옛 글을 새 출처로 보지 않는다.
+    fn source(&self, id: &str) -> bool {
+        let mut matching = self
+            .projects
+            .values()
+            .filter(|p| is_project(id, &p.id))
+            .peekable();
+        matching.peek().is_some() && matching.all(|p| p.generation == 0)
+    }
+
+    fn hide_said(&self, s: &mut Said, stale: bool, proofs: &mut BTreeMap<u64, String>) {
+        if let Some(path) = &s.workspace
+            && (!self.checked || self.hidden.mask(path) != *path)
+        {
+            if s.who == Speaker::Me {
+                proofs.insert(s.number, delivery_proof(&s.text, path));
+            }
+            s.workspace = None;
+        }
+        let unknown = !self.checked
+            || stale
+            || s.read_pieces.iter().any(|p| {
+                !self.source(&p.project_id)
+                    || seen_by_writer(&p.piece_id).any(|id| !self.source(id))
+            })
+            || s.project_candidates
+                .iter()
+                .any(|c| !self.source(&c.project_id));
+        if unknown {
+            if s.who != Speaker::Me {
+                s.text = UNCHECKED.into();
+            }
+            s.read_pieces.clear();
+        } else {
+            if s.who != Speaker::Me {
+                self.mask(&mut s.text);
+            }
+            for piece in &mut s.read_pieces {
+                self.hidden.hide(piece);
+                self.optional(&mut piece.source_version);
+            }
+        }
+        s.project_candidates.retain_mut(|c| {
+            let Some(p) = self.projects.get(c.project_id.as_str()) else {
+                return false;
+            };
+            if p.generation != 0 {
+                return false;
+            }
+            c.name = if p.locked {
+                LOCKED_NAME.into()
+            } else {
+                self.hidden.mask(&p.name)
+            };
+            true
+        });
+    }
+
+    fn mask(&self, text: &mut String) {
+        *text = self.hidden.mask(text);
+    }
+
+    fn optional(&self, text: &mut Option<String>) {
+        if let Some(value) = text {
+            self.mask(value);
+        }
+    }
+
+    fn hide_work(&self, work: &mut Work) {
+        let key = work.project_id.as_ref();
+        if !self.checked || key.is_some_and(|k| self.display(k).is_none()) {
+            work.project = LOCKED_NAME.into();
+            work.repository = None;
+        } else {
+            self.mask(&mut work.project);
+            if let Some(repo) = &mut work.repository {
+                self.mask(&mut repo.workspace.0);
+                self.mask(&mut repo.base_branch.0);
+            }
+        }
+        if key.is_some_and(|k| !self.present(k)) {
+            work.project_id = None;
+        }
+        // 말과 조각의 원문은 그대로 둔다. 한 장과 물음의 표제에 쓰일 때만 이름을 가린다.
+        self.mask(&mut work.goal);
+        self.optional(&mut work.check);
+        for question in &mut work.questions {
+            self.mask(&mut question.text);
+            for option in &mut question.options {
+                self.mask(&mut option.label);
+            }
+        }
+        for decision in &mut work.decisions {
+            self.mask(&mut decision.ask);
+            self.optional(&mut decision.research_ask);
+            self.optional(&mut decision.answer);
+            self.optional(&mut decision.source);
+            self.optional(&mut decision.check);
+        }
+        for chunk in &mut work.chunks {
+            self.mask(&mut chunk.title);
+            self.mask(&mut chunk.task);
+            self.optional(&mut chunk.note);
+        }
+        for part in &mut work.sheet {
+            self.optional(&mut part.title);
+            match &mut part.body {
+                SheetBody::Text { text } => self.mask(text),
+                SheetBody::List { rows } => {
+                    for row in rows {
+                        if let ListRow::Text { text, note, .. } = row {
+                            self.mask(text);
+                            self.optional(note);
+                        }
+                    }
+                }
+                SheetBody::Facts { rows } => {
+                    for row in rows {
+                        if let FactRow::Value {
+                            name,
+                            value,
+                            source,
+                            ..
+                        } = row
+                        {
+                            self.mask(name);
+                            self.mask(value);
+                            self.mask(source);
+                        }
+                    }
+                }
+                SheetBody::Table { columns, rows } => {
+                    for cell in columns.iter_mut().chain(rows.iter_mut().flatten()) {
+                        self.mask(cell);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 다른 프로젝트의 이름은 그 프로젝트의 일이나 후보 없이도 질문과 한 장에만 있을 수 있다.
+// 원본 장부는 건드리지 않고 읽기 결과에서 상태와 물음의 id를 남긴다.
+fn hide_derived(work: &mut Work) {
+    work.goal = UNCHECKED.into();
+    work.check = None;
+    for q in &mut work.questions {
+        q.text = UNCHECKED.into();
+        q.options.clear();
+    }
+    work.decisions.clear();
+    work.chunks.clear();
+    work.sheet.clear();
 }
 
 pub(super) fn parse<T: DeserializeOwned>(params: Value) -> Result<T, AkraWorkRequestError> {

@@ -535,3 +535,701 @@ async fn stopping_keeps_the_already_merged_chunk_and_unmerged_pull_reference() {
     assert_eq!(after.chunks[1].state, ChunkState::Dropped);
     assert_eq!(after.chunks[1].pull, work.chunks[1].pull);
 }
+
+mod many {
+    use super::*;
+    use crate::application::port::inbound::akra_work_host_port::{
+        OtherProjects, ProjectState, WaitReason, delivery_proof,
+    };
+    use crate::application::port::outbound::akra_work_project_port::{
+        AkraWorkProjectPort, RepositoryIssue,
+    };
+    use crate::application::port::outbound::akra_work_store_port::WorkBatch;
+    use crate::domain::akra_work::{
+        Said, WorkRepository,
+        share::Limits,
+        speech::{PartCandidate, PartId, PartState, ProjectKey, SpeechPart},
+    };
+    use crate::domain::project_context::{ListedProject, Project, ProjectCandidate};
+    use crate::test_utils::project_context::FakeProjectContext;
+    use std::sync::atomic::AtomicU64;
+    use std::time::{Duration, Instant};
+
+    #[derive(Default)]
+    struct Policy {
+        number: AtomicU64,
+        lock_during_read: AtomicBool,
+    }
+    impl AkraWorkProjectPort for Policy {
+        fn lock_changes(&self) -> u64 {
+            if self.lock_during_read.swap(false, Ordering::SeqCst) {
+                self.number.fetch_add(1, Ordering::SeqCst)
+            } else {
+                self.number.load(Ordering::SeqCst)
+            }
+        }
+        fn resolve(
+            &self,
+            _: &ProjectKey,
+            expected: Option<&WorkRepository>,
+        ) -> Result<(String, WorkRepository), RepositoryIssue> {
+            Ok(("sample/booking".into(), expected.unwrap().clone()))
+        }
+    }
+
+    fn connect(world: &World, count: usize) -> (Arc<FakeProjectContext>, Arc<Policy>) {
+        let port = Arc::<FakeProjectContext>::default();
+        {
+            let mut data = port.state.lock().unwrap();
+            data.status.enabled = true;
+            data.listed.projects = (1..=count)
+                .map(|i| ListedProject {
+                    project: Project {
+                        id: key(i).id,
+                        generation: 0,
+                        name: if i < 3 {
+                            "같은 이름".into()
+                        } else {
+                            format!("예시{i}")
+                        },
+                        locked: false,
+                        places: vec![],
+                        aliases: vec![],
+                    },
+                    talks: 0,
+                    repository_unclear: false,
+                })
+                .collect();
+        }
+        let policy = Arc::<Policy>::default();
+        assert!(world.host().connect_project_context(port.clone()).is_ok());
+        world
+            .host()
+            .connect_many_projects(true, Some(policy.clone()))
+            .unwrap();
+        (port, policy)
+    }
+
+    fn key(i: usize) -> ProjectKey {
+        ProjectKey {
+            id: format!("p{i}"),
+            generation: 0,
+        }
+    }
+
+    fn say(text: &str) -> Said {
+        Said {
+            who: Speaker::Me,
+            text: text.into(),
+            number: 0,
+            at: START,
+            work_id: None,
+            workspace: None,
+            answers: vec![],
+            read_pieces: vec![],
+            project_candidates: vec![],
+            project_id: None,
+            question_number: None,
+        }
+    }
+
+    fn task(i: usize) -> Work {
+        let mut w = cycle::work(&format!("w-{i}"), &[(&format!("c-{i}"), &[])]);
+        w.project_id = Some(key(i));
+        w.goal = format!("{i}번의 검색을 고쳐 줘.");
+        w
+    }
+
+    /// 한 번에 말한 일이다. 묶음과 별도로 쓴 일은 이 대화의 밖에 있다.
+    fn record(db: &SqliteAkraWorkStore, works: Vec<Work>) -> u64 {
+        let text = works
+            .iter()
+            .map(|w| w.goal.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let number = db.say(&say(&text)).unwrap();
+        let parts = works
+            .iter()
+            .enumerate()
+            .map(|(i, w)| SpeechPart {
+                id: PartId {
+                    number,
+                    order: i as u32 + 1,
+                },
+                version: 1,
+                text: w.goal.clone(),
+                occurrence: 1,
+                project: w.project_id.clone(),
+                work_id: Some(w.id.clone()),
+                state: PartState::Assigned,
+                candidates: vec![],
+            })
+            .collect();
+        db.many()
+            .unwrap()
+            .commit(
+                &WorkBatch {
+                    works,
+                    parts,
+                    ..Default::default()
+                },
+                Limits::default(),
+            )
+            .unwrap();
+        number
+    }
+
+    fn tabs(read: &ReadResponse) -> Vec<(&str, ProjectState, Option<WaitReason>)> {
+        read.projects
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|p| (p.id.as_str(), p.state, p.reason))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn only_spoken_projects_are_tabs_and_after_filters_only_speech() {
+        let world = World::cycling(vec![]);
+        let (port, _) = connect(&world, 6);
+        port.state.lock().unwrap().after = Some(("list", |_| panic!("read must never collect")));
+        let db = ledger(&world);
+        let mut one = task(1);
+        one.questions = deciding().questions;
+        let mut three = task(3);
+        three.stage = WorkStage::Done;
+        let mut another = task(6);
+        another.project_id = one.project_id.clone();
+        record(&db, vec![task(2), one, another]);
+        let latest = record(&db, vec![three]);
+        world.seed_conversation_work(task(4));
+        let mut old = task(5);
+        old.project_id = None;
+        old.project = "같은 이름".into();
+        world.seed_conversation_work(old);
+
+        let snapshot = read(&world, latest).await;
+        assert!(snapshot.said.is_empty());
+        assert_eq!(
+            tabs(&snapshot),
+            [
+                ("p3", ProjectState::Idle, None),
+                ("p1", ProjectState::Deciding, Some(WaitReason::Answer)),
+                ("p2", ProjectState::Working, None),
+            ]
+        );
+        let projects = snapshot.projects.as_ref().unwrap();
+        assert_eq!(projects[1].name, projects[2].name);
+        assert_eq!(projects[1].work_ids, ["w-1", "w-6"]);
+        assert_eq!(projects[2].work_ids, ["w-2"]);
+        assert_eq!(
+            snapshot.others,
+            Some(OtherProjects {
+                count: 3,
+                working: 1
+            })
+        );
+        assert_eq!(snapshot.parts.unwrap().len(), 4);
+        assert_eq!(snapshot.works.len(), 6);
+        assert!(port.state.lock().unwrap().after.is_some());
+        let mut reply = say("두 번째로 해 줘.");
+        reply.work_id = Some("w-2".into());
+        db.say(&reply).unwrap();
+        let later = read(&world, latest).await;
+        assert_eq!(tabs(&later)[0].0, "p2");
+        assert_eq!(later.said.len(), 1);
+    }
+    #[tokio::test]
+    async fn place_is_working_and_budget_repository_cycle_and_plan_are_distinct() {
+        let world = World::new();
+        connect(&world, 4);
+        let mut budget = task(1);
+        budget.budget.sends_left = 0;
+        let mut repo = task(2);
+        repo.questions = deciding().questions;
+        repo.questions[0].id = format!("{}/cycle/repository/1", repo.id);
+        let mut unstarted = task(3);
+        unstarted.stage = WorkStage::Deciding;
+        record(&ledger(&world), vec![budget, repo, unstarted, task(4)]);
+        let before = read(&world, 0).await;
+        assert_eq!(
+            tabs(&before),
+            [
+                ("p1", ProjectState::Idle, Some(WaitReason::Budget)),
+                ("p2", ProjectState::Deciding, Some(WaitReason::Repository)),
+                ("p3", ProjectState::Idle, Some(WaitReason::NotStarted)),
+                ("p4", ProjectState::Idle, Some(WaitReason::CycleOff)),
+            ]
+        );
+
+        let world = World::cycling(vec![]);
+        connect(&world, 1);
+        world.host().set_work_limits(Limits {
+            dot: 0,
+            kernel: 0,
+            codex: 0,
+        });
+        record(&ledger(&world), vec![task(1)]);
+        world.host().start_observing();
+        cycle::soon(|| world.host().waiting_for_place("w-1")).await;
+        let pending = read(&world, 0).await;
+        assert_eq!(
+            tabs(&pending),
+            [("p1", ProjectState::Working, Some(WaitReason::Place))]
+        );
+        assert!(pending.works[0].bots.is_empty());
+        assert_eq!(world.dots.sends(), 0);
+    }
+
+    fn with_names(world: &World) -> (Arc<FakeProjectContext>, Arc<Policy>) {
+        let (port, policy) = connect(world, 3);
+        let mut w = task(3);
+        w.project = "sample/예시3".into();
+        w.repository.as_mut().unwrap().workspace = "/work/예시3".into();
+        w.questions = deciding().questions;
+        w.questions[0].text = "예시3의 위치는?".into();
+        w.questions[0].options[0].label = "예시3의 위".into();
+        w.decisions = deciding().decisions;
+        w.decisions[0].ask = "예시3의 시각은?".into();
+        w.decisions[0].answer = Some("오전 9시입니다.".into());
+        let db = ledger(world);
+        record(&db, vec![w]);
+        let mut speech = say("어느 쪽을 쓸까요?");
+        speech.workspace = Some("/work/예시3".into());
+        let number = db.say(&speech).unwrap();
+        let part = SpeechPart {
+            id: PartId { number, order: 1 },
+            version: 1,
+            text: speech.text,
+            occurrence: 1,
+            project: None,
+            state: PartState::Asking,
+            work_id: None,
+            candidates: vec![
+                PartCandidate {
+                    project: key(3),
+                    name: Some("예시3".into()),
+                },
+                PartCandidate {
+                    project: key(1),
+                    name: Some("예전 이름".into()),
+                },
+            ],
+        };
+        let mut answer = say("예시3의 어느 쪽인가요?");
+        answer.who = Speaker::Akra;
+        answer.answers = vec![number];
+        answer.project_candidates = vec![ProjectCandidate {
+            project_id: "p3".into(),
+            name: "예시3".into(),
+        }];
+        db.many()
+            .unwrap()
+            .commit(
+                &WorkBatch {
+                    parts: vec![part],
+                    said: vec![answer],
+                    ..Default::default()
+                },
+                Limits::default(),
+            )
+            .unwrap();
+        (port, policy)
+    }
+
+    fn hidden(r: &ReadResponse) {
+        let payload = serde_json::to_string(r).unwrap();
+        assert!(!payload.contains("예시3"), "{payload}");
+        assert_eq!(r.said[1].workspace, None);
+        assert_eq!(r.delivery_proofs.len(), 1);
+        assert_eq!(
+            r.delivery_proofs[&2],
+            delivery_proof("어느 쪽을 쓸까요?", "/work/예시3")
+        );
+        assert_eq!(r.said[0].text, "3번의 검색을 고쳐 줘.");
+        assert_eq!(r.parts.as_ref().unwrap()[0].text, r.said[0].text);
+        assert_eq!(r.parts.as_ref().unwrap()[1].state, PartState::Asking);
+        assert!(r.works[0].work.repository.is_none());
+    }
+
+    #[tokio::test]
+    async fn lock_forget_and_generation_reuse_do_not_publish_old_names() {
+        let world = World::new();
+        let (port, policy) = with_names(&world);
+        let before = read(&world, 0).await;
+        assert!(before.delivery_proofs.is_empty());
+        assert_eq!(before.said[1].workspace.as_deref(), Some("/work/예시3"));
+        assert_eq!(before.projects.unwrap().len(), 1);
+        assert_eq!(
+            before.parts.unwrap()[1].candidates[1].name.as_deref(),
+            Some("같은 이름")
+        );
+        port.state.lock().unwrap().listed.projects[2].project.locked = true;
+        policy.number.store(1, Ordering::SeqCst);
+        let locked = read(&world, 0).await;
+        hidden(&locked);
+        assert_eq!(
+            locked.works[0].work.decisions[0].answer.as_deref(),
+            Some("오전 9시입니다.")
+        );
+        assert_eq!(locked.works[0].work.goal, "3번의 검색을 고쳐 줘.");
+        assert_eq!(
+            locked.works[0].work.questions[0].text,
+            "(잠긴 프로젝트)의 위치는?"
+        );
+        assert!(read(&world, 2).await.delivery_proofs.is_empty());
+        assert_eq!(
+            read(&world, 1).await.delivery_proofs,
+            locked.delivery_proofs
+        );
+        assert_eq!(locked.lock_changes, Some(1));
+        assert_eq!(locked.projects.unwrap()[0].name, None);
+        assert!(locked.parts.unwrap()[1].candidates[0].name.is_none());
+        let mut forgotten = port.state.lock().unwrap().listed.projects.remove(2);
+        policy.number.store(2, Ordering::SeqCst);
+        let gone = read(&world, 0).await;
+        hidden(&gone);
+        assert!(gone.projects.unwrap().is_empty());
+        assert_eq!(gone.others.unwrap().count, 2);
+        assert_eq!(gone.parts.unwrap()[1].candidates.len(), 1);
+        forgotten.project.generation += 1;
+        forgotten.project.locked = false;
+        forgotten.project.name = "새 이름".into();
+        port.state.lock().unwrap().listed.projects.push(forgotten);
+        let later = read(&world, 0).await;
+        hidden(&later);
+        assert!(later.projects.unwrap().is_empty());
+        assert_eq!(later.others.unwrap().count, 3);
+        ledger(&world).say(&say("예시3에 대해 내가 한 말")).unwrap();
+        let last = read(&world, 0).await;
+        assert_eq!(last.said.last().unwrap().text, "예시3에 대해 내가 한 말");
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_slow_or_changed_policy_cannot_publish_a_name() {
+        let world = World::new();
+        let (port, policy) = with_names(&world);
+        policy.lock_during_read.store(true, Ordering::SeqCst);
+        let changed = read(&world, 0).await;
+        hidden(&changed);
+        assert_eq!(changed.lock_changes, Some(1));
+        for op in ["known", "status"] {
+            port.state.lock().unwrap().fails = Some(op);
+            let failed = read(&world, 0).await;
+            hidden(&failed);
+            assert_eq!(tabs(&failed)[0].2, Some(WaitReason::Unreadable));
+        }
+        {
+            let mut state = port.state.lock().unwrap();
+            state.fails = None;
+            state.after = Some(("known", |_| std::thread::sleep(Duration::from_millis(500))));
+        }
+        let started = Instant::now();
+        let late = read(&world, 0).await;
+        assert!(started.elapsed() < Duration::from_millis(100));
+        hidden(&late);
+        assert_eq!(late.works.len(), 1);
+        assert_eq!(late.said.len(), 3);
+    }
+
+    // p3에는 일도 후보도 없다. p1의 표시 글만으로는 가릴 이름을 찾을 수 없다.
+    fn other_name() -> Work {
+        use crate::domain::akra_work::sheet::{SheetBody, SheetPart};
+        let mut w = task(1);
+        w.questions = deciding().questions;
+        w.questions[0].text = "예시3의 시간은?".into();
+        w.questions[0].options[0].label = "예시3과 같이".into();
+        w.decisions = deciding().decisions;
+        w.decisions[0].answer = Some("예시3과 같은 오전".into());
+        w.chunks[0].note = Some("예시3 표시".into());
+        w.check = Some("예시3 확인".into());
+        w.sheet = vec![SheetPart {
+            id: "summary".into(),
+            title: Some("예시3 표제".into()),
+            folded: false,
+            body: SheetBody::Text {
+                text: "예시3에 맞춤".into(),
+            },
+        }];
+        w
+    }
+
+    fn only_original_and_status(r: &ReadResponse) {
+        assert!(!serde_json::to_string(r).unwrap().contains("예시3"));
+        assert_eq!(r.said[0].text, "1번의 검색을 고쳐 줘.");
+        assert_eq!(r.parts.as_ref().unwrap()[0].text, r.said[0].text);
+        let w = &r.works[0].work;
+        assert_eq!(w.id, "w-1");
+        assert_eq!(w.questions[0].id, deciding().questions[0].id);
+        assert!(w.questions[0].options.is_empty());
+        assert!(w.sheet.is_empty() && w.decisions.is_empty());
+        assert_eq!(tabs(r)[0].1, ProjectState::Deciding);
+    }
+
+    #[tokio::test]
+    async fn failed_catalog_cannot_expose_a_name_only_in_another_works_display() {
+        let world = World::new();
+        let (port, policy) = connect(&world, 3);
+        record(&ledger(&world), vec![other_name()]);
+        let before = read(&world, 0).await;
+        assert!(serde_json::to_string(&before).unwrap().contains("예시3"));
+        for op in ["known", "status"] {
+            port.state.lock().unwrap().fails = Some(op);
+            only_original_and_status(&read(&world, 0).await);
+        }
+        port.state.lock().unwrap().fails = None;
+        policy.lock_during_read.store(true, Ordering::SeqCst);
+        only_original_and_status(&read(&world, 0).await);
+        port.state.lock().unwrap().listed.projects[2].project.locked = true;
+        let locked = read(&world, 0).await;
+        assert!(!serde_json::to_string(&locked).unwrap().contains("예시3"));
+        assert_eq!(
+            locked.works[0].work.questions[0].options.len(),
+            before.works[0].work.questions[0].options.len()
+        );
+        port.state.lock().unwrap().listed.projects[2].project.locked = false;
+        assert_eq!(read(&world, 0).await.works, before.works);
+    }
+
+    #[tokio::test]
+    async fn forgotten_or_reused_piece_sources_cannot_release_old_answers_or_display_text() {
+        use crate::domain::project_context::{
+            PieceKind, PieceRef, PieceStatus, ReadPiece, SourceKind,
+        };
+        let world = World::new();
+        let (port, _) = connect(&world, 3);
+        let db = ledger(&world);
+        let mut w = other_name();
+        w.decisions[0].borrowed = Some(PieceRef {
+            project_id: key(3).id,
+            piece_id: "old".into(),
+        });
+        record(&db, vec![w]);
+        let mut s = say("예시3에서 본 답");
+        s.who = Speaker::Akra;
+        s.read_pieces = vec![ReadPiece {
+            kind: PieceKind::Fact,
+            status: PieceStatus::Unchecked,
+            piece_id: "old".into(),
+            project_id: key(3).id,
+            ask: None,
+            text: "예시3에서 읽음".into(),
+            source_kind: SourceKind::Said,
+            source_ref: "3".into(),
+            source_version: None,
+            seen_at: START,
+            said_at: None,
+        }];
+        db.say(&s).unwrap();
+        let mut reply = say("예시3과 관련된 일");
+        reply.who = Speaker::Akra;
+        reply.work_id = Some("w-1".into());
+        db.say(&reply).unwrap();
+        let before = read(&world, 0).await;
+        assert_eq!(before.said[1].read_pieces, s.read_pieces);
+        let mut gone = port.state.lock().unwrap().listed.projects.remove(2);
+        only_original_and_status(&read(&world, 0).await);
+        gone.project.generation += 1;
+        gone.project.name = "다시 연 이름".into();
+        port.state.lock().unwrap().listed.projects.push(gone);
+        let reused = read(&world, 0).await;
+        only_original_and_status(&reused);
+        assert!(reused.said[1].read_pieces.is_empty());
+        assert_eq!(reused.said[1].text, reused.said[2].text);
+    }
+
+    #[tokio::test]
+    async fn a_deferred_call_is_not_running_and_masking_a_title_keeps_the_original_speech() {
+        use crate::domain::akra_work::attempt::Role;
+        let world = World::new();
+        let (port, _) = connect(&world, 3);
+        let db = ledger(&world);
+        let mut w = task(3);
+        w.goal = "예시3의 검색을 고쳐 줘.".into();
+        w.stage = WorkStage::Deciding;
+        record(&db, vec![w]);
+        let mut w = db.work("w-3").unwrap().unwrap();
+        let deferred = Attempt {
+            id: "plan-3".into(),
+            work_id: w.id.clone(),
+            chunk_id: None,
+            engine: Engine::Codex,
+            role: Role::Plan,
+            state: AttemptState::Deferred,
+            throw: None,
+            ..cycle::attempt()
+        };
+        db.save(
+            &mut w,
+            WorkChange {
+                attempts: &[deferred],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        port.state.lock().unwrap().listed.projects[2].project.locked = true;
+        let masked = read(&world, 0).await;
+        assert_eq!(masked.said[0].text, w.goal);
+        assert_eq!(
+            masked.works[0].work.goal,
+            "(잠긴 프로젝트)의 검색을 고쳐 줘."
+        );
+        assert!(masked.works[0].bots.is_empty());
+        assert_eq!(tabs(&masked), [("p3", ProjectState::Working, None)]);
+        port.state.lock().unwrap().listed.projects[2].project.locked = false;
+        assert_eq!(read(&world, 0).await.works[0].work.goal, w.goal);
+    }
+
+    #[tokio::test]
+    async fn off_keeps_the_existing_nonempty_response() {
+        let world = World::new();
+        let db = ledger(&world);
+        record(&db, vec![task(1)]);
+        let mut message = say("지금 하는 말");
+        message.workspace = Some("/work/예시3".into());
+        db.say(&message).unwrap();
+        let old = read(&world, 0).await;
+        let (port, _) = connect(&world, 3);
+        port.state.lock().unwrap().status.enabled = false;
+        let off = read(&world, 0).await;
+        assert_eq!(off, old);
+        let json = serde_json::to_value(off).unwrap();
+        for key in [
+            "projects",
+            "parts",
+            "lockChanges",
+            "others",
+            "deliveryProofs",
+        ] {
+            assert!(json.get(key).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_v3_is_distinct_from_off_and_old_responses() {
+        let world = World::new();
+        let old = read(&world, 0).await;
+        let (port, _) = connect(&world, 3);
+        let on = read(&world, 0).await;
+        assert_eq!(on.projects, Some(vec![]));
+        assert_eq!(on.parts, Some(vec![]));
+        assert_eq!(
+            on.others,
+            Some(OtherProjects {
+                count: 3,
+                working: 0
+            })
+        );
+        port.state.lock().unwrap().status.enabled = false;
+        let off = read(&world, 0).await;
+        assert_eq!(off, old);
+        let json = serde_json::to_value(off).unwrap();
+        for k in ["projects", "others", "parts", "lockChanges"] {
+            assert!(json.get(k).is_none());
+        }
+    }
+
+    /// SQLite를 열어 예약과 메시지를 읽고 실제 요청의 JSON 바이트까지 만든다.
+    #[tokio::test]
+    async fn read_300_projects_twenty_works_and_old_throws_on_sqlite() {
+        use crate::domain::akra_work::attempt::{MessageKind, Role, Throw, ThrowMessage};
+        let world = World::new();
+        use crate::adapter::outbound::db::sqlite_project_context_store::SqliteProjectContextStore;
+        use crate::adapter::outbound::db::sqlite_talk_index::SqliteTalkIndex;
+        use crate::application::port::outbound::project_context_store_port::ProjectContextStorePort;
+        use crate::application::service::project_context::pieces::{
+            ContextInputs, ProjectContextService,
+        };
+        use crate::domain::project_context::ReadProgress;
+        let store = Arc::new(SqliteProjectContextStore::new(&world.home.0));
+        let projects: Vec<_> = (1..=300)
+            .map(|i| Project {
+                id: key(i).id,
+                name: format!("예시{i}"),
+                aliases: vec![],
+                places: vec![],
+                generation: key(i).generation,
+                locked: false,
+            })
+            .collect();
+        store.add_projects(&projects).unwrap();
+        let status = store.configure(true, &[], false).unwrap();
+        let index = Arc::new(SqliteTalkIndex::open(&world.home.0).unwrap());
+        let inputs = ContextInputs {
+            now_ms: Box::new(|| START),
+            source: Box::new(|_, _, _| Ok(None)),
+            source_ids: Box::new(|_| Ok(vec![])),
+            reading: Box::new(|_| Ok(ReadProgress::default())),
+            meaning: Box::new(|_| panic!("read must not call a model")),
+            list_projects: Box::new(|_| panic!("read must not collect")),
+        };
+        let context = ProjectContextService::new(store, index, status, inputs);
+        let host = world.host();
+        assert!(host.connect_project_context(Arc::new(context)).is_ok());
+        host.connect_many_projects(true, Some(Arc::<Policy>::default()))
+            .unwrap();
+        let db = ledger(&world);
+        record(&db, (1..=20).map(task).collect());
+        let mut history = WorkBatch {
+            works: db.works().unwrap(),
+            ..Default::default()
+        };
+        for w in &history.works {
+            for i in 0..50 {
+                let id = format!("{}/past/{i}", w.id);
+                let messages = (0..3)
+                    .map(|part| ThrowMessage {
+                        request_id: format!("{id}/{part}"),
+                        kind: if part == 0 {
+                            MessageKind::First
+                        } else {
+                            MessageKind::Nudge
+                        },
+                        text: "검색 화면의 확인 결과를 알려 주세요.".into(),
+                        sent: None,
+                        not_sent: false,
+                    })
+                    .collect();
+                history.attempts.push(Attempt {
+                    id,
+                    work_id: w.id.clone(),
+                    chunk_id: Some(w.chunks[0].id.clone()),
+                    state: AttemptState::Dropped,
+                    engine: Engine::Dot,
+                    role: Role::Build,
+                    throw: Some(Throw {
+                        dot_id: "dot-1".into(),
+                        room_id: "room-1".into(),
+                        account: ACCOUNT.into(),
+                        messages,
+                    }),
+                    ..cycle::attempt()
+                });
+            }
+        }
+        db.many()
+            .unwrap()
+            .commit(&history, Limits::default())
+            .unwrap();
+        let mut times = vec![];
+        for _ in 0..10 {
+            let start = Instant::now();
+            let response = world
+                .host()
+                .request(WORK_READ_METHOD.into(), json!({"after":0}))
+                .await
+                .unwrap();
+            let bytes = serde_json::to_vec(&response).unwrap();
+            times.push(start.elapsed().as_micros());
+            assert_eq!(response["projects"].as_array().unwrap().len(), 20);
+            assert_eq!(response["others"]["count"], 280);
+            assert_eq!(response["works"][19]["dotRoom"]["roomId"], "room-1");
+            assert!(!bytes.is_empty());
+        }
+        times.sort_unstable();
+        println!(
+            "300 projects / 20 works / 1000 attempts / 3000 messages / RPC through JSON bytes (us) {times:?}"
+        );
+        assert!(times[9] < 100_000, "{times:?}");
+    }
+}
