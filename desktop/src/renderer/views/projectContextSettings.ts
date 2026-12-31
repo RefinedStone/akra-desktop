@@ -249,11 +249,12 @@ export function openContextSettings(link: ContextLink) {
     })),
     /** 켜기 전에는 목록이 바뀌고, 켠 뒤에는 읽기도 시작하거나 멈춘다. */
     readClaude: (read: boolean) => write("claude", async () => {
+      // 켜기 전의 목록은 이 답으로 달라진다. 답을 잃어도, 새 목록을 보기 전에는 켤 수 없다: 잠글 것을 보지 못한 채로 켜게 된다.
+      if (!view!.status.enabled) set({ ...view!, projects: null });
       const status = await askClaude(read);
       // 답을 기다리는 동안 설정을 닫았다.
       if (stopped && read && !status.enabled) await askClaude(false);
-      // 켜기 전의 목록은 이 답으로 달라진다. 새 목록을 보기 전에는 켤 수 없다: 잠글 것을 보지 못한 채로 켜게 된다.
-      return { status, projects: status.enabled ? view!.projects : null, note: status.enabled && !read ? { failed: false, text: t("projectContext.claudeStopped") } : null };
+      return { status, note: status.enabled && !read ? { failed: false, text: t("projectContext.claudeStopped") } : null };
     }),
     /** 켜지 않고 닫으면 고르면서 한 동의도 거둔다. 거두지 못하면 `begin` 이 거둔다. */
     dispose() {
