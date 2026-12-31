@@ -7,7 +7,8 @@ import contextRaw from "../../../../tests/fixtures/project_context_contract_v1.j
 import type { Chunk, Decision, ReadResult, Said } from "../../shared/akraWork";
 import { setLanguage } from "../../shared/i18n";
 import type { ListContextResult } from "../../shared/projectContext";
-import { activeWork, AkraWriteNotSent, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, installAkraSurface, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
+import { activeWork, AkraWriteNotSent, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, installAkraSurface, pieceKey, saveEdit, setPartOpen, startEdit, typeEdit, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
+import type { ContextSource } from "./contextSource";
 import { SheetBody } from "./SheetBody";
 import { AkraWorkspace } from "./AkraWorkspace";
 
@@ -396,6 +397,27 @@ describe("project context", () => {
     } } }));
   }
   const project = (locked: boolean): ListContextResult => ({ ...listed, projects: listed.projects.map((each) => ({ ...each, project: { ...each.project, locked } })) });
+
+  it("does not save a mark of a hidden name after other names were hidden during the edit", async () => {
+    const [first] = listed.pieces, edits: string[] = [];
+    const as = (text: string): ListContextResult => ({ ...listed, pieces: [{ ...first!, piece: { ...first!.piece, text } }] });
+    let context = as("(잠긴 프로젝트) 처럼 한다");
+    const from = { getSnapshot: () => context, edit: async ({ text }: { text: string }) => { edits.push(text); } } as unknown as ContextSource;
+    const save = async (text: string) => {
+      const key = pieceKey(first!.piece);
+      typeEdit(key, { text });
+      await saveEdit(from, key);
+      return useAkraSurface.getState().edits[key]?.failure;
+    };
+    startEdit(context.pieces[0]!.piece);
+    // 그 사이에 하나를 풀고 다른 것을 잠갔다. 표시의 수는 같다.
+    context = as("가게 처럼 (잠긴 프로젝트)");
+    expect(await save("(잠긴 프로젝트) 처럼 만든다")).toBe("akra.context.failed.hidden");
+    expect(await save("새로 만든다")).toBeUndefined();
+    startEdit(context.pieces[0]!.piece);
+    expect(await save("가게 (잠긴 프로젝트)")).toBeUndefined();
+    expect(edits).toEqual(["새로 만든다", "가게 (잠긴 프로젝트)"]);
+  });
 
   it("changes nothing while it is off, and adds only the structure button to a talk without read context", () => {
     for (const snapshot of [talk, ...Object.values(samples)]) expect(view(snapshot, null)).toBe(view(snapshot));

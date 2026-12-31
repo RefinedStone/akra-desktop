@@ -103,6 +103,7 @@ export const akra = {
   "akra.context.failed.missing": "이미 지웠거나 새 글로 바뀐 맥락입니다.",
   "akra.context.failed.invalid": "글을 비워 두거나 200자를 넘길 수 없습니다.",
   "akra.context.failed.secret": "비밀번호나 열쇠처럼 보이는 글이 있습니다. 그 부분을 빼 주세요.",
+  "akra.context.failed.hidden": "고치는 동안 가린 이름의 자리가 바뀌어 저장하지 않았습니다. 취소하고 다시 고쳐 주세요. (잠긴 프로젝트) 는 모두 두거나 모두 지워야 합니다.",
   "akra.context.failed.refused": "바꾸지 않았습니다. 글을 확인하고 다시 해 주세요.",
   "akra.context.failed.unknown": "바뀌었는지 확인하지 못했습니다. 다시 해 주세요.",
   "akra.map.open": "구조 보기",

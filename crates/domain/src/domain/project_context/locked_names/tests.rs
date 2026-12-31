@@ -52,12 +52,12 @@ fn a_folder_is_the_same_in_every_way_of_writing_it() {
 }
 
 #[test]
-fn a_name_is_hidden_as_a_word_with_what_is_attached_to_it() {
+fn an_english_name_is_hidden_as_a_word_and_a_korean_name_anywhere() {
     let names = LockedNames::new(
         &[
             locked("app", "/w/app"),
             Project {
-                aliases: vec!["온도계".into()],
+                aliases: vec!["온도계".into(), "날씨".into()],
                 ..locked("thermo", "/w/thermo")
             },
         ],
@@ -70,11 +70,17 @@ fn a_name_is_hidden_as_a_word_with_what_is_attached_to_it() {
             "(잠긴 프로젝트)은 (잠긴 프로젝트), (잠긴 프로젝트)-web, my_(잠긴 프로젝트), (잠긴 프로젝트).rs",
         ),
         ("application, webapp, app2", "application, webapp, app2"),
+        ("새app용 화면", "새(잠긴 프로젝트)용 화면"),
         (
             "온도계를 고친다. 온도계입니다. 새 온도계",
             "(잠긴 프로젝트)를 고친다. (잠긴 프로젝트)입니다. 새 (잠긴 프로젝트)",
         ),
-        ("온도계산", "온도계산"),
+        (
+            "온도계용 상자, 새온도계팀, 온도계2",
+            "(잠긴 프로젝트)용 상자, 새(잠긴 프로젝트)팀, (잠긴 프로젝트)2",
+        ),
+        // 다른 낱말의 안도 가린다. 이름이 새는 것보다 낫다.
+        ("온도계산, 봄날씨", "(잠긴 프로젝트)산, 봄(잠긴 프로젝트)"),
         // JSON 안의 줄바꿈은 두 글자이다.
         (r"첫 줄\napp 을 본다", r"첫 줄\n(잠긴 프로젝트) 을 본다"),
     ] {
@@ -145,23 +151,32 @@ fn a_quote_of_hidden_text_finds_its_place_in_the_source() {
         None
     );
     assert_eq!(LockedNames::default().quoted(source, quote), None);
+    // 가린 화면을 붙여 넣은 말에는 표시가 그대로 적혀 있다.
+    let pasted = "화면에는 (잠긴 프로젝트) 라고, 폴더에는 secret-shop 이라고 있다";
+    assert_eq!(LockedNames::default().quoted(pasted, pasted), Some(pasted));
+    assert_eq!(shop().quoted(pasted, &shop().mask(pasted)), Some(pasted));
 }
 
 #[test]
 fn an_edit_of_hidden_text_keeps_the_names_that_the_person_did_not_see() {
     let before = "secret-shop 의 표를 secret-shop 에서 옮긴다";
     let restored = |edited: &str| shop().restored(before, edited);
-    assert_eq!(restored(&shop().mask(before)), before);
+    assert_eq!(restored(&shop().mask(before)).unwrap(), before);
     assert_eq!(
-        restored("(잠긴 프로젝트) 의 표를 (잠긴 프로젝트) 에서 가져온다"),
+        restored("(잠긴 프로젝트) 의 표를 (잠긴 프로젝트) 에서 가져온다").unwrap(),
         "secret-shop 의 표를 secret-shop 에서 가져온다"
     );
-    // 가린 자리를 지웠으면 어느 이름인지 모른다. 사람이 쓴 그대로 적는다.
-    for edited in ["표를 (잠긴 프로젝트) 에서 옮긴다", "표를 옮긴다"] {
-        assert_eq!(restored(edited), edited);
-    }
-    // 되돌린 글이 상한을 넘으면 저장하지 못한다.
-    let long = LockedNames::new(&[locked(&"긴".repeat(60), "/w/long")], None, &[]);
-    let edited = format!("(잠긴 프로젝트) {}", "글".repeat(180));
-    assert_eq!(long.restored(&"긴".repeat(60), &edited), edited);
+    assert_eq!(restored("표를 옮긴다").unwrap(), "표를 옮긴다");
+    // 하나만 지웠거나 그 사이에 잠금을 풀었다. 어느 이름인지 모른다.
+    assert_eq!(restored("표를 (잠긴 프로젝트) 에서 옮긴다"), None);
+    let shown = shop().mask(before);
+    assert_eq!(LockedNames::default().restored(before, &shown), None);
+    // 원문에 이미 적힌 표시는 이름의 자리가 아니다.
+    assert_eq!(
+        shop().restored(
+            "(잠긴 프로젝트) 표시와 secret-shop",
+            "(잠긴 프로젝트) 표시, (잠긴 프로젝트)"
+        ),
+        Some("(잠긴 프로젝트) 표시, secret-shop".to_owned())
+    );
 }

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 import type { AnswerParams, ReadResult, SayParams, StopParams, WorkView } from "../../shared/akraWork";
-import type { ListContextResult, Piece } from "../../shared/projectContext";
+import { LOCKED_NAME, type ListContextResult, type Piece } from "../../shared/projectContext";
 import type { ContextSource } from "./contextSource";
 import { contextFailure, type ContextFailure, projectOf } from "./contextView";
 
@@ -194,6 +194,10 @@ export async function saveEdit(source: ContextSource, key: string): Promise<void
   if (project?.locked) return;
   if (!project) return changeEdit(key, { failure: context ? "akra.context.failed.missing" : context === null ? "akra.context.failed.off" : "akra.context.failed.unknown" });
   const ask = kind === "decision" ? edit.ask.trim() : null, text = edit.text.trim();
+  // 고치는 동안 다른 이름을 가렸으면 Gateway 는 표시가 어느 이름인지 모른다.
+  const shown = context?.pieces.find(({ piece }) => pieceKey(piece) === key)?.piece;
+  if (shown && (shown.text !== edit.piece.text || shown.ask !== edit.piece.ask) && `${ask}\n${text}`.includes(LOCKED_NAME))
+    return changeEdit(key, { failure: "akra.context.failed.hidden" });
   changeEdit(key, { saving: true, failure: null });
   try {
     await source.edit({ piece: { pieceId, projectId }, ask, text, expectedGeneration: project.generation });

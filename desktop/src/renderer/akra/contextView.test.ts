@@ -64,8 +64,8 @@ it("names the day of this computer, with the year when it is not this year", () 
 
 it("says why a change did not happen without repeating the Gateway text", () => {
   const code = (message: string, number = -32000) => contextFailure(new JsonRpcError(number, message));
-  expect(["project_context_disabled", "project_context_stale", "project_context_ask_person", "piece_missing", "invalid_piece", "secret_in_text", "cannot_cover"].map((each) => code(each)))
-    .toEqual(["off", "changed", "ask", "missing", "invalid", "secret", "refused"].map((each) => `akra.context.failed.${each}`));
+  expect(["project_context_disabled", "project_context_stale", "project_context_ask_person", "piece_missing", "invalid_piece", "secret_in_text", "hidden_names", "cannot_cover"].map((each) => code(each)))
+    .toEqual(["off", "changed", "ask", "missing", "invalid", "secret", "hidden", "refused"].map((each) => `akra.context.failed.${each}`));
   expect([code("project storage error", -32603), contextFailure(new Error("timeout"))]).toEqual(["akra.context.failed.unknown", "akra.context.failed.unknown"]);
   expect(charCount("가😀")).toBe(2);
 });

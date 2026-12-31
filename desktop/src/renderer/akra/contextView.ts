@@ -101,6 +101,7 @@ const FAILURES: Readonly<Record<string, ContextFailure>> = {
   piece_missing: "akra.context.failed.missing",
   invalid_piece: "akra.context.failed.invalid",
   secret_in_text: "akra.context.failed.secret",
+  hidden_names: "akra.context.failed.hidden",
 };
 
 /** 고치기, 고정, 지우기가 되지 않은 까닭이다. Gateway 의 글은 화면에 보이지 않는다. */

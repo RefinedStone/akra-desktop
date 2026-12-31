@@ -2665,9 +2665,9 @@ async fn an_earlier_answer_from_records_is_read_without_the_name_that_was_locked
     let hidden = read().await;
     assert_eq!(hidden["text"], "(잠긴 프로젝트) 처럼 하기로 했습니다.");
     assert_eq!(hidden["readPieces"][0]["text"], "(잠긴 프로젝트) 처럼 한다");
-    // 무엇이 잠겼는지 모르면 출처를 보이지 않는다.
+    // 무엇이 잠겼는지 모르면 답도 출처도 보이지 않는다.
     context.state.lock().unwrap().fails = Some("known");
-    assert!(read().await["readPieces"].is_null());
+    assert!(!read().await.to_string().contains("sample-secret"));
     context.state.lock().unwrap().fails = None;
     context.state.lock().unwrap().listed.projects[0]
         .project

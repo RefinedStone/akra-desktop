@@ -103,6 +103,7 @@ export const akra = {
   "akra.context.failed.missing": "This context was already deleted or replaced.",
   "akra.context.failed.invalid": "The text cannot be empty or longer than 200 characters.",
   "akra.context.failed.secret": "The text looks like it contains a password or key. Please remove that part.",
+  "akra.context.failed.hidden": "Nothing was saved because the hidden names changed during the edit. Cancel and edit again. Keep every (잠긴 프로젝트) mark, or remove them all.",
   "akra.context.failed.refused": "Nothing changed. Check the text and try again.",
   "akra.context.failed.unknown": "Could not confirm the change. Please try again.",
   "akra.map.open": "Show structure",

@@ -261,11 +261,11 @@ impl ProjectContextService {
         &self,
         reference: &PieceRef,
         generation: u64,
-        change: impl FnOnce(&mut Piece),
+        change: impl FnOnce(&mut Piece) -> ContextResult<()>,
     ) -> ContextResult<Piece> {
         self.project(&reference.project_id, generation)?;
         let mut piece = self.active(reference)?;
-        change(&mut piece);
+        change(&mut piece)?;
         rules::validate_piece(&piece).map_err(|_| refused("invalid_piece"))?;
         self.store
             .save_piece(&piece, None, generation)
@@ -402,10 +402,16 @@ impl ProjectContextPort for ProjectContextService {
         let _state = self.enabled()?;
         let names = self.locked_names()?;
         let mut piece = self.save_change(&request.piece, request.expected_generation, |piece| {
+            let restored = |before: &str, edited: &str| {
+                let text = names.restored(before, edited);
+                text.ok_or_else(|| refused("hidden_names"))
+            };
             let before = piece.ask.as_deref().unwrap_or_default();
-            piece.ask = request.ask.map(|ask| names.restored(before, &ask));
-            piece.text = names.restored(&piece.text, &request.text);
+            let ask = request.ask.map(|ask| restored(before, &ask));
+            piece.ask = ask.transpose()?;
+            piece.text = restored(&piece.text, &request.text)?;
             piece.author = PieceAuthor::Person {};
+            Ok(())
         })?;
         names.hide_quote(&mut piece);
         Ok(piece)
@@ -415,7 +421,8 @@ impl ProjectContextPort for ProjectContextService {
         let _state = self.enabled()?;
         let names = self.locked_names()?;
         let mut piece = self.save_change(&request.piece, request.expected_generation, |piece| {
-            piece.pinned = request.pinned
+            piece.pinned = request.pinned;
+            Ok(())
         })?;
         names.hide_quote(&mut piece);
         Ok(piece)

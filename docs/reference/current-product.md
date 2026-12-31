@@ -1927,11 +1927,12 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   unless it is the current project or the request grants it.
   - Text of other projects can say the name or the folder of a locked project. The answer of a search, the text that goes
     to a bot, and the quotes on the screen show `(잠긴 프로젝트)` in its place. The ledger and the index keep the original
-    text, so unlocking brings it back. An edit of a quote keeps the hidden name when the marks stay. A name is a whole
-    word: `-`, `_`, `/`, and `.` end a word, and a Korean particle can follow it. A name that is a common word hides that
-    word everywhere.
+    text, so unlocking brings it back. An edit of a quote keeps the hidden name when the marks stay. A name in
+    English letters and digits is hidden as a whole word; every other character ends the word. A name with a Korean
+    letter is hidden wherever its letters are, also inside a longer word, so a short common name hides much text.
   - Not hidden: words that the user says, text that a bot wrote in a work before the lock, a path in another encoding
-    (`%20`), and the name of a forgotten project. Akra does not keep that name, so it cannot find it.
+    (`%20`), an English name joined to other English letters (`myShopApi`), and the name of a
+    forgotten project. Akra does not keep that name, so it cannot find it.
 - Search model: Desktop can download one model (`multilingual-e5-small`, 135 MB) for a search by meaning. It asks
   for this apart from the other answers, and shows the size, the source (Hugging Face, which sees the IP address), and
   that no conversation text is sent there. It offers this only when the Gateway answers `akra/project/model`, which is
