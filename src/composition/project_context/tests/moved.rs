@@ -147,6 +147,43 @@ fn a_repository_that_locked_itself_is_not_written_to_and_locks_itself_again() {
     assert!(!has_identity(&moved));
 }
 
+/// 식별자가 없을 때 옮겼으므로 저장소 하나에 프로젝트가 둘이다. 식별자는 잠근 쪽만 안다. 앞의 폴더로 되돌리면 폴더는 잠기지
+/// 않은 쪽에도 맞는다. 그래도 잊은 쪽이나 잠근 쪽이 이긴다. 자리를 배운 뒤의 두 번째 대화도 같다.
+#[test]
+fn a_folder_that_an_unlocked_project_knew_belongs_to_the_forgotten_or_locked_one() {
+    for forgets in [true, false] {
+        let world = World::new();
+        let shop = world.shop();
+        world.turn_on();
+        world.collected(4);
+        let moved = format!("{shop}-moved");
+        std::fs::rename(&shop, &moved).unwrap();
+        world.say("talk-new", "shop-moved", &[NEW]);
+        assert_eq!(world.shops().len(), 2);
+        world.collected(5);
+        world.lock("shop-moved");
+        until("an identity", || world.knows("shop-moved"));
+        if forgets {
+            world.forget("shop-moved");
+        }
+        std::fs::rename(&moved, &shop).unwrap();
+        for (talks, id) in [(2, "talk-back"), (3, "talk-again")] {
+            world.say(id, "shop", &[NEW]);
+            let mut expected = vec![("shop".to_owned(), false, 1)];
+            if !forgets {
+                expected.push(("shop-moved".to_owned(), true, talks));
+            }
+            let mut shops = world.shops();
+            shops.sort();
+            assert_eq!(shops, expected);
+            world.collected(if forgets { 4 } else { 4 + talks });
+        }
+        assert!(!world.knows("shop"));
+        assert_eq!(world.stored(NEW), !forgets);
+        assert_eq!(world.texts("간판"), [OLD]);
+    }
+}
+
 /// 잠글 때 만든 식별자 때문에 잊은 저장소가 돌아오지 않는다. 잊은 뒤에 폴더를 옮겨도, 식별자가 생겨도 같다.
 #[test]
 fn a_forgotten_repository_does_not_come_back_with_its_identity() {

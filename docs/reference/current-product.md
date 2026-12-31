@@ -1993,6 +1993,11 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   project names of the works until it has read the list again.
 - `akra/project/forget` deletes the pieces and the index of a project. Its conversations are not collected again,
   also after the switch is turned off and on. The conversation with Akra stays, with the text that each answer read.
+  A new repository in the folder of a forgotten project does not appear in the context. In another folder it appears.
+- A lock stays when the folder of a repository is moved or renamed. For this, a lock by the user writes the small file
+  `.git/akra-repository-id`, the same file that Akra writes when it opens a repository. Nothing is written for a project
+  that Akra locked itself. Where the file cannot be written, and for a folder without Git, the lock is for that folder
+  only. A copy of the whole folder is the same project. A new clone is another project.
 - Limits: a ledger or index that cannot be read is an error (`project storage error`), not "off" or an empty list;
   the Gateway and conversations continue. The list needs the Codex server, and so do turning context on and
   the Claude Code answer while it is on. Without it they are refused with `project_list_unavailable` and change nothing.
