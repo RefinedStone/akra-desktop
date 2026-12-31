@@ -22,8 +22,8 @@ pub struct TalkMeaningService {
     vectors: Arc<dyn TalkVectorPort>,
     embedder: Arc<dyn TextEmbedderPort>,
     idle: Box<dyn Fn() -> bool + Send + Sync>,
-    /// 맥락이 켜져 있다.
-    enabled: Box<dyn Fn() -> StoreResult<bool> + Send + Sync>,
+    /// 맥락이 켜져 있고, 사람이 읽기를 멈추지 않았다.
+    allowed: Box<dyn Fn() -> StoreResult<bool> + Send + Sync>,
     /// 모델을 놓으라고 했다. 파일이 아직 있어도 쓰지 않는다.
     stopped: AtomicBool,
     /// 모델이 있는데 마지막 글을 벡터로 바꾸지 못했다. 다음 일이 왔을 때 다시 해 본다.
@@ -36,13 +36,13 @@ impl TalkMeaningService {
         vectors: Arc<dyn TalkVectorPort>,
         embedder: Arc<dyn TextEmbedderPort>,
         idle: Box<dyn Fn() -> bool + Send + Sync>,
-        enabled: Box<dyn Fn() -> StoreResult<bool> + Send + Sync>,
+        allowed: Box<dyn Fn() -> StoreResult<bool> + Send + Sync>,
     ) -> Self {
         Self {
             vectors,
             embedder,
             idle,
-            enabled,
+            allowed,
             stopped: AtomicBool::new(false),
             broken: AtomicBool::new(false),
             working: Mutex::new(()),
@@ -109,8 +109,8 @@ impl TalkMeaningService {
             };
             made.push(TalkVectors { talk, windows });
         }
-        // 사용자의 턴이 시작되어 멈췄어도 만든 것은 넣는다. 맥락을 껐으면 아무것도 적지 않는다.
-        if !made.is_empty() && (self.enabled)().map_err(storage)? {
+        // 사용자의 턴이 시작되어 멈췄어도 만든 것은 넣는다. 맥락을 껐거나 읽기를 멈췄으면 아무것도 적지 않는다.
+        if !made.is_empty() && (self.allowed)().map_err(storage)? {
             vectors.put_vectors(&made).map_err(storage)?;
         }
         Ok(made.len() == BATCH)
@@ -141,7 +141,7 @@ impl TalkMeaningService {
 
     fn may_go(&self) -> ContextResult<bool> {
         let wanted = !self.stopped.load(Ordering::SeqCst) && (self.idle)();
-        Ok(wanted && (self.enabled)().map_err(storage)?)
+        Ok(wanted && (self.allowed)().map_err(storage)?)
     }
 
     /// 지금 모델의 벡터만 있는 색인이다. Akra 가 다른 모델로 바뀌었으면 앞의 것은 여기서 없어지고 처음부터 다시 만든다.

@@ -91,7 +91,7 @@ async fn a_downloaded_model_finds_other_words_until_it_is_let_go() {
 
 /// 켜기 전에는 파일을 만들지 않고 모델을 부르지 않는다. 켠 뒤에는 요청이 없어도 폴더를 보고 만든다.
 #[test]
-fn the_model_waits_for_the_context_and_for_the_turn_of_the_user() {
+fn the_model_waits_for_the_context_the_turn_and_the_reading_of_the_user() {
     let world = World::new();
     world.model.here.store(true, Ordering::SeqCst);
     let empty = ModelStatus {
@@ -119,5 +119,14 @@ fn the_model_waits_for_the_context_and_for_the_turn_of_the_user() {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(model(&world, None), held);
     turn.turn_running("talk-seat", false);
+    ready(&world);
+
+    // 사람이 읽기를 멈추면 모으기가 쉬는 틈에 시작하지 않는다.
+    model(&world, Some(false));
+    world.context().set_reading(false).unwrap();
+    assert_eq!(model(&world, Some(true)), held);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(model(&world, None), held);
+    world.context().set_reading(true).unwrap();
     ready(&world);
 }
