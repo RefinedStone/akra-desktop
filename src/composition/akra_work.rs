@@ -266,4 +266,4 @@ mod tests;
 pub(crate) use tests::World as AkraWorkTestWorld;
 
 #[cfg(test)]
-pub(super) use tests::many_gateway::dots as fixture_dots;
+pub(super) use tests::many_gateway::{dots as fixture_dots, fixture_directory};
