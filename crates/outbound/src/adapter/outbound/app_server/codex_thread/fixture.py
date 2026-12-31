@@ -60,7 +60,7 @@ for line in sys.stdin:
         continue
     if method == "initialize":
         assert params["capabilities"]["experimentalApi"]
-        version = "0.144.6" if scenario == "old_codex" else "0.145.0"
+        version = "0.144.6" if scenario.startswith("old_codex") else "0.145.0"
         result = {"userAgent": f"akra-codex-delegation/{version} (fixture)", "platformFamily": "unix", "platformOs": "linux"}
     elif method == "account/read":
         assert params == {"refreshToken": False}
@@ -95,7 +95,7 @@ for line in sys.stdin:
             servers = {"managed_server": {"command": "x", "enabled": True}}
         plugins = {"user-plugin@market": {"enabled": True}} if scenario == "user_mcp" else {}
         result = {"config": {"mcp_servers": servers, "plugins": plugins, "hooks": None,
-                             "features": applied, "skills": {"include_instructions": scenario == "skills_on"},
+                             "features": applied, "skills": {"include_instructions": scenario.endswith("skills_on")},
                              "web_search": "disabled", "model_provider": "openai",
                              "chatgpt_base_url": "https://chatgpt.com/backend-api/",
                              "openai_base_url": {"wrong_endpoint": "https://example.invalid",
@@ -116,7 +116,7 @@ for line in sys.stdin:
         assert params["sandbox"] == "read-only"
         assert params["approvalPolicy"] == "never"
         assert params["config"]["web_search"] == "disabled"
-        assert params["config"].get("agents") == (None if scenario == "old_codex" else {"enabled": False})
+        assert params["config"]["agents"] == {"enabled": False}
         assert params["config"]["skills"] == {
             "include_instructions": False, "config": [{"path": "/skills/named/SKILL.md", "enabled": False}]}
         assert params["environments"] == params["runtimeWorkspaceRoots"] == []

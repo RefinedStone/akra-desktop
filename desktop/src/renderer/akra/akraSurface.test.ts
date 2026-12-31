@@ -52,7 +52,15 @@ describe("Akra sheet contract", () => {
     const off = view({ ...samples.question!, answering: false, listening: "failed" });
     expect(off).toContain("Akra는 아직 답할 수 없습니다.");
     expect(off).not.toContain('data-testid="akra-listen"');
+    // 옛 Codex 는 지금 판과 할 일을 말한다. 기획만 쉬어도 보인다. 다시 듣는 동안에는 듣는다고 한다.
+    for (const listening of ["failed", undefined] as const) {
+      const old = view({ ...samples.question!, listening, oldCodex: "0.144.0" });
+      expect(old).toContain("Codex 0.145.0 이상이 필요합니다. 지금은 0.144.0입니다. Codex를 업데이트해 주세요.");
+      expect(old).toContain('data-testid="akra-listen"');
+    }
+    expect(view({ ...samples.question!, listening: "now", oldCodex: "0.144.0" })).toContain("Akra가 듣는 중입니다…");
     setLanguage("en");
+    expect(view({ ...samples.question!, oldCodex: "0.144.0" })).toContain("This needs Codex 0.145.0 or later. You have 0.144.0. Please update Codex.");
     expect(view({ ...samples.question!, listening: "failed" })).toMatch(/couldn’t reply.*>Retry</);
   });
 

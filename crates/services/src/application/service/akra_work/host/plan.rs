@@ -41,6 +41,9 @@ impl AkraWorkHost {
         let Some(planner) = self.planner.get() else {
             return Ok(Step::Idle);
         };
+        if self.waits_for_codex(planner.bot.as_ref(), planner.settings.as_ref()) {
+            return Ok(Step::Idle);
+        }
         let service = PlanService {
             specialist: SpecialistService {
                 ledger: self.store.as_ref(),

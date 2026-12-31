@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 
 import type { Question, ReadResult, Said, WorkView } from "../../shared/akraWork";
 import { t } from "../../shared/i18n";
+import { codexTooOldNote } from "../session/codexVersion";
 import type { ListContextResult } from "../../shared/projectContext";
 import { isNewLineKey, isSendKey } from "../conversation/composerKeys";
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
@@ -83,14 +84,15 @@ function Sheet({ view, source, context, children }: { view: WorkView; source: Ak
   </section>;
 }
 
-/** The one line under the input: whether Akra replies, is listening now, or could not reply. */
+/** The one line under the input: whether Akra replies, is listening now, needs a newer Codex, or could not reply. */
 function Note({ snapshot, source }: { snapshot: ReadResult; source: AkraSurfaceSource }) {
   const text = !snapshot.answering ? "akra.notAnswering"
     : snapshot.listening === "now" ? "akra.listening"
-    : snapshot.listening === "failed" ? "akra.listenFailed" : "akra.keepTalking";
+    : snapshot.oldCodex || snapshot.listening === "failed" ? "akra.listenFailed" : "akra.keepTalking";
+  const failed = text === "akra.listenFailed";
   return <div className="akra-line">
-    <p className="akra-dim" role="status" data-testid="akra-note">{t(text)}</p>
-    {text === "akra.listenFailed" && <button type="button" className="akra-link" data-testid="akra-listen"
+    <p className="akra-dim" role="status" data-testid="akra-note">{failed && snapshot.oldCodex ? codexTooOldNote(snapshot.oldCodex) : t(text)}</p>
+    {failed && <button type="button" className="akra-link" data-testid="akra-listen"
       onClick={() => void source.listen().catch(() => undefined)}>{t("common.retry")}</button>}
   </div>;
 }

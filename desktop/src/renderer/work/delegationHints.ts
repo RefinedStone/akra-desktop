@@ -1,4 +1,8 @@
 import { t } from "../../shared/i18n";
+import { codexTooOldNote } from "../session/codexVersion";
+
+/** 뒤에 지금 판이 붙는다. */
+const CODEX_TOO_OLD = "codex_too_old:";
 
 const WORDS: Readonly<Record<string, string>> = {
   ready: t("common.ready"), unavailable: t("work.unavailable"), quota: t("work.quota"), open: t("work.circuitOpen"),
@@ -27,11 +31,12 @@ const WORDS: Readonly<Record<string, string>> = {
 /** ChatGPT 의 계정이 Codex 의 계정과 같은지이다. 화면의 글은 `delegationWord` 가 준다. */
 export type AccountStatus = "login_required" | "mismatch" | "match" | "unknown";
 
-export const delegationWord = (value: string): string => WORDS[value] ?? value;
+export const delegationWord = (value: string): string => value.startsWith(CODEX_TOO_OLD) ? t("work.codexUnavailable") : WORDS[value] ?? value;
 
 /** What the user can do about a backend reason. The Codex backend uses the Codex app's own login. */
 export function backendHint(reason: unknown): string | undefined {
   if (reason === "codex_auth_unavailable") return t("work.codexLoginHint");
+  if (typeof reason === "string" && reason.startsWith(CODEX_TOO_OLD)) return codexTooOldNote(reason.slice(CODEX_TOO_OLD.length));
   if (reason === "codex_config_incompatible") return t("work.isolationHint");
   if (reason === "chat_launcher_busy") return t("work.launcherHint");
   if (reason === "chat_home_migration_broken") return t("work.recordsUnknownHint");

@@ -196,6 +196,9 @@ impl AkraWorkHost {
             self.changes.send_replace(());
             return Ok((closed, None));
         }
+        if self.waits_for_codex(connection.bot.as_ref(), connection.settings.as_ref()) {
+            return Ok((Step::Idle, None));
+        }
         self.look_late(&before, &attempts);
         let work = read()?;
         let github = self.look.pull_port(&work)?;

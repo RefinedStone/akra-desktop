@@ -183,7 +183,7 @@ impl AgentBackendPort for CodexThreadDriver {
             let backend = self.backend.clone();
             let readiness = tokio::task::spawn_blocking(move || backend.readiness())
                 .await
-                .unwrap_or(Err(UNAVAILABLE));
+                .unwrap_or_else(|_| Err(UNAVAILABLE.into()));
             BackendHealth {
                 status: BackendStatus {
                     state: if readiness.is_ok() {
@@ -191,7 +191,7 @@ impl AgentBackendPort for CodexThreadDriver {
                     } else {
                         BackendState::Unavailable
                     },
-                    reason: readiness.err().map(str::to_owned),
+                    reason: readiness.err(),
                 },
                 retry_at: None,
                 name: None,

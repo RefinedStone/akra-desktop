@@ -16,6 +16,7 @@ use super::connection::{
     AppServerApprovalMode, AppServerConnection, AppServerConnectionConfig,
     AppServerTurnInterruptSignal,
 };
+use super::gateway_upstream::read_codex_version;
 use super::{AppServerEventSender, AppServerEventTrySendError, protected_thread_workspace};
 use crate::adapter::outbound::openai_review::redacted;
 use crate::application::port::conversation_stream::ConversationStreamEvent;
@@ -35,6 +36,12 @@ const MAX_TEXT_BYTES: usize = 1_048_576;
 const AUTH_UNAVAILABLE: &str = "codex_auth_unavailable";
 const UNAVAILABLE: &str = "codex_unavailable";
 const CONFIG_INCOMPATIBLE: &str = "codex_config_incompatible";
+/// 격리한 호출 (봇, 읽기 전용 위임, 이슈 판정) 이 받는 가장 낮은 Codex 이다. 옛 판은 `agents.enabled=false` 를 모르고, 그
+/// 가운데 0.144.0 은 모델 목록이 정한 sub-agent 도구로 사용자의 agent 역할을 보낸다 (#4658). 보통 대화는 이 판을 보지 않는다.
+const MIN_CODEX: [u32; 3] = [0, 145, 0];
+/// 상태의 까닭이다. 뒤에 지금 판을 붙인다. 화면은 이것을 나누어 할 일과 함께 보인다.
+const CODEX_TOO_OLD: &str = "codex_too_old:";
+const MAX_VERSION_CHARS: usize = 32;
 const CHATGPT_BASE_URL: &str = "https://chatgpt.com/backend-api/";
 const DISABLED_FEATURES: &[&str] = &[
     "shell_tool",
@@ -80,6 +87,10 @@ pub(crate) struct CodexThreadRequest<'a> {
 }
 
 impl AkraWorkBotPort for CodexThreadBackend {
+    fn old_codex(&self) -> Option<String> {
+        installed_old_codex()
+    }
+
     fn read(
         &self,
         request: AkraWorkBotRequest<'_>,
@@ -136,9 +147,10 @@ impl CodexThreadBackend {
         Ok(())
     }
 
-    pub fn readiness(&self) -> std::result::Result<(), &'static str> {
+    pub fn readiness(&self) -> std::result::Result<(), String> {
         let directory = IsolatedDirectory::create().map_err(|_| UNAVAILABLE)?;
         let (mut connection, _, home) = self.connect_authenticated(&directory)?;
+        refuse_old_codex(&connection)?;
         prepare_thread(&mut connection, &directory.cwd, &home, None, "")
             .map_err(|_| UNAVAILABLE)?;
         Ok(())
@@ -147,14 +159,12 @@ impl CodexThreadBackend {
     fn connect_authenticated(
         &self,
         directory: &IsolatedDirectory,
-    ) -> std::result::Result<
-        (AppServerConnection, AppServerTurnInterruptSignal, PathBuf),
-        &'static str,
-    > {
+    ) -> std::result::Result<(AppServerConnection, AppServerTurnInterruptSignal, PathBuf), String>
+    {
         let signal = AppServerTurnInterruptSignal::default();
         let (mut connection, home) = self.connect(directory, signal.clone())?;
         if !subscription_available(&mut connection)? {
-            return Err(AUTH_UNAVAILABLE);
+            return Err(AUTH_UNAVAILABLE.into());
         }
         Ok((connection, signal, home))
     }
@@ -207,6 +217,7 @@ impl CodexThreadBackend {
             let (mut connection, signal, home) = self
                 .connect_authenticated(&directory)
                 .map_err(anyhow::Error::msg)?;
+            refuse_old_codex(&connection).map_err(anyhow::Error::msg)?;
             let thread = prepare_thread(
                 &mut connection,
                 &directory.cwd,
@@ -373,7 +384,7 @@ impl CodexThreadBackend {
         &self,
         directory: &IsolatedDirectory,
         signal: AppServerTurnInterruptSignal,
-    ) -> std::result::Result<(AppServerConnection, PathBuf), &'static str> {
+    ) -> std::result::Result<(AppServerConnection, PathBuf), String> {
         let home = self.codex_home(directory).map_err(|_| UNAVAILABLE)?;
         // Read only the user's configuration, never the credential file. Known
         // enabled MCP servers are off before the very first process is spawned.
@@ -382,8 +393,11 @@ impl CodexThreadBackend {
         let mut connection = self
             .spawn(directory, &home, &disable, signal)
             .map_err(|_| UNAVAILABLE)?;
-        read_checked_config(&mut connection, &directory.cwd)?;
-        read_checked_features(&mut connection)?;
+        // 옛 판은 아래의 확인도 넘지 못할 수 있다. 그때에도 할 일은 Codex 를 올리는 것이다.
+        let old = refuse_old_codex(&connection).err();
+        read_checked_config(&mut connection, &directory.cwd)
+            .and_then(|()| read_checked_features(&mut connection))
+            .map_err(|reason| old.unwrap_or_else(|| reason.into()))?;
         Ok((connection, home))
     }
 
@@ -558,9 +572,7 @@ fn prepare_thread(
     let mut overrides = workspace.config;
     overrides.insert("web_search".into(), json!("disabled"));
     overrides.insert("sandbox_read_only".into(), json!({"network_access":false}));
-    if can_switch_agents_off(&connection.user_agent) {
-        overrides.insert("agents".into(), json!({"enabled":false}));
-    }
+    overrides.insert("agents".into(), json!({"enabled":false}));
     overrides.insert(
         "skills".into(),
         json!({"include_instructions":false, "config":every_skill_off(connection, &workspace.cwd)?}),
@@ -626,15 +638,35 @@ fn every_skill_off(connection: &mut AppServerConnection, cwd: &str) -> Result<Ve
         .collect()
 }
 
-/// 사용자가 만든 agent 역할의 이름과 설명은 `agents.enabled=false` 로만 요청에서 빠진다. 0.145.0 보다 옛 Codex 는
-/// 이 설정을 `enabled` 라는 역할로 읽어 시작을 거절한다 (0.144.6 실측). 그 판에서는 `features.multi_agent=false` 가 뺀다.
-/// 다만 0.144.0 은 모델 목록이 정한 `gpt-5.6-*` 의 sub-agent 도구를 남긴다. `luna` 가 도구를 찾아보면 역할이 나간다 (#4658).
-fn can_switch_agents_off(user_agent: &str) -> bool {
-    let version = user_agent.split_once('/').map_or("", |(_, rest)| rest);
-    let mut numbers = version
-        .split('.')
-        .map_while(|part| part.parse::<u32>().ok());
-    (numbers.next(), numbers.next()) >= (Some(0), Some(145))
+/// 부르기 전에 보는 옛 판이다. 답을 기억하지 않는다: Gateway 가 켜진 동안에도 판을 올리거나 내릴 수 있다.
+pub(crate) fn installed_old_codex() -> Option<String> {
+    old_codex_of(&AppServerConnectionConfig::installed_codex())
+}
+
+fn old_codex_of(config: &AppServerConnectionConfig) -> Option<String> {
+    old_codex(&read_codex_version(config)?)
+}
+
+fn refuse_old_codex(connection: &AppServerConnection) -> std::result::Result<(), String> {
+    match old_codex(&connection.user_agent) {
+        Some(version) => Err(format!("{CODEX_TOO_OLD}{version}")),
+        None => Ok(()),
+    }
+}
+
+/// `codex-cli 0.144.0` 이나 `akra/0.144.0 (…)` 이 말하는 옛 판이다. 판을 읽지 못하거나 소스에서 만든 0.0.0 이면 옛 판으로
+/// 보지 않는다. 그것이 사실은 옛 판이면 `agents.enabled=false` 를 역할로 읽어 `thread/start` 를 거절한다.
+fn old_codex(told: &str) -> Option<String> {
+    let mut words = told.split(['/', ' ']);
+    let version = words.find(|word| word.starts_with(|c: char| c.is_ascii_digit()))?;
+    let (numbers, ahead) = version
+        .split_once('-')
+        .map_or((version, false), |(numbers, _)| (numbers, true));
+    let numbers: Vec<u32> = numbers.split('.').map_while(|it| it.parse().ok()).collect();
+    let old = numbers.len() == MIN_CODEX.len()
+        && numbers != [0, 0, 0]
+        && (numbers[..] < MIN_CODEX[..] || (numbers == MIN_CODEX && ahead));
+    old.then(|| version.chars().take(MAX_VERSION_CHARS).collect())
 }
 
 fn disabled_mcp_status(mcp: &Value) -> bool {

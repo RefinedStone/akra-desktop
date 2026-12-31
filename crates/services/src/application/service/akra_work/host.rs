@@ -28,10 +28,12 @@ use crate::application::port::inbound::akra_work_host_port::{
     WORK_ANSWER_METHOD, WORK_LISTEN_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD, WORK_STOP_METHOD,
 };
 use crate::application::port::inbound::project_context_port::ProjectContextPort;
+use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotPort;
 use crate::application::port::outbound::akra_work_store_port::{
-    AkraWorkStoreError, AkraWorkStorePort,
+    AkraWorkStoreError, AkraWorkStorePort, EngineSettingsPort,
 };
 use crate::domain::akra_work::attempt::{Attempt, Receipt};
+use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::{Budget, Chunk, ChunkState, Work, WorkRepository, WorkStage};
 
 /// 첫 말 하나, 묻기 둘 (답이 없을 때, 찾은 PR 이 이 일의 것인지), 고칠 것 둘이다 (plan 65 D2 §6).
@@ -56,6 +58,8 @@ pub struct AkraWorkHost {
     cycles: cycle::Cycles,
     listener: OnceLock<listen::Listener>,
     planner: OnceLock<plan::Planner>,
+    /// 마지막으로 봇을 부르려 할 때 본 옛 Codex 의 판이다.
+    old_codex: Mutex<Option<String>>,
     observing: AtomicBool,
     reading: AtomicBool,
     paused_wakes: Mutex<BTreeSet<(String, observe::TimerKind, i64)>>,
@@ -98,6 +102,7 @@ impl AkraWorkHost {
             cycles: cycle::Cycles::default(),
             listener: OnceLock::new(),
             planner: OnceLock::new(),
+            old_codex: Mutex::default(),
             observing: AtomicBool::new(false),
             reading: AtomicBool::new(false),
             paused_wakes: Mutex::new(BTreeSet::new()),
@@ -106,6 +111,40 @@ impl AkraWorkHost {
             throwing: Mutex::new(()),
             changes: watch::Sender::default(),
         })
+    }
+
+    /// 봇을 부르기 전에 본다. 옛 Codex 이면 부르지 않고 그 판을 화면에 알린다. 실패가 아니므로 예산과 시도를 쓰지 않고, 올린 뒤에
+    /// 사람의 말, 다시 시도, 새 시작에서 이어 한다.
+    fn waits_for_codex(
+        &self,
+        bot: &dyn AkraWorkBotPort,
+        settings: &dyn EngineSettingsPort,
+    ) -> bool {
+        let on = settings
+            .try_load()
+            .is_ok_and(|settings| settings.allows(Engine::Codex, None));
+        let found = on.then(|| bot.old_codex()).flatten();
+        let waits = found.is_some();
+        let mut known = self
+            .old_codex
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let changed = *known != found;
+        *known = found;
+        drop(known);
+        if changed {
+            self.changes.send_replace(());
+        }
+        waits
+    }
+
+    /// Codex 를 끄면 옛 판도 알리지 않는다: 부르지 않는다.
+    fn known_old_codex(&self) -> Option<String> {
+        let known = self
+            .old_codex
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        known.clone().filter(|_| self.answering())
     }
 
     /// 앞의 실행이 보냈는지 모르는 말을 방에서 찾아 적는다. 다시 보내지 않는다. 네트워크를 기다린다.
@@ -270,7 +309,10 @@ impl AkraWorkHostPort for AkraWorkHost {
                 WORK_STOP_METHOD => value(self.stop_work(conversation::parse(params)?)?),
                 WORK_READ_METHOD => value(self.read(conversation::parse(params)?)?),
                 WORK_LISTEN_METHOD => {
+                    self.look_at_codex();
                     self.listen();
+                    // 옛 Codex 때문에 쉬던 기획과 검토도 이어 한다.
+                    self.start_cycles();
                     Ok(Value::Object(Default::default()))
                 }
                 DOTS_THROW_METHOD => self.answer_throw(params),

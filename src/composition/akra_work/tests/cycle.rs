@@ -19,9 +19,14 @@ pub(super) struct FakeReviewBot {
     during: Mutex<Option<DuringReview>>,
     /// dot 의 말을 다음에 읽은 결과이다. 없으면 물음이 없다.
     pub(super) understood: Mutex<Option<Value>>,
+    old_codex: Mutex<Option<String>>,
 }
 
 impl AkraWorkBotPort for FakeReviewBot {
+    fn old_codex(&self) -> Option<String> {
+        self.old_codex.lock().unwrap().clone()
+    }
+
     fn read(&self, request: AkraWorkBotRequest<'_>, _: &AtomicBool, _: Duration) -> Result<String> {
         if request.data.contains("\"said\"") {
             let done = || json!({"result": "done", "line": "없음", "artifact": {"decisions": []}});
@@ -546,6 +551,22 @@ async fn a_cycle_that_is_off_calls_nothing() {
     world.assert_nothing_went_out();
     assert_eq!(world.work_of("w-1"), before);
     assert!(!world.host().has_pending_work());
+}
+
+/// 검토할 봇을 부를 수 없으면 새로 만들지도 않는다. 사람에게 실패를 묻지 않고, 올린 뒤의 말이 이어 한다.
+#[tokio::test(start_paused = true)]
+async fn a_cycle_waits_for_a_newer_codex_without_a_failure() {
+    let world = World::cycling(vec![work("w-1", &[("c-1", &[])])]);
+    *world.bot.old_codex.lock().unwrap() = Some("0.144.0".into());
+    let before = world.work_of("w-1");
+    world.start();
+    minutes(60).await;
+    world.assert_nothing_went_out();
+    assert_eq!(world.work_of("w-1"), before);
+
+    *world.bot.old_codex.lock().unwrap() = None;
+    world.say().await;
+    until(|| world.dots.sends() == 1).await;
 }
 
 /// 듣는 봇이다. 답하지 못하고 센다.

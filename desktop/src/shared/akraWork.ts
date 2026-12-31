@@ -56,6 +56,8 @@ export interface ReadResult {
   readonly answering?: boolean;
   /** 없으면 듣고 있지도 실패하지도 않았다. `failed` 이면 `listen` 으로 다시 듣는다. */
   readonly listening?: (typeof LISTENING)[number];
+  /** 설치한 Codex 가 너무 오래되어 봇을 부르지 않는다. 그 판이다. 올린 뒤 `listen` 으로 다시 한다. */
+  readonly oldCodex?: string;
 }
 
 export interface Said {

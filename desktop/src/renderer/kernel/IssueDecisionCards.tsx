@@ -4,7 +4,8 @@ import { T } from "../design/T";
 import { TaskCriteriaEditor } from "./TaskCriteriaEditor";
 import type { TaskAcceptanceCriterion, TaskAcceptanceChannel } from "./protocol";
 import type { IssueDecisionFactRecord, IssueDecisionRequestState } from "./protocol";
-import { ISSUE_ARBITER_WAIT_TEXT, issueDecisionAnswerOrigin } from "./issueArbiter";
+import { useDesktopStore } from "../session/desktopStore";
+import { issueArbiterWaitText, issueDecisionAnswerOrigin } from "./issueArbiter";
 import { issueDeadlineDateLabel, issueDecisionDeadline } from "./issueDecisionDeadline";
 import { issueDeliveryReview } from "./issueDeliveryReview";
 import { EMPTY_ISSUE_DECISION_DRAFT, ISSUE_DECISION_KIND_LABEL, ISSUE_DECISION_STATE_LABEL, decisionDraftIdentity, issueTextBytes, type IssueDecisionDraft, type ReadyIssueDetail } from "./issueInteractions";
@@ -33,6 +34,7 @@ function DecisionCard({ request, busy, stale = false, asOfUnixMs, state = reques
   draft?: IssueDecisionDraft;
   onDraftChange?(draft: IssueDecisionDraft): void;
 }) {
+  const codexVersion = useDesktopStore((state) => state.gateway?.codexVersion);
   const { option, note } = draft;
   const setOption = (option: string) => onDraftChange?.({ ...draft, option });
   const setNote = (note: string) => onDraftChange?.({ ...draft, note });
@@ -59,7 +61,7 @@ function DecisionCard({ request, busy, stale = false, asOfUnixMs, state = reques
       {!stale && <>
         <p className="issues-decision-question" data-testid="issue-decision-question">{decisionText(request.question, request.question_code)}</p>
         {arbiterWait && <div className="issues-inline-notice muted" data-testid="issue-arbiter-wait" data-reason={arbiterWait.reason}>
-          <p>{ISSUE_ARBITER_WAIT_TEXT[arbiterWait.reason]}</p>
+          <p>{issueArbiterWaitText(arbiterWait.reason, codexVersion)}</p>
           <p>{t("kernel.answerBelow")}</p>
         </div>}
         {answerOrigin && <p className="issues-inline-notice muted" data-testid="issue-decision-origin">{answerOrigin}</p>}

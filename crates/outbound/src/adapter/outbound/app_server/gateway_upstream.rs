@@ -627,7 +627,7 @@ fn codex_socket_argument(socket_path: &Path) -> String {
     }
 }
 
-fn read_codex_version(config: &AppServerConnectionConfig) -> Option<String> {
+pub(super) fn read_codex_version(config: &AppServerConnectionConfig) -> Option<String> {
     let mut command = codex_command(config).ok()?;
     command.arg("--version");
     let output = subprocess::command_output_with_timeout(

@@ -317,6 +317,19 @@ fn repeated_identical_dispatch_observes_and_rebinding_the_attempt_is_rejected() 
 }
 
 #[test]
+fn an_old_codex_is_refused_before_anything_is_claimed_or_sent() {
+    let driver = Arc::new(Driver::default());
+    let mut adapter = adapter(driver.clone());
+    adapter.old_codex = || Some("0.144.0".into());
+    assert!(adapter.configuration().is_err());
+    assert_eq!(
+        adapter.dispatch(request()).unwrap(),
+        Status::Unusable(Failure::Unavailable)
+    );
+    assert!(driver.state.lock().unwrap().calls.is_empty());
+}
+
+#[test]
 fn configuration_drift_or_unapproved_model_timeout_and_size_dispatch_nothing() {
     let driver = Arc::new(Driver::default());
     let current = Arc::new(Mutex::new(configuration()));

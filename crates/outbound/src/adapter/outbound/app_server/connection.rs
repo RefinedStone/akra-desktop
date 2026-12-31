@@ -327,6 +327,14 @@ impl Default for AppServerConnectionConfig {
 }
 
 impl AppServerConnectionConfig {
+    /// 설치한 Codex 의 판만 물을 때이다. 사용자의 설정과 Akra 의 skill 을 잇지 않는다.
+    pub(super) fn installed_codex() -> Self {
+        Self {
+            find_codex: Some(pinned_codex_command),
+            ..Self::default()
+        }
+    }
+
     /// Delegation runs on the user's own Codex login (`codex_home`). Tools are switched off with
     /// overrides, and `disable` lists extra `-c` values that turn off configured MCP servers and
     /// plugins. The caller verifies the effective config before it starts a thread.

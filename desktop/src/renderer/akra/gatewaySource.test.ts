@@ -68,6 +68,9 @@ it("passes on what the listener does, and a retry writes no speech", async () =>
     g.change();
     await vi.waitFor(() => expect(state().source?.getSnapshot().listening).toBe(listening));
   }
+  g.api.read = async () => ({ ...empty, answering: true, listening: "failed", oldCodex: "0.144.0" });
+  g.change();
+  await vi.waitFor(() => expect(state().source?.getSnapshot().oldCodex).toBe("0.144.0"));
   await state().source?.listen();
   expect(g.calls.at(-1)).toBe(methods.listen);
   expect(g.writes).toEqual([{}]);
