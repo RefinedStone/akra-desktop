@@ -11,6 +11,7 @@ use crate::domain::kernel_spec::ReasonCode;
 use crate::domain::planning::{TaskAcceptanceChannel, TaskAcceptanceCriterion};
 
 mod locks;
+mod pull_title;
 mod slot;
 
 const ATTEMPT: &str = "attempt-1";

@@ -27,6 +27,7 @@ use crate::application::port::outbound::planning_authority_port::{
     PlanningAuthorityDistributorDeliveryTarget, PlanningAuthorityDistributorQueueRecord,
     PlanningAuthorityOfficialRefreshRecoveryStatus, PlanningAuthorityPort,
 };
+use crate::application::port::outbound::project_context_store_port::ProjectContextStorePort;
 use crate::domain::parallel_mode::{
     ParallelModeAgentSessionDetailSnapshot, ParallelModeDeliveryTargetSnapshot,
     ParallelModeDistributorQueueItem, ParallelModeDistributorSnapshot, ParallelModeQueueItemState,
@@ -680,6 +681,7 @@ pub struct ParallelModeDistributorService {
     delivery_evidence: Arc<dyn TaskDeliveryEvidenceGatePort>,
     pub(super) issue_binding: Option<super::binding_action::IssueBindingActionConfiguration>,
     pub(super) delivery_safety_policy: ParallelModeDeliverySafetyPolicy,
+    pub(super) project_locks: Option<Arc<dyn ProjectContextStorePort>>,
 }
 
 struct DistributorEnqueuePreflight {
@@ -791,6 +793,7 @@ impl ParallelModeDistributorService {
             delivery_evidence: Arc::new(UnavailableTaskDeliveryEvidenceGate),
             issue_binding: None,
             delivery_safety_policy,
+            project_locks: None,
         }
     }
 
@@ -1469,6 +1472,7 @@ impl ParallelModeDistributorService {
             &integration_target.commit_sha,
             integration_is_published,
             &self.delivery_safety_policy.allow_autonomous_delivery,
+            self.project_locks.as_deref(),
         )?;
         if head.queue_state == ParallelModeQueueItemState::Done
             && let Some(target) = head.delivery_target.as_ref()

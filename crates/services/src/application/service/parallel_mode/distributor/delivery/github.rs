@@ -1,5 +1,7 @@
 use super::*;
 use crate::application::port::outbound::github_automation_port::GithubAutomationCapabilities;
+use crate::domain::project_context::locked_names::LockedNames;
+use crate::domain::project_context::rules::project_at;
 
 const AKRA_GITHUB_PR_MODE_ENV: &str = "AKRA_GITHUB_PR_MODE";
 const AKRA_GITHUB_PR_MODE_CONFIG_KEY: &str = "akra.githubPrMode";
@@ -203,6 +205,7 @@ pub(super) fn distributor_prepare_pull_request_or_skip(
     automation_permit: Option<&ParallelModeAutomationPermit>,
     claim_permit: &DistributorQueueHeadClaimPermit,
     autonomous_delivery_allowed: &Result<bool, String>,
+    project_locks: Option<&dyn ProjectContextStorePort>,
 ) -> Result<Vec<String>, String> {
     claim_permit.renew("pull request delivery policy inspection")?;
     let repo_root = resolution.context.repo_root.clone();
@@ -357,6 +360,7 @@ pub(super) fn distributor_prepare_pull_request_or_skip(
         evidence_gate,
         automation_permit,
         claim_permit,
+        project_locks,
     )?);
     if record.queue_state == ParallelModeQueueItemState::Blocked {
         return Ok(notices);
@@ -393,6 +397,7 @@ pub(super) fn distributor_ensure_pull_request(
     evidence_gate: &dyn TaskDeliveryEvidenceGatePort,
     automation_permit: Option<&ParallelModeAutomationPermit>,
     claim_permit: &DistributorQueueHeadClaimPermit,
+    project_locks: Option<&dyn ProjectContextStorePort>,
 ) -> Result<String, String> {
     // PR 조작은 push와 다른 capability지만, 직전 push 단계에서 갱신한 snapshot이 있으면 재사용한다.
     let repo_root = resolution.context.repo_root.clone();
@@ -523,15 +528,19 @@ pub(super) fn distributor_ensure_pull_request(
     )? {
         return Ok(notice);
     }
-    let pull_request = match github_automation.ensure_pull_request_for_delivery_target(
-        &repo_root,
-        &push_remote,
-        &credential_redacted_push_url,
-        &integration_branch,
-        &record.branch_name,
-        &build_distributor_pull_request_title(record),
-        &build_distributor_pull_request_body(record),
-    ) {
+    let own_root = &resolution.context.canonical_repo_root;
+    let shown = without_locked_names(record, project_locks, own_root);
+    let pull_request = match shown.and_then(|shown| {
+        github_automation.ensure_pull_request_for_delivery_target(
+            &repo_root,
+            &push_remote,
+            &credential_redacted_push_url,
+            &integration_branch,
+            &record.branch_name,
+            &build_distributor_pull_request_title(&shown),
+            &build_distributor_pull_request_body(&shown),
+        )
+    }) {
         Ok(pull_request) => pull_request,
         Err(error) => {
             return block_distributor_queue_record(
@@ -955,6 +964,32 @@ fn pull_request_readiness_error(
         ));
     }
     None
+}
+
+/// GitHub 는 이 PC 의 밖이다. 배정한 뒤에 잠근 이름도 나가지 않게, PR 을 여는 바로 앞에서 잠금을 읽는다 (#4740). 이 저장소의
+/// 이름은 가리지 않는다. 브랜치, 작업 id, 이슈의 주소는 찾아가는 자리이므로 그대로 둔다.
+fn without_locked_names(
+    record: &ParallelModeDistributorQueueRecord,
+    project_locks: Option<&dyn ProjectContextStorePort>,
+    own_root: &Path,
+) -> anyhow::Result<ParallelModeDistributorQueueRecord> {
+    let mut shown = record.clone();
+    let Some(locks) = project_locks else {
+        return Ok(shown);
+    };
+    let projects = locks
+        .projects()
+        .map_err(|error| anyhow::anyhow!("the project locks are unavailable: {error}"))?;
+    let own = project_at(&projects, &[own_root]).map(|project| project.id.as_str());
+    let names = LockedNames::new(&projects, own, &[]);
+    for text in [
+        &mut shown.task_title,
+        &mut shown.validation_summary,
+        &mut shown.authority_refresh_outcome,
+    ] {
+        *text = names.mask(text);
+    }
+    Ok(shown)
 }
 
 /*
