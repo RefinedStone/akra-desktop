@@ -1,9 +1,10 @@
 import { expect, it } from "vitest";
 
-import type { Said, Work, WorkView } from "../../shared/akraWork";
+import type { ProjectView, Said, Work, WorkView } from "../../shared/akraWork";
 import type { ListContextResult, ProjectPlace } from "../../shared/projectContext";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { canPick, charCount, contextFailure, dayOf, hidesText, pieceAt, projectOfWork, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
+import { projectContext } from "./manyProjects";
 
 const line = (number: number, extra: Partial<Said>): Said => ({ number, who: "akra", text: "", at: 0, workId: null, workspace: "/fixture", answers: [], ...extra });
 const offer = (...ids: string[]) => ids.map((projectId) => ({ projectId, name: projectId }));
@@ -15,6 +16,29 @@ it("hides a text when the full or short id of a seen project is locked or unknow
   const hides = (locked: boolean, ...seen: string[]) => hidesText(context(locked), { pastProjects: { text: seen } } as unknown as WorkView, "text");
   for (const seen of [id("b"), "bbbbbbbb"]) expect([hides(false, id("a"), seen), hides(true, id("a"), seen)]).toEqual([false, true]);
   for (const unknown of ["cccccccc", "*", ""]) expect(hides(false, "aaaaaaaa", unknown)).toBe(true);
+});
+
+it("checks borrowed decisions against source locks without adding tabs or reviving forgotten names", () => {
+  const id = "project-source-12345678";
+  const tab: ProjectView = { id: "target", name: "새 일", generation: 0, state: "deciding", reason: "answer", workIds: [] };
+  const source = (locked: boolean, generation = 0, key = id) =>
+    ({ talks: 1, project: { id: key, name: "지난 일", aliases: [], places: [], locked, generation } });
+  const visible = (projects: ListContextResult["projects"], tabs = [tab], stale?: true) =>
+    projectContext({ projects, pieces: [], stale }, tabs);
+  const hidden = (value: ReturnType<typeof projectContext>, ref = id) =>
+    hidesText(value, { pastProjects: { ask: [ref] } } as unknown as WorkView, "ask");
+  const borrower = visible([source(false)]);
+  expect(hidden(borrower)).toBe(false);
+  expect(hidden(borrower, "12345678")).toBe(false);
+  expect(borrower?.projects).toEqual([]);
+  expect(JSON.stringify(borrower)).not.toContain("지난 일");
+  expect(hidden(visible([source(true)]))).toBe(true);
+  expect(hidden(visible([]))).toBe(true);
+  expect(hidden(visible([source(false, 1)]))).toBe(true);
+  expect(hidden(visible([source(false)], [tab], true))).toBe(true);
+  expect(hidden(visible([source(false)], [{ ...tab, id, name: null }]))).toBe(true);
+  expect(hidden(visible([source(false)], [{ ...tab, id, generation: 1 }]))).toBe(true);
+  expect(hidden(visible([source(false), source(true, 0, "other-12345678")]), "12345678")).toBe(true);
 });
 
 it("splits a source at its first two colons only", () => {

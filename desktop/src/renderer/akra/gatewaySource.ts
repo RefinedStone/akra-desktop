@@ -221,6 +221,7 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
           throw new Error("Stale project snapshot");
         }
         // 알림보다 읽기 답이 앞설 수도 있다. 잠금이 달라진 증분을 옛 말에 붙이지 않는다.
+        if (delta.lockChanges !== undefined) context.observeLocks(delta.lockChanges);
         const unreadable = delta.projects?.some(project => project.reason === "unreadable");
         if (cursor && (unreadable || delta.lockChanges !== undefined && delta.lockChanges > lockChanges ||
             (snapshot.projects === undefined) !== (delta.projects === undefined))) {

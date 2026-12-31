@@ -48,13 +48,21 @@ export function displayProjects(read: ReadResult): ReadResult {
 
 export function projectContext(context: KnownContext, projects: readonly ProjectView[]): KnownContext {
   if (!context || context.stale) return undefined;
+  const tabs = new Map(projects.map(p => [p.id, p]));
+  const pastAccess = context.projects.map(({ project }) => {
+    const tab = tabs.get(project.id);
+    // 과거 출처에는 세대가 없다. 잊었다 다시 만난 프로젝트의 옛 글은 열지 않는다.
+    const locked = project.locked || project.generation !== 0 ||
+      (!!tab && (!sameProject(project, tab) || tab.name === null || tab.reason === "unreadable"));
+    return { id: project.id, locked };
+  });
   const visible = context.projects.flatMap(row => {
-    const tab = projects.find(p => sameProject(row.project, p));
-    if (!tab) return [];
+    const tab = tabs.get(row.project.id);
+    if (!tab || !sameProject(row.project, tab)) return [];
     return [{ ...row, project: { ...row.project, name: label(tab), locked: row.project.locked || tab.name === null } }];
   });
   const unlocked = new Set(visible.filter(p => !p.project.locked).map(p => p.project.id));
-  return { ...context, projects: visible, pieces: context.pieces.filter(row => unlocked.has(row.piece.projectId)) };
+  return { ...context, pastAccess, projects: visible, pieces: context.pieces.filter(row => unlocked.has(row.piece.projectId)) };
 }
 
 export function currentAssignment(snapshot: ReadResult, pick: AssignPart): boolean {

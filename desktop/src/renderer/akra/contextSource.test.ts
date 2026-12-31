@@ -99,6 +99,28 @@ it("hides the name of a new repository as soon as it is locked or forgotten", as
   }
 });
 
+it("rejects an older list when work/read sees the lock before the notification", async () => {
+  const g = setup();
+  g.source.subscribe(() => {});
+  await g.source.refresh();
+  const replies: ((result: ListContextResult) => void)[] = [];
+  g.replies[methods.list] = () => new Promise(done => replies.push(done));
+  const read = g.source.refresh();
+  await vi.waitFor(() => expect(replies).toHaveLength(1));
+  g.source.observeLocks(2);
+  expect(g.source.getSnapshot()?.stale).toBe(true);
+  replies[0]!(listed);
+  await vi.waitFor(() => expect(replies).toHaveLength(2));
+  expect(g.source.getSnapshot()?.stale).toBe(true);
+  g.source.observeLocks(1);
+  g.source.observeLocks(2);
+  replies[1]!({ projects: [], pieces: [] });
+  await read;
+  expect(g.source.getSnapshot()?.projects).toEqual([]);
+  expect(replies).toHaveLength(2);
+  g.source.dispose();
+});
+
 it("knows that it is off only after an answer, and asks again by itself after a failure", async () => {
   vi.useFakeTimers();
   try {
