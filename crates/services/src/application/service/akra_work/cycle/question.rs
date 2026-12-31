@@ -71,6 +71,11 @@ impl CycleService<'_> {
             }
         };
         // 예약한 뒤에 온 말도 함께 읽는다. 다시 예약하지 않는다.
+        if let Some(read) = last.filter(|it| it.state == AttemptState::Deferred) {
+            let mut pending = read.clone();
+            pending.state = AttemptState::Sending;
+            return self.put(&mut now.work.clone(), &[pending]).map(Some);
+        }
         if let Some(read) = last.filter(|it| it.state == AttemptState::Sending) {
             return self.read_words(now, read, &words.texts, cancel).map(Some);
         }
@@ -144,7 +149,9 @@ impl CycleService<'_> {
         let mut latest = self.read(&now.work.id)?;
         let mut failed = latest.attempt(&read.id).cloned();
         let failed = failed.as_mut().context("akra_attempt_missing")?;
-        if failed.state == AttemptState::Sending && latest.work.version != now.work.version {
+        if matches!(failed.state, AttemptState::Sending | AttemptState::Deferred)
+            && latest.work.version != now.work.version
+        {
             return Ok(Act::Moved);
         }
         tracing::warn!(error = %format!("{error:#}"), attempt = %read.id, "the words of the dot are not understood");

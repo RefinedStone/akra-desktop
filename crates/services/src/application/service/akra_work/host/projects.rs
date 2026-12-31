@@ -8,6 +8,10 @@ use crate::application::port::outbound::akra_work_project_port::RepositoryIssue;
 use crate::application::port::outbound::akra_work_store_port::{AkraWorkStoreError, WorkChange};
 use crate::application::service::akra_work::cycle::{Step, put_question};
 use crate::application::service::akra_work::listen::Guidance;
+use crate::domain::akra_work::{
+    attempt::{Attempt, AttemptState},
+    engine::Engine,
+};
 
 impl AkraWorkHost {
     /// 맥락의 쓰기와 예약을 지우는 사이에 꺼져도 같은 조각 id 로 다시 넣는다.
@@ -42,8 +46,22 @@ impl AkraWorkHost {
             Err(issue) => (Some(issue.guidance().into()), Step::AskPerson),
         };
         let blocked = warning.is_some();
-        if put_question(&mut next, "repository", warning) || next.project != work.project {
-            self.store.save(&mut next, WorkChange::default())?;
+        let deferred = if blocked {
+            self.throws.unsent(work)?
+        } else {
+            vec![]
+        };
+        if put_question(&mut next, "repository", warning)
+            || next.project != work.project
+            || !deferred.is_empty()
+        {
+            self.store.save(
+                &mut next,
+                WorkChange {
+                    attempts: &deferred,
+                    ..Default::default()
+                },
+            )?;
             self.changes.send_replace(());
             return Ok(Some(step));
         }
@@ -75,6 +93,20 @@ impl AkraWorkHost {
 }
 
 impl DotThrowService {
+    /// V3의 로컬 실행만 호출 전에 Sending에서 Thrown으로 바꾼다. dot의 Sending과
+    /// 이미 나간 Thrown은 수신 여부를 모르므로 이 방법으로 자리를 놓지 않는다.
+    fn unsent(&self, work: &Work) -> Result<Vec<Attempt>> {
+        let attempts = self.store.attempts(Some(&work.id))?;
+        Ok(attempts
+            .into_iter()
+            .filter(|a| a.engine == Engine::Codex && a.state == AttemptState::Sending)
+            .map(|mut a| {
+                a.state = AttemptState::Deferred;
+                a
+            })
+            .collect())
+    }
+
     fn checked_project(&self, work: &Work) -> Result<String, RepositoryIssue> {
         let key = work
             .project_id
@@ -117,8 +149,17 @@ impl DotThrowService {
             Ok(_) => RepositoryIssue::Changed,
             Err(issue) => issue,
         };
-        if put_question(&mut latest, "repository", Some(issue.guidance().into())) {
-            self.store.save(&mut latest, WorkChange::default())?;
+        let deferred = self.unsent(&latest)?;
+        if put_question(&mut latest, "repository", Some(issue.guidance().into()))
+            || !deferred.is_empty()
+        {
+            self.store.save(
+                &mut latest,
+                WorkChange {
+                    attempts: &deferred,
+                    ..Default::default()
+                },
+            )?;
         }
         Err(issue.into())
     }

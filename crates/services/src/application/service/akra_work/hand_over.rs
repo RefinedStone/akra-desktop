@@ -230,7 +230,7 @@ impl HandOverService<'_> {
             };
             if let Some(handed) = started {
                 return match handed.state {
-                    AttemptState::Sending => self.send(&current, handed),
+                    AttemptState::Sending | AttemptState::Deferred => self.send(&current, handed),
                     AttemptState::Failed => self.failed(handed),
                     _ => Ok(HandOver::Going(Box::new(handed.clone()))),
                 };
@@ -305,6 +305,13 @@ impl HandOverService<'_> {
         // kernel 은 PR 을 열 때의 커밋만 안다. 이은 뒤에는 물을 것이 없다.
         if handed.linked.is_some() {
             return Ok(HandOver::Going(Box::new(handed.clone())));
+        }
+        if handed.state == AttemptState::Deferred {
+            return if sends_at.is_some() {
+                self.send(&current, handed)
+            } else {
+                Ok(HandOver::Going(Box::new(handed.clone())))
+            };
         }
         let seen = self
             .kernel
@@ -401,14 +408,19 @@ impl HandOverService<'_> {
             .map_err(HandOverError::Context)?;
         // V3에서 Sending은 확정 미전송이다. kernel에 건네기 전에 시도 id와 함께
         // Thrown을 적는다. 그 사이 중단되면 판이 바뀌어 전송하지 않는다.
-        if current.work.project_id.is_some() && attempt.state == AttemptState::Sending {
+        if current.work.project_id.is_some()
+            && matches!(
+                attempt.state,
+                AttemptState::Sending | AttemptState::Deferred
+            )
+        {
             let mut sent = attempt.clone();
             sent.state = AttemptState::Thrown;
             let change = WorkChange {
                 attempts: &[sent],
                 ..Default::default()
             };
-            self.ledger.save(&mut latest.work, change)?;
+            super::cycle::admission::save(self.ledger, &mut latest.work, change)?;
         }
         let outcome = self.kernel.hand_over(AkraWorkHandOver {
             attempt_id: &attempt.id,

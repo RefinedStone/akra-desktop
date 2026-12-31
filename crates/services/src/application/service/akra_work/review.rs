@@ -265,7 +265,9 @@ impl ReviewService<'_> {
         }) {
             return Ok(ReviewOutcome::Next(Next::Wait));
         }
-        let receipt = if let Some(existing) = current.attempts.iter().find(|a| a.id == id) {
+        let previous = current.attempts.iter().find(|a| a.id == id);
+        let prepaid = previous.is_some_and(|a| a.state == AttemptState::Deferred);
+        let receipt = if let Some(existing) = previous.filter(|_| !prepaid) {
             // No call may be repeated under its original ID. If the host
             // died after reservation, retire the abandoned read after its
             // deadline. A late writer can no longer commit over this CAS.
@@ -308,7 +310,7 @@ impl ReviewService<'_> {
         } else {
             let at = now();
             if !self.allowed(&current.work, at, cancel, &authority)
-                || !current.work.budget.reserve_send(at)
+                || (!prepaid && !current.work.budget.reserve_send(at))
             {
                 return Ok(ReviewOutcome::Next(Next::AskPerson));
             }

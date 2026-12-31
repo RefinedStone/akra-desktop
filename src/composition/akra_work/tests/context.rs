@@ -753,7 +753,9 @@ async fn replacing_the_repo_after_a_step_starts_blocks_code_and_bot_and_dot() {
             usize::from(role == Role::Explore && allowed == 2)
         );
         if role != Role::Build {
-            assert_eq!(world.ledger().attempts(None).unwrap(), attempts);
+            let mut expected = attempts;
+            expected[0].state = AttemptState::Deferred;
+            assert_eq!(world.ledger().attempts(None).unwrap(), expected);
             assert_eq!(world.work_of("w-1").budget, work.budget);
         }
         if role == Role::Plan {
