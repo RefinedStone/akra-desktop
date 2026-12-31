@@ -45,8 +45,10 @@ it("reads the list again after a notification, and turning it off removes the li
   expect(g.source.getSnapshot()).toBe(listed);
   g.replies[methods.status] = () => contract.status.result;
   g.notify(PROJECT_CHANGED);
+  // 알림은 무엇이 바뀌었는지 말하지 않는다. 다시 읽을 때까지 앞의 목록을 믿지 않는다.
+  expect(g.source.getSnapshot()).toEqual({ ...listed, stale: true });
   await vi.waitFor(() => expect(g.source.getSnapshot()).toBeNull());
-  expect(changed).toHaveBeenCalledTimes(2);
+  expect(changed).toHaveBeenCalledTimes(3);
   g.replies[methods.list] = () => { throw new Error("timeout"); };
   g.source.dispose();
 });
@@ -111,6 +113,45 @@ it("does not trust what it read before a change that came while no screen listen
   g.notify(PROJECT_CHANGED);
   await reading;
   expect(g.calls).toHaveLength(before + 2);
+});
+
+it("never shows the answer of a read that a change overtook, with the screen open or closed", async () => {
+  const locked = { ...listed, projects: listed.projects.map((each) => ({ ...each, project: { ...each.project, locked: true } })) };
+  for (const [open, before] of [[true, false], [true, true], [false, false], [false, true]]) {
+    const g = setup();
+    const seen: unknown[] = [];
+    if (before) await g.source.refresh();
+    if (open) g.source.subscribe(() => seen.push(g.source.getSnapshot()));
+    const answers: ((answer: unknown) => void)[] = [];
+    g.replies[methods.list] = () => new Promise((done) => answers.push(done));
+    const reading = g.source.refresh();
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    // 잠갔다. 잠그기 전에 시작한 읽기의 답이 늦게 온다.
+    g.notify(PROJECT_CHANGED);
+    const unknown = before ? { ...listed, stale: true } : undefined;
+    expect(g.source.getSnapshot()).toEqual(unknown);
+    answers[0]!(listed);
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    expect(g.source.getSnapshot()).toEqual(unknown);
+    answers[1]!(locked);
+    await reading;
+    expect(g.source.getSnapshot()).toBe(locked);
+    expect(seen).toEqual([...(open && before ? [unknown] : []), ...(open ? [locked] : [])]);
+  }
+});
+
+it("does not take off for an answer when it was turned on while that was read", async () => {
+  const g = setup();
+  const answers: ((answer: unknown) => void)[] = [];
+  g.replies[methods.status] = () => new Promise((done) => answers.push(done));
+  const reading = g.source.refresh();
+  g.notify(PROJECT_CHANGED);
+  answers[0]!(contract.status.result);
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  expect(g.source.getSnapshot()).toBeUndefined();
+  answers[1]!(contract.status.result);
+  await reading;
+  expect(g.source.getSnapshot()).toBeNull();
 });
 
 it("keeps the written text when a save fails, and saves it with the generation of the new list", async () => {
