@@ -1,5 +1,7 @@
 // 고른 시안 C · 대화와 따라오는 한 장: Akra 하나와 말한다. 오른쪽 종이는 지금 이야기하는 프로젝트로 저절로 바뀐다.
 // "구조 보기" 를 누르면 오른쪽이 맥락과 봇의 지도로 바뀐다 (시안 D). 대화는 그대로이다.
+import { isMany } from "../many";
+import { ManyProjects } from "../ManyProjects";
 import { useState } from "react";
 
 import type { VariantProps } from "../../../src/renderer/scenario/scenarioBridge";
@@ -67,6 +69,10 @@ function Map({ world }: { world: World }) {
 }
 
 export function OneTalk({ stage, startWithMap = false }: Pick<VariantProps, "stage"> & { startWithMap?: boolean }) {
+  return isMany(stage) ? <ManyProjects stage={stage} startWithMap={startWithMap} /> : <Single stage={stage} startWithMap={startWithMap} />;
+}
+
+function Single({ stage, startWithMap }: { stage: string; startWithMap: boolean }) {
   const state = useWorld(stage);
   const [map, setMap] = useState(startWithMap);
   const { world } = state;
