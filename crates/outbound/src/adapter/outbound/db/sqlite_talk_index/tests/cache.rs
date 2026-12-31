@@ -32,29 +32,27 @@ fn cache_changes_scope_and_local_writes_drop_old_corpus() {
 /// One question asks for every allowed project and then only for the found ones. Reading the corpus again each time was
 /// almost all of the time of a search.
 #[test]
-fn a_narrower_scope_does_not_read_the_corpus_again_and_only_the_last_terms_stay() {
+fn a_question_reads_the_corpus_once_and_the_next_one_forgets_a_locked_project() {
     let home = Home::new();
     let index = home.open();
     put(&index, &talk("orchard", "one", "결제"));
     put(&index, &talk("harbor", "two", "결제 배송"));
-    let terms = |index: &SqliteTalkIndex| {
+    let kept = || {
         let corpus = index.corpus.lock().unwrap();
         let corpus = corpus.as_ref().unwrap();
-        // The second list has other words and is narrower, but the first corpus answers it.
-        assert_eq!(corpus.allowed.len(), 2);
-        corpus.terms.keys().cloned().collect::<Vec<_>>()
+        let terms: Vec<_> = corpus.terms.keys().cloned().collect();
+        (corpus.documents.len(), terms)
     };
     assert_eq!(find(&index, &["orchard", "harbor"], "결제").len(), 2);
-    assert_eq!(terms(&index), ["결제"]);
+    assert_eq!(kept(), (2, vec!["결제".into()]));
+    // The found project only: the same corpus answers.
     assert_eq!(find(&index, &["harbor"], "결제").len(), 1);
+    assert_eq!(kept(), (2, vec!["결제".into()]));
+    // The other project is locked now, and nothing about it stays.
     assert_eq!(find(&index, &["harbor"], "배송").len(), 1);
-    assert_eq!(terms(&index), ["배송"]);
-    // A wider list is another corpus.
-    index.clear(None).unwrap();
-    put(&index, &talk("orchard", "one", "결제"));
-    assert_eq!(find(&index, &["orchard"], "결제").len(), 1);
-    assert_eq!(find(&index, &["orchard", "harbor"], "결제").len(), 1);
-    assert_eq!(terms(&index), ["결제"]);
+    assert_eq!(kept(), (1, vec!["배송".into()]));
+    assert_eq!(find(&index, &["orchard", "harbor"], "배송").len(), 1);
+    assert_eq!(kept(), (2, vec!["배송".into()]));
 }
 
 #[test]
