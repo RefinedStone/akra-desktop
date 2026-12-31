@@ -2090,6 +2090,10 @@ impl PlanningTaskRepositoryPort for SqlitePlanningAuthorityAdapter {
         Self::load_task_authority_snapshot(workspace_dir)
     }
 
+    fn handed_task_ids(&self, workspace_dir: &str) -> Result<std::collections::BTreeSet<String>> {
+        work_orders::handed_task_ids(workspace_dir)
+    }
+
     // task authority commit port를 task row와 queue projection의 원자적 저장 helper에 연결한다.
     fn commit_task_authority_snapshot(
         &self,

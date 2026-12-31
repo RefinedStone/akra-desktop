@@ -1,4 +1,6 @@
 //! Akra 가 맡긴 일의 조건과 정해진 끝이다 (plan 65 C5, #4450).
+use std::collections::BTreeSet;
+
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -41,6 +43,18 @@ pub(super) fn store_terms(
 pub(in super::super) fn load(workspace: &str, task_id: &str) -> Result<Option<HandedWork>> {
     let mut connection = connect(workspace)?;
     read(&connection.transaction()?, task_id)
+}
+
+/// PR 의 검사를 고치는 작업처럼 뒤에 더한 작업도 그 일의 것이다.
+pub(in super::super) fn task_ids(workspace: &str) -> Result<BTreeSet<String>> {
+    connect(workspace)?
+        .prepare(
+            "SELECT task_id FROM planning_work_order_tasks
+             JOIN planning_work_orders USING (work_order_id) WHERE origin=?1",
+        )?
+        .query_map([HANDED_WORK_ORIGIN], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()
+        .context("failed to read the handed tasks")
 }
 
 fn read(transaction: &Transaction<'_>, task_id: &str) -> Result<Option<HandedWork>> {

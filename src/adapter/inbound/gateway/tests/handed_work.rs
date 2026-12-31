@@ -69,12 +69,17 @@ fn start(workspace: &str) -> (Arc<Gateway>, AkraWorkKernelAdapter) {
     (gateway, adapter)
 }
 
+/// 화면이 읽는 장부에는 맡긴 일의 글이 그대로 있다.
 fn tasks(workspace: &str) -> usize {
     crate::composition::planning_task_list::query(workspace)
         .unwrap()
         .tasks
         .iter()
         .filter(|task| task.fields.title == "Add the export button")
+        .filter(|task| {
+            let text = task.fields.description.as_deref().unwrap();
+            text.contains("Write the button that saves the list as CSV.")
+        })
         .count()
 }
 

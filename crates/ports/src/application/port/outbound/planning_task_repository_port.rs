@@ -1,5 +1,6 @@
 #[cfg(any(test, feature = "test-support"))]
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::{Mutex, OnceLock};
 
@@ -264,6 +265,12 @@ pub trait PlanningTaskRepositoryPort: Send + Sync {
         workspace_dir: &str,
     ) -> Result<Option<PlanningTaskAuthoritySnapshot>>;
 
+    /// Akra 가 맡긴 일 (`akra_work`) 의 작업들이다. 그 글에는 다른 프로젝트에서 빌린 것이 있을 수 있으므로, 그 일을 맡은
+    /// 작업자가 아닌 대화와 봇에게는 주지 않는다 (#4713). 읽지 못한 오류를 빈 것으로 바꾸지 않는다.
+    fn handed_task_ids(&self, _workspace_dir: &str) -> Result<BTreeSet<String>> {
+        Ok(BTreeSet::new())
+    }
+
     // task authority와 queue projection을 한 revision으로 조건부 저장한다.
     fn commit_task_authority_snapshot(
         &self,
@@ -405,7 +412,27 @@ pub fn load_consistent_planning_authority_snapshots(
 pub struct NoopPlanningTaskRepositoryPort;
 
 #[cfg(any(test, feature = "test-support"))]
+impl NoopPlanningTaskRepositoryPort {
+    /// `None` 이면 맡긴 일인지 읽지 못한다.
+    pub fn set_handed_task_ids(&self, workspace_dir: &str, task_ids: Option<&[&str]>) {
+        let task_ids = task_ids.map(|ids| ids.iter().map(ToString::to_string).collect());
+        noop_handed_task_store()
+            .lock()
+            .unwrap()
+            .insert(workspace_dir.to_string(), task_ids);
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
 impl PlanningTaskRepositoryPort for NoopPlanningTaskRepositoryPort {
+    fn handed_task_ids(&self, workspace_dir: &str) -> Result<BTreeSet<String>> {
+        let store = noop_handed_task_store().lock().unwrap();
+        let task_ids = store.get(workspace_dir).cloned();
+        task_ids
+            .unwrap_or_else(|| Some(BTreeSet::new()))
+            .ok_or_else(|| anyhow!("the handed tasks are unavailable"))
+    }
+
     // direction snapshot 전역 map에서 workspace별 값을 복제해 반환한다.
     fn load_direction_authority_snapshot(
         &self,
@@ -744,6 +771,12 @@ fn noop_direction_authority_store()
 -> &'static Mutex<BTreeMap<String, PlanningDirectionAuthoritySnapshot>> {
     static STORE: OnceLock<Mutex<BTreeMap<String, PlanningDirectionAuthoritySnapshot>>> =
         OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn noop_handed_task_store() -> &'static Mutex<BTreeMap<String, Option<BTreeSet<String>>>> {
+    static STORE: OnceLock<Mutex<BTreeMap<String, Option<BTreeSet<String>>>>> = OnceLock::new();
     STORE.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
