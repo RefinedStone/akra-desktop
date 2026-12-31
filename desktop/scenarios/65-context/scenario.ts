@@ -3,9 +3,16 @@
 // 처음 단계에서 엔터를 계속 누르면 모든 흐름이 이어진다. 단계는 그 흐름의 한 순간이다.
 import type { Scenario, StageExpect } from "../../src/renderer/scenario/scenarioBridge";
 import { answer, STAGES, WORKSPACE, type StageName } from "./core";
+import { MANY, type ManyStage } from "./many";
 import { OneTalk, WithMap } from "./variants/C";
 
-const TEXT: Record<StageName, readonly string[]> = {
+const TEXT: Record<StageName | ManyStage, readonly string[]> = {
+  running: ["물음 두 개 받기"],
+  questions: ["위에도 모아 보기"],
+  together: ["정할 것 2개"],
+  unknown: ["다른 창에서 답하기"],
+  typing: ["입력하는 동안 별빛 서점의 일이 끝납니다."],
+  twelve: ["달력을 인쇄한다"],
   start: [],
   ask: ["키캡 탐색 봇", "사흘 전 것이라 지금 다시 보고 있습니다."],
   borrow: ["말랭이 체험 개발 봇", "말랭이 체험 리서치 봇", "키캡에서 빌림"],
@@ -16,12 +23,12 @@ const TEXT: Record<StageName, readonly string[]> = {
   unsure: ["어느 프로젝트의 버튼인가요?"],
   stopped: ["결과가 와도 버립니다.", "멈췄는지 모름"],
 };
-const stages = (testId: string) => Object.fromEntries(STAGES.map((name): [string, { steps: []; expect: StageExpect }] => [name, { steps: [], expect: { testIds: ["context-talk", testId, "context-input"], text: [...TEXT[name]] } }]));
+const stages = (testId: string) => Object.fromEntries([...STAGES, ...MANY].map((name): [string, { steps: []; expect: StageExpect }] => [name, { steps: [], expect: { testIds: ["context-talk", testId, "context-input"], text: [...TEXT[name]] } }]));
 
 export const scenario: Scenario = {
   label: "plan 65 · 맥락을 빌려주는 Akra",
   ui: { homeCwd: WORKSPACE },
-  stages: [{ name: "start", expect: { testIds: ["context-input"] } }, ...STAGES.slice(1).map((name) => ({ name, expect: { testIds: ["context-input"] } }))],
+  stages: [{ name: "start", expect: { testIds: ["context-input"] } }, ...[...STAGES.slice(1), ...MANY].map((name) => ({ name, expect: { testIds: ["context-input"] } }))],
   answer,
   variants: [
     { id: "C", label: "C · 대화와 따라오는 한 장", slots: { main: OneTalk }, stages: stages("context-sheet") },
