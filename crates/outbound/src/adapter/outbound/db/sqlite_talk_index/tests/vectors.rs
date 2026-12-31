@@ -395,6 +395,31 @@ fn the_vectors_of_another_model_are_deleted_and_the_messages_stay() {
     );
 }
 
+/// The status and the collecting thread both see the old model. The later one must not delete what the first one made.
+#[test]
+fn a_late_look_at_the_model_does_not_delete_the_new_vectors() {
+    let home = Home::new();
+    let index = home.open();
+    put(&index, &talk("harbor", "short", "배송은 배로 한다"));
+    for round in 0..40 {
+        let mark = format!("model {round}");
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    start.wait();
+                    index.keep_vectors_of(&mark).unwrap();
+                });
+            }
+            start.wait();
+            index.keep_vectors_of(&mark).unwrap();
+            let talks = index.without_vectors(1).unwrap();
+            index.put_vectors(&[vectors(&talks[0])]).unwrap();
+        });
+        assert_eq!(index.count_vectors().unwrap(), (1, 1), "{mark}");
+    }
+}
+
 #[test]
 fn the_vectors_are_counted_by_message_and_can_all_be_deleted() {
     let home = Home::new();
