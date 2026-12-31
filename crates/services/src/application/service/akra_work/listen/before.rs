@@ -4,6 +4,7 @@ use std::sync::PoisonError;
 use std::time::Duration;
 
 use serde::Serialize;
+use serde_json::{Value, json};
 
 use super::super::unclean::{Locks, Projects};
 use super::records::{self, Question};
@@ -45,7 +46,56 @@ pub(super) struct Before {
     pub saw: Projects,
 }
 
+/// 번호를 주지 않는 앞 대화와 그 답을 허용할 때만 이 필드를 요구한다.
+pub(super) fn schema(mut schema: Value, with_before: bool) -> Value {
+    if with_before {
+        let turn = &mut schema["$defs"]["Turn"];
+        turn["properties"]["continues"] = json!({"type": "boolean"});
+        turn["required"]
+            .as_array_mut()
+            .unwrap()
+            .push("continues".into());
+    }
+    schema
+}
+
+/// 기획 목표에는 사람이 말한 원문만 잇는다. Akra의 물음은 넣지 않는다.
+pub(super) fn join(speech: &str, words: &str) -> String {
+    format!("{speech}\n{words}")
+}
+
+pub(super) fn previous<'a>(
+    history: impl DoubleEndedIterator<Item = &'a Said>,
+    first: &Said,
+) -> Option<&'a Said> {
+    if first.work_id.is_some() || first.project_id.is_some() {
+        return None;
+    }
+    history
+        .rev()
+        .find(|it| it.number < first.number && !records::is_note(it))
+        .filter(|it| it.who == Speaker::Akra && it.work_id.is_none() && !it.answers.is_empty())
+}
+
 impl Before {
+    pub(super) fn new(
+        speech: String,
+        answer: &str,
+        shown: Option<(Projects, LockedNames)>,
+    ) -> Option<Self> {
+        if speech.is_empty() || speech.chars().count() > MAX_INPUT {
+            return None;
+        }
+        let masked = shown.as_ref().map(|(_, names)| names.mask(answer));
+        Some(Self {
+            asked: cut(&speech, MAX_ASKED),
+            akra: masked.as_ref().map(|it| cut(it, MAX_AKRA)),
+            masked: masked.unwrap_or_default(),
+            speech,
+            saw: shown.map(|(saw, _)| saw).unwrap_or_default(),
+        })
+    }
+
     /// 만든 뒤에 잠근 프로젝트의 이름이 없다. 읽지 못하면 거짓이다.
     pub(super) fn may_send(&self, port: Option<&dyn ProjectContextPort>) -> bool {
         let names = || port.map_or_else(|| Ok(LockedNames::default()), |it| it.locked_names());
@@ -64,32 +114,16 @@ impl ListenService {
         first: &Said,
         wait: Duration,
     ) -> Option<Before> {
-        if first.work_id.is_some() || first.project_id.is_some() {
-            return None;
-        }
-        let mut earlier = history.iter().filter(|it| {
-            it.number < first.number && it.workspace == first.workspace && !records::is_note(it)
-        });
-        let answer = earlier.next_back().filter(|it| {
-            it.who == Speaker::Akra && it.work_id.is_none() && !it.answers.is_empty()
-        })?;
+        let answer = previous(
+            history.iter().filter(|it| it.workspace == first.workspace),
+            first,
+        )?;
         let told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
         let told = told.get(&first.workspace);
         let told = told.filter(|it| it.number == answer.number);
         let speech = told.map_or_else(|| asked(history, answer), |it| it.speech.clone());
-        // 너무 길어 듣지 않은 말로 일을 만들지 않는다.
-        if speech.is_empty() || speech.chars().count() > MAX_INPUT {
-            return None;
-        }
-        let shown = told.and_then(|it| Some((it, self.names(context, &it.saw, wait)?)));
-        let masked = shown.as_ref().map(|(_, names)| names.mask(&answer.text));
-        Some(Before {
-            asked: cut(&speech, MAX_ASKED),
-            akra: masked.as_ref().map(|it| cut(it, MAX_AKRA)),
-            masked: masked.unwrap_or_default(),
-            speech,
-            saw: shown.map(|(it, _)| it.saw.clone()).unwrap_or_default(),
-        })
+        let shown = told.and_then(|it| Some((it.saw.clone(), self.names(context, &it.saw, wait)?)));
+        Before::new(speech, &answer.text, shown)
     }
 
     /// 본 프로젝트가 모두 열려 있으면 Akra 의 답에서 가릴 이름이다. 말하기만 한 프로젝트는 화면처럼 이름만 가린다. 장부가 답하지
