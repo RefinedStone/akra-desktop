@@ -245,7 +245,9 @@ impl ReviewService<'_> {
             diff: &diff,
         };
         let binding = current.review_key(&input, &read)?;
-        let first = format!("{}/review/{binding}", request.builder_id);
+        // 검토한 뒤에 풀면 넣는 글이 다르다. 무엇을 빼고 검토했는지 남긴다.
+        let without = super::cycle::unclean(&current.work)?.without();
+        let first = format!("{}/review/{binding}{without}", request.builder_id);
         let retried = current
             .attempts
             .iter()

@@ -15,6 +15,7 @@ use crate::application::service::akra_work::give_back::{
     GiveBackService, may_read, project_of, read_id, reader,
 };
 use crate::application::service::akra_work::review::facts::is_complete;
+use crate::application::service::akra_work::unclean::{Locks, Unclean};
 use crate::application::service::akra_work::{SpecialistInput, SpecialistRequest};
 use crate::domain::akra_work::attempt::{
     Attempt, AttemptState, ReceiptResult, ReceiptTarget, Role,
@@ -31,7 +32,11 @@ impl CycleService<'_> {
     pub(super) fn check_whole(&self, now: &Now, cancel: &AtomicBool) -> Result<Act> {
         let work = &now.work;
         let sha = now.merged_sha().context("akra_merge_missing")?;
-        let first = format!("{}/whole/{}/{sha}", work.id, work.revision);
+        // 잠그기 전의 검토는 지금 보일 수 없는 답을 보고 썼을 수 있다. 그 답을 빼고 다시 본다.
+        let context = self.codex.dots.project_context().map(AsRef::as_ref);
+        let unclean = Locks::new(context).unclean(work, &now.attempts)?;
+        let without = unclean.without();
+        let first = format!("{}/whole/{}/{sha}{without}", work.id, work.revision);
         let failed = |attempt: &Attempt| attempt.state == AttemptState::Failed;
         let retried = now.attempt(&first).is_some_and(failed);
         let id = if retried {
@@ -40,7 +45,7 @@ impl CycleService<'_> {
             first
         };
         if let Some(review) = now.attempt(&id) {
-            return self.judge_whole(now, review, sha, cancel);
+            return self.judge_whole(now, review, sha, &unclean, cancel);
         }
         let Some(files) = self.merged_files(work)? else {
             let why = "합친 것에 글로 볼 수 없는 변경이 있어 스스로 검토하지 못했습니다. 직접 보고 말씀해 주세요.";
@@ -100,6 +105,7 @@ impl CycleService<'_> {
         now: &Now,
         review: &Attempt,
         sha: &str,
+        unclean: &Unclean,
         cancel: &AtomicBool,
     ) -> Result<Act> {
         let work = &now.work;
@@ -132,22 +138,23 @@ impl CycleService<'_> {
             target: Some(&target),
             ..Progress::default()
         };
-        let repair_id = format!("{}/repair/{sha}", work.id);
+        let repair_id = format!("{}/repair/{sha}{}", work.id, unclean.without());
         let known = work.chunks.iter().any(|chunk| chunk.id == repair_id);
         match next(work, review, Some(receipt), &progress) {
-            Next::AddRepair if !known => self.repair(work, repair_id, &findings(review)),
+            Next::AddRepair if !known => self.repair(work, repair_id, unclean, &findings(review)),
             _ => Ok(Act::Ask(receipt.line.clone())),
         }
     }
 
     /// 합친 것에서 걸린 것을 고치는 조각을 더한다.
-    fn repair(&self, work: &Work, id: String, seen: &str) -> Result<Act> {
+    fn repair(&self, work: &Work, id: String, unclean: &Unclean, seen: &str) -> Result<Act> {
         let mut work = work.clone();
         let merged = work
             .chunks
             .iter()
             .filter(|it| it.state == ChunkState::Merged);
-        let keeps: BTreeSet<String> = merged.flat_map(|chunk| chunk.keeps.clone()).collect();
+        let keeps = merged.flat_map(|chunk| chunk.keeps.clone());
+        let keeps: BTreeSet<String> = keeps.filter(|id| !unclean.hides(id)).collect();
         work.chunks.push(Chunk {
             id,
             title: "합친 것에서 걸린 것 고치기".into(),
@@ -298,7 +305,12 @@ impl CycleService<'_> {
         let Some(own) = project_of(work, &listed) else {
             return Vec::new();
         };
-        said.retain(|(builder, _)| may_read(builder, work, own, &listed));
+        let Ok(unclean) = Locks::new(Some(context.as_ref())).unclean(work, &now.attempts) else {
+            return Vec::new();
+        };
+        said.retain(|(builder, _)| {
+            !unclean.hides_words(builder) && may_read(builder, work, own, &listed)
+        });
         said.into_iter().flat_map(|(_, replies)| replies).collect()
     }
 

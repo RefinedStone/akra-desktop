@@ -17,7 +17,7 @@ pub struct FakeContextState {
     pub lends: Vec<Lend>,
     pub puts: Vec<PutPieceRequest>,
     pub now: i64,
-    /// 이 이름의 읽기 (`status`, `lends`, `list`, `find`) 는 실패한다.
+    /// 이 이름의 읽기 (`status`, `lends`, `list`, `known`, `find`) 는 실패한다.
     pub fails: Option<&'static str>,
 }
 
@@ -134,8 +134,9 @@ impl ProjectContextPort for FakeProjectContext {
         Ok(listed)
     }
     fn known(&self) -> ContextResult<Vec<Project>> {
-        let listed = &self.enabled()?.listed;
-        Ok(listed
+        let state = self.enabled()?;
+        state.reads("known")?;
+        Ok((state.listed)
             .projects
             .iter()
             .map(|it| it.project.clone())

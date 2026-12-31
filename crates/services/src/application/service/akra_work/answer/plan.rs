@@ -1,5 +1,6 @@
-use super::super::dot_throw::{contains_text, reference};
-use super::super::{PastAnswer, PastContext, point_to};
+use super::super::dot_throw::reference;
+use super::super::unclean::{clear_sheet, mentions};
+use super::super::{PastAnswer, PastContext};
 use crate::domain::akra_work::attempt::{Finding, ReceiptResult};
 use crate::domain::akra_work::sheet::{
     FactRow, MAX_OPEN_SHEET_PARTS, MAX_SHEET_PARTS, SheetBody, SheetPart,
@@ -123,6 +124,8 @@ impl Plan {
         work.check = nonempty(self.check).or_else(|| work.check.take());
         // 많이 펼친 것은 기획의 잘못이 아니다. 버리지 않고 뒤의 것을 접는다.
         let mut open = 0;
+        clear_sheet(work);
+        let kept = std::mem::take(&mut work.sheet);
         work.sheet = self
             .sheet
             .into_iter()
@@ -136,6 +139,7 @@ impl Plan {
                     body: SheetBody::Text { text: section.text },
                 }
             })
+            .chain(kept)
             .collect();
         for (i, proposal) in self.decisions.into_iter().enumerate() {
             let by = proposal.by;
@@ -269,25 +273,12 @@ impl Plan {
             },
             "akra_incomplete_plan"
         );
-        // 빌린 답은 결정에만 둔다. 봇이 글에 그대로 옮긴 것은 결정을 가리키게 한다.
-        for decision in work.decisions.iter().filter(|it| it.borrowed.is_some()) {
-            let sheet = work
-                .sheet
-                .iter_mut()
-                .filter_map(|part| match &mut part.body {
-                    SheetBody::Text { text } => Some(text),
-                    _ => None,
-                });
-            for text in sheet.chain(&mut work.check) {
-                point_to(text, decision);
-            }
-        }
         work.revision = revision;
         Ok(())
     }
 }
 
-const PAST_SUMMARY: &str = "/past-summary";
+pub(in super::super) const PAST_SUMMARY: &str = "/past-summary";
 
 fn fact(name: &str, value: String, source: &str) -> FactRow {
     FactRow::Value {
@@ -395,7 +386,7 @@ impl ContextPlan {
                 // 그 프로젝트를 나중에 잠그거나 잊을 수 있으므로 물음을 적지 않는다. 봇이 까닭에 옮긴 것도 뺀다.
                 let texts = question.answers.iter().map(|answer| &answer.piece.text);
                 let mut texts = texts.chain([&question.ask]);
-                if texts.any(|text| contains_text(&coverage.why, text)) {
+                if texts.any(|text| mentions(&coverage.why, text)) {
                     coverage.why = "이번 일과 관계없는 물음입니다.".into();
                 }
                 skipped.push(fact("이번에는 아님", coverage.why.clone(), ""));
@@ -486,19 +477,20 @@ impl ContextPlan {
                             .map(|answer| answer.piece.text.clone()),
                     );
             }
+            let seen: Vec<_> = question
+                .answers
+                .iter()
+                .map(|it| reference(&it.piece))
+                .collect();
             findings.push(Finding {
+                // 이 봇이 본 조각이다. `unclean` 이 읽는다.
                 id: format!("{id}/past/{}", coverage.number),
                 text: if coverage.decision.is_empty() {
                     coverage.why.clone()
                 } else {
                     coverage.decision.clone()
                 },
-                source: question
-                    .answers
-                    .iter()
-                    .map(|answer| format!("{}/{}", answer.piece.project_id, answer.piece.piece_id))
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                source: serde_json::to_string(&seen)?,
             });
         }
         ensure!(

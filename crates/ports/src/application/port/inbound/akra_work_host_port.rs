@@ -1,5 +1,6 @@
 //! Akra 에게 맡긴 일의 입구와 Gateway method 의 계약이다 (plan 65 V1, #4436). 요청과 응답의 본보기는
 //! `tests/fixtures/akra_work_contract_v1.json` 이고 Desktop 시험도 같은 파일을 읽는다.
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -142,6 +143,10 @@ pub struct WorkView {
     /// 지금 부른 봇이다. 구조 보기만 쓴다. 비어 있으면 보내지 않는다. 채우는 일은 #4570 이다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bots: Vec<CalledBot>,
+    /// 한 장의 부분, 조각, 결정의 id 마다 그 글을 쓴 봇이 맥락에서 본 프로젝트이다. 없으면 보지 않았다. 그 가운데 지금
+    /// 잠겼거나 잊은 것이 있으면 화면은 그 글을 가린다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub past_projects: BTreeMap<String, Vec<String>>,
 }
 
 /// 닫히지도 통과하지도 않은 `Attempt` 하나이다. 빌린 조각은 `akra/project/lends` 에 `attempt_id` 로 묻는다.
@@ -364,6 +369,7 @@ mod tests {
         assert_closed::<Vec<CalledBot>>(&sample["bots"]);
         let mut view = contract()["methods"]["read"]["results"]["feature"]["works"][0].clone();
         view["bots"] = sample["bots"].clone();
+        view["pastProjects"] = sample["pastProjects"].clone();
         assert_closed::<WorkView>(&view);
         let say = SayRequest {
             text: "말".into(),

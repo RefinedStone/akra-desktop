@@ -12,6 +12,7 @@ use crate::application::service::akra_work::dot_throw::{DotThrowError, FollowUp,
 use crate::application::service::akra_work::listen::retire;
 use crate::application::service::akra_work::look::deadlines;
 use crate::application::service::akra_work::plan::reserved;
+use crate::application::service::akra_work::unclean::ASKS;
 use crate::application::service::akra_work::{SpecialistInput, SpecialistRequest};
 use crate::domain::akra_work::attempt::{Attempt, AttemptState, Receipt, ReceiptResult, Role};
 use crate::domain::akra_work::engine::Engine;
@@ -39,7 +40,7 @@ impl CycleService<'_> {
         if !spoke.is_some_and(|it| it.saw_dot_message && it.deadlines_seen > 0) {
             return Ok(None);
         }
-        let read_of = format!("{}/asks/", builder.id);
+        let read_of = format!("{}{ASKS}", builder.id);
         // 답을 기다리는 물음은 그 뒤의 말이나 읽지 못한 방 때문에 없어지지 않는다.
         let mut asked = now.receipts.iter().rev();
         if let Some(asked) = asked

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use sha2::{Digest, Sha256};
 
 use super::look::deadlines;
+use super::unclean::Locks;
 use crate::application::port::inbound::project_context_port::{
     ContextRecipient, FindRequest, LendRequest, ListResponse, ProjectContextError,
     ProjectContextPort,
@@ -178,7 +179,12 @@ pub(super) fn corrected(work: &Work, piece: &PieceRef) -> bool {
     decisions.any(|d| d.by == DecidedBy::Person && d.borrowed.as_ref() == Some(piece))
 }
 
-fn is_locked(listed: &ListResponse, project_id: &str) -> bool {
+/// 조각의 이름도 기획한 봇이 붙였다. 그 봇이 본 답이 지금 잠겼으면 사람이 말한 목표로 부른다.
+pub(super) fn shown_title<'a>(work: &'a Work, chunk: &'a Chunk, hidden: bool) -> &'a String {
+    if hidden { &work.goal } else { &chunk.title }
+}
+
+pub(super) fn is_locked(listed: &ListResponse, project_id: &str) -> bool {
     // 목록에 없으면 풀렸는지 알 수 없다.
     let mut projects = listed.projects.iter().map(|entry| &entry.project);
     !projects.any(|project| project.id == project_id && !project.locked)
@@ -330,8 +336,12 @@ impl DotThrowService {
         dot: Option<(&str, &str, &str)>,
         resend: bool,
     ) -> Result<Materials, BorrowError> {
+        let sources = self.sources(work, chunk, dot.is_none())?;
         let Some(port) = self.project_context() else {
-            return Ok(Materials::default());
+            return match sources.is_empty() {
+                true => Ok(Materials::default()),
+                false => Err(BorrowError::LockedText),
+            };
         };
         let kept = work
             .decisions
@@ -342,6 +352,9 @@ impl DotThrowService {
             // 꺼져 있으면 잠긴 것을 보내도 되는지 물을 수 없다.
             if !locked_past(port.as_ref(), kept)?.is_empty() {
                 return Err(BorrowError::Required);
+            }
+            if !sources.is_empty() {
+                return Err(BorrowError::LockedText);
             }
             return Ok(Materials::default());
         }
@@ -418,9 +431,16 @@ impl DotThrowService {
             .filter(needs_choice)
             .cloned()
             .collect();
+        // 할 일은 자료 밖의 글이다. 그 글을 쓴 봇이 본 프로젝트의 자료를 함께 허락받는 때만 보낸다.
+        let asked = |id: &String| missing.iter().any(|piece| piece.project_id == *id);
+        if !sources.iter().all(asked) {
+            return Err(BorrowError::LockedText);
+        }
         let mut granted = None;
         if !missing.is_empty() {
-            let needed = missing.iter().any(|piece| required.contains(piece));
+            let needed = missing
+                .iter()
+                .any(|it| required.contains(it) || sources.contains(&it.project_id));
             let permission = Permission {
                 work,
                 chunk,
@@ -429,6 +449,7 @@ impl DotThrowService {
                 prior: &prior,
                 missing: &missing,
                 listed: &listed,
+                hidden: !sources.is_empty(),
             };
             if self.permitted(&permission, needed)? {
                 granted = Some(permission.record(port.as_ref())?);
@@ -455,6 +476,25 @@ impl DotThrowService {
             request: Some(request),
             pieces,
         })
+    }
+
+    /// 이 조각의 글이나 지킬 결정을 쓴 봇이 답을 본, 지금 잠긴 프로젝트이다. 이 PC 의 Codex 는 자기 프로젝트의 글을 볼 수 있다.
+    pub(super) fn sources(
+        &self,
+        work: &Work,
+        chunk: &Chunk,
+        local: bool,
+    ) -> Result<BTreeSet<String>, BorrowError> {
+        let port = self.project_context().map(AsRef::as_ref);
+        let attempts = self.store.attempts(Some(&work.id));
+        let attempts = attempts.map_err(|_| BorrowError::Unavailable)?;
+        let mut sources = Locks::new(port).unclean(work, &attempts)?.sources(chunk);
+        if let Some(port) = port.filter(|_| local && !sources.is_empty())
+            && let Some(own) = current_project(work, &port.list()?)
+        {
+            sources.remove(&own);
+        }
+        Ok(sources)
     }
 
     fn permitted(&self, pending: &Permission<'_>, needed: bool) -> Result<bool, BorrowError> {
@@ -484,6 +524,7 @@ struct Permission<'a> {
     request: LendRequest,
     prior: &'a [Lend],
     missing: &'a [PieceRef],
+    hidden: bool,
     listed: &'a ListResponse,
 }
 
@@ -584,7 +625,7 @@ impl Permission<'_> {
             decision_id: None,
             text: format!(
                 "‘{}’ 일을 맡길 때 잠긴 프로젝트 ‘{}’의 자료 {}개를 {target}에 이번 한 번만 보낼까요?",
-                self.chunk.title,
+                shown_title(self.work, self.chunk, self.hidden),
                 projects.join("’, ‘"),
                 self.missing.len()
             ),
@@ -833,7 +874,18 @@ impl DotThrowService {
             }
             reserve(&mut work.budget, (self.now)())?;
         }
-        let title = chunk.map_or(&work.goal, |chunk| &chunk.title);
+        // 잠근 뒤에는 앞의 봇이 쓴 글을 허락 없이 더 보내지 않는다. 그만하라는 말은 조각의 이름 없이 한다.
+        let granted = attempt.granted_projects.as_deref().unwrap_or_default();
+        let sources = chunk.map(|chunk| self.sources(&work, chunk, false));
+        let hidden = match sources.transpose() {
+            Err(_) if stop => true,
+            sources => (sources.map_err(DotThrowError::Context)?)
+                .is_some_and(|it| it.iter().any(|id| !granted.contains(id))),
+        };
+        if hidden && !stop {
+            return Err(DotThrowError::LockedText);
+        }
+        let title = chunk.map_or(&work.goal, |chunk| shown_title(&work, chunk, hidden));
         let text = follow_up_text(title, say, &work.project, attempt_id);
         if protected_text(&text, &work.decisions) {
             return Err(DotThrowError::LockedText);

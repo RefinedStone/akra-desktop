@@ -3,6 +3,7 @@ pub(super) mod split;
 
 use super::SpecialistInput;
 use super::output_schema::output_schema;
+use super::unclean::rewritten;
 use crate::application::port::outbound::akra_work_code_port::MAX_CODE_FILES;
 use crate::domain::akra_work::attempt::{
     Attempt, Finding, RECEIPT_LINE_MAX_CHARS, Receipt, ReceiptResult, ReceiptTarget,
@@ -101,6 +102,7 @@ pub(super) fn record(
             && line.chars().count() <= RECEIPT_LINE_MAX_CHARS,
         "akra_invalid_receipt_line"
     );
+    let before = work.clone();
     let mut touches: Vec<_> = attempt.chunk_id.iter().cloned().collect();
     let target = match input {
         Plan { facts, .. } => {
@@ -156,11 +158,15 @@ pub(super) fn record(
             }
         }
     };
+    let refs = attempt.findings.iter().map(|f| f.id.clone()).collect();
+    attempt
+        .findings
+        .extend(rewritten(&before, work, &attempt.id));
     Ok(Receipt {
         attempt_id: attempt.id.clone(),
         result,
         line,
-        refs: attempt.findings.iter().map(|f| f.id.clone()).collect(),
+        refs,
         touches,
         target,
         revision: attempt.revision,

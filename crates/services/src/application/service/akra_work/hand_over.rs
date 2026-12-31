@@ -285,6 +285,14 @@ impl HandOverService<'_> {
 
     fn send(&self, current: &Current, attempt: &Attempt) -> Result<HandOver, HandOverError> {
         if !attempt.id.ends_with(CODEX_LENT) {
+            // 맡긴 것을 모르는 사이에 잠갔을 수 있다.
+            let sources = self
+                .dots
+                .sources(&current.work, current.chunk(), true)
+                .map_err(HandOverError::Context)?;
+            if !sources.is_empty() {
+                return Err(HandOverError::Context(BorrowError::LockedText));
+            }
             let materials = Materials::default();
             let task = current.task(&materials)?;
             return self.send_task(current, attempt, &task, &materials);

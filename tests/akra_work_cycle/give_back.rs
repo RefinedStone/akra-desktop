@@ -30,6 +30,15 @@ fn borrowed(mut decision: Decision) -> Decision {
     decision
 }
 
+/// `borrowed` 의 프로젝트가 목록에 있다.
+fn list_other(context: &FakeProjectContext, locked: bool) {
+    let mut state = context.state.lock().unwrap();
+    let mut other = state.listed.projects[0].clone();
+    (other.project.id, other.project.places) = ("p-other".into(), Vec::new());
+    other.project.locked = locked;
+    state.listed.projects.push(other);
+}
+
 /// 조각마다 종류, 물음, 글, 출처, 정한 쪽이다.
 type Row = (PieceKind, Option<String>, String, SourceKind, String, bool);
 
@@ -203,6 +212,7 @@ fn a_finished_work_gives_back_its_decisions_and_the_facts_of_its_dot_once() {
 #[test]
 fn what_a_person_decided_names_the_words_that_decided_it() {
     let (world, context) = World::giving();
+    list_other(&context, false);
     // 일을 시킨 말은 답이 아니다.
     let goal = world.says(Speaker::Me, "후기를 만들자. 사진도 받자", None, &[]);
     world.says(Speaker::Akra, "시작합니다", Some("w-1"), &[goal]);
@@ -241,6 +251,7 @@ fn what_a_person_decided_names_the_words_that_decided_it() {
                 3,
             ),
             decision("d-mail", DecidedBy::Person, "네", "방금 하신 말", 4),
+            // 빌린 답을 고친 것이다. 빌린 프로젝트는 잠기지 않았다.
             borrowed(decision(
                 "d-push",
                 DecidedBy::Person,
@@ -269,6 +280,31 @@ fn what_a_person_decided_names_the_words_that_decided_it() {
     assert!(
         others.all(|it| it.piece.source_kind == SourceKind::Said || it.piece.said_at.is_none())
     );
+}
+
+/// 사람이 답을 고쳤어도 물음은 빌린 답을 본 봇이 썼다. 그 프로젝트가 잠겼거나 잊혔으면 이 프로젝트의 기록으로 옮기지 않는다.
+#[test]
+fn a_corrected_answer_of_a_hidden_project_is_not_given_to_this_project() {
+    for (locked, given) in [(Some(false), 1), (Some(true), 0), (None, 0)] {
+        let (world, context) = World::giving();
+        if let Some(locked) = locked {
+            list_other(&context, locked);
+        }
+        world.says(Speaker::Me, "주말에도 연다", Some("w-1"), &[]);
+        world.edit(|work| {
+            work.decisions = vec![borrowed(decision(
+                "d-open",
+                DecidedBy::Person,
+                "주말에도 연다",
+                "방금 하신 말",
+                2,
+            ))];
+            work.chunks[0].keeps.clear();
+        });
+        world.finish();
+        let rows = rows(&context);
+        assert_eq!(rows.iter().filter(|it| it.5).count(), given, "{rows:?}");
+    }
 }
 
 /// 말과 답의 수가 다르면 글이 그대로 있는 말만 출처이다. 틀린 말을 가리키지 않는다.
@@ -320,12 +356,7 @@ fn borrowed_locked_and_delegated_answers_are_not_new_records() {
     let said = world.says(Speaker::Me, "만드는 봇이 정한다", None, &[]);
     world.says(Speaker::Akra, "맡겼습니다", Some("w-1"), &[said]);
     // 빌린 답의 프로젝트는 열려 있다. 그래서 dot 의 말은 읽는다.
-    {
-        let mut state = context.state.lock().unwrap();
-        let mut other = state.listed.projects[0].clone();
-        (other.project.id, other.project.places) = ("p-other".into(), Vec::new());
-        state.listed.projects.push(other);
-    }
+    list_other(&context, false);
     let secret = "잠긴 메모에서 온 여덟 글자 넘는 글";
     world.edit(|work| {
         let past = |id| decision(id, DecidedBy::Past, "키캡에서 정한 답", "키캡 후기", 1);

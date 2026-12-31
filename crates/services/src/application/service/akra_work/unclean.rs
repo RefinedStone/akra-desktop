@@ -1,0 +1,488 @@
+//! 봇에게 보낼 글은 그 글이 아니라 누가 무엇을 보고 썼는지로 정한다. 봇은 지난 답을 줄이거나 풀어 쓰므로 글을 견줘서는 다 찾을 수
+//! 없다. 시도마다 맥락에서 본 프로젝트를 장부에서 읽고, 글은 id 로 쓴 시도를 찾는다. 쓴 시도가 본 프로젝트 가운데 하나라도 지금
+//! 잠겼거나 잊혔으면 그 글을 통째로 보내지 않는다. 쓴 시도를 모르는 글은 이 일이 본 모든 프로젝트를 보고 쓴 것으로 친다.
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use super::answer::plan::PAST_SUMMARY;
+use super::dot_throw::DATA_HEADER;
+use crate::application::port::inbound::project_context_port::{
+    ProjectContextError, ProjectContextPort,
+};
+use crate::domain::akra_work::attempt::{Attempt, Finding, Role};
+use crate::domain::akra_work::sheet::{FactRow, SheetBody, SheetPart};
+use crate::domain::akra_work::{Chunk, Decision, Question, Work};
+use crate::domain::project_context::{PieceRef, Project, ReadPiece};
+
+/// 앞의 봇이 쓴 글을 받지 않고 다시 시작한 기획의 id 이다.
+const FRESH: &str = "fresh/";
+/// 다시 시작한 기획, 검토, 합친 것의 검토가 더한 조각의 id 에 적는다. 뒤에 있는 프로젝트를 보고 쓴 글은 받지 않았다.
+const WITHOUT: &str = "/without/";
+/// dot 이 방에 한 말을 읽은 시도는 dot 의 시도 id 로 시작한다.
+pub(super) const ASKS: &str = "/asks/";
+/// 앞의 봇이 적은 결정을 고쳐 적었다는 표시이다.
+const WROTE: &str = "/wrote/";
+const HIDDEN: &str = "이미 만들고 있거나 합쳤습니다. 잠기거나 잊은 프로젝트의 답을 보고 쓴 글이라 보이지 않습니다. 이 조각이 지킬 결정에도 보이지 않는 것이 있을 수 있습니다.";
+
+type Projects = BTreeSet<String>;
+
+pub(super) fn fresh_id(replaced: &Attempt, unclean: &Unclean) -> String {
+    format!("{FRESH}{}{}", replaced.id, unclean.without())
+}
+
+pub(super) fn is_fresh(attempt: &Attempt) -> bool {
+    attempt.id.starts_with(FRESH)
+}
+
+/// 시도마다 본 프로젝트이다. 지금 잠겼는지와 상관없고, 보고 쓰지 않은 것도 본 것이다.
+#[derive(Default)]
+pub(super) struct Origins {
+    attempts: HashMap<String, Projects>,
+    /// 뒤의 봇이 고쳐 적은 결정과, 검토하는 봇이 걸린 까닭을 적은 조각이다. 처음 적은 봇이 본 것에 더한다.
+    rewritten: HashMap<String, Projects>,
+    /// 마지막 차례가 본 것이다. 확인 방법은 그 차례의 글이다.
+    last: Projects,
+    /// 만드는 봇은 장부에 글을 쓰지 않는다. 그 봇을 뺀 모두가 본 것이다.
+    writers: Projects,
+    all: Projects,
+}
+
+impl Origins {
+    pub(super) fn of<'a>(work: &Work, attempts: impl IntoIterator<Item = &'a Attempt>) -> Self {
+        let mut origins = Self::default();
+        // 빌린 답은 누가 적었든 그 프로젝트의 것이다.
+        for decision in &work.decisions {
+            if let Some(piece) = &decision.borrowed {
+                let project = Projects::from([piece.project_id.clone()]);
+                origins.all.extend(project.iter().cloned());
+                origins.rewritten.insert(decision.id.clone(), project);
+            }
+        }
+        for attempt in attempts {
+            if is_fresh(attempt) {
+                origins.last = except(&attempt.id, origins.last);
+            }
+            let mut seen = offered(attempt);
+            seen.extend(lent(attempt));
+            origins.all.extend(seen.iter().cloned());
+            if let Some(chunk_id) = &attempt.chunk_id {
+                // 조각을 맡은 봇은 조각과 지킬 결정의 글을 받는다.
+                let mut chunks = work.chunks.iter();
+                let keeps = chunks.find(|it| it.id == *chunk_id).map(|it| &it.keeps);
+                for id in keeps.into_iter().flatten().chain([chunk_id]) {
+                    seen.extend(origins.text(id));
+                }
+            }
+            if let Some(chunk_id) = &attempt.chunk_id
+                && attempt.role == Role::Review
+            {
+                // 확인 방법도 받는다.
+                seen.extend(origins.last.iter().cloned());
+                seen = except(&attempt.id, seen);
+                let written = origins.rewritten.entry(chunk_id.clone()).or_default();
+                written.extend(seen.iter().cloned());
+                origins.writers.extend(seen.iter().cloned());
+            }
+            let dot = said_by(&attempt.id);
+            if attempt.chunk_id.is_none() || dot != attempt.id {
+                // 기획하고 나누고 검토하는 봇은 그 차례의 앞의 글을 모두 받는다. dot 의 말을 읽는 봇의 물음은 다음 기획이 받는다.
+                seen.extend(origins.attempts.get(dot).into_iter().flatten().cloned());
+                origins.last.append(&mut seen);
+                seen = except(&attempt.id, origins.last.clone());
+                origins.writers.extend(seen.iter().cloned());
+            }
+            let wrote = format!("{}{WROTE}", attempt.id);
+            for found in attempt
+                .findings
+                .iter()
+                .filter(|it| it.id.starts_with(&wrote))
+            {
+                let projects = origins.rewritten.entry(found.source.clone()).or_default();
+                projects.extend(seen.iter().cloned());
+            }
+            origins.attempts.insert(attempt.id.clone(), seen);
+        }
+        origins
+    }
+
+    /// 맥락에서 아무것도 보지 않은 일이다.
+    pub(super) fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
+    fn attempt(&self, id: &str) -> &Projects {
+        self.attempts.get(id).unwrap_or(&self.all)
+    }
+
+    /// 조각, 결정, 한 장의 부분은 id 가 쓴 시도의 id 로 시작한다.
+    fn text(&self, id: &str) -> Projects {
+        let mut kinds = ["/chunk/", "/decision/", "/part/", PAST_SUMMARY].into_iter();
+        let writer = kinds.find_map(|kind| Some(id.rsplit_once(kind)?.0));
+        let unknown = || except(id, self.writers.clone());
+        let mut seen = writer.map_or_else(unknown, |it| self.attempt(it).clone());
+        seen.extend(self.rewritten.get(id).into_iter().flatten().cloned());
+        seen
+    }
+
+    /// 화면에 보이는 글마다 쓴 봇이 본 프로젝트이다. 지금 잠겼는지는 화면이 안다.
+    pub(super) fn of_texts(&self, work: &Work) -> BTreeMap<String, Vec<String>> {
+        let kept = kept_id(work);
+        let parts = work.sheet.iter().map(|it| &it.id);
+        let chunks = work.chunks.iter().map(|it| &it.id);
+        let decisions = work.decisions.iter().map(|it| &it.id);
+        let ids = parts
+            .filter(|it| **it != kept)
+            .chain(chunks)
+            .chain(decisions);
+        let texts = ids.map(|id| (id.clone(), Vec::from_iter(self.text(id))));
+        texts.filter(|(_, projects)| !projects.is_empty()).collect()
+    }
+}
+
+/// dot 의 말을 읽은 시도이면 그 dot 의 시도이다.
+fn said_by(attempt_id: &str) -> &str {
+    let dot = attempt_id.split_once(ASKS);
+    dot.map_or(attempt_id, |(dot, _)| dot)
+}
+
+/// 다시 시작한 것을 또 다시 시작할 수 있다. 마지막에 뺀 것만 맞다.
+fn except(id: &str, mut seen: Projects) -> Projects {
+    if let Some((_, without)) = id.rsplit_once(WITHOUT) {
+        for project in without.split([',', '/']) {
+            seen.remove(project);
+        }
+    }
+    seen
+}
+
+/// 기획에 준 지난 답의 프로젝트이다. 답을 적지 못한 시도는 글도 남기지 않았다.
+fn offered(attempt: &Attempt) -> Projects {
+    let past = format!("{}/past/", attempt.id);
+    let seen = attempt.findings.iter();
+    let seen = seen.filter(|it| it.id.starts_with(&past));
+    // 읽을 수 없는 기록은 목록에 없는 프로젝트로 본다.
+    let unknown = |_| Projects::from([String::new()]);
+    seen.flat_map(|it| {
+        let pieces = serde_json::from_str::<Vec<PieceRef>>(&it.source);
+        pieces.map_or_else(unknown, |it| {
+            it.into_iter().map(|it| it.project_id).collect()
+        })
+    })
+    .collect()
+}
+
+/// dot 에게 붙여 보낸 자료의 프로젝트이다. 빌림의 기록은 잊으면 지워지므로 보낸 글에서 읽는다.
+fn lent(attempt: &Attempt) -> Projects {
+    let messages = attempt.throw.iter().flat_map(|it| &it.messages);
+    let data = messages.filter_map(|it| Some(it.text.split_once(DATA_HEADER)?.1));
+    data.flat_map(|it| {
+        let mut pieces = serde_json::Deserializer::from_str(it).into_iter::<Vec<ReadPiece>>();
+        let pieces = pieces.next().and_then(|it| it.ok());
+        pieces.map_or(Projects::from([String::new()]), |it| {
+            it.into_iter().map(|it| it.project_id).collect()
+        })
+    })
+    .collect()
+}
+
+/// 이 시도가 고쳐 적은 앞의 결정이다. id 로는 알 수 없으므로 시도에 남긴다.
+pub(super) fn rewritten(before: &Work, after: &Work, attempt_id: &str) -> Vec<Finding> {
+    fn written<'a>(work: &'a Work, id: &str) -> (Option<&'a Decision>, Vec<&'a Question>) {
+        let asked = |it: &&Question| it.decision_id.as_deref() == Some(id);
+        let decision = work.decisions.iter().find(|it| it.id == id);
+        (decision, work.questions.iter().filter(asked).collect())
+    }
+    let ids = before.decisions.iter().map(|it| &it.id);
+    let changed = ids.filter(|id| written(before, id) != written(after, id));
+    let found = changed.map(|id| Finding {
+        id: format!("{attempt_id}{WROTE}{id}"),
+        text: String::new(),
+        source: id.clone(),
+    });
+    found.collect()
+}
+
+/// 한 번 부르는 동안 프로젝트를 한 번만 읽는다.
+pub(super) struct Locks<'a> {
+    port: Option<&'a dyn ProjectContextPort>,
+    projects: OnceCell<Vec<Project>>,
+}
+
+impl<'a> Locks<'a> {
+    /// 맥락이 없으면 풀렸는지 알 수 없으므로 모두 잠긴 것으로 본다.
+    pub(super) fn new(port: Option<&'a dyn ProjectContextPort>) -> Self {
+        Self {
+            port,
+            projects: OnceCell::new(),
+        }
+    }
+
+    fn projects(&self) -> Result<&[Project], ProjectContextError> {
+        let Some(port) = self.port else {
+            return Ok(&[]);
+        };
+        if let Some(projects) = self.projects.get() {
+            return Ok(projects);
+        }
+        let projects = match port.known() {
+            // 꺼져 있어도 잠금은 목록에서 알 수 있다.
+            Err(ProjectContextError::Disabled) => {
+                let listed = port.list()?.projects.into_iter();
+                listed.map(|it| it.project).collect()
+            }
+            known => known?,
+        };
+        Ok(self.projects.get_or_init(|| projects))
+    }
+
+    /// 맥락에서 아무것도 보지 않은 일이면 목록을 읽지 않는다. 읽지 못하면 오류이다: 풀린 척하지 않는다.
+    pub(super) fn unclean(
+        &self,
+        work: &Work,
+        attempts: &[Attempt],
+    ) -> Result<Unclean, ProjectContextError> {
+        let origins = Origins::of(work, attempts);
+        let mut hidden = origins.all.clone();
+        if !hidden.is_empty() {
+            let open = self.projects()?.iter().filter(|it| !it.locked);
+            for project in open {
+                hidden.remove(&project.id);
+            }
+        }
+        Ok(Unclean { origins, hidden })
+    }
+}
+
+/// 지금 보내면 안 되는 글이다.
+#[derive(Default)]
+pub(super) struct Unclean {
+    origins: Origins,
+    /// 이 일이 본 프로젝트 가운데 지금 잠겼거나, 잊혔거나, 알 수 없는 것이다.
+    hidden: Projects,
+}
+
+impl Unclean {
+    pub(super) fn is_empty(&self) -> bool {
+        self.hidden.is_empty()
+    }
+
+    /// 합친 것을 이것을 빼고 검토한다. 뺄 것이 바뀌면 id 가 달라져 다시 검토한다.
+    pub(super) fn without(&self) -> String {
+        if self.is_empty() {
+            return String::new();
+        }
+        let projects: Vec<_> = self.hidden.iter().map(String::as_str).collect();
+        format!("{WITHOUT}{}", projects.join(","))
+    }
+
+    /// 이 시도가 쓴 글을 보내면 안 된다.
+    pub(super) fn saw(&self, attempt_id: &str) -> bool {
+        !self.origins.attempt(attempt_id).is_disjoint(&self.hidden)
+    }
+
+    /// 이 dot 이 한 말을 보내면 안 된다. 읽는 시도이면 그 dot 의 말이다. 맡은 뒤에도 검토의 글을 받는다.
+    pub(super) fn hides_words(&self, attempt: &Attempt) -> bool {
+        self.saw(said_by(&attempt.id)) || attempt.chunk_id.iter().any(|id| self.hides(id))
+    }
+
+    /// 이 조각이나 결정의 글을 보내면 안 된다.
+    pub(super) fn hides(&self, id: &str) -> bool {
+        !self.hidden_from(id).is_empty()
+    }
+
+    /// 이 조각이나 결정을 쓴 봇이 본, 지금 보일 수 없는 프로젝트이다.
+    pub(super) fn hidden_from(&self, id: &str) -> Projects {
+        let mut seen = self.origins.text(id);
+        seen.retain(|it| self.hidden.contains(it));
+        seen
+    }
+
+    /// 이 조각의 글이나 지킬 결정을 쓴 봇이 본, 지금 보일 수 없는 프로젝트이다.
+    pub(super) fn sources(&self, chunk: &Chunk) -> Projects {
+        let texts = chunk.keeps.iter().chain([&chunk.id]);
+        texts.flat_map(|id| self.hidden_from(id)).collect()
+    }
+
+    /// 기획하고 나누고 검토하는 봇에게 보일 일이다. 조각은 있다는 것만 알리고 결정은 뺀다. 가려진 물음의 답은 사람의 것이어도
+    /// 물음 없이는 뜻이 없으므로 함께 뺀다. 장부는 그대로이다.
+    pub(super) fn shown(&self, work: &Work) -> Work {
+        let mut work = work.clone();
+        work.decisions.retain(|it| !self.hides(&it.id));
+        for chunk in &mut work.chunks {
+            chunk.keeps.retain(|it| !self.hides(it));
+            if self.hides(&chunk.id) {
+                chunk.title = HIDDEN.into();
+                chunk.task = HIDDEN.into();
+            }
+        }
+        if !self.origins.last.is_disjoint(&self.hidden) {
+            work.check = None;
+        }
+        work
+    }
+
+    /// 듣는 봇에게 보일 일이다. 조각의 이름은 짧은 자리이므로 비운다.
+    pub(super) fn for_listening(&self, work: &Work) -> Work {
+        let mut work = work.clone();
+        work.decisions.retain(|it| !self.hides(&it.id));
+        for chunk in work.chunks.iter_mut().filter(|it| self.hides(&it.id)) {
+            chunk.title.clear();
+        }
+        work
+    }
+}
+
+fn kept_id(work: &Work) -> String {
+    format!("{}/kept-answers", work.id)
+}
+
+/// 더 쓰지 않는 결정에 사람이 한 답이다. 봇에게는 보내지 않고 화면에만 남긴다. 물음의 글은 적지 않는다.
+pub(super) fn keep_answers(work: &mut Work, answers: Vec<String>) {
+    let id = kept_id(work);
+    let mut rows = answers.into_iter().map(|value| FactRow::Value {
+        name: "가려진 물음".into(),
+        value,
+        source: String::new(),
+        mark: None,
+    });
+    let mut parts = work.sheet.iter_mut().filter(|it| it.id == id);
+    if let Some(SheetBody::Facts { rows: kept }) = parts.next().map(|it| &mut it.body) {
+        kept.extend(rows);
+    } else if let Some(first) = rows.next() {
+        work.sheet.push(SheetPart {
+            id,
+            title: Some("잠그기 전에 정하신 답".into()),
+            folded: true,
+            body: SheetBody::Facts {
+                rows: std::iter::once(first).chain(rows).collect(),
+            },
+        });
+    }
+}
+
+/// 한 장을 새로 써도 남는 부분이다.
+pub(super) fn clear_sheet(work: &mut Work) {
+    let id = kept_id(work);
+    work.sheet.retain(|it| it.id == id);
+}
+
+/// 띄어쓰기와 문장부호를 빼고 견준다. 고친 답을 화면의 한 장에서 뺄 때만 쓴다. 봇에게 보낼지는 이것으로 정하지 않는다.
+pub(super) fn mentions(text: &str, answer: &str) -> bool {
+    let letters = |text: &str| -> String {
+        let letters = text.chars().filter(|it| it.is_alphanumeric());
+        letters.flat_map(char::to_lowercase).collect()
+    };
+    let answer = letters(answer);
+    // "예" 같은 한 글자는 거의 모든 글에 있다.
+    answer.chars().nth(1).is_some() && letters(text).contains(&answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn work() -> Work {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../../../tests/fixtures/akra_work_contract_v1.json"
+        ))
+        .unwrap();
+        let sample = &fixture["methods"]["read"]["results"]["feature"]["works"][0]["work"];
+        serde_json::from_value(sample.clone()).unwrap()
+    }
+
+    /// 본 프로젝트마다 지난 물음 하나를 받았다. `wrote` 는 고쳐 적은 앞의 결정이다.
+    fn attempt(id: &str, chunk: Option<&str>, saw: &[&str], wrote: &[&str]) -> Attempt {
+        let seen = saw.iter().map(|it| {
+            let pieces = json!([{"pieceId": "piece-1", "projectId": it}]).to_string();
+            json!({"id": format!("{id}/past/0"), "text": "", "source": pieces})
+        });
+        let wrote = wrote.iter();
+        let wrote =
+            wrote.map(|it| json!({"id": format!("{id}/wrote/{it}"), "text": "", "source": it}));
+        serde_json::from_value(json!({
+            "id": id, "workId": "w", "chunkId": chunk, "role": "plan", "engine": "codex",
+            "model": null, "revision": 1, "startedAt": 1, "state": "passed", "throw": null,
+            "candidates": [], "linked": null, "findings": seen.chain(wrote).collect::<Vec<_>>(),
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn each_text_belongs_to_the_projects_that_its_writer_saw() {
+        let attempts = [
+            attempt("plan-1", None, &[], &[]),
+            attempt("plan-2", None, &["p-a"], &["plan-1/decision/1"]),
+            attempt("split-2", None, &[], &[]),
+            attempt("w/whole/1/abc", None, &[], &[]),
+            attempt("w/whole/1/abc/without/p-a/retry", None, &[], &[]),
+            attempt("fresh/plan-3/without/p-a", None, &["p-b"], &[]),
+            attempt("split-3", None, &[], &[]),
+            // 잠긴 것을 풀어 다시 보았고, 그 뒤에 다른 것이 잠겼다.
+            attempt("plan-4", None, &["p-a"], &[]),
+            attempt("fresh/plan-5/without/p-a/without/p-b", None, &[], &[]),
+        ];
+        let mut work = work();
+        work.chunks[0].id = "plan-1/chunk/0".into();
+        work.chunks[0].keeps = vec!["plan-2/decision/0".into()];
+        work.chunks[1].id = "plan-1/chunk/1".into();
+        work.chunks[1].keeps.clear();
+        let review = |id: &str, chunk: &str| Attempt {
+            role: Role::Review,
+            ..attempt(id, Some(chunk), &[], &[])
+        };
+        let more = [
+            attempt("plan-1/chunk/0/1/dot", Some("plan-1/chunk/0"), &[], &[]),
+            review("r-1/without/p-a", "plan-1/chunk/0"),
+            review("r-2", "plan-1/chunk/1"),
+        ];
+        let origins = Origins::of(&work, attempts.iter().chain(&more));
+        for (id, seen) in [
+            // 검토하는 봇은 확인 방법을 받고 까닭을 조각에 적는다. 뺀 것은 받지 않았다.
+            ("plan-1/chunk/0", &[][..]),
+            ("plan-1/chunk/1", &["p-a"]),
+            ("plan-1/decision/0", &[]),
+            // 뒤의 봇이 고쳐 적었다.
+            ("plan-1/decision/1", &["p-a"]),
+            ("plan-2/decision/0", &["p-a"]),
+            ("plan-2/part/0", &["p-a"]),
+            ("plan-2/past-summary", &["p-a"]),
+            ("split-2/chunk/1-ff", &["p-a"]),
+            // 다시 시작한 기획은 잠긴 것을 보고 쓴 글만 받지 않았다.
+            ("split-3/chunk/0-ff", &["p-b"]),
+            ("fresh/plan-5/without/p-a/without/p-b/decision/0", &["p-a"]),
+            // 쓴 시도를 모른다.
+            ("c-1", &["p-a", "p-b"]),
+            ("w/repair/abc", &["p-a", "p-b"]),
+            ("w/repair/abc/without/p-a", &["p-b"]),
+        ] {
+            assert_eq!(Vec::from_iter(origins.text(id)), seen, "{id}");
+        }
+        assert_eq!(said_by("w/c/1/dot/asks/msg-1"), "w/c/1/dot");
+        for (id, seen) in [
+            ("w/whole/1/abc", &["p-a"][..]),
+            ("w/whole/1/abc/without/p-a/retry", &[]),
+            // 지킬 결정의 글을 받았다.
+            ("plan-1/chunk/0/1/dot", &["p-a"]),
+        ] {
+            assert_eq!(Vec::from_iter(origins.attempt(id)), seen, "{id}");
+        }
+        // 맥락에서 아무것도 보지 않은 일은 쓴 시도를 몰라도 그대로이다.
+        let origins = Origins::of(&work, &attempts[..1]);
+        assert!(origins.is_empty() && origins.of_texts(&work).is_empty());
+    }
+
+    #[test]
+    fn a_short_answer_is_found_whatever_its_spaces_and_marks() {
+        for (text, answer) in [
+            ("하루  전에 알릴까요?", "하루 전"),
+            ("샘플은 로컬에\n둔다", "샘플은 로컬에 둔다."),
+        ] {
+            assert!(mentions(text, answer), "{text}");
+        }
+        for (text, answer) in [("예약을 바꿀까요?", "예"), ("누가 쓰나요?", "...")] {
+            assert!(!mentions(text, answer), "{text}");
+        }
+    }
+}

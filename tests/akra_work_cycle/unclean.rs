@@ -1,0 +1,376 @@
+//! 지난 답을 본 기획이 쓴 글은, 그 답의 프로젝트를 잠그거나 잊은 뒤에 만들고 검토하는 봇에게 가지 않는다 (#4569).
+use super::*;
+
+const CHUNK: &str = "plan-1/chunk/0";
+const PAST: &str = "plan-1/decision/0";
+/// 맥락을 보기 전의 기획이 물었고 사람이 답했다.
+const WHO: &str = "plan-0/decision/0";
+/// 짧은 것, 마침표가 다른 것, 문장에 섞인 것, 풀어 쓴 것이다. 답, 봇이 옮긴 글, 보낸 글에 없어야 하는 말이다.
+const COPIES: [(&str, &str, &str); 4] = [
+    ("하루 전", "하루 전에 알린다", "하루 전"),
+    ("샘플은 로컬에 둔다.", "샘플은 로컬에 둔다", "로컬에"),
+    (
+        "둘까지만 받는다.",
+        "취소를 둘까지만 받게 만든다",
+        "둘까지만",
+    ),
+    ("샘플은 로컬에 둔다.", "내 컴퓨터에만 남긴다", "내 컴퓨터"),
+];
+
+/// 지난 답을 받은 기획이면 `seen` 이 있다.
+fn planner(work: &Work, id: &str, seen: Option<&PieceRef>) -> Attempt {
+    let past = seen.map(|piece| Finding {
+        id: format!("{id}/past/0"),
+        text: "관련 없음".into(),
+        source: serde_json::to_string(&[piece]).unwrap(),
+    });
+    Attempt {
+        id: id.into(),
+        work_id: work.id.clone(),
+        chunk_id: None,
+        role: Role::Plan,
+        engine: Engine::Codex,
+        model: None,
+        revision: work.revision,
+        started_at: NOW,
+        state: AttemptState::Passed,
+        throw: None,
+        candidates: Vec::new(),
+        granted_projects: None,
+        linked: None,
+        findings: past.into_iter().collect(),
+        observation: None,
+    }
+}
+
+impl World {
+    /// 기획이 지난 답을 보고 조각 하나와 확인 방법을 썼다. 프로젝트는 아직 잠기지 않았다.
+    fn planned(engine: Engine, answer: &str, copy: &str) -> (Self, Arc<FakeProjectContext>) {
+        let mut world = Self::new(vec![Chunk {
+            title: copy.into(),
+            task: copy.into(),
+            keeps: vec![WHO.into()],
+            ..chunk(CHUNK, &[])
+        }]);
+        world.build_with(engine);
+        let mut work = world.work();
+        work.check = Some(copy.into());
+        let piece = PieceRef {
+            project_id: "p-example".into(),
+            piece_id: "piece-1".into(),
+        };
+        work.decisions.push(Decision {
+            id: PAST.into(),
+            ask: "언제".into(),
+            answer: Some(answer.into()),
+            borrowed: Some(piece.clone()),
+            ..work.decisions[0].clone()
+        });
+        // 조각이 지키는 이 결정은 사람이 답했다.
+        work.decisions[0].by = DecidedBy::Person;
+        work.decisions[0].id = WHO.into();
+        let plans = [
+            planner(&work, "plan-0", None),
+            planner(&work, "plan-1", Some(&piece)),
+        ];
+        let change = WorkChange {
+            attempts: &plans,
+            ..WorkChange::default()
+        };
+        world.ledger.db.save(&mut work, change).unwrap();
+        let (context, _) = world.context(false);
+        {
+            let mut state = context.state.lock().unwrap();
+            state.listed.projects[0].project.locked = false;
+            state.listed.pieces[0].piece.text = answer.into();
+            state.found = FindResponse::default();
+        }
+        (world, context)
+    }
+}
+
+fn hide(context: &FakeProjectContext, forgotten: bool) {
+    let mut state = context.state.lock().unwrap();
+    if forgotten {
+        state.listed.projects.clear();
+        state.listed.pieces.clear();
+        state.lends.clear();
+    } else {
+        state.listed.projects[0].project.locked = true;
+    }
+}
+
+/// dot 의 물음 읽기, PR 검토, 합친 것의 검토, dot 의 답 읽기이다.
+#[test]
+fn no_reader_or_reviewer_gets_what_was_written_with_an_answer_that_is_hidden_now() {
+    for (answer, copy, secret) in COPIES {
+        // 잠그지 않음, 잠금, 잊음이다.
+        for hidden in [None, Some(false), Some(true)] {
+            let name = format!("{copy} {hidden:?}");
+            let (world, context) = World::planned(Engine::Dot, answer, copy);
+            *world.bot.facts.lock().unwrap() = json!([]);
+            context.state.lock().unwrap().listed.projects[0]
+                .project
+                .places = vec![ProjectPlace::Folder {
+                path: world.work().repository.unwrap().workspace,
+            }];
+            world.run();
+            assert!(world.said()[0].contains(secret), "{name}");
+            if let Some(forgotten) = hidden {
+                hide(&context, forgotten);
+            }
+            let told = format!("{copy} (src/write.rs:7)");
+            world.dot_says("dot-1", &told, Some("msg-1"));
+            world.sees_words(CHUNK, 1);
+            world.run();
+            world.dot_done(CHUNK, 40);
+            assert_eq!(world.run(), Step::Idle, "{name}");
+            let work = world.work();
+            assert_eq!((work.stage, world.merges()), (WorkStage::Done, vec![40]));
+            let asked = world.bot.asked.lock().unwrap().clone();
+            assert_eq!(asked.len(), 2, "{name}");
+            assert!(asked[0].contains("체험을 마친 사람만"), "{name}");
+            let extracted = world.bot.extracted.lock().unwrap().concat();
+            let reads = format!("{:?}{extracted}", world.reads());
+            for sent in [&asked[0], &asked[1], &reads] {
+                assert_eq!(sent.contains(secret), hidden.is_none(), "{name}: {sent}");
+            }
+            assert_eq!(reads.len() == "[]".len(), hidden.is_some(), "{name}");
+        }
+    }
+}
+
+/// dot 과 Codex 만들기이다. 맥락을 껐거나 목록을 읽지 못해도 같다.
+#[test]
+fn neither_builder_gets_a_task_written_with_an_answer_that_is_hidden_now() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        for (answer, copy, secret) in COPIES {
+            for (forgotten, enabled) in [(false, true), (true, true), (false, false)] {
+                let name = format!("{engine:?} {copy} {forgotten} {enabled}");
+                let (world, context) = World::planned(engine, answer, copy);
+                context.state.lock().unwrap().fails = Some("known");
+                assert_eq!(world.run(), Step::AskPerson, "{name}");
+                assert!(world.sent_by(engine).is_empty(), "{name}");
+                assert!(!world.questions()[0].contains(secret), "{name}");
+                hide(&context, forgotten);
+                {
+                    let mut state = context.state.lock().unwrap();
+                    state.fails = None;
+                    state.status.enabled = enabled;
+                }
+                assert_eq!(world.run(), Step::AskPerson, "{name}");
+                assert!(world.sent_by(engine).is_empty(), "{name}");
+                let question = world.questions().remove(0);
+                assert!(question.contains("잠긴 프로젝트의 글이"), "{question}");
+                assert!(!question.contains(secret), "{question}");
+                if !forgotten {
+                    // 풀면 그대로 이어 간다.
+                    context.state.lock().unwrap().listed.projects[0]
+                        .project
+                        .locked = false;
+                    world.run();
+                    assert!(world.sent_by(engine)[0].contains(secret), "{name}");
+                }
+            }
+        }
+    }
+}
+
+/// 다시 기획해 나눈 조각도, 앞의 봇이 답을 보고 적은 결정을 지키면 같다. 사람이 답했어도 물음은 그 봇의 글이다.
+#[test]
+fn a_new_chunk_does_not_take_a_decision_of_a_bot_that_saw_the_hidden_answer() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        for by in [DecidedBy::Research, DecidedBy::Person] {
+            for locked in [false, true] {
+                let (answer, copy, secret) = COPIES[3];
+                let (world, context) = World::planned(engine, answer, copy);
+                world.edit(|work| {
+                    let id = "plan-1/decision/1";
+                    let kept = Decision {
+                        id: id.into(),
+                        ask: copy.into(),
+                        by,
+                        ..work.decisions[0].clone()
+                    };
+                    work.decisions.push(kept);
+                    let chunk = &mut work.chunks[0];
+                    chunk.id = "plan-0/chunk/0".into();
+                    chunk.title = "알림".into();
+                    chunk.task = "알림을 만든다".into();
+                    chunk.keeps = vec![id.into()];
+                });
+                if locked {
+                    hide(&context, false);
+                }
+                assert_eq!(world.run() == Step::AskPerson, locked);
+                let sent = world.sent_by(engine);
+                assert_eq!(sent.len(), usize::from(!locked), "{engine:?} {by:?}");
+                assert!(sent.iter().all(|it| it.contains(secret)));
+            }
+        }
+    }
+}
+
+/// 조각은 맥락을 보기 전에 나눴지만, 검토하는 봇은 지난 답을 보고 쓴 확인 방법을 받고 걸린 까닭을 적었다.
+#[test]
+fn the_reason_of_a_review_that_got_the_hidden_answer_does_not_follow_the_chunk() {
+    for locked in [false, true] {
+        let (answer, copy, _) = COPIES[0];
+        let (world, context) = World::planned(Engine::Dot, answer, copy);
+        let id = "plan-0/chunk/0";
+        world.edit(|work| {
+            work.chunks[0].id = id.into();
+            work.chunks[0].title = "알림".into();
+            work.chunks[0].task = "알림을 만든다".into();
+        });
+        world.bot.answers.lock().unwrap().push_back("fix");
+        world.run();
+        world.dot_done(id, 40);
+        assert_eq!(world.run(), Step::Idle);
+        let reason = "취소한 사람도 쓴다";
+        assert!(world.said()[1].contains(reason));
+        if locked {
+            hide(&context, false);
+        }
+        // dot 이 고치지 않아 Codex 에게 넘긴다.
+        world.sees_nothing(id, ReceiptResult::Quiet, 3);
+        assert_eq!(world.run() == Step::AskPerson, locked);
+        let jobs = world.kernel.jobs.lock().unwrap();
+        assert_eq!(jobs.len(), usize::from(!locked));
+        assert!(jobs.iter().all(|(_, task, _)| task.contains(reason)));
+    }
+}
+
+/// 보기만 하고 빌리지 않았어도, 그 뒤에 껐어도 만든 봇의 PR 설명은 검토하는 봇에게 가지 않는다.
+#[test]
+fn a_review_does_not_get_the_pull_text_of_a_work_that_only_saw_the_context() {
+    for (saw, enabled) in [(true, true), (true, false), (false, false)] {
+        let (answer, copy, _) = COPIES[0];
+        let (world, context) = World::planned(Engine::Dot, answer, copy);
+        world.edit(|work| work.decisions.truncate(1));
+        if !saw {
+            let mut plan = world.attempts().remove(1);
+            plan.findings.clear();
+            let change = WorkChange {
+                attempts: &[plan],
+                ..WorkChange::default()
+            };
+            world.ledger.db.save(&mut world.work(), change).unwrap();
+        }
+        context.state.lock().unwrap().status.enabled = enabled;
+        world.run();
+        world.dot_done(CHUNK, 40);
+        world.run();
+        let asked = world.bot.asked.lock().unwrap();
+        assert_eq!(asked[0].contains("본문"), !saw, "{enabled}: {}", asked[0]);
+    }
+}
+
+/// 맡긴 것이 갔는지 모르는 사이에 잠갔다. 맥락을 꺼서 자료 없이 맡긴 시도도 다시 보내지 않는다.
+#[test]
+fn an_unknown_hand_over_is_not_sent_again_after_the_lock() {
+    for locked in [false, true] {
+        let (answer, copy, secret) = COPIES[0];
+        let (world, context) = World::planned(Engine::Codex, answer, copy);
+        context.state.lock().unwrap().status.enabled = false;
+        world.kernel.unknown.store(true, SeqCst);
+        world.step();
+        assert_eq!(world.builder(CHUNK).state, AttemptState::Sending);
+        assert!(world.jobs().is_empty());
+        if locked {
+            hide(&context, false);
+        }
+        assert_eq!(world.run() == Step::AskPerson, locked);
+        let sent = world.sent_by(Engine::Codex);
+        assert_eq!(sent.len(), usize::from(!locked));
+        assert!(sent.iter().all(|it| it.contains(secret)));
+    }
+}
+
+/// 할 일의 글은 그 프로젝트의 자료를 함께 보내도 된다고 사람이 이번에 허락한 때에만 간다.
+#[tokio::test]
+async fn a_task_written_with_a_locked_answer_is_sent_only_after_the_choice() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        for allow in [true, false] {
+            let (answer, copy, secret) = COPIES[3];
+            let (mut world, context) = World::planned(engine, answer, copy);
+            world.edit(|work| work.chunks[0].keeps.push(PAST.into()));
+            hide(&context, false);
+            let host = world.connect(context);
+            assert_eq!(world.run(), Step::AskPerson);
+            assert!(world.sent_by(engine).is_empty());
+            assert!(!world.questions()[0].contains(secret));
+            world.choose(&host, allow).await;
+            world.run();
+            let sent = world.sent_by(engine);
+            assert_eq!(sent.len(), usize::from(allow), "{engine:?}");
+            assert!(sent.iter().all(|it| it.contains(secret)));
+        }
+    }
+}
+
+/// 합친 것을 고치는 조각이다. 잠그기 전의 검토는 답을 보고 까닭을 썼을 수 있고, 잠근 뒤의 검토는 보지 못했다.
+#[test]
+fn a_repair_is_built_only_from_a_review_that_did_not_get_the_hidden_answer() {
+    // 가짜 검토 봇이 걸렸다고 할 때 쓰는 글이다.
+    let copy = "취소한 사람도 쓴다";
+    // 합친 것을 검토하기 전, 검토한 뒤, 고칠 조각을 적은 뒤에 잠근다.
+    for (locked_at, asked, sent) in [(1, 2, 2), (2, 3, 2), (3, 2, 1)] {
+        let (world, context) = World::planned(Engine::Dot, "하루 전", copy);
+        let mut answers = world.bot.answers.lock().unwrap();
+        answers.extend(["pass", "fix"]);
+        // 다시 검토해도 같은 것이 걸린다.
+        answers.extend((locked_at == 2).then_some("fix"));
+        drop(answers);
+        world.run();
+        world.dot_done(CHUNK, 40);
+        let reached = |world: &World| match locked_at {
+            1 => !world.merges().is_empty(),
+            2 => world.asked() == 2,
+            _ => world.work().chunks.len() == 2,
+        };
+        while !reached(&world) {
+            world.step();
+        }
+        hide(&context, false);
+        let last = world.run();
+        assert_eq!((world.asked(), world.said().len()), (asked, sent));
+        assert_eq!(last == Step::AskPerson, locked_at == 3, "{last:?}");
+        for later in world.bot.asked.lock().unwrap().iter().skip(locked_at) {
+            assert!(!later.contains(copy), "{later}");
+        }
+    }
+}
+
+/// dot 에게 이어 말하기이다. 고치라고 하지 못하면 Codex 에게 넘기지도 않고 사람에게 묻는다.
+#[test]
+fn a_dot_is_not_told_more_after_the_lock_except_to_stop() {
+    for (answer, copy, secret) in COPIES {
+        let (world, context) = World::planned(Engine::Dot, answer, copy);
+        world.run();
+        let builder = world.builder(CHUNK).id;
+        hide(&context, false);
+        world.dot_done(CHUNK, 40);
+        world.bot.answers.lock().unwrap().push_back("fix");
+        assert_eq!(world.run(), Step::AskPerson, "{copy}");
+        assert!(world.jobs().is_empty() && world.merges().is_empty());
+        assert!(!world.questions()[0].contains(secret), "{copy}");
+        let throws = world.connected.clone().unwrap();
+        world.clock.fetch_add(10 * MINUTE, SeqCst);
+        world.edit(|work| work.stage = WorkStage::Stopped);
+        let mut attempt = world.builder(CHUNK);
+        attempt.state = AttemptState::Dropped;
+        let change = WorkChange {
+            attempts: &[attempt],
+            ..WorkChange::default()
+        };
+        world.ledger.db.save(&mut world.work(), change).unwrap();
+        context.state.lock().unwrap().fails = Some("known");
+        throws.follow_up("w-1", &builder, FollowUp::Stop).unwrap();
+        let said = world.said();
+        assert!(said.last().unwrap().contains("그만"), "{said:?}");
+        for later in &said[1..] {
+            assert!(!later.contains(secret), "{later}");
+        }
+    }
+}

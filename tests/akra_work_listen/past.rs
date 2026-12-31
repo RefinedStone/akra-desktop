@@ -1404,3 +1404,68 @@ fn a_question_does_not_wait_for_a_list_that_is_being_read() {
         std::fs::remove_dir_all(home).unwrap();
     });
 }
+
+/// 잠긴 프로젝트의 지난 답을 본 봇이 쓴 물음 하나가 가려져도, 같은 일의 다른 물음에는 말로 답한다. 가려진 물음을 바로 짚은 말은
+/// 일부만 적지 않는다.
+#[test]
+fn a_hidden_question_does_not_block_the_answers_to_the_others() {
+    for names_hidden in [false, true] {
+        setup(|db, bot| {
+            let mut w = asking(3);
+            let ids = [
+                "plan-0/decision/0",
+                "plan-0/decision/1",
+                "plan-1/decision/0",
+            ];
+            for (question, id) in w.questions.iter_mut().zip(ids) {
+                let asked = question.decision_id.replace(id.into());
+                let mut decisions = w.decisions.iter_mut();
+                let decision = decisions.find(|it| Some(&it.id) == asked.as_ref());
+                decision.unwrap().id = id.into();
+            }
+            let planner = |id: &str, seen: Value| -> Attempt {
+                let mut plan = fixture()["ledger"]["attempts"][1].clone();
+                plan["id"] = json!(id);
+                plan["chunkId"] = json!(null);
+                plan["throw"] = json!(null);
+                plan["findings"] = seen;
+                serde_json::from_value(plan).unwrap()
+            };
+            let source = json!([{"projectId": SECRET, "pieceId": "piece-1"}]).to_string();
+            let seen = json!([{"id": "plan-1/past/0", "text": "", "source": source}]);
+            let change = WorkChange {
+                attempts: &[planner("plan-0", json!([])), planner("plan-1", seen)],
+                ..WorkChange::default()
+            };
+            db.save(&mut w, change).unwrap();
+            let hidden = names_hidden.then_some(", 후기 물음 2는 위");
+            say(
+                &db,
+                &format!(
+                    "후기 물음 0은 아래, 후기 물음 1은 따로{}",
+                    hidden.unwrap_or_default()
+                ),
+            );
+            let mut answer = told(&[1], "decide", &[], "", json!([]));
+            answer["workId"] = json!(w.id);
+            answer["answers"] = json!([{"decisionId": ids[0], "answer": "아래"},
+                {"decisionId": ids[1], "answer": "따로"}]);
+            *bot.outputs.lock().unwrap() = vec![json!([answer]); 2];
+            hear(&db, &bot, knows(found(&[HERE], vec![], vec![]))).unwrap();
+            let card = bot.inputs.lock().unwrap()[0]["cards"][0].clone();
+            let shown = card["decisions"].as_array().unwrap().iter();
+            let shown: Vec<_> = shown.filter_map(|it| it[0].as_str()).collect();
+            assert!(ids[..2].iter().all(|it| shown.contains(it)), "{card}");
+            assert!(!card.to_string().contains("후기 물음 2"), "{card}");
+            assert_eq!(card["omitted"], 0, "{card}");
+            let after = db.work(&w.id).unwrap().unwrap();
+            let open: Vec<_> = after
+                .questions
+                .iter()
+                .filter_map(|it| it.decision_id.as_deref())
+                .collect();
+            let left = if names_hidden { &ids[..] } else { &ids[2..] };
+            assert_eq!(open, left);
+        });
+    }
+}

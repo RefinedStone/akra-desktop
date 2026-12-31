@@ -5,7 +5,7 @@ use akra_domain::domain::akra_work::attempt::{
 use akra_domain::domain::akra_work::engine::{Engine, EngineSettings, ModelChoice};
 use akra_domain::domain::akra_work::next::{Next, after_merge};
 use akra_domain::domain::akra_work::{
-    Budget, ChunkState, DecidedBy, Work, WorkRepository, WorkStage,
+    Budget, ChunkState, DecidedBy, Said, Speaker, Work, WorkRepository, WorkStage,
 };
 use akra_domain::domain::project_context::{PieceStatus, ProjectPlace, ReadPiece};
 use akra_outbound::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
@@ -16,6 +16,7 @@ use akra_ports::application::port::outbound::akra_work_store_port::*;
 use akra_ports::test_utils::project_context::FakeProjectContext;
 use akra_services::application::service::akra_work::SpecialistService;
 use akra_services::application::service::akra_work::cycle::Step;
+use akra_services::application::service::akra_work::listen::{ListenContext, ListenService};
 use akra_services::application::service::akra_work::plan::PlanService;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -1318,16 +1319,9 @@ fn absent_off_and_no_decisions_preserve_pre_change_outbound_bytes() {
 
 #[test]
 fn a_missing_question_becomes_a_past_decision_with_exact_snapshot_and_no_extra_call() {
-    let mut answer = borrowed_plan();
-    // 봇이 하지 말라는 말을 어기고 답을 글에 옮겨도, 글에는 결정을 가리키는 말만 남는다.
-    answer["artifact"]["plan"]["check"] = json!("확인: 샘플은 로컬에 둔다.");
-    answer["artifact"]["plan"]["sheet"][0]["text"] = json!("정한 것: 샘플은 로컬에 둔다.");
-    let world = with_context(answer);
+    let world = with_context(borrowed_plan());
     world.step().unwrap();
     let work = world.work();
-    assert_eq!(work.check.as_deref(), Some("확인: ‘저장 위치’의 답"));
-    let sheet = serde_json::to_string(&work.sheet).unwrap();
-    assert!(sheet.contains("정한 것: ‘저장 위치’의 답") && !sheet.contains("샘플은 로컬에"));
     let decision = &work.decisions[0];
     assert_eq!(decision.by, DecidedBy::Past);
     assert_eq!(decision.answer.as_deref(), Some("샘플은 로컬에 둔다."));
@@ -1829,51 +1823,503 @@ fn current_project_uses_a_unique_workspace_not_the_remote_repository_id() {
 
 const BORROWED: &str = "샘플은 로컬에 둔다.";
 
-/// 빌린 뒤의 봇도 답을 할 일과 까닭에 옮길 수 있다.
-#[test]
-fn a_borrowed_answer_is_hidden_from_later_bots_once_its_project_is_locked_or_forgotten() {
-    for kind in ["unlocked", "locked", "forgotten", "unreadable"] {
-        let world = with_context(borrowed_plan());
-        let mut chunks = split(&[("하나", &[ID_0]), ("둘", &[]), ("셋", &[]), ("넷", &[])]);
-        chunks["artifact"]["chunks"][0]["task"] = json!(format!("만들 것: {BORROWED}"));
-        world.then(chunks);
-        while world.calls().len() < 2 {
-            world.step().unwrap();
+/// 듣는 봇이다. 받은 글을 적고 알아들었다고만 답한다.
+#[derive(Default)]
+struct Ears(Mutex<Vec<String>>);
+
+impl EngineSettingsPort for Ears {
+    fn load(&self) -> EngineSettings {
+        EngineSettings::default()
+    }
+    fn save(&self, _: &EngineSettings) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl AkraWorkBotPort for Ears {
+    fn read(&self, request: AkraWorkBotRequest<'_>, _: &AtomicBool, _: Duration) -> Result<String> {
+        self.0.lock().unwrap().push(request.data.into());
+        let data: Value = serde_json::from_str(request.data)?;
+        let messages = data["messages"].as_array().unwrap();
+        let heard: Vec<_> = messages.iter().map(|it| it["number"].clone()).collect();
+        let mut turn = json!({"reply": "알아들었습니다", "heard": heard, "action": "talk", "answers": [], "workId": "", "cites": []});
+        if !request.output_schema["$defs"]["Turn"]["properties"]["keep"].is_null() {
+            turn["project"] = json!("");
+            turn["keep"] = json!([]);
         }
+        Ok(json!({"turns": [turn]}).to_string())
+    }
+}
+
+/// 사람이 한마디 한다. 듣는 봇이 받은 글이다.
+fn heard(world: &World) -> String {
+    let db = Arc::new(SqliteAkraWorkStore::open(&world.home).unwrap());
+    let Work {
+        repository, budget, ..
+    } = world.work();
+    let repository = repository.unwrap();
+    db.say(&Said {
+        read_pieces: vec![],
+        project_candidates: vec![],
+        project_id: None,
+        question_number: None,
+        number: 0,
+        who: Speaker::Me,
+        text: "어디까지 됐어?".into(),
+        at: NOW,
+        work_id: None,
+        workspace: Some(repository.workspace.clone()),
+        answers: vec![],
+    })
+    .unwrap();
+    let ears = Arc::new(Ears::default());
+    let past = world.context.clone();
+    let context = ListenContext {
+        project: "sample".into(),
+        workspace: Some(repository.workspace.clone()),
+        repository: Ok(repository),
+        budget,
+        past: past.map(|context| context as Arc<dyn ProjectContextPort>),
+    };
+    ListenService::new(db, ears.clone(), ears.clone())
+        .drain(
+            &context,
+            &AtomicBool::new(false),
+            Duration::from_secs(1),
+            || NOW,
+            || (),
+        )
+        .unwrap();
+    let heard = ears.0.lock().unwrap().concat();
+    assert!(heard.contains("said-1"), "the card is missing: {heard}");
+    heard
+}
+
+/// 지난 답으로 채운 뒤 넷으로 나눈 일이다. 두 봇이 쓴 모든 글에 `copy` 가 들어 있다. 다음은 나눈 것의 검토이다.
+fn divided_with_copies(answer: &str, copy: &str, ask: &str) -> World {
+    let mut first = borrowed_plan();
+    first["result"] = json!("person");
+    first["line"] = json!(copy);
+    let written = &mut first["artifact"]["plan"];
+    written["check"] = json!(copy);
+    for text in ["title", "text"] {
+        written["sheet"][0][text] = json!(copy);
+    }
+    let filled = &mut written["decisions"][0];
+    filled["answer"] = json!(answer);
+    filled["check"] = json!(copy);
+    filled["personAsk"] = json!(ask);
+    let who = person("누가", &["다녀온 사람", copy]);
+    written["decisions"].as_array_mut().unwrap().push(who);
+    let mut chunks = split(&[(copy, &[ID_0]), (copy, &[ID_1]), (copy, &[]), (copy, &[])]);
+    chunks["line"] = json!(copy);
+    for chunk in chunks["artifact"]["chunks"].as_array_mut().unwrap() {
+        chunk["task"] = json!(copy);
+    }
+    let world = with_context(first);
+    {
+        let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+        state.listed.pieces[0].piece.text = answer.into();
+        state.found.pieces[0].text = answer.into();
+    }
+    world.run();
+    decide(&world.db, "누가", "다녀온 사람");
+    world.then(chunks);
+    while world.calls().len() < 2 {
+        world.step().unwrap();
+    }
+    world
+}
+
+/// 답을 빌린 뒤에 그 프로젝트를 잠그거나 잊는다. 찾기는 그 조각을 더 주지 않는다.
+fn hide(world: &World, forgotten: bool) {
+    let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+    state.found = Default::default();
+    if forgotten {
+        state.listed.projects.clear();
+        state.listed.pieces.clear();
+        state.lends.clear();
+    } else {
+        state.listed.projects[0].project.locked = true;
+    }
+}
+
+#[test]
+fn no_bot_gets_what_was_written_with_an_answer_that_is_hidden_now() {
+    // 답, 봇이 옮긴 글, 물음, 보낸 글에 없어야 하는 말이다.
+    for (answer, copy, ask, secret) in [
+        (
+            "하루 전",
+            "하루 전에 알린다",
+            "하루 전에 알릴까요?",
+            "하루 전",
+        ),
+        (
+            "샘플은 로컬에 둔다.",
+            "샘플은 로컬에 둔다",
+            "샘플은 로컬에 둔다?",
+            "로컬에",
+        ),
+        (
+            "둘까지만 받는다.",
+            "취소를 둘까지만 받게 만든다",
+            "인원",
+            "둘까지만",
+        ),
+        // 풀어 써서 글자로는 찾을 수 없다.
+        (
+            "샘플은 로컬에 둔다.",
+            "내 컴퓨터에만 남긴다",
+            "저장",
+            "내 컴퓨터",
+        ),
+    ] {
+        for forgotten in [false, true] {
+            let name = format!("{copy} {forgotten}");
+            let world = divided_with_copies(answer, copy, ask);
+            assert!(heard(&world).contains(secret), "{name}");
+            hide(&world, forgotten);
+            assert!(!heard(&world).contains(secret), "{name}");
+            // 새 기획이 채웠던 것을 다시 묻는다. 사람이 한 번 답하면 끝까지 간다.
+            world.then(plan("person", json!([person("어디에", &["서버"])])));
+            world.run();
+            let work = world.work();
+            let asked: Vec<_> = work.decisions.iter().map(|it| it.ask.as_str()).collect();
+            assert_eq!(asked, ["어디에"], "{name}");
+            assert_eq!(work.questions.len(), 1, "{name}");
+            assert!(!heard(&world).contains(secret), "{name}");
+            decide(&world.db, "어디에", "서버");
+            let ids = [&*work.decisions[0].id];
+            let chunks = split(&[("하나", &ids), ("둘", &[]), ("셋", &[]), ("넷", &[])]);
+            world.then(chunks);
+            world.then(review(&[]));
+            world.run();
+            let attempts = world.attempts();
+            let roles: Vec<_> = attempts.iter().map(|it| it.0).collect();
+            assert_eq!(roles, [Plan, Split, Review, Plan, Split, Review], "{name}");
+            assert_eq!(attempts[2].1, AttemptState::Dropped, "{name}");
+            let later = world.outbound.lock().unwrap()[2..].concat();
+            for text in [secret, "codex:thread-example:item-1", "piece-1"] {
+                assert!(!later.contains(text), "{name}: {text}");
+            }
+            let work = world.work();
+            assert_eq!(work.stage, WorkStage::Doing, "{name}");
+            assert!(!serde_json::to_string(&work.sheet).unwrap().contains(secret));
+            assert!(!heard(&world).contains(secret), "{name}");
+            let said = world.db.said(0).unwrap();
+            let told = said.iter().filter(|it| it.text.contains("다시 기획합니다"));
+            assert_eq!(told.count(), 1, "{name}");
+        }
+    }
+}
+
+/// 지난 답을 본 방식이다. 보기만 했다, 채운 것을 사람이 고쳤다, 서로 달라 사람이 골랐다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Saw {
+    Only,
+    Corrected,
+    Conflicting,
+}
+
+/// 지금 보일 수 없게 된 까닭이다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Gone {
+    Locked,
+    Forgotten,
+    LockedThenOff,
+    Unreadable,
+}
+
+const PAST_ASK: &str = "샘플 저장 위치는?";
+
+/// 맥락을 켜기 전에 사람에게 하나를 묻고, 켠 뒤의 기획이 지난 물음과 답을 모든 글에 옮겼다. 사람은 둘 다 답했다. 다음은 나눈 것의
+/// 검토이다.
+fn planned_after_a_past_answer(saw: Saw, answer: &str) -> World {
+    let copy = format!("{PAST_ASK} {BORROWED}");
+    let world = with_context(plan(
+        "facts",
+        json!([person("누가", &["다녀온 사람"]), research("취소")]),
+    ));
+    let context = world.context.clone().unwrap();
+    context.state.lock().unwrap().status.enabled = false;
+    world.step().unwrap();
+    {
+        let mut state = context.state.lock().unwrap();
+        state.status.enabled = true;
+        if saw == Saw::Conflicting {
+            let mut other = state.listed.pieces[0].clone();
+            other.piece.id = "piece-2".into();
+            other.piece.text = "샘플은 서버에 둔다.".into();
+            let mut read = ReadPiece::from(&other.piece);
+            read.status = PieceStatus::Current;
+            state.listed.pieces.push(other);
+            state.found.pieces.push(read);
+        }
+    }
+    let mut second = match saw {
+        Saw::Only => contextual(
+            "person",
+            json!([person(PAST_ASK, &[BORROWED, "새로"])]),
+            json!([coverage(0, "", "이번 일이 아니다")]),
+        ),
+        Saw::Corrected => {
+            let mut second = borrowed_plan();
+            second["artifact"]["plan"]["decisions"][0]["personAsk"] = json!(PAST_ASK);
+            second
+        }
+        Saw::Conflicting => contextual(
+            "person",
+            json!([person(PAST_ASK, &["새로"])]),
+            json!([coverage(0, PAST_ASK, "")]),
+        ),
+    };
+    // "누가" 가 아직 열려 있다.
+    second["result"] = json!("person");
+    second["line"] = json!(copy);
+    let written = &mut second["artifact"]["plan"];
+    written["check"] = json!(copy);
+    written["sheet"][0]["text"] = json!(copy);
+    let decisions = written["decisions"].as_array_mut().unwrap();
+    decisions.push(found("취소", &copy, "app/reserve.rs"));
+    world.then(pick(&["app/reserve.rs"]));
+    world.then(second);
+    world.run();
+    let work = world.work();
+    decide(&world.db, "누가", "다녀온 사람");
+    decide(&world.db, &work.decisions.last().unwrap().ask, answer);
+    let mut chunks = split(&[(&copy, &[]), (&copy, &[]), (&copy, &[]), (&copy, &[])]);
+    chunks["artifact"]["chunks"][0]["keeps"] =
+        json!(Vec::from_iter(work.decisions.iter().map(|it| &it.id)));
+    world.then(chunks);
+    while world.calls().len() < 4 {
+        world.step().unwrap();
+    }
+    world
+}
+
+/// 글이 아니라 쓴 봇이 본 것으로 정한다. 보기 전에 물은 것과 그 답은 그대로이고, 본 뒤에 물은 것은 사람의 답까지 봇에게 가지 않는다.
+#[test]
+fn a_question_written_after_a_past_answer_leaves_no_bot_text_whoever_answered_it() {
+    for saw in [Saw::Only, Saw::Corrected, Saw::Conflicting] {
+        for gone in [
+            Gone::Locked,
+            Gone::Forgotten,
+            Gone::LockedThenOff,
+            Gone::Unreadable,
+        ] {
+            let name = format!("{saw:?} {gone:?}");
+            let answer = match saw {
+                Saw::Conflicting => "샘플은 서버에 둔다.",
+                _ => "둘 다 쓴다",
+            };
+            let world = planned_after_a_past_answer(saw, answer);
+            let secrets = [PAST_ASK, "로컬에 둔다", "서버에 둔다", answer];
+            let shown = heard(&world);
+            assert!(shown.contains(PAST_ASK), "{name}: {shown}");
+            let context = world.context.clone().unwrap();
+            if gone == Gone::Unreadable {
+                context.state.lock().unwrap().fails = Some("known");
+                // 검토를 예약한 뒤에 부르지 못한다.
+                let _ = world.step().and_then(|_| world.step()).unwrap_err();
+                assert_eq!(world.calls().len(), 4, "{name}");
+            }
+            let hides = |sent: &str| {
+                for secret in secrets {
+                    assert!(!sent.contains(secret), "{name}: {secret}: {sent}");
+                }
+            };
+            if gone == Gone::Unreadable {
+                hides(&heard(&world));
+                context.state.lock().unwrap().fails = None;
+            }
+            hide(&world, gone == Gone::Forgotten);
+            context.state.lock().unwrap().status.enabled = gone != Gone::LockedThenOff;
+            let card = heard(&world);
+            hides(&card);
+            assert!(card.contains("누가"), "{name}: {card}");
+            let sends = world.work().budget.sends_left;
+            let reserved = usize::from(gone == Gone::Unreadable);
+            world.then(plan("person", json!([person("어디에", &["서버"])])));
+            world.run();
+            let work = world.work();
+            let asked: Vec<_> = work.decisions.iter().map(|it| it.ask.as_str()).collect();
+            assert_eq!(asked, ["누가", "어디에"], "{name}");
+            assert_eq!(work.decisions[0].answer.as_deref(), Some("다녀온 사람"));
+            assert_eq!(work.questions.len(), 1, "{name}");
+            // 부르지 않은 검토를 예약하며 센 하나를 새 기획이 썼다.
+            assert_eq!(work.budget.sends_left + 1, sends + reserved as u32);
+            // 사람이 한 답은 화면에 남고, 까닭을 한 번 말한다. 물음은 적지 않는다.
+            let sheet = serde_json::to_string(&work.sheet).unwrap();
+            assert!(
+                sheet.contains(answer) && !sheet.contains(PAST_ASK),
+                "{sheet}"
+            );
+            decide(&world.db, "어디에", "서버");
+            let ids = work.decisions.iter().map(|it| it.id.as_str());
+            let ids = Vec::from_iter(ids);
+            world.then(split(&[
+                ("하나", &ids),
+                ("둘", &[]),
+                ("셋", &[]),
+                ("넷", &[]),
+            ]));
+            world.then(review(&[]));
+            world.run();
+            let said = world.db.said(0).unwrap();
+            let told: Vec<_> = said
+                .iter()
+                .filter(|it| it.text.contains("다시 기획합니다"))
+                .collect();
+            assert_eq!(told.len(), 1, "{name}");
+            assert!(told[0].text.contains("정하신 것 1개"), "{}", told[0].text);
+            let later = world.outbound.lock().unwrap()[4..].to_vec();
+            assert_eq!(later.len(), 3, "{name}");
+            for sent in &later {
+                hides(sent);
+                assert!(sent.contains("다녀온 사람"), "{name}: {sent}");
+            }
+            hides(&heard(&world));
+            assert_eq!(world.work().stage, WorkStage::Doing, "{name}");
+        }
+    }
+}
+
+/// 가려진 물음에는 사람이 답할 수 없다. 답을 기다리지 않고 그 글 없이 다시 기획한다. 보기 전에 물은 것은 그대로 기다린다.
+#[test]
+fn an_open_question_that_is_hidden_now_is_planned_again_and_the_others_wait() {
+    for forgotten in [false, true] {
+        let world = with_context(plan(
+            "facts",
+            json!([person("누가", &["다녀온 사람"]), research("취소")]),
+        ));
+        let context = world.context.clone().unwrap();
+        context.state.lock().unwrap().status.enabled = false;
+        world.step().unwrap();
+        context.state.lock().unwrap().status.enabled = true;
+        world.then(pick(&["app/reserve.rs"]));
+        let asked = json!([
+            found("취소", "남는다", "app/reserve.rs"),
+            person(PAST_ASK, &[BORROWED, "새로"])
+        ]);
+        let none = json!([coverage(0, "", "이번 일이 아니다")]);
+        world.then(contextual("person", asked, none));
+        world.run();
+        assert_eq!((world.calls().len(), world.work().questions.len()), (3, 2));
+        // 읽지 못하면 기다린다.
+        context.state.lock().unwrap().fails = Some("known");
+        world.run();
+        context.state.lock().unwrap().fails = None;
+        hide(&world, forgotten);
+        world.then(plan("person", json!([person("어디에", &["서버"])])));
+        world.run();
+        let work = world.work();
+        let asked: Vec<_> = work.questions.iter().map(|it| it.text.as_str()).collect();
+        assert_eq!(asked, ["누가", "어디에"], "{asked:?}");
+        let sent = world.outbound.lock().unwrap()[3].clone();
+        assert!(!sent.contains(PAST_ASK) && !sent.contains(BORROWED));
+        // 답한 것이 없으므로 다시 여쭙는다고 하지 않는다.
+        let said = world.db.said(0).unwrap();
+        let told = said.iter().filter(|it| it.text.contains("다시 기획합니다"));
+        assert!(told.map(|it| &it.text).all(|it| !it.contains("정하신 것")));
+        world.run();
+        assert_eq!(world.calls().len(), 4);
+    }
+}
+
+/// 기획, 찾기, 쪼개기는 부르기 전에 모두 다시 시작한다. 잠기지 않은 다른 프로젝트의 지난 답은 그대로 받는다.
+#[test]
+fn every_planning_call_starts_over_before_it_is_made() {
+    // 나눈 것의 검토는 위의 시험이 본다.
+    for role in [Plan, Role::Explore, Split] {
+        let world = divided_with_copies("하루 전", "하루 전에 알린다", "하루 전에 알릴까요?");
+        say_plan(&world.db, &mut world.work(), "plan-2");
+        let mut reserved = world.db.attempts(Some("said-1")).unwrap().pop().unwrap();
+        reserved.role = role;
+        let change = WorkChange {
+            attempts: &[reserved],
+            ..WorkChange::default()
+        };
+        world.db.save(&mut world.work(), change).unwrap();
+        hide(&world, false);
         {
             let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
-            match kind {
-                "locked" => state.listed.projects[0].project.locked = true,
-                "forgotten" => {
-                    state.listed.projects.clear();
-                    state.listed.pieces.clear();
-                    state.found.pieces.clear();
-                }
-                "unreadable" => state.fails = Some("list"),
-                _ => {}
-            }
+            let (mut project, mut entry) = (
+                state.listed.projects[0].clone(),
+                state.listed.pieces[0].clone(),
+            );
+            project.project.id = "p-open".into();
+            project.project.locked = false;
+            entry.piece.project_id = "p-open".into();
+            entry.piece.text = "셋까지".into();
+            let mut piece = ReadPiece::from(&entry.piece);
+            piece.status = PieceStatus::Current;
+            state.found.pieces = vec![piece];
+            state.listed.projects.push(project);
+            state.listed.pieces.push(entry);
         }
-        // 검토가 답을 까닭에 옮겨 돌려보내고, 다시 기획하고 나눈다.
-        world.then(review(&[BORROWED]));
-        world.then(if kind == "unlocked" {
-            contextual("ready", json!([]), json!([coverage(0, ID_0, "")]))
-        } else {
-            plan("ready", json!([]))
-        });
-        world.then(split(&[("모두", &[ID_0])]));
-        world.run();
-        let roles: Vec<_> = world.attempts().iter().map(|it| it.0).collect();
-        assert_eq!(roles, [Plan, Split, Review, Plan, Split], "{kind}");
-        let later = world.outbound.lock().unwrap()[2..].concat();
-        for text in [BORROWED, "codex:thread-example:item-1", "piece-1"] {
-            assert_eq!(later.contains(text), kind == "unlocked", "{kind}: {text}");
-        }
-        // 정했다는 것은 안다. 장부의 답은 그대로이다.
-        assert_eq!(later.contains("이미 정했습니다"), kind != "unlocked");
-        let work = world.work();
-        assert_eq!(work.stage, WorkStage::Doing, "{kind}");
-        assert_eq!(work.decisions[0].answer.as_deref(), Some(BORROWED));
+        world.step().unwrap();
+        assert_eq!(world.calls().len(), 2, "{role:?}");
+        world.then(contextual(
+            "ready",
+            json!([]),
+            json!([coverage(0, "", "이번 일이 아니다")]),
+        ));
+        world.step().unwrap();
+        let sent = world.outbound.lock().unwrap()[2].clone();
+        assert!(sent.contains("pastQuestions") && sent.contains("셋까지"));
+        assert!(!sent.contains("하루 전"), "{role:?}: {sent}");
     }
+}
+
+#[test]
+fn chunks_that_were_started_stay_and_only_their_texts_are_kept_from_the_bots() {
+    let world = divided_with_copies("하루 전", "하루 전에 알린다", "하루 전에 알릴까요?");
+    let mut work = world.work();
+    work.chunks[0].state = ChunkState::Merged;
+    work.chunks[1].state = ChunkState::Building;
+    say_plan(&world.db, &mut work, "plan-2");
+    hide(&world, false);
+    world.then(plan("ready", json!([])));
+    world.then(split(&[("남은 것", &[])]));
+    world.run();
+    let after = world.work();
+    assert_eq!(after.chunks[..2], work.chunks[..2]);
+    let states: Vec<_> = after.chunks.iter().map(|it| it.state).collect();
+    use ChunkState::{Building, Dropped, Merged, Waiting};
+    assert_eq!(states, [Merged, Building, Dropped, Dropped, Waiting]);
+    assert_eq!(after.decisions, work.decisions);
+    let later = world.outbound.lock().unwrap()[2..].concat();
+    assert!(!later.contains("하루 전") && !later.contains("다녀온 사람"));
+    let calls = world.calls();
+    let shown = calls[3]["chunks"].as_array().unwrap();
+    assert_eq!(shown.len(), 2);
+    assert_eq!(
+        (&shown[0]["merged"], &shown[1]["merged"]),
+        (&json!(true), &json!(false))
+    );
+    assert!(calls[3]["owed"].as_array().unwrap().is_empty());
+    assert!(!heard(&world).contains("하루 전"));
+}
+
+#[test]
+fn an_unreadable_lock_sends_nothing_and_an_unlocked_project_changes_nothing() {
+    let copy = "하루 전에 알린다";
+    let world = divided_with_copies("하루 전", copy, "하루 전에 알릴까요?");
+    let context = world.context.as_ref().unwrap();
+    context.state.lock().unwrap().fails = Some("known");
+    // 검토를 예약한 뒤에 부르지 못한다.
+    world.step().unwrap();
+    let before = world.work();
+    world.step().unwrap_err();
+    assert_eq!((world.calls().len(), world.work()), (2, before.clone()));
+    assert!(!heard(&world).contains("하루 전"));
+    context.state.lock().unwrap().fails = None;
+    world.then(review(&[]));
+    world.run();
+    assert!(world.outbound.lock().unwrap()[2].contains(copy));
+    let work = world.work();
+    assert_eq!(work.stage, WorkStage::Doing);
+    assert_eq!(work.decisions, before.decisions);
 }
 
 #[test]
