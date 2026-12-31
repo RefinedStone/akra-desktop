@@ -131,6 +131,8 @@ enum Event {
     /// 검색 모델을 쓰거나 놓기로 했다.
     Model,
     TurnFinished(String),
+    /// 사람이 이 프로젝트들을 잠갔다.
+    Locked(Vec<String>),
 }
 
 pub(crate) struct ProjectContext {
@@ -364,6 +366,14 @@ impl ProjectContext {
         answer
     }
 
+    /// 사람이 잠근 것만 넘긴다: 저절로 잠긴 저장소의 `.git` 에는 쓰지 않는다. 저장소마다 git 을 여러 번 부르므로 뒤에서 한다.
+    fn then_identify<T>(&self, ids: Vec<String>, answer: ContextResult<T>) -> ContextResult<T> {
+        if answer.is_ok() && !ids.is_empty() {
+            let _ = self.events.send(Event::Locked(ids));
+        }
+        answer
+    }
+
     /// 거절된 요청은 알리지 않는다. 저장하다가 실패한 요청은 일부를 이미 바꿨을 수 있으므로 알린다. 목록은 바꾸지 않으므로
     /// 알리지 않는다: 화면이 알림을 받고 목록을 읽는다.
     fn then_announce<T>(&self, answer: ContextResult<T>) -> ContextResult<T> {
@@ -391,6 +401,7 @@ impl ProjectContextPort for ProjectContext {
     fn configure(&self, request: ConfigureRequest) -> ContextResult<ContextStatus> {
         let service = self.service()?;
         let turns_on = request.enabled;
+        let locked = request.locked_projects.clone();
         // 끄기는 목록을 읽지 않으므로 Codex 가 없어도 곧바로 된다.
         let before = if turns_on {
             let before = self.turned_off.load(Ordering::SeqCst);
@@ -408,7 +419,8 @@ impl ProjectContextPort for ProjectContext {
             service.configure(request)
         };
         let answer = self.collect.with_configuration_change(change);
-        self.then_collect(Event::Changed, self.then_announce_locks(answer))
+        let answer = self.then_identify(locked, self.then_announce_locks(answer));
+        self.then_collect(Event::Changed, answer)
     }
 
     fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus> {
@@ -478,7 +490,9 @@ impl ProjectContextPort for ProjectContext {
     }
 
     fn lock(&self, request: LockRequest) -> ContextResult<Project> {
-        self.then_announce_locks(self.service()?.lock(request))
+        let locked = request.locked.then(|| request.project_id.clone());
+        let answer = self.then_announce_locks(self.service()?.lock(request));
+        self.then_identify(locked.into_iter().collect(), answer)
     }
 
     fn forget(&self, request: ForgetRequest) -> ContextResult<ForgottenProject> {
@@ -532,17 +546,25 @@ fn collect_talks(
         for event in first.into_iter().chain(events.try_iter()) {
             gives |= match &event {
                 Event::Changed => true,
-                Event::Listed | Event::Model => false,
+                Event::Listed | Event::Model | Event::Locked(_) => false,
                 Event::Asked => {
                     asked = true;
                     false
                 }
                 Event::TurnFinished(_) => gave_at.is_none_or(|at| at.elapsed() >= GIVE_BACK_GAP),
             };
-            if let Event::TurnFinished(id) = event
-                && let Err(error) = collect.turn_finished(TalkProvider::Codex, &id)
-            {
-                tracing::warn!(%error, "a finished turn is not collected");
+            match event {
+                Event::TurnFinished(id) => {
+                    if let Err(error) = collect.turn_finished(TalkProvider::Codex, &id) {
+                        tracing::warn!(%error, "a finished turn is not collected");
+                    }
+                }
+                Event::Locked(ids) => {
+                    if let Err(error) = collect.identify(&ids) {
+                        tracing::warn!(%error, "a locked repository is known by its path only");
+                    }
+                }
+                _ => {}
             }
         }
         if asked && let Err(error) = collect.look_again() {

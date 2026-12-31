@@ -75,6 +75,14 @@ fn project(id: &str) -> Project {
     }
 }
 
+/// 잊은 `project(id)` 의 저장소를 식별자로 다시 찾지 않게 하는 표식이다.
+fn marker_of_the_repository(forgotten: &ForgottenProject) -> ForgottenProject {
+    ForgottenProject {
+        project_id: project_id_of(&format!("저장소-{}", forgotten.project_id)),
+        ..forgotten.clone()
+    }
+}
+
 fn decision(project_id: &str, id: &str, text: &str) -> Piece {
     Piece {
         id: id.into(),
@@ -330,6 +338,47 @@ fn adding_projects_leaves_what_the_person_changed() {
 }
 
 #[test]
+fn a_place_is_added_once_and_only_to_a_project_that_is_there() {
+    let home = Home::new();
+    let store = home.enabled();
+    store.configure(true, &ids(&["a"]), false).unwrap();
+    let path = "/지어낸/폴더/a";
+    let place = |repository_id: &str, workspace: &str| ProjectPlace::Repository {
+        repository_id: repository_id.into(),
+        workspace: workspace.into(),
+    };
+    let (learned, moved) = (place("새 저장소", path), place("새 저장소", "/옮긴/a"));
+    for place in [&learned, &moved, &learned, &moved] {
+        store.add_place("a", place).unwrap();
+    }
+    let a = Project {
+        places: vec![project("a").places[0].clone(), learned, moved.clone()],
+        locked: true,
+        ..project("a")
+    };
+    assert_eq!(home.open().projects().unwrap(), [a, project("b")]);
+
+    let secret = store.add_place("a", &place("새 저장소", SECRET));
+    assert!(matches!(
+        secret,
+        Err(ProjectContextStoreError::SecretInText)
+    ));
+    // `a` 가 아는 저장소의 프로젝트가 따로 있다. `a` 를 잊어도 그것은 남는다.
+    let id_of_c = project_id_of("저장소-c");
+    let c = Project {
+        id: id_of_c.clone(),
+        ..project("c")
+    };
+    store.add_projects(std::slice::from_ref(&c)).unwrap();
+    store.add_place("a", &c.places[0]).unwrap();
+    store.forget("a", 0, &[]).unwrap();
+    store.add_place("a", &moved).unwrap();
+    assert_eq!(store.projects().unwrap(), [project("b"), c]);
+    let mut forgotten = store.forgotten().unwrap().into_iter();
+    assert!(forgotten.all(|it| it.project_id != id_of_c));
+}
+
+#[test]
 fn a_piece_without_a_source_is_refused() {
     let home = Home::new();
     let store = home.enabled();
@@ -509,7 +558,7 @@ fn a_forgotten_project_does_not_come_back() {
         projects: vec![project("b")],
         pieces: store.pieces(&ids(&["b"])).unwrap(),
         lends: vec![lend("시도", &kept)],
-        forgotten: vec![forgotten],
+        forgotten: vec![forgotten.clone(), marker_of_the_repository(&forgotten)],
     };
     assert_eq!(after.pieces, before.pieces[2..]);
     assert_eq!(everything(&store), after);
@@ -719,6 +768,11 @@ fn two_connections_end_the_same_whichever_writes_first() {
             "{result:?}"
         );
     };
+    let forgotten = ForgottenProject {
+        project_id: "a".into(),
+        generation: 1,
+        source_ids: vec![],
+    };
     for _ in 0..20 {
         let home = Home::new();
         let (person, worker) = (home.enabled(), home.open());
@@ -758,11 +812,7 @@ fn two_connections_end_the_same_whichever_writes_first() {
                 ],
                 pieces: vec![],
                 lends: vec![],
-                forgotten: vec![ForgottenProject {
-                    project_id: "a".into(),
-                    generation: 1,
-                    source_ids: vec![],
-                }],
+                forgotten: vec![forgotten.clone(), marker_of_the_repository(&forgotten)],
             }
         );
     }

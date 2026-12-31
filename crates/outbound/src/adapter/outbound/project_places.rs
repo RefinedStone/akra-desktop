@@ -46,12 +46,19 @@ impl ProjectPlacesPort for ProjectPlacesAdapter {
                     locked: false,
                     generation: 0,
                 };
-                let folders = Vec::new();
-                found.push((FoundProject { project, folders }, false));
+                let project = FoundProject {
+                    project,
+                    folders: Vec::new(),
+                    old_ids: Vec::new(),
+                };
+                found.push((project, false));
                 found.len() - 1
             });
             let (known, stand_in) = &mut found[index];
             known.folders.push(folder.cwd.to_owned());
+            let old_id = located.old_key.as_deref().map(project_id);
+            let old_id = old_id.filter(|id| !known.old_ids.contains(id));
+            known.old_ids.extend(old_id);
             let project = &mut known.project;
             // 대표 checkout 을 알게 되면 대신 적은 git 폴더를 지운다. 폴더의 순서가 답을 바꾸지 않는다.
             if *stand_in && !located.stand_in {
@@ -80,17 +87,26 @@ impl ProjectPlacesPort for ProjectPlacesAdapter {
             return None;
         }
         let identity = SqlitePlanningAuthorityAdapter::existing_repository_identity(&common_dir);
-        let keys = identity.ok()?.into_iter();
-        let keys = keys.chain([text(&main_folder(&common_dir))]);
+        let identity = identity.ok()?;
+        let path = text(&main_folder(&common_dir));
+        let keys = identity.iter().chain([&path]);
         Some(FoundRepository {
-            ids: keys.map(|key| project_id(&key)).collect(),
-            place: text(&checkout),
+            ids: keys.map(|key| project_id(key)).collect(),
+            place: repository_place(identity.clone(), &checkout),
         })
+    }
+
+    fn identify(&self, folder: &str) -> Option<ProjectPlace> {
+        // 읽을 수 있는 저장소에만 만든다.
+        self.repository(folder)?;
+        SqlitePlanningAuthorityAdapter::resolve_authority_location_from_workspace(folder).ok()?;
+        let place = self.repository(folder)?.place;
+        matches!(place, ProjectPlace::Repository { .. }).then_some(place)
     }
 }
 
 /// 잊은 프로젝트도 id 는 남는다. 그래서 경로를 그대로 쓰지 않는다.
-fn project_id(key: &str) -> String {
+pub(super) fn project_id(key: &str) -> String {
     format!("project-{:x}", Sha256::digest(key))
 }
 
@@ -175,6 +191,8 @@ fn name(place: &ProjectPlace) -> String {
 struct Located {
     /// 같은 프로젝트이면 같은 값이다.
     key: String,
+    /// 식별자가 있는 저장소에 식별자가 없던 때의 값이다.
+    old_key: Option<String>,
     place: ProjectPlace,
     /// 대표 checkout 을 알 수 없어 공통 git 폴더를 적었다. bare 저장소이거나, git 폴더를 따로 둔 저장소의 worktree 이다.
     /// git 은 뒤의 것의 대표 checkout 을 기록하지 않는다.
@@ -219,10 +237,8 @@ fn locate(folder: &Path) -> Located {
     let located = match identity {
         Ok(Some(repository_id)) => Located {
             key: repository_id.clone(),
-            place: ProjectPlace::Repository {
-                repository_id,
-                workspace: text(&checkout),
-            },
+            old_key: Some(text(&main_folder(&common_dir))),
+            place: repository_place(Some(repository_id), &checkout),
             stand_in: false,
             kind: Kind::Repository,
         },
@@ -239,10 +255,22 @@ fn locate(folder: &Path) -> Located {
     }
 }
 
+fn repository_place(repository_id: Option<String>, checkout: &Path) -> ProjectPlace {
+    let path = text(checkout);
+    match repository_id {
+        Some(repository_id) => ProjectPlace::Repository {
+            repository_id,
+            workspace: path,
+        },
+        None => ProjectPlace::Folder { path },
+    }
+}
+
 fn folder_place(key: &Path, path: &Path) -> Located {
     Located {
         key: text(key),
-        place: ProjectPlace::Folder { path: text(path) },
+        old_key: None,
+        place: repository_place(None, path),
         stand_in: false,
         kind: Kind::Other,
     }

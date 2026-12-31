@@ -36,6 +36,9 @@ pub trait ProjectContextStorePort: Send + Sync {
     /// 잊은 프로젝트도 넣지 않는다. 처음 세대로 다시 넣으면 잊기 전에 시작한 쓰기가 통과한다.
     fn add_projects(&self, projects: &[Project]) -> StoreResult<()>;
     fn save_project(&self, project: &Project, expected_generation: u64) -> StoreResult<()>;
+    /// 자리 하나를 더한다. 경로만 알던 저장소의 식별자이면 그 경로의 자리를 바꾼다. 잠금은 지금의 것을 그대로 두고, 잊은
+    /// 프로젝트에는 적지 않는다.
+    fn add_place(&self, project_id: &str, place: &ProjectPlace) -> StoreResult<()>;
     /// `allowed_projects` 는 `TalkSearch` 의 것과 같다: 비어 있으면 결과도 비어 있다.
     fn pieces(&self, allowed_projects: &[String]) -> StoreResult<Vec<Piece>>;
     fn piece(&self, reference: &PieceRef) -> StoreResult<Option<Piece>>;

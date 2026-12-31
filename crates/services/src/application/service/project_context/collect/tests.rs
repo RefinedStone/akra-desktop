@@ -276,6 +276,27 @@ fn ledger_id_name_aliases_and_lock_win_after_repository_id_appears() {
     let d = f.data.lock().unwrap();
     assert!(d.adds.is_empty());
     assert_eq!(d.indexed.values().next().unwrap().project_id, "original");
+    // The ledger learns the identity, so that the project is found in another folder.
+    assert_eq!(d.projects[0].places[1..], d.found[0].project.places);
+}
+
+#[test]
+fn another_repository_in_the_folder_of_a_known_one_is_not_learned() {
+    let (s, f) = fixture(true);
+    add_talk(&f, TalkProvider::Codex, "one", "/fixture/garden", 1);
+    let repository = |id: &str| ProjectPlace::Repository {
+        repository_id: id.into(),
+        workspace: "/fixture/garden".into(),
+    };
+    let mut saved = project("original", "/fixture/garden");
+    saved.places = vec![repository("first")];
+    {
+        let mut d = f.data.lock().unwrap();
+        d.projects.push(saved.clone());
+        d.found[0].project.places = vec![repository("second")];
+    }
+    finish(&s);
+    assert_eq!(f.data.lock().unwrap().projects, [saved]);
 }
 
 #[test]
@@ -351,6 +372,7 @@ fn rejected_project_is_omitted_without_blocking_valid_projects() {
             crate::application::port::outbound::project_places_port::FoundProject {
                 project: project("bad", "/fixture/bad"),
                 folders: vec!["/fixture/bad".into()],
+                old_ids: Vec::new(),
             },
         );
         d.reject.insert("bad".into());
@@ -587,6 +609,7 @@ fn clearing_one_project_keeps_other_projects_failed_counts() {
             crate::application::port::outbound::project_places_port::FoundProject {
                 project: project("other", "/fixture/other"),
                 folders: vec!["/fixture/other".into()],
+                old_ids: Vec::new(),
             },
         );
         d.errors.insert("codex:bad".into());

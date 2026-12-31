@@ -18,9 +18,11 @@ use crate::domain::issue_masking::IssueTextField;
 use crate::domain::issue_secret_spans::secret_spans;
 use crate::domain::project_context::rules::validate_piece;
 use crate::domain::project_context::{
-    ContextStatus, ForgottenProject, Lend, Piece, PieceRef, Project, ReadProgress,
+    ContextStatus, ForgottenProject, Lend, Piece, PieceRef, Project, ProjectPlace, ReadProgress,
 };
 use crate::private_sqlite::{self, DatabaseFiles, PrivateConnection, Synchronous};
+
+use super::super::project_places::project_id as project_id_of;
 
 const FILES: DatabaseFiles = DatabaseFiles::new(
     "context.sqlite",
@@ -149,6 +151,23 @@ impl ProjectContextStorePort for SqliteProjectContextStore {
                 ProjectContextStoreError::Stale
             );
             update_project(tx, project)
+        })
+    }
+
+    fn add_place(&self, project_id: &str, place: &ProjectPlace) -> StoreResult<()> {
+        self.write(|tx| {
+            let project = read_project(tx, project_id)?;
+            let Some(mut project) = project.filter(|it| !it.places.contains(place)) else {
+                return Ok(());
+            };
+            let is_path_of_it = |own: &&mut ProjectPlace| {
+                matches!((&**own, place), (ProjectPlace::Folder { path }, ProjectPlace::Repository { workspace, .. }) if path == workspace)
+            };
+            match project.places.iter_mut().find(is_path_of_it) {
+                Some(own) => *own = place.clone(),
+                None => project.places.push(place.clone()),
+            }
+            update_project(tx, &project)
         })
     }
 
@@ -454,6 +473,22 @@ fn write_forgotten(
         "INSERT INTO forgotten(project_id,payload) VALUES(?1,?2)",
         [project_id, &payload(&forgotten)?],
     )?;
+    // 잊은 뒤에 폴더를 옮긴 저장소는 식별자의 id 로만 다시 찾는다. 그 id 의 프로젝트가 따로 있으면 그것은 잊지 않는다.
+    let project = read_project(tx, project_id)?;
+    for place in project.into_iter().flat_map(|it| it.places) {
+        if let ProjectPlace::Repository { repository_id, .. } = place {
+            let project_id = project_id_of(&repository_id);
+            let same = ForgottenProject {
+                project_id,
+                ..forgotten.clone()
+            };
+            tx.execute(
+                "INSERT OR IGNORE INTO forgotten(project_id,payload)
+                 SELECT ?1,?2 WHERE ?1 NOT IN (SELECT id FROM projects)",
+                [&same.project_id, &payload(&same)?],
+            )?;
+        }
+    }
     for (table, column) in [
         ("lends", "project_id"),
         ("pieces", "project_id"),

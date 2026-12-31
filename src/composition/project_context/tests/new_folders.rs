@@ -9,7 +9,7 @@ use crate::application::port::outbound::akra_work_store_port::WorkChange;
 use crate::domain::akra_work::Work;
 
 impl World {
-    fn repository(&self, name: &str) -> String {
+    pub(super) fn repository(&self, name: &str) -> String {
         let folder = self.folder(name);
         git(&folder, &["init", "--quiet"]);
         let commit = ["commit", "--quiet", "--allow-empty", "-m", "first"];
@@ -25,7 +25,7 @@ impl World {
         root(folder)
     }
 
-    fn work_in(&self, folders: &[&str]) {
+    pub(super) fn work_in(&self, folders: &[&str]) {
         let ledger = SqliteAkraWorkStore::open(&self.home.0.join("works")).unwrap();
         let contract = include_str!("../../../../tests/fixtures/akra_work_contract_v1.json");
         let contract: serde_json::Value = serde_json::from_str(contract).unwrap();
@@ -39,11 +39,11 @@ impl World {
         self.context().connect_said(Arc::new(ledger));
     }
 
-    fn new_folders(&self) -> Vec<String> {
+    pub(super) fn new_folders(&self) -> Vec<String> {
         self.context().list().unwrap().new_folders
     }
 
-    fn lock(&self, name: &str) {
+    pub(super) fn lock(&self, name: &str) {
         let project = self.project(name);
         let lock = LockRequest {
             project_id: project.id,
@@ -53,7 +53,7 @@ impl World {
         self.context().lock(lock).unwrap();
     }
 
-    fn forget(&self, name: &str) {
+    pub(super) fn forget(&self, name: &str) {
         let project = self.project(name);
         let forget = ForgetRequest {
             project_id: project.id,
@@ -69,7 +69,7 @@ fn root(folder: &str) -> String {
 }
 
 /// Akra 가 저장소를 열 때처럼 식별자를 만든다.
-fn identify(folder: &str) {
+pub(super) fn identify(folder: &str) {
     SqlitePlanningAuthorityAdapter::resolve_authority_location_from_workspace(folder).unwrap();
 }
 
