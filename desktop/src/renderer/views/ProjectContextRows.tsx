@@ -27,7 +27,10 @@ export function useClaudeTalksSwitch(): void {
   const shown = useClaudeShown();
   useEffect(() => {
     // 다른 창에서 켠 것은 이 창이 아직 모를 수 있다.
-    if (link && !shown && !storedRemoteWriteHosts().includes(CLAUDE_HOST)) void stopClaudeTalks(link);
+    if (!link || shown || storedRemoteWriteHosts().includes(CLAUDE_HOST)) return;
+    let ended = false;
+    void stopClaudeTalks(link, () => ended);
+    return () => { ended = true; };
   }, [link, shown]);
 }
 

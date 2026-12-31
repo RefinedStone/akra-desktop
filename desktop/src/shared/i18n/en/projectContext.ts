@@ -14,7 +14,7 @@ export const projectContext = {
   "projectContext.claude": "Also read Claude Code conversations",
   "projectContext.claudeHint": "Reads the Claude Code conversations on this PC, including the ones in your terminal, and keeps a searchable copy only on this computer. Text that matches your question is also sent to Codex, which writes the answer. If you turn off “Claude Code conversations” in Settings, reading stops.",
   "projectContext.claudeConfirm": "Also read Claude Code conversations?",
-  "projectContext.claudeLocked": "Projects used only in Claude Code are added locked. You can unlock them in the list.",
+  "projectContext.claudeLocked": "Projects used only in Claude Code are added locked, including new ones later. You can unlock them in the list.",
   "projectContext.claudeOn": "Claude Code conversations are read too.",
   "projectContext.claudeOff": "Claude Code conversations are not read.",
   "projectContext.claudeStop": "Stop reading Claude Code",

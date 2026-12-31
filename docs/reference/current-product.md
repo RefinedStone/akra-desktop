@@ -1908,9 +1908,9 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   **Claude Code 대화** is on, and says that matching text also goes to the Codex that writes the answer.
   - Before the first start, the answer stays in memory. The list then also shows projects used only in Claude Code, with
     their number of conversations, so that the user can lock them. The first start records the answer.
-  - When context is already on, the answer adds projects used only in Claude Code as locked.
-  - If the Claude Code list cannot be read at that time, the answer is refused, or context does not start: a project
-    that the user did not see is not added.
+    An answer that the user leaves without the first start is taken back.
+  - When context is on, a project used only in Claude Code is added as locked, also when it appears later. The user can
+    unlock it. If the Claude Code list cannot be read when the user answers, the answer is refused.
   - Read: the text of the user and of Claude, from conversations of a person (the terminal and Desktop). Not read:
     tool input and output, reasoning, system text, compaction summaries, subagent files, and `claude -p` runs.
   - `read: false`, turning context off, and turning **Claude Code 대화** off in Desktop take the answer back. The

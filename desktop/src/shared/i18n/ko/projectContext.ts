@@ -14,7 +14,7 @@ export const projectContext = {
   "projectContext.claude": "Claude Code 대화도 읽기",
   "projectContext.claudeHint": "이 PC의 Claude Code 대화를 터미널에서 한 것까지 읽고, 검색용 사본을 이 컴퓨터에만 저장합니다. 질문에 맞는 글을 찾으면 답을 만드는 Codex에도 보냅니다. 설정에서 ‘Claude Code 대화’를 끄면 더 읽지 않습니다.",
   "projectContext.claudeConfirm": "Claude Code 대화도 읽을까요?",
-  "projectContext.claudeLocked": "Claude Code에서만 쓴 프로젝트는 잠근 채로 더합니다. 잠금은 목록에서 풀 수 있습니다.",
+  "projectContext.claudeLocked": "Claude Code에서만 쓴 프로젝트는 나중에 생긴 것도 잠근 채로 더합니다. 잠금은 목록에서 풀 수 있습니다.",
   "projectContext.claudeOn": "Claude Code 대화도 읽습니다.",
   "projectContext.claudeOff": "Claude Code 대화는 읽지 않습니다.",
   "projectContext.claudeStop": "Claude Code 그만 읽기",

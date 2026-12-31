@@ -124,6 +124,62 @@ it("asks for Claude Code conversations while choosing, reads the list again, and
   expect(g.sent(methods.setClaude)).toHaveLength(2);
 });
 
+it("takes back an answer that was left without turning context on, before it reads the list", async () => {
+  // 닫으면 거둔다.
+  const g = setup({ ...contract.methods.status.result });
+  await settle();
+  g.source.begin();
+  await settle();
+  await g.source.readClaude(true);
+  g.source.dispose();
+  await settle();
+  expect([g.sent(methods.setClaude), g.server.status.claudeTalks]).toEqual([[{ read: true }, { read: false }], false]);
+
+  // 답을 기다리는 동안 닫아도 거둔다.
+  const slow = setup({ ...contract.methods.status.result });
+  await settle();
+  slow.source.begin();
+  await settle();
+  let done = () => {};
+  slow.answer((method, params) => method === methods.setClaude && params.read ? new Promise((resolve) => { done = () => resolve(undefined); }) : undefined);
+  void slow.source.readClaude(true);
+  slow.source.dispose();
+  done();
+  await settle();
+  expect(slow.server.status.claudeTalks).toBe(false);
+
+  // 창이 죽으면 답이 남는다. 다음에 고를 때 목록보다 먼저 거둔다.
+  const left = setup({ ...contract.methods.status.result, claudeTalks: true });
+  await settle();
+  left.calls.length = 0;
+  left.source.begin();
+  await settle();
+  expect(left.calls.slice(0, 3).map((call) => call.method)).toEqual([methods.setClaude, methods.status, methods.list]);
+  expect(left.view()).toMatchObject({ status: { enabled: false, claudeTalks: false }, note: null });
+  expect(left.view().picks!.size).toBe(0);
+  // 거두지 못했으면 목록을 읽지 않는다.
+  const stuck = setup({ ...contract.methods.status.result, claudeTalks: true }, undefined, (method) => { if (method === methods.setClaude) throw new JsonRpcError(-32603, "project storage error"); });
+  await settle();
+  stuck.source.begin();
+  await settle();
+  expect([stuck.sent(methods.list), stuck.view().picks, stuck.view().note?.failed]).toEqual([[], null, true]);
+});
+
+it("keeps the answer when the settings close while context turns on", async () => {
+  const g = setup({ ...contract.methods.status.result });
+  await settle();
+  g.source.begin();
+  await settle();
+  await g.source.readClaude(true);
+  let done = () => {};
+  g.answer((method) => method === methods.configure ? new Promise((resolve) => { done = () => resolve(undefined); }) : undefined);
+  void g.source.turnOn();
+  g.source.dispose();
+  done();
+  await settle();
+  expect(g.sent(methods.setClaude)).toEqual([{ read: true }]);
+});
+
 it("shows the answer about Claude Code only after the Gateway took it, and says what stays when it stops", async () => {
   const g = setup({ ...contract.methods.configure.result });
   await settle();
@@ -147,13 +203,27 @@ it("takes back an answer when Claude Code is off, and never turns context on or 
     [{ enabled: true, progress: progress("done", 9) }, []],
   ] as const) {
     const g = setup(status);
-    await stopClaudeTalks(useContextLink.getState().link!);
+    await stopClaudeTalks(useContextLink.getState().link!, () => false);
     expect([g.sent(methods.setClaude), g.sent(methods.configure)]).toEqual([sent, []]);
     expect(g.server.status.enabled).toBe(status.enabled);
   }
   const unknown = setup(undefined, undefined, () => { throw new JsonRpcError(-32601, "unknown"); });
-  await stopClaudeTalks(useContextLink.getState().link!);
+  await stopClaudeTalks(useContextLink.getState().link!, () => false);
   expect(unknown.sent(methods.setClaude)).toEqual([]);
+
+  // 한 번 실패해도 같은 접속에서 다시 거둔다. "Claude Code 대화" 를 다시 켰거나 접속이 바뀌면 그만둔다.
+  const refused = () => { throw new JsonRpcError(-32603, "project storage error"); };
+  for (const again of [true, false]) {
+    let ended = false;
+    const g = setup(contract.methods.setClaude.result, undefined, (method) => method === methods.setClaude ? refused() : undefined);
+    void stopClaudeTalks(useContextLink.getState().link!, () => ended);
+    await settle();
+    expect(g.sent(methods.setClaude)).toHaveLength(1);
+    g.answer(() => undefined);
+    ended = !again;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([g.sent(methods.setClaude).length, g.server.status.claudeTalks]).toEqual(again ? [2, false] : [1, true]);
+  }
 });
 
 it("keeps the choices that still exist when the list changed, and is still off", async () => {

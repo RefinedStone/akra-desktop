@@ -406,6 +406,13 @@ try {
   await at("context-cancel").click();
   await at("context-begin").waitFor();
   assert.deepEqual([sent("claude"), sent("configure"), claude], [[{ read: true }, { read: false }], [], false]);
+  // 취소하지 않고 닫아도 거둔다.
+  await at("context-begin").click();
+  await at("context-claude").click();
+  await at("context-all").filter({ hasText: "전체 298" }).waitFor();
+  await close();
+  await until(() => sent("claude").length === 4 && claude === false, "closing the settings takes the answer back");
+  await open();
   passed("Claude Code projects can be locked before anything is on, and cancelling takes the answer back");
 
   await at("context-begin").click();
