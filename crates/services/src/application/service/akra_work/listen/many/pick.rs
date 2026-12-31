@@ -133,8 +133,7 @@ pub fn assign(
         );
     }
     part.version = next;
-    if !clauses::request(&part.text) {
-        ensure!(pick.previous.is_none(), "akra_work_changed");
+    if pick.previous.is_none() && !clauses::request(&part.text) {
         // 기록을 묻던 절에는 원래 말 번호로 답한다. 새 기획이나 저장소 조회가 없다.
         let mut spoken = apply::reply(vec![part.id.number], String::new(), env.now);
         let found = env.context.find(
@@ -187,7 +186,12 @@ pub fn assign(
             vec![],
         ));
     }
-    let goal = apply::goal(&part, snapshot.parts.iter());
+    // 확인하며 덧붙인 조건도 사람이 맡긴 원래 목표이다. 고쳐 맡길 때에도 그대로 둔다.
+    let goal = batch
+        .works
+        .first()
+        .map(|old| old.goal.clone())
+        .unwrap_or_else(|| apply::goal(&part, snapshot.parts.iter()));
     let work = apply::start(env, &mut part, project, goal)?;
     let mut choice = apply::reply(vec![], request.text.clone(), env.now);
     choice.who = Speaker::Me;

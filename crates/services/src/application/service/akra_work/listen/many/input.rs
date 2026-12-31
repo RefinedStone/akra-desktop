@@ -60,6 +60,8 @@ pub(super) struct Input {
     pub projects: Vec<ProjectInfo>,
     pub works: Vec<WorkInfo>,
     pub records: Vec<Record>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<Before>,
 }
 
 impl Input {
@@ -67,9 +69,40 @@ impl Input {
         self.projects.iter().any(|p| p.id == id)
     }
 
+    pub(super) fn instructions(&self) -> String {
+        let mut text = INSTRUCTIONS.to_owned();
+        if self.before.is_some() {
+            text.push_str(before::RULE);
+            text.push_str(
+                " 첫 절이 앞의 물음에 답할 때만 이어진다. 다른 프로젝트로 옮기지 않는다.",
+            );
+        }
+        text
+    }
+
+    /// 프로젝트 이름만 보여 준 경우에는 답에서 그 이름만 가린다. 본문을 보았다면 답 전체를 막는다.
+    pub(super) fn shown(&self) -> Projects {
+        let mut seen: Projects = self
+            .projects
+            .iter()
+            .filter(|p| !p.card.is_empty())
+            .map(|p| p.id.clone())
+            .collect();
+        for work in &self.works {
+            seen.insert(work.project.clone());
+            seen.extend(work.card.saw.iter().chain(&work.card.reviewed).cloned());
+        }
+        for record in &self.records {
+            seen.insert(record.project.clone());
+            seen.extend(seen_by_writer(&record.piece.piece_id).map(str::to_owned));
+        }
+        seen.extend(self.before.iter().flat_map(|b| b.saw.iter().cloned()));
+        seen
+    }
+
     fn fits(&self) -> Result<bool> {
         Ok(
-            serde_json::to_string(self)?.chars().count() + INSTRUCTIONS.chars().count()
+            serde_json::to_string(self)?.chars().count() + self.instructions().chars().count()
                 <= MAX_INPUT,
         )
     }
@@ -135,7 +168,11 @@ impl Hearing<'_> {
             .iter()
             .filter_map(|c| c.previous.as_ref())
             .filter(|id| projects.contains_key(*id));
+        let before = self.question.as_ref().and_then(|q| q.before(self, clauses));
         let mut extra = vec![];
+        if let (Some(_), Some(q)) = (&before, &self.question) {
+            extra.push(q.owner.id.clone());
+        }
         if let Some(id) = locked {
             extra.push(id.to_owned());
         }
@@ -205,6 +242,7 @@ impl Hearing<'_> {
             projects: vec![],
             works: vec![],
             records: vec![],
+            before: None,
         };
         for id in &ids {
             let p = projects[id];
@@ -234,6 +272,12 @@ impl Hearing<'_> {
             }
             if !input.fits()? {
                 return Ok(None);
+            }
+        }
+        if let Some(previous) = before {
+            input.before = Some(previous);
+            if !input.fits()? {
+                input.before = None;
             }
         }
         let locks = Locks::new(Some(self.env.context));

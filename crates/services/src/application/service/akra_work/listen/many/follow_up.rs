@@ -1,0 +1,390 @@
+//! 바로 앞의 한 물음에 대한 확인이다. 혼합 발화 전체나 다른 절의 답을 되살리지 않는다.
+use super::*;
+use crate::domain::project_context::rules::{is_open, is_project};
+use std::sync::PoisonError;
+
+#[derive(Clone)]
+pub(in super::super) struct Question {
+    number: u64,
+    last_asked: u64,
+    original: SpeechPart,
+    pub(super) owner: ProjectKey,
+    speech: String,
+    answer: String,
+    saw: Projects,
+    generations: BTreeSet<ProjectKey>,
+}
+
+impl Question {
+    fn visible(&self, known: &[Project]) -> bool {
+        self.saw.iter().all(|id| is_open(known, id))
+            && self
+                .generations
+                .iter()
+                .all(|k| known.iter().any(|p| key(p) == *k))
+    }
+
+    /// 다른 창에서 먼저 골랐으면 옛 물음에 이어지지 않는다.
+    pub(super) fn precedes(
+        &self,
+        snapshot: &WorkSnapshot,
+        known: &[Project],
+        current: &Said,
+    ) -> bool {
+        before::previous(snapshot.said.iter(), current).is_some_and(|reply| {
+            reply.number == self.number && reply.answers.contains(&self.last_asked)
+        }) && snapshot
+            .said
+            .iter()
+            .any(|s| s.number == self.original.id.number && s.workspace == current.workspace)
+            && snapshot.parts.contains(&self.original)
+            && self.visible(known)
+    }
+
+    pub(super) fn before(&self, hearing: &Hearing<'_>, clauses: &[&Clause]) -> Option<Before> {
+        let first = clauses[0];
+        if first.part.id.number != hearing.numbers[0]
+            || first.part.id.order != 1
+            || first.locked.is_some()
+            || !first.named.is_empty()
+        {
+            return None;
+        }
+        let names = hearing.env.context.locked_names().ok()?;
+        if names.mask(&self.speech) != self.speech {
+            return None;
+        }
+        Before::new(
+            self.speech.clone(),
+            &self.answer,
+            Some((self.saw.clone(), names)),
+        )
+    }
+
+    pub(super) fn may_send(&self, before: &Before, port: &dyn ProjectContextPort) -> bool {
+        port.known().is_ok_and(|known| {
+            self.visible(&known)
+                && crate::domain::project_context::locked_names::LockedNames::new(&known, None, &[])
+                    .mask(&self.speech)
+                    == self.speech
+        }) && before.may_send(Some(port))
+    }
+
+    pub(super) fn accepts(&self, turn: &Turn, input: &Input) -> bool {
+        turn.continues
+            && input.before.is_some()
+            && self.owner.id == turn.project
+            && input.includes(&turn.project)
+            && proposal(&self.answer)
+            && confirmation(&turn.text)
+    }
+
+    /// 묻던 조각의 판을 올려 맡긴다. 새로 들었다고 적는 번호는 확인한 말의 번호뿐이다.
+    pub(super) fn plan(
+        &self,
+        env: &ManyContext<'_>,
+        project: &Project,
+        part: &mut SpeechPart,
+        conditions: &[SpeechPart],
+        batch: &mut WorkBatch,
+    ) -> Result<String> {
+        let mut original = self.original.clone();
+        original.version = original
+            .version
+            .checked_add(1)
+            .context("akra_work_changed")?;
+        let goal = before::join(&self.speech, &apply::goal(part, conditions.iter()));
+        match apply::start(env, &mut original, project, goal) {
+            Ok(work) => {
+                part.project = Some(self.owner.clone());
+                part.state = PartState::Answered;
+                part.work_id = Some(work.id.clone());
+                batch.works.push(work);
+                batch.parts.push(original);
+                Ok(format!(
+                    "{}에 맡겼습니다. {}",
+                    label(project),
+                    cut(&self.speech, 100)
+                ))
+            }
+            Err(issue) => {
+                part.state = PartState::Unheard;
+                Ok(format!("{} · {}", label(project), issue.guidance()))
+            }
+        }
+    }
+}
+
+/// 기록을 더 볼지 묻는 말에도 "네"라고 답할 수 있다. 변경을 제안한 물음만 기획으로 잇는다.
+pub(super) fn proposal(question: &str) -> bool {
+    let text = question.trim_end().to_lowercase();
+    text.ends_with(['?', '？'])
+        && [
+            "기획할까",
+            "기획해 드릴까",
+            "기획해드릴까",
+            "기획해도 될까",
+            "진행할까",
+            "기획해 볼까",
+            "기획해볼까",
+            "기획을 시작",
+            "넣을까",
+            "추가할까",
+            "만들까",
+            "바꿀까",
+            "고칠까",
+            "구현할까",
+            "shall i plan ",
+            "should i plan ",
+            "to plan ",
+        ]
+        .iter()
+        .any(|phrase| text.contains(phrase))
+}
+
+// 확인에 새 부탁이나 부정이 섞이면 모델의 continues만으로 앞의 일을 시작하지 않는다.
+pub(super) fn confirmation(text: &str) -> bool {
+    let lower = text
+        .trim()
+        .trim_end_matches(['.', '!', '。', '！'])
+        .to_lowercase();
+    let yes = [
+        "네",
+        "예",
+        "응",
+        "좋아요",
+        "이대로",
+        "그렇게 해요",
+        "맞아요",
+        "그래",
+        "그래요",
+        "yes",
+        "ok",
+        "okay",
+    ];
+    if yes.contains(&lower.as_str()) {
+        return true;
+    }
+    let rest = yes
+        .iter()
+        .find_map(|word| {
+            lower
+                .strip_prefix(word)
+                .filter(|tail| tail.starts_with([',', ' ']))
+        })
+        .map(|s| s.trim_start_matches([',', ' ']))
+        .unwrap_or(&lower);
+    let rest = rest
+        .strip_prefix("이대로 ")
+        .or_else(|| rest.strip_prefix("그렇게 "))
+        .unwrap_or(rest);
+    matches!(
+        rest,
+        "기획해 줘"
+            | "기획해줘"
+            | "기획해 주세요"
+            | "기획해주세요"
+            | "기획해줘요"
+            | "해 줘"
+            | "해줘"
+            | "해 주세요"
+            | "해주세요"
+            | "진행해 줘"
+            | "진행해 주세요"
+            | "진행해주세요"
+            | "go ahead"
+            | "please do"
+    )
+}
+
+impl Hearing<'_> {
+    pub(super) fn valid_plan(&self, part: &SpeechPart, turn: &Turn, input: &Input) -> bool {
+        if !turn.work_id.is_empty() || !turn.answers.is_empty() || !turn.cites.is_empty() {
+            return false;
+        }
+        if !turn.continues {
+            return clauses::request(&part.text);
+        }
+        part.id.number == self.numbers[0]
+            && part.id.order == 1
+            && self
+                .question
+                .as_ref()
+                .is_some_and(|q| q.accepts(turn, input))
+    }
+
+    /// 다른 창이 같은 조각을 먼저 같은 프로젝트에 맡겼다. 이때는 확인한 말만 받아 적는다.
+    /// 묶음의 다른 부탁을 버리거나 이미 시작한 일을 덮어쓰지 않는다.
+    pub(super) fn acknowledge_choice(&self, batch: &mut WorkBatch) -> Result<bool> {
+        let Some(question) = &self.question else {
+            return Ok(false);
+        };
+        let [original, yes] = batch.parts.as_slice() else {
+            return Ok(false);
+        };
+        if original.id != question.original.id
+            || original.state != PartState::Assigned
+            || yes.state != PartState::Answered
+            || yes.work_id != original.work_id
+            || !self.store.snapshot(0)?.parts.contains(original)
+            || !self.env.current(self.locks)
+        {
+            return Ok(false);
+        }
+        batch.works.clear();
+        batch.parts.remove(0);
+        batch.said[0].text = "이미 같은 프로젝트에 맡겼습니다.".into();
+        Ok(true)
+    }
+
+    pub(super) fn remember(
+        &self,
+        listener: &ListenService,
+        clauses: &[Clause],
+        replies: &[Heard],
+        batch: &WorkBatch,
+        number: u64,
+    ) {
+        let question = self.question_for(clauses, replies, batch, number);
+        *listener
+            .question
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = question;
+    }
+
+    // 한 번 더 되물었다면 앞서 확인한 주인을 잇는다. 후보가 하나 남았다는 것만으로는 부족하다.
+    fn question_target(
+        &self,
+        clause: &Clause,
+        turn: &Turn,
+        input: &Input,
+        part: &SpeechPart,
+    ) -> Option<(&Project, Option<&Question>)> {
+        let (id, prior) = if turn.continues {
+            let prior = self.question.as_ref()?;
+            if input.before.is_none()
+                || part.id.number != self.numbers[0]
+                || part.id.order != 1
+                || part.state != PartState::Answered
+                || prior.original.state != PartState::Answered
+                || turn.action != Action::Talk
+                || clauses::request(&part.text)
+                || clauses::local(&part.text)
+                || clauses::points(&part.text)
+            {
+                return None;
+            }
+            (&prior.owner.id, Some(prior))
+        } else {
+            let id = match clause.named.as_slice() {
+                [id] => id,
+                [] if clauses::local(&turn.text)
+                    && self
+                        .snapshot
+                        .said
+                        .iter()
+                        .any(|s| s.number == turn.number && s.text.trim() == turn.text) =>
+                {
+                    clause.current.as_ref()?
+                }
+                [] if clauses::points(&turn.text) => clause.previous.as_ref()?,
+                _ => return None,
+            };
+            (id, None)
+        };
+        if (!turn.project.is_empty() && turn.project != *id) || !input.includes(id) {
+            return None;
+        }
+        let owner = self.known.iter().find(|p| p.id == *id && !p.locked)?;
+        Some((owner, prior))
+    }
+
+    fn question_for(
+        &self,
+        clauses: &[Clause],
+        replies: &[Heard],
+        batch: &WorkBatch,
+        number: u64,
+    ) -> Option<Question> {
+        let mut asked = clauses.iter().filter_map(|c| {
+            let heard = replies.iter().find(|h| h.turns.contains_key(&c.part.id))?;
+            let t = &heard.turns[&c.part.id];
+            (t.action == Action::Ask
+                || (t.action == Action::Talk && t.reply.trim_end().ends_with(['?', '？'])))
+            .then_some((c, t, heard))
+        });
+        let (clause, turn, heard) = asked.next()?;
+        if asked.next().is_some()
+            || clause.locked.is_some()
+            || clauses::negative(&turn.text)
+            || clauses::quoted(&turn.text)
+            || clauses::conditional(&turn.text)
+            || clauses::shared(&turn.text)
+        {
+            return None;
+        }
+        let original = batch.parts.iter().find(|p| p.id == clause.part.id)?;
+        if original.work_id.is_some()
+            || !matches!(original.state, PartState::Asking | PartState::Answered)
+        {
+            return None;
+        }
+        if batch
+            .parts
+            .iter()
+            .any(|p| p.state == PartState::Asking && p.id != original.id)
+        {
+            return None;
+        }
+        let (owner, prior) = self.question_target(clause, turn, &heard.input, original)?;
+        let answer = asked_text(original, clause, turn, owner)?;
+        let mut saw = heard.input.shown();
+        saw.insert(owner.id.clone());
+        for c in clauses
+            .iter()
+            .filter(|c| heard.turns.contains_key(&c.part.id))
+        {
+            saw.extend(c.named.iter().cloned());
+        }
+        let mut generations: BTreeSet<_> = self
+            .known
+            .iter()
+            .filter(|p| heard.input.includes(&p.id) || saw.iter().any(|s| is_project(s, &p.id)))
+            .map(key)
+            .collect();
+        let mut speech = apply::goal(original, batch.parts.iter());
+        if let Some(p) = prior {
+            generations.extend(p.generations.iter().cloned());
+            speech = before::join(&p.speech, &speech);
+        }
+        Some(Question {
+            number,
+            last_asked: original.id.number,
+            original: prior.map_or(original, |p| &p.original).clone(),
+            owner: key(owner),
+            speech,
+            answer,
+            saw,
+            generations,
+        })
+    }
+}
+
+/// 실제로 보여 준 물음만 잇는다. 화면에서 잘린 문장이나 일반 프로젝트 선택은 쓰지 않는다.
+fn asked_text(part: &SpeechPart, clause: &Clause, turn: &Turn, owner: &Project) -> Option<String> {
+    if turn.action == Action::Ask
+        && clause.named.len() == 1
+        && part.candidates.len() == 1
+        && clauses::request(&turn.text)
+    {
+        return Some(confirm(owner));
+    }
+    (part.state == PartState::Answered
+        && turn.reply.chars().count() <= 300
+        && turn.reply.trim_end().ends_with(['?', '？']))
+    .then(|| turn.reply.clone())
+}
+
+pub(super) fn confirm(p: &Project) -> String {
+    format!("{}에 이 변경을 기획할까요?", label(p))
+}
