@@ -20,6 +20,8 @@ use crate::domain::project_context::{
 };
 use crate::private_sqlite::{self, DatabaseFiles, PrivateConnection, Synchronous};
 
+mod vectors;
+
 const FILES: DatabaseFiles = DatabaseFiles::new(
     "talk-index.sqlite",
     "talk-index.sqlite-journal",
@@ -76,6 +78,8 @@ struct ScopedCorpus {
     projects: Vec<(String, Range<usize>)>,
     /// The documents with each term, and how many times each has it.
     terms: BTreeMap<String, Vec<(usize, u32)>>,
+    /// Read when a question first asks by meaning.
+    vectors: Option<vectors::Vectors>,
 }
 
 struct Document {
@@ -119,6 +123,7 @@ impl SqliteTalkIndex {
         } else {
             ensure!(version == SCHEMA_VERSION, "unsupported talk index version");
         }
+        tx.execute_batch(vectors::SCHEMA)?;
         // SQLite's ordinary secure_delete alone does not erase obsolete FTS segments.
         tx.execute(
             "INSERT INTO talk_fts(talk_fts, rank) VALUES('secure-delete', 1)",
@@ -174,6 +179,7 @@ impl SqliteTalkIndex {
         &self,
         allowed_projects: &[String],
         shares: &BTreeMap<String, f64>,
+        by_meaning: bool,
         operation: impl FnOnce(&Transaction<'_>, &Scope<'_>) -> Result<T>,
     ) -> StoreResult<T> {
         let corpus = || {
@@ -181,7 +187,8 @@ impl SqliteTalkIndex {
                 .lock()
                 .map_err(|_| anyhow!("talk corpus lock poisoned"))
         };
-        if allowed_projects.is_empty() || shares.is_empty() {
+        // A question of one letter has no word for the index, but it has a meaning.
+        if allowed_projects.is_empty() || shares.is_empty() && !by_meaning {
             corpus().map_err(StoreError::Storage)?.take();
             return Ok(T::default());
         }
@@ -191,9 +198,11 @@ impl SqliteTalkIndex {
             let mut corpus = corpus()?;
             if !corpus.as_ref().is_some_and(|cached| {
                 let same_question = || cached.terms.keys().eq(shares.keys());
+                // The vectors of a project outside the allow-list are not read later.
+                let has_vectors = !by_meaning || cached.vectors.is_some();
                 cached.data_version == data_version
                     && (cached.allowed == allowed
-                        || allowed.is_subset(&cached.allowed) && same_question())
+                        || allowed.is_subset(&cached.allowed) && same_question() && has_vectors)
             }) {
                 corpus.take();
                 *corpus = Some(scoped_corpus(tx, allowed.clone(), data_version)?);
@@ -202,6 +211,13 @@ impl SqliteTalkIndex {
                 .as_mut()
                 .ok_or_else(|| anyhow!("talk corpus missing"))?;
             scoped.read_terms(tx, shares)?;
+            if by_meaning && scoped.vectors.is_none() {
+                let vectors = vectors::read(tx, scoped).unwrap_or_else(|error| {
+                    tracing::warn!(%error, "talk vectors could not be read; the letters alone answer");
+                    vectors::Vectors::default()
+                });
+                scoped.vectors = Some(vectors);
+            }
             operation(tx, &scoped.only(&allowed))
         })
     }
@@ -271,7 +287,7 @@ impl TalkIndexPort for SqliteTalkIndex {
         allowed_projects: &[String],
         terms: &[String],
     ) -> StoreResult<Vec<Vec<TalkTerm>>> {
-        self.scoped(allowed_projects, &shares(terms), |_, scope| {
+        self.scoped(allowed_projects, &shares(terms), false, |_, scope| {
             let weigh = |token: Token| {
                 let found = scope.with(&token.text);
                 TalkTerm {
@@ -293,9 +309,11 @@ impl TalkIndexPort for SqliteTalkIndex {
             0 => BTreeMap::new(),
             _ => shares(&request.terms),
         };
+        let by_meaning = request.meaning.is_some();
         self.scoped(
             &request.allowed_projects,
             &shares,
+            by_meaning,
             |tx, scope| match &request.talks {
                 Some(talks) => search(tx, &scope.among(talks), request, &shares),
                 None => search(tx, scope, request, &shares),
@@ -617,6 +635,7 @@ fn scoped_corpus(
         places: HashMap::new(),
         projects: Vec::new(),
         terms: BTreeMap::new(),
+        vectors: None,
     };
     // One talk belongs to one project, so its documents are next to each other.
     while let Some(row) = rows.next()? {
@@ -690,19 +709,25 @@ fn search(
             scores[*place] += weight * score;
         }
     }
-    let mut ranked: Vec<_> = std::iter::zip(documents, scores)
-        .filter(|(_, score)| *score > 0.0)
-        .collect();
-    // Of equal scores the latest words are first, and then the order of the documents stays.
-    ranked.sort_by(|(one, a), (other, b)| b.total_cmp(a).then(other.at.cmp(&one.at)));
+    let ranked = (0..documents.len()).map(|place| Found {
+        place,
+        score: scores[place],
+        window: None,
+    });
+    let mut ranked: Vec<_> = ranked.filter(|it| it.score > 0.0).collect();
+    best_first(&mut ranked, documents);
+    if let Some(near) = vectors::near(scope, request.meaning.as_deref()) {
+        ranked = vectors::fuse(&ranked, &near);
+        best_first(&mut ranked, documents);
+    }
     ranked.truncate(request.limit);
     let mut read = tx.prepare(
         "SELECT project_id,provider,source_id,item_id,text,source_version,seen_at,said_at FROM talks WHERE id=?1",
     )?;
     let mut result = Vec::new();
-    for (document, score) in ranked {
-        ensure!(score.is_finite(), "non-finite talk index score");
-        let mut excerpt = read.query_row([document.id], |row| {
+    for found in ranked {
+        ensure!(found.score.is_finite(), "non-finite talk index score");
+        let mut excerpt = read.query_row([documents[found.place].id], |row| {
             Ok(TalkExcerpt {
                 project_id: row.get(0)?,
                 provider: read_provider(&row.get::<_, String>(1)?)?,
@@ -714,10 +739,36 @@ fn search(
                 said_at: row.get(7)?,
             })
         })?;
-        excerpt.text = densest_excerpt(&excerpt.text, shares, request.excerpt_chars.min(400));
-        result.push(TalkMatch { excerpt, score });
+        let budget = request.excerpt_chars.min(400);
+        excerpt.text = match found.window {
+            Some(start) => excerpt.text.chars().skip(start).take(budget).collect(),
+            None => densest_excerpt(&excerpt.text, shares, budget),
+        };
+        result.push(TalkMatch {
+            excerpt,
+            score: found.score,
+        });
     }
     Ok(result)
+}
+
+/// A message that one search found.
+struct Found {
+    place: usize,
+    score: f64,
+    /// Where the nearest window starts, when the meaning found the message before the letters did.
+    window: Option<usize>,
+}
+
+/// Of equal scores the latest words are first, and then the order of the documents stays.
+fn best_first(ranked: &mut [Found], documents: &[Document]) {
+    let at = |found: &Found| documents[found.place].at;
+    ranked.sort_by(|one, other| {
+        let by_score = other.score.total_cmp(&one.score);
+        by_score
+            .then(at(other).cmp(&at(one)))
+            .then(one.place.cmp(&other.place))
+    });
 }
 
 fn redact(text: &str) -> String {

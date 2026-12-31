@@ -81,6 +81,7 @@ fn a_question_to_forty_thousand_lines_cost() {
             let request = TalkSearch {
                 allowed_projects: scope.to_vec(),
                 terms: terms.to_vec(),
+                meaning: None,
                 talks: None,
                 limit,
                 excerpt_chars: 400,

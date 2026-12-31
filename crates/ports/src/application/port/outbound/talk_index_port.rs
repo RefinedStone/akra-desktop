@@ -27,11 +27,37 @@ pub trait TalkIndexPort: Send + Sync {
     /// 색인만 지운다. None 은 전체이고 정본 장부를 지우지 않는다.
     fn clear(&self, project_id: Option<&str>) -> StoreResult<()>;
 }
+/// 말의 뜻을 나타내는 벡터의 자리이다. 이 컴퓨터의 모델이 뒤에서 만든다. 없어도 `TalkIndexPort::find` 는 글자로 답한다.
+/// 말을 지우거나 바꾸면 그 벡터도 같은 거래에서 지워진다.
+pub trait TalkVectorPort: Send + Sync {
+    /// 아직 벡터가 없는 말이다. 최근 말부터 `limit` 개까지 준다. 글은 비밀을 뺀 것이다.
+    fn without_vectors(&self, limit: usize) -> StoreResult<Vec<TalkText>>;
+    /// 한 말의 벡터는 모두 함께 넣는다. 읽은 뒤에 지우거나 바꾼 말의 것은 넣지 않는다.
+    fn put_vectors(&self, talks: &[TalkVectors]) -> StoreResult<()>;
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TalkText {
+    pub id: i64,
+    pub text: String,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct TalkVectors {
+    pub talk: TalkText,
+    pub windows: Vec<TalkWindow>,
+}
+/// 말의 `start` 번째 글자부터의 창 하나이다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TalkWindow {
+    pub start: usize,
+    pub vector: Vec<f32>,
+}
+#[derive(Clone, Debug, PartialEq)]
 pub struct TalkSearch {
     /// 잠금까지 계산한 전체 허용 목록이다. 비어 있으면 결과도 비어 있다. 요청의 `granted_projects` 와 뜻이 다르다.
     pub allowed_projects: Vec<String>,
     pub terms: Vec<String>,
+    /// 물은 말의 벡터이다. 있고 말의 벡터도 거의 다 있으면 글자의 순위와 뜻의 순위를 합친다. 아니면 글자만으로 찾는다.
+    pub meaning: Option<Vec<f32>>,
     /// 있으면 이 대화 안에서만 찾고, 낱말이 드문 정도도 그 안에서만 센다. 허용 목록을 넓히지 않는다.
     pub talks: Option<Vec<TalkKey>>,
     pub limit: usize,

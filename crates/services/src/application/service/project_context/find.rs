@@ -74,6 +74,7 @@ fn search(
     let mut search = TalkSearch {
         allowed_projects: ids,
         terms,
+        meaning: None,
         talks: None,
         limit: rules::MAX_EXCERPTS,
         excerpt_chars: EXCERPT_CHARS,
@@ -119,6 +120,7 @@ pub(super) fn find_more(
     let mut search = TalkSearch {
         allowed_projects: scope.ids(),
         terms: search_terms(&request, &projects, &named),
+        meaning: None,
         talks: None,
         limit: 0,
         excerpt_chars: EXCERPT_CHARS,
