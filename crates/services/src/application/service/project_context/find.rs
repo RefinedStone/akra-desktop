@@ -2,7 +2,9 @@
 use super::pieces::{ProjectContextService, refused, storage};
 use crate::application::port::inbound::project_context_port::*;
 use crate::application::port::outbound::project_context_store_port::ProjectGeneration;
-use crate::application::port::outbound::talk_index_port::{TalkMatch, TalkSearch, TalkTerm};
+use crate::application::port::outbound::talk_index_port::{
+    TalkKey, TalkMatch, TalkSearch, TalkTerm,
+};
 use crate::domain::project_context::{rules, *};
 use std::collections::BTreeSet;
 
@@ -62,6 +64,7 @@ pub(super) fn find(
     let mut search = TalkSearch {
         allowed_projects: ids,
         terms,
+        talks: None,
         limit: rules::MAX_EXCERPTS,
         excerpt_chars: EXCERPT_CHARS,
     };
@@ -84,6 +87,80 @@ pub(super) fn find(
     }
     let excerpts = ranked_excerpts(hits, &selected.ranked);
     selected.response(service, &excerpts, scope.has_locked)
+}
+
+/// 다시 들을 때이다. 처음 답에 토막을 두 번 더한다: 프로젝트를 줄이지 않은 순위에서, 그리고 처음에 찾은 대화 안에서.
+/// 허용 목록은 `find` 와 같다. 이미 준 말은 건너뛰고, 글자 수를 넘기면 더 짧은 뒤의 토막도 되살리지 않는다 (#4664).
+pub(super) fn find_more(
+    service: &ProjectContextService,
+    request: FindRequest,
+) -> ContextResult<FindResponse> {
+    let mut response = find(service, request.clone())?;
+    let projects = service.store.projects().map_err(storage)?;
+    let scope = allowed(
+        &projects,
+        request.current_project.as_deref(),
+        &request.granted_projects,
+        ContextRecipient::Local,
+    );
+    let named = rules::rank(&scope, &request.query, &[]);
+    let mut search = TalkSearch {
+        allowed_projects: scope.ids(),
+        terms: search_terms(&request, &projects, &named),
+        talks: None,
+        limit: 0,
+        excerpt_chars: EXCERPT_CHARS,
+    };
+    if search.allowed_projects.is_empty() || search.terms.is_empty() {
+        return Ok(response);
+    }
+    let mut talks: Vec<TalkKey> = Vec::new();
+    for excerpt in &response.excerpts {
+        let talk = TalkKey {
+            provider: excerpt.provider,
+            source_id: excerpt.source_id.clone(),
+        };
+        if !talks.contains(&talk) {
+            talks.push(talk);
+        }
+    }
+    let same = |one: &TalkExcerpt, other: &TalkExcerpt| {
+        (one.provider, &one.source_id, &one.item_id)
+            == (other.provider, &other.source_id, &other.item_id)
+    };
+    let first = response.excerpts.len();
+    let mut found = std::mem::take(&mut response.excerpts);
+    for talks in [None, Some(talks)] {
+        search.talks = talks;
+        search.limit = found.len() + rules::MAX_EXCERPTS;
+        let hits = service.index.find(&search).map_err(storage)?;
+        let mut new: Vec<_> = hits.into_iter().map(|hit| hit.excerpt).collect();
+        new.retain(|it| !found.iter().any(|old| same(old, it)));
+        new.truncate(rules::MAX_EXCERPTS);
+        found.append(&mut new);
+    }
+    let mut used = 0;
+    let fits = found.iter().take_while(|it| {
+        used += it.text.chars().count() + 1;
+        used <= rules::MAX_MORE_CHARS
+    });
+    let kept = fits.count().max(first);
+    response.omitted += (found.len() - kept) as u64;
+    found.truncate(kept);
+    for excerpt in &found[first..] {
+        let new = |it: &&Project| {
+            it.id == excerpt.project_id
+                && !(response.candidates.iter()).any(|old| old.project_id == it.id)
+        };
+        if let Some(project) = projects.iter().find(new) {
+            response.candidates.push(ProjectCandidate {
+                project_id: project.id.clone(),
+                name: project.name.clone(),
+            });
+        }
+    }
+    response.excerpts = found;
+    Ok(response)
 }
 
 /// 토막 열 개를 한 프로젝트가 차지해도 그 다음 후보의 점수를 본다.

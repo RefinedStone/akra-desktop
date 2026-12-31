@@ -431,6 +431,9 @@ impl ProjectContextPort for Between {
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {
         (self.1)(self.0.as_ref(), request)
     }
+    fn find_more(&self, request: FindRequest) -> ContextResult<FindResponse> {
+        self.find(request)
+    }
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece> {
         self.0.put_piece(request)
     }

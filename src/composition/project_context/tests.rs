@@ -712,6 +712,42 @@ async fn clearing_without_codex_does_not_say_that_nothing_changed() {
     assert!(world.texts("환불").is_empty());
 }
 
+/// 다시 들을 때의 찾기가 조립한 제품에서 끝까지 이어진다. 잇지 않으면 `find` 와 같은 답이 온다.
+#[test]
+fn the_wider_search_of_the_product_gives_more_and_keeps_the_lock() {
+    let world = World::new();
+    for at in 0..20 {
+        let booking = format!("예약 앱의 영수증 {at}번은 나중에 정합니다");
+        world.say(&format!("talk-more-{at}"), "sample-booking", &[&booking]);
+        // 짧은 말이 앞선다.
+        let memo = format!("영수증 {at}번");
+        world.say(&format!("talk-memo-{at}"), "sample-memo", &[&memo]);
+    }
+    world.turn_on();
+    world.collected(43);
+    let context = world.context();
+    let memo = world.project("sample-memo");
+    let first = context.find(find("영수증")).unwrap().excerpts;
+    let more = context.find_more(find("영수증")).unwrap().excerpts;
+    assert_eq!(first.len(), 10);
+    // 대화마다 말이 하나라 찾은 대화 안에서는 더 나올 것이 없다.
+    assert_eq!((more.len(), &more[..10]), (20, &first[..]));
+    assert!(more.iter().any(|it| it.project_id == memo.id));
+
+    context
+        .lock(LockRequest {
+            project_id: memo.id.clone(),
+            locked: true,
+            expected_generation: memo.generation,
+        })
+        .unwrap();
+    let more = context.find_more(find("영수증")).unwrap();
+    assert!(more.has_locked);
+    assert_eq!(more.excerpts.len(), 20);
+    assert!(more.excerpts.iter().all(|it| it.project_id != memo.id));
+    assert!(more.candidates.iter().all(|it| it.project_id != memo.id));
+}
+
 async fn changed(changes: &mut BoxStream<'static, ()>) {
     let change = tokio::time::timeout(LONG, changes.next());
     change.await.expect("a change is announced").unwrap();

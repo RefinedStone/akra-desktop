@@ -32,8 +32,15 @@ pub struct TalkSearch {
     /// 잠금까지 계산한 전체 허용 목록이다. 비어 있으면 결과도 비어 있다. 요청의 `granted_projects` 와 뜻이 다르다.
     pub allowed_projects: Vec<String>,
     pub terms: Vec<String>,
+    /// 있으면 이 대화 안에서만 찾고, 낱말이 드문 정도도 그 안에서만 센다. 허용 목록을 넓히지 않는다.
+    pub talks: Option<Vec<TalkKey>>,
     pub limit: usize,
     pub excerpt_chars: usize,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TalkKey {
+    pub provider: TalkProvider,
+    pub source_id: String,
 }
 /// 색인에 넣는 낱말이다. 한글은 이어진 두 글자이다.
 #[derive(Clone, Debug, PartialEq)]

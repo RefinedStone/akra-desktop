@@ -373,6 +373,10 @@ impl ProjectContextPort for ProjectContext {
         self.service()?.find(request)
     }
 
+    fn find_more(&self, request: FindRequest) -> ContextResult<FindResponse> {
+        self.service()?.find_more(request)
+    }
+
     fn lend(&self, request: LendRequest) -> ContextResult<LendResponse> {
         self.service()?.lend(request)
     }
