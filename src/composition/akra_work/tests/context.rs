@@ -46,7 +46,11 @@ async fn the_host_holds_the_context_and_its_ledger_proves_what_a_person_said() {
 }
 
 /// 받은 조각으로 답한다. 조각이 없으면 받은 토막을 인용하고 그 문장을 남긴다. 사람이 정한 말도 남긴다.
-struct Bot;
+#[derive(Default)]
+struct Bot {
+    /// 받은 기록이다. 부른 순서대로이다.
+    records: Mutex<Vec<Value>>,
+}
 
 impl AkraWorkBotPort for Bot {
     fn read(
@@ -56,6 +60,7 @@ impl AkraWorkBotPort for Bot {
         _timeout: Duration,
     ) -> Result<String> {
         let data: Value = serde_json::from_str(request.data)?;
+        self.records.lock().unwrap().push(data["records"].clone());
         let said = data["messages"].as_array().unwrap().last().unwrap();
         let ids = |given: &str| -> Vec<Value> {
             let given = data["records"][given].as_array().unwrap();
@@ -114,7 +119,9 @@ async fn a_question_is_answered_from_the_past_and_what_was_decided_answers_the_n
     world.context = Some(context.context());
     world.restart();
     let settings = world.settings.clone();
-    world.host().start_listening(Arc::new(Bot), settings);
+    world
+        .host()
+        .start_listening(Arc::new(Bot::default()), settings);
     let folder = context.folder("sample-booking");
     let refs = |said: &Said| {
         let read = said.read_pieces.iter();
@@ -138,7 +145,8 @@ async fn a_question_is_answered_from_the_past_and_what_was_decided_answers_the_n
     assert_eq!(refs(&again), [decided, talk_item("talk-seat", 0)]);
 }
 
-/// 다시 켜진 Gateway 는 Codex 보다 먼저 듣는다. 그 사이에도 답은 기록에서 나온다.
+/// 다시 켜진 Gateway 는 Codex 보다 먼저 듣는다. 그 사이에도, Codex 가 끝내 뜨지 않아도 답은 기록에서 나온다. 듣기는
+/// Codex 를 기다리지 않는다.
 #[tokio::test]
 async fn a_question_left_by_the_last_run_is_answered_from_the_past_while_codex_starts() {
     let mut context = ContextWorld::new();
@@ -153,15 +161,25 @@ async fn a_question_left_by_the_last_run_is_answered_from_the_past_while_codex_s
     context.restart_before_codex();
     world.context = Some(context.context());
     world.restart();
-    let settings = world.settings.clone();
-    world.host().start_listening(Arc::new(Bot), settings);
-    cycle::soon(|| context.codex.a_list_waits()).await;
-    let ready = GatewayUpstreamReadiness::Ready;
-    context.codex.readiness.send_replace(ready);
+    let (bot, settings) = (Arc::new(Bot::default()), world.settings.clone());
+    world.host().start_listening(bot.clone(), settings);
+    let given = |call: usize| {
+        let records = &bot.records.lock().unwrap()[call];
+        [&records["pieces"], &records["excerpts"]].map(|it| it.to_string())
+    };
 
     let seat = answered(&world, 1).await;
     assert_eq!(seat.text, "답입니다");
     assert_eq!(seat.read_pieces[0].source_ref, talk_item("talk-seat", 0));
+    assert!(given(0)[1].contains("좌석은 여덟 개로 합니다"));
+    let starting = GatewayUpstreamReadiness::Starting;
+    assert_eq!(*context.codex.readiness.borrow(), starting);
+
+    let unavailable = GatewayUpstreamReadiness::Unavailable;
+    context.codex.readiness.send_replace(unavailable);
+    let again = answer(&world, "좌석은 몇 개였지?", &folder).await;
+    assert_eq!(again.read_pieces[0].source_ref, talk_item("talk-seat", 0));
+    assert!(given(1)[0].contains("좌석은 여덟 개로 합니다"));
 }
 
 /// 만드는 봇에 보낸 글의 조각과 적어 둔 빌림이 같고, 조각을 고친 뒤에도 그때의 글이 남는다. dot 만 가짜이다.

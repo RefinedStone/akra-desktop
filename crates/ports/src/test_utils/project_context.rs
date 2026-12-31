@@ -119,6 +119,14 @@ impl ProjectContextPort for FakeProjectContext {
         }
         Ok(listed)
     }
+    fn known(&self) -> ContextResult<Vec<Project>> {
+        let listed = &self.enabled()?.listed;
+        Ok(listed
+            .projects
+            .iter()
+            .map(|it| it.project.clone())
+            .collect())
+    }
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {
         let mut state = self.enabled()?;
         state.finds.push(request);

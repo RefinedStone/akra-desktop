@@ -2,6 +2,8 @@ use super::*;
 use crate::application::port::outbound::talk_index_port::TalkMatch;
 mod fake;
 use fake::*;
+use std::sync::{Mutex, mpsc::channel};
+use std::time::Duration;
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -1028,4 +1030,63 @@ fn a_forgotten_project_from_an_old_listing_cannot_be_silently_enabled_or_written
         Err(ProjectContextError::Stale)
     );
     assert!(f.0.lock().unwrap().projects.is_empty());
+}
+
+#[test]
+fn known_projects_are_the_ledgers_with_the_lock_of_now_and_read_no_source() {
+    let (s, _) = service(Data {
+        discovered: vec![project("new", false)],
+        ..enabled()
+    });
+    assert_eq!(s.known().unwrap(), [project("a", false)]);
+    s.lock(LockRequest {
+        project_id: "a".into(),
+        locked: true,
+        expected_generation: 3,
+    })
+    .unwrap();
+    assert_eq!(s.known().unwrap(), [project("a", true)]);
+
+    let (off, f) = service(Data::default());
+    assert_eq!(off.known(), Err(ProjectContextError::Disabled));
+    assert!(f.0.lock().unwrap().calls.is_empty());
+}
+
+/// 허용 목록을 정한 찾기가 끝나기 전에는 잠금도 끝나지 않는다. 잠금이 끝난 뒤의 찾기에는 그 글이 없다.
+#[test]
+fn a_lock_waits_for_the_running_search_and_the_next_search_obeys_it() {
+    let (mut s, _) = service(Data {
+        projects: vec![project("a", false), project("b", false)],
+        hits: vec![hit("b", 1.0, "가을 정원은 넓다")],
+        ..enabled()
+    });
+    let ((started, begun), (release, wait)) = (channel(), channel::<()>());
+    let gate = Mutex::new(Some((started, wait)));
+    s.inputs.now_ms = Box::new(move || {
+        let first = gate.lock().unwrap().take();
+        if let Some((started, wait)) = first {
+            started.send(()).unwrap();
+            let _ = wait.recv();
+        }
+        NOW
+    });
+    let lock = || {
+        s.lock(LockRequest {
+            project_id: "b".into(),
+            locked: true,
+            expected_generation: 3,
+        })
+    };
+    std::thread::scope(|scope| {
+        let finding = scope.spawn(|| s.find(query("가을 정원")));
+        begun.recv().unwrap();
+        let locking = scope.spawn(lock);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!locking.is_finished());
+        drop(release);
+        assert_eq!(finding.join().unwrap().unwrap().excerpts.len(), 1);
+        locking.join().unwrap().unwrap();
+    });
+    let after = s.find(query("가을 정원")).unwrap();
+    assert!(after.excerpts.is_empty() && after.has_locked);
 }

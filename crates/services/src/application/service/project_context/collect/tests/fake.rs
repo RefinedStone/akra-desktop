@@ -26,6 +26,8 @@ pub(super) struct Data {
     pub lists: usize,
     pub listed: Vec<TalkProvider>,
     pub writes: usize,
+    /// 다음에 상태를 읽은 바로 뒤에 동의를 거둔다.
+    pub taken_back: bool,
     pub adds: Vec<String>,
     pub reject: BTreeSet<String>,
     pub index_reads: usize,
@@ -104,7 +106,10 @@ impl ProjectPlacesPort for Fake {
 
 impl ProjectContextStorePort for Fake {
     fn status(&self) -> StoreResult<ContextStatus> {
-        Ok(self.data.lock().unwrap().status)
+        let mut d = self.data.lock().unwrap();
+        let status = d.status;
+        d.status.claude_talks &= !std::mem::take(&mut d.taken_back);
+        Ok(status)
     }
     fn configure(
         &self,

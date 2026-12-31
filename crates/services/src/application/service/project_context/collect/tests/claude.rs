@@ -338,3 +338,28 @@ fn words_added_to_a_claude_talk_are_read_after_the_next_listing() {
     drop(d);
     assert!(has_added(&f, "two"));
 }
+
+/// 물은 뒤의 살피기이다. 동의한 동안에는 Claude 의 대화도 찾는다. 막 거둔 동의로는 기록을 열지 않는다.
+#[test]
+fn looking_again_after_a_question_follows_the_consent_of_the_moment() {
+    let (s, f) = two_projects(true);
+    consent(&f, true);
+    s.look_again().unwrap();
+    let known = |id: &str| {
+        let projects = &f.data.lock().unwrap().projects;
+        projects.iter().find(|it| it.id == id).map(|it| it.locked)
+    };
+    assert_eq!((known("garden"), known("memo")), (Some(false), Some(true)));
+
+    f.data.lock().unwrap().listed.clear();
+    f.data.lock().unwrap().taken_back = true;
+    s.look_again().unwrap();
+    assert_eq!(f.data.lock().unwrap().listed, [TalkProvider::Codex]);
+}
+
+#[test]
+fn looking_again_reads_nothing_while_the_context_is_off() {
+    let (s, f) = two_projects(false);
+    s.look_again().unwrap();
+    assert_eq!(f.data.lock().unwrap().lists, 0);
+}

@@ -97,6 +97,9 @@ pub trait ProjectContextPort: Send + Sync {
     /// 프로젝트는 M16 이 만들고 M7 은 전한다. 꺼져 있으면 폴더만 읽어 만들고 저장하지 않으며, 조각은 비운다. 사람이 켜기
     /// 전에 잠글 프로젝트를 고른다.
     fn list(&self) -> ContextResult<ListResponse>;
+    /// 장부에 적힌 프로젝트이다. 잠금과 세대는 지금 값이다. 원본의 목록을 읽지 않으므로 답을 기다리는 사람이 있을 때 쓴다.
+    /// 새로 생긴 프로젝트는 `list` 나 모으기가 장부에 적은 뒤에 나온다.
+    fn known(&self) -> ContextResult<Vec<Project>>;
     /// 잠금은 M7 이 M4 의 규칙으로 여기와 `lend` 에서만 계산한다. 부르는 쪽은 허용 목록을 만들지 않고 사람이 이번에
     /// 허락한 것만 전한다. 잠기지 않은 프로젝트와 `current_project` 는 허락이 없어도 찾는다.
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse>;

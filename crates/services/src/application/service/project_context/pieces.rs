@@ -260,6 +260,11 @@ impl ProjectContextPort for ProjectContextService {
         Ok(ListResponse { projects, pieces })
     }
 
+    fn known(&self) -> ContextResult<Vec<Project>> {
+        let _state = self.readable()?;
+        self.store.projects().map_err(storage)
+    }
+
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {
         let _state = self.readable()?;
         find::find(self, request)

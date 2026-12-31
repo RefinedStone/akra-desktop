@@ -2709,6 +2709,9 @@ impl ProjectContextPort for InterruptedContext {
         }
         Ok(recorded)
     }
+    fn known(&self) -> ContextResult<Vec<Project>> {
+        self.fake.known()
+    }
     fn status(&self) -> ContextResult<ContextStatus> {
         self.fake.status()
     }

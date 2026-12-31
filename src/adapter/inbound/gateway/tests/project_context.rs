@@ -87,6 +87,11 @@ impl ProjectContextPort for Probe {
         self.call("list", Empty {})
     }
 
+    /// Gateway 는 이것을 밖에 열지 않는다.
+    fn known(&self) -> ContextResult<Vec<Project>> {
+        unreachable!()
+    }
+
     fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus> {
         self.call("setReading", SetReadingRequest { reading })
     }
