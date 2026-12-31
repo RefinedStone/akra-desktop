@@ -466,6 +466,76 @@ fn without_pieces_the_second_call_is_the_measured_one() {
     });
 }
 
+/// 두 번째에 보낸 글이다. `find` 는 두 찾기에 모두 답한다. 말 `n` 의 검색어는 `n` 이다.
+fn second_input(turns: &[&str], find: Find) -> Value {
+    let mut second = Value::Null;
+    setup(|db, bot| {
+        let past = Between(knows(FindResponse::default()), find);
+        let numbers: Vec<_> = (1..=turns.len() as u64).collect();
+        turns.iter().for_each(|turn| say(&db, turn));
+        let terms = numbers.iter();
+        let terms = terms.map(|it| json!({"number": it, "terms": [it.to_string()]}));
+        let mut first = unknown(&numbers, &[]);
+        first["search"] = terms.collect();
+        *bot.outputs.lock().unwrap() = vec![first, talk(&numbers)];
+        hear(&db, &bot, Arc::new(past)).unwrap();
+        second = bot.inputs.lock().unwrap()[1].clone();
+    });
+    second
+}
+
+/// 찾은 토막 `count` 개이다.
+fn many(request: &FindRequest, count: usize) -> FindResponse {
+    let of = request.terms.join("");
+    let text = |at: usize| format!("{of}-{at:02} {}", "가".repeat(500));
+    let excerpts = (0..count).map(|at| excerpt(KEYCAP, &text(at))).collect();
+    found(&[KEYCAP], vec![], excerpts)
+}
+
+/// 열린 프로젝트의 토막 다섯 개이다. 그 프로젝트는 후보에 없다.
+fn five(request: &FindRequest) -> Vec<TalkExcerpt> {
+    let of = request.terms.join("");
+    let text = |at| excerpt(HERE, &format!("열림 {of}-{at} {}", "나".repeat(500)));
+    (0..5).map(text).collect()
+}
+
+/// 여러 말을 함께 다시 찾아도, 글이 넘치면 열린 프로젝트의 토막이 다른 말이 찾은 것보다 먼저 빠진다.
+#[test]
+fn the_added_excerpts_go_before_those_of_another_question() {
+    let input = second_input(&["앞의 물음", "뒤의 물음"], |_, request| {
+        let count = if request.terms == ["1"] { 5 } else { 20 };
+        let mut found = many(&request, count);
+        found.from_current = five(&request);
+        Ok(found)
+    });
+    let excerpts = input["records"]["excerpts"].as_array().unwrap().iter();
+    let texts: Vec<_> = excerpts.map(|it| it["text"].as_str().unwrap()).collect();
+    let added = texts.iter().position(|it| it.starts_with("열림")).unwrap();
+    assert_eq!(added, 25, "{texts:?}");
+    assert!((26..35).contains(&texts.len()), "{}", texts.len());
+    assert!(texts[added..].iter().all(|it| it.starts_with("열림")));
+}
+
+/// 열린 프로젝트의 토막을 다 빼면 그 프로젝트의 이름도 남지 않는다. 남으면 그만큼 찾은 토막이 더 빠진다.
+#[test]
+fn an_input_that_was_full_keeps_every_excerpt_it_had() {
+    // 말의 길이로 두 번째 입력을 꼭 채운다.
+    let size = |input: &Value| input.to_string().chars().count();
+    let closed: Find = |_, request| Ok(many(&request, 26));
+    let room = 16_000 - size(&second_input(&["물음"], closed));
+    let turn = format!("물음{}", "?".repeat(room));
+    let full = second_input(&[&turn], closed);
+    assert_eq!(size(&full), 16_000);
+    let mut open = second_input(&[&turn], |_, request| {
+        let mut found = many(&request, 26);
+        found.from_current = five(&request);
+        Ok(found)
+    });
+    assert_eq!(open["records"]["omitted"], 5);
+    open["records"]["omitted"] = json!(0);
+    assert_eq!(open, full);
+}
+
 /// 결정에 답한 말은 검색어를 내도 다시 찾지 않는다.
 #[test]
 fn an_answer_to_a_decision_is_not_searched_again() {

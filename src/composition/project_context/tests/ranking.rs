@@ -605,10 +605,10 @@ fn the_wider_search_stops_at_twelve_thousand_characters() {
         ..find("영수증")
     };
     let open = records.service.find_more(open).unwrap();
-    assert_eq!(open.excerpts[..29], more.excerpts);
-    let ids = open.excerpts.iter().map(|it| &it.item_id);
-    assert_eq!(ids.collect::<std::collections::BTreeSet<_>>().len(), 34);
-    assert_eq!((open.excerpts.len(), open.omitted), (34, first.omitted));
+    assert_eq!(open.excerpts, more.excerpts);
+    let ids = open.excerpts.iter().chain(&open.from_current);
+    let ids: std::collections::BTreeSet<_> = ids.map(|it| &it.item_id).collect();
+    assert_eq!((ids.len(), open.omitted), (34, first.omitted));
 }
 
 /// 열린 프로젝트의 말이 다른 두 프로젝트에 밀려도, 다시 찾을 때는 그 안의 순위에서 다섯을 더 준다 (#4567).
@@ -632,8 +632,8 @@ fn the_wider_search_adds_five_excerpts_of_the_open_project() {
     let (closed, open) = (more(None), more(Some(PROJECTS[1])));
     let of_open = |it: &TalkExcerpt| it.project_id == PROJECTS[1];
     assert!(!closed.excerpts.iter().any(of_open));
-    let (before, added) = open.excerpts.split_at(closed.excerpts.len());
-    assert_eq!((before, added.len()), (&closed.excerpts[..], 5));
+    let added = &open.from_current;
+    assert_eq!((&open.excerpts, added.len()), (&closed.excerpts, 5));
     assert!(added.iter().all(of_open));
     // 잠긴 프로젝트의 말은 오지 않고, 더한 토막에서도 그 이름을 가린다.
     assert!(!added.iter().any(|it| it.text.contains(PROJECTS[LOCKED])));

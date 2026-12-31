@@ -241,6 +241,9 @@ pub(super) struct Records {
     projects: Vec<GivenProject>,
     pieces: Vec<GivenPiece>,
     excerpts: Vec<GivenExcerpt>,
+    /// 열린 프로젝트의 토막을 더하기 전의 프로젝트와 토막의 수이다.
+    #[serde(skip)]
+    found: (usize, usize),
     omitted: u64,
     /// 잠긴 프로젝트가 있다는 것만 안다. 이름은 받지 않는다.
     locked: bool,
@@ -317,6 +320,7 @@ impl Records {
             projects: Vec::new(),
             pieces: Vec::new(),
             excerpts: Vec::new(),
+            found: (0, 0),
             omitted: 0,
             locked: false,
             questions: Vec::new(),
@@ -326,12 +330,13 @@ impl Records {
                 .map(|project| (project.id.clone(), project.generation))
                 .collect(),
         };
-        let (mut pieces, mut excerpts) = (Vec::new(), Vec::new());
+        let (mut pieces, mut excerpts, mut of_now) = (Vec::new(), Vec::new(), Vec::new());
         for (question, mut found) in found {
             if let Some(picked) = &question.picked {
                 found.candidates.retain(|it| it.project_id == *picked);
                 found.pieces.retain(|it| it.project_id == *picked);
                 found.excerpts.retain(|it| it.project_id == *picked);
+                found.from_current.retain(|it| it.project_id == *picked);
             }
             records.omitted += found.omitted;
             records.locked |= found.has_locked;
@@ -340,6 +345,7 @@ impl Records {
             }
             pieces.push(found.pieces);
             excerpts.push(found.excerpts);
+            of_now.push(found.from_current);
             // 다시 찾으면 더한 토막의 프로젝트가 뒤에 붙는다. 사람에게는 앞의 후보만 보인다.
             found.candidates.truncate(MAX_PROJECTS);
             records.questions.push((question, found.candidates));
@@ -348,6 +354,17 @@ impl Records {
             records.add_piece(piece);
         }
         for excerpt in by_turns(&excerpts) {
+            records.add_excerpt(excerpt);
+        }
+        records.found = (records.projects.len(), records.excerpts.len());
+        for excerpt in by_turns(&of_now) {
+            if let Some(project) = projects.iter().find(|it| it.id == excerpt.project_id) {
+                let candidate = ProjectCandidate {
+                    project_id: project.id.clone(),
+                    name: project.name.clone(),
+                };
+                records.add_project(&candidate, &FindResponse::default());
+            }
             records.add_excerpt(excerpt);
         }
         records
@@ -431,6 +448,10 @@ impl Records {
         };
         let dropped =
             self.excerpts.pop().is_some() || self.pieces.pop().is_some() || card().is_some();
+        if self.excerpts.len() <= self.found.1 {
+            // 열린 프로젝트의 토막을 다 뺐으면, 그것 때문에 더한 프로젝트도 뺀다.
+            self.projects.truncate(self.found.0);
+        }
         self.omitted += u64::from(dropped);
         dropped
     }

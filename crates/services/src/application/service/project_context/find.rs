@@ -200,10 +200,10 @@ pub(super) fn find_more(
         let back = left.iter();
         let back = back.filter(|it| new.iter().any(|new| same(it, new)));
         response.omitted -= back.count() as u64;
-        found.append(&mut new);
+        response.from_current = new;
     }
     // 처음에 글자 수로 뺀 토막이 이번에 들어왔으면 뺀 것이 아니다.
-    let back = found[first..].iter();
+    let back = found[first..].iter().chain(&response.from_current);
     let back = back.filter(|it| chosen.excerpts.iter().any(|old| same(old, it)));
     response.omitted -= back.count() as u64;
     let of_pieces = response.pieces.iter().map(|it| &it.project_id);
@@ -522,6 +522,7 @@ impl Selection {
             cards,
             pieces: read,
             excerpts: limited.excerpts.into_iter().cloned().collect(),
+            from_current: Vec::new(),
             omitted: limited.omitted,
             has_locked: self.has_locked,
             candidates: self.ranked.candidates().to_vec(),

@@ -108,9 +108,9 @@ pub trait ProjectContextPort: Send + Sync {
     /// 찾지 못하는 잠긴 프로젝트의 이름과 폴더는 다른 프로젝트의 글에서도 가려서 준다 (#4692). `find_more` 와 `lend` 도 같다.
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse>;
     /// 다시 들을 때이다. `find` 의 답에 토막을 많아야 20개 더한다. 앞의 열은 프로젝트를 줄이지 않은 순위이고 뒤의 열은 처음에
-    /// 찾은 대화 안의 순위이다. 잠금은 `find` 와 같다. 토막의 글은 합쳐 12,000자까지이다. `current_project` 가 있으면 그
-    /// 프로젝트 안의 순위에서 다섯 개를 12,000자와 따로 맨 뒤에 더한다. 더한 토막의 프로젝트는 `candidates`
-    /// 의 뒤에 붙고, 카드와 조각은 늘지 않는다. 기본 구현을 두지 않는다. 잇지 않은 곳이 조용히 `find` 로 답하지 않게 한다.
+    /// 찾은 대화 안의 순위이다. 잠금은 `find` 와 같다. 토막의 글은 합쳐 12,000자까지이다. 더한 토막의 프로젝트는 `candidates`
+    /// 의 뒤에 붙고, 카드와 조각은 늘지 않는다. `current_project` 가 있으면 그 프로젝트 안의 순위에서 다섯 개를 따로
+    /// `from_current` 에 준다. 기본 구현을 두지 않는다. 잇지 않은 곳이 조용히 `find` 로 답하지 않게 한다.
     fn find_more(&self, request: FindRequest) -> ContextResult<FindResponse>;
     /// 보낼 글의 스냅샷을 먼저 적고 돌려준다. 적지 못하면 보내지 않는다. 겹친 조각은 한 번만 답한다. 같은 시도에 이미
     /// 빌려준 조각은 그 뒤에 고쳤어도 처음 적은 것을 돌려준다.
@@ -211,6 +211,10 @@ pub struct FindResponse {
     pub cards: Vec<ProjectCard>,
     pub pieces: Vec<ReadPiece>,
     pub excerpts: Vec<TalkExcerpt>,
+    /// `find_more` 만 준다. 열린 프로젝트의 토막 가운데 `excerpts` 에 없는 것이다. 글이 넘치면 다른 모든 것보다 먼저 뺀다.
+    /// 그 프로젝트가 `candidates` 에 없을 수 있다.
+    #[serde(skip)]
+    pub from_current: Vec<TalkExcerpt>,
     pub omitted: u64,
     /// 잠긴 프로젝트의 이름이나 내용 대신 존재만 알린다.
     pub has_locked: bool,
