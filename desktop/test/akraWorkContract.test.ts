@@ -1,4 +1,5 @@
 import { contractTypeErrors } from "./fixtures/contractTypes";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +28,17 @@ it("builds a pick from the original question without looking up the project agai
   const project = part.candidates![0]!.project;
   expect(read.projects!.some((p) => p.id === project.id)).toBe(false);
   expect({ partId: part.id, version: part.version, project, previous: null }).toEqual(contract.manyProjects.pick.assignment);
+});
+
+it("matches a masked workspace by the original journal fingerprint only", () => {
+  const read: ReadResult = contract.manyProjects.read;
+  const line = read.said[0]!;
+  const fingerprint = (workspace: string | null) => createHash("sha256").update(JSON.stringify([line.text, workspace])).digest("hex");
+  expect(line.workspace).toBeNull();
+  expect(read.deliveryProofs?.[line.number]).toBe(fingerprint("/sample/달빛"));
+  expect(read.deliveryProofs?.[line.number]).not.toBe(fingerprint("/sample/blue"));
+  expect(read.deliveryProofs?.[line.number]).not.toBe(fingerprint(null));
+  expect(reads.feature!.deliveryProofs).toBeUndefined();
 });
 
 it("types every sample that the screen sends and reads", () => {

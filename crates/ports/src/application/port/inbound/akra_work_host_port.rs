@@ -149,6 +149,9 @@ pub struct ReadResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_codex: Option<String>,
     pub said: Vec<Said>,
+    /// V3에서 폴더를 가린 사람의 말에만 붙인다. 이번에 보낸 발화 번호에서 전송 장부의 지문으로 간다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub delivery_proofs: BTreeMap<u64, String>,
     /// 짧은 물음은 일을 만들지 않는다. 그러면 화면은 한 장을 열지 않는다.
     pub works: Vec<WorkView>,
     /// V3 에서만 네 칸을 함께 보낸다. 빈 목록은 지원하지 않는 것과 다르다.
@@ -160,6 +163,14 @@ pub struct ReadResponse {
     pub lock_changes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parts: Option<Vec<SpeechPart>>,
+}
+
+/// Desktop의 전송 확인 장부와 같은 UTF-8 JSON [원문, 원래 폴더]의 SHA-256을 소문자 16진수로 쓴다.
+/// 폴더를 생략한 요청이나 글이 같은 다른 폴더의 요청으로 오인하지 않는다.
+pub fn delivery_proof(text: &str, workspace: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let bytes = serde_json::to_vec(&(text, workspace)).expect("a pair of strings is JSON");
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -471,6 +482,12 @@ mod tests {
         assert_closed::<SayRequest>(&sample["correct"]);
 
         let read: ReadResponse = serde_json::from_value(sample["read"].clone()).unwrap();
+        let human = &read.said[0];
+        let proof = &read.delivery_proofs[&human.number];
+        assert_eq!(human.workspace, None);
+        assert_eq!(*proof, delivery_proof(&human.text, "/sample/달빛"));
+        assert_ne!(*proof, delivery_proof(&human.text, "/sample/blue"));
+        assert_ne!(*proof, delivery_proof("다른 말", "/sample/달빛"));
         let part = &read.parts.unwrap()[1];
         let candidate = &part.candidates[0];
         assert!(
