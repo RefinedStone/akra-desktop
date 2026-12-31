@@ -508,6 +508,26 @@ async fn a_project_that_was_granted_once_is_known_by_its_short_mark_too() {
     let said = world.said();
     assert_eq!(said.len(), 2);
     assert!(said.iter().all(|it| it.contains(secret)));
+
+    // 그 표시가 다른 프로젝트도 가리키고 그것이 잠겼으면, 하나를 허락한 것으로 보내지 않는다.
+    {
+        let mut state = context.state.lock().unwrap();
+        let mut twin = state.listed.projects[0].clone();
+        twin.project.id = "p-twin-p-example".into();
+        assert_eq!(
+            rules::short_id(&twin.project.id),
+            rules::short_id("p-example")
+        );
+        twin.project.places = Vec::new();
+        state.listed.projects.push(twin);
+    }
+    world.clock.fetch_add(10 * MINUTE, SeqCst);
+    let say = FollowUp::Fix {
+        key: "k-2",
+        seen: copy,
+    };
+    throws.follow_up("w-1", &builder.id, say).unwrap_err();
+    assert_eq!(world.said().len(), 2);
 }
 
 /// 맡긴 일이 slot 을 기다리는 사이에 잠가 kernel 이 시작하지 않았다. 그 자료를 빼고 새 시도로 다시 맡긴다.
