@@ -4,6 +4,7 @@ mod card;
 mod decisions;
 mod records;
 mod repository;
+mod search;
 
 use decisions::{Choice, change_decisions};
 pub(super) use decisions::{DELEGATED, change_decision};
@@ -42,8 +43,9 @@ pub struct ListenService {
     ledger: Arc<dyn AkraWorkStorePort>,
     bot: Arc<dyn AkraWorkBotPort>,
     settings: Arc<dyn EngineSettingsPort>,
+    // 다음 부름이 마지막인 말이다: 답이 빠뜨렸거나, 기록과 함께 이미 한 번 불렀다.
     // A first omission survives a temporary failure of the next call.
-    missed: Mutex<HashSet<u64>>,
+    last_try: Mutex<HashSet<u64>>,
     records: records::Reader,
 }
 
@@ -63,6 +65,9 @@ pub struct ListenContext {
 struct Answer {
     #[schemars(with = "Vec<Turn>")]
     turns: Vec<Value>,
+    #[serde(default)]
+    #[schemars(skip)]
+    search: Vec<Value>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -80,9 +85,11 @@ struct Turn {
     more: records::More,
 }
 
-/// 기록을 함께 주었으면 답의 모양도 다르다.
-pub(super) fn answer_schema(with_records: bool) -> Value {
-    if with_records {
+/// 기록을 함께 주었으면 답의 모양도 다르다. 다시 찾을 수 있으면 검색어도 받는다.
+pub(super) fn answer_schema(with_records: bool, may_search: bool) -> Value {
+    if may_search {
+        output_schema::<search::Answer>()
+    } else if with_records {
         output_schema::<records::Answer>()
     } else {
         output_schema::<Answer>()
@@ -178,6 +185,21 @@ impl Batch {
     }
 }
 
+/// 듣기 하나이다. 한 말을 다시 찾아 들을 때도 그대로 쓴다.
+struct Hearing<'a> {
+    context: &'a ListenContext,
+    cancel: &'a AtomicBool,
+    timeout: Duration,
+    now: &'a dyn Fn() -> i64,
+    answered: &'a dyn Fn(),
+}
+
+/// 이 말들만 넓힌 검색어로 다시 찾아 듣는다.
+struct Second<'a> {
+    heard: &'a [u64],
+    terms: &'a [String],
+}
+
 impl ListenService {
     pub fn new(
         ledger: Arc<dyn AkraWorkStorePort>,
@@ -188,7 +210,7 @@ impl ListenService {
             ledger,
             bot,
             settings,
-            missed: Mutex::default(),
+            last_try: Mutex::default(),
             records: records::Reader::default(),
         }
     }
@@ -219,7 +241,30 @@ impl ListenService {
         now: impl Fn() -> i64,
         answered: impl Fn(),
     ) -> Result<()> {
-        let mut missed = self.missed.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut last_try = self.last_try.lock().unwrap_or_else(PoisonError::into_inner);
+        let hearing = Hearing {
+            context,
+            cancel,
+            timeout,
+            now: &now,
+            answered: &answered,
+        };
+        self.hear(&hearing, &mut last_try, None)
+    }
+
+    fn hear(
+        &self,
+        hearing: &Hearing<'_>,
+        last_try: &mut HashSet<u64>,
+        second: Option<&Second<'_>>,
+    ) -> Result<()> {
+        let Hearing {
+            context,
+            cancel,
+            timeout,
+            now,
+            answered,
+        } = *hearing;
         let mut conflicts = 0;
         'listen: while !cancel.load(Ordering::Relaxed) {
             let history = self.ledger.said(0)?;
@@ -235,14 +280,15 @@ impl ListenService {
             let mut pending = owed
                 .iter()
                 .filter(|s| s.workspace == context.workspace)
+                .filter(|s| second.is_none_or(|it| it.heard.contains(&s.number)))
                 .peekable();
             let Some(first) = pending.peek() else { break };
             if let Some(target) = decisions::delegation(first) {
                 if !self.settings.try_load()?.allows(Engine::Codex, None) {
                     break;
                 }
-                self.delegate(context, first.number, target, &now)?;
-                missed.remove(&first.number);
+                self.delegate(context, first.number, target, now)?;
+                last_try.remove(&first.number);
                 answered();
                 continue;
             }
@@ -266,7 +312,8 @@ impl ListenService {
                 break;
             }
             let wait = timeout.min(records::WAIT);
-            let lost = self.find_records(context, &history, &mut batch, wait)?;
+            let terms = second.map_or(&[][..], |it| it.terms);
+            let lost = self.find_records(context, &history, &mut batch, wait, terms)?;
             if cancel.load(Ordering::Relaxed) {
                 break;
             }
@@ -285,16 +332,29 @@ impl ListenService {
             }
             let data = batch.input()?;
             let with_records = batch.records.is_some();
+            // 맥락이 켜져 있으면 어떤 말도 세 번 부르지 않는다.
+            let at_most_twice = with_records || batch.unread || second.is_some();
+            // 일이 있는 말은 찾지 않는다.
+            let searchable: HashSet<_> = batch
+                .messages
+                .iter()
+                .filter(|m| with_records && m.work_id.is_none() && !last_try.contains(&m.number))
+                .map(|m| m.number)
+                .collect();
+            let may_search = !searchable.is_empty();
             let instructions = batch.cards.iter().any(|c| c.closed.is_some()).then(|| {
                 format!("{INSTRUCTIONS} closed가 있는 카드는 완료(done) 또는 중단(stopped)한 일이다. 장부에 적힌 상태와 연결된 PR을 답하는 데만 쓴다. dropped는 조각을 뺐다는 뜻이며 PR 자체가 닫혔다는 뜻은 아니다. plan이나 decide의 대상으로 쓰지 않는다.")
             });
             let instructions = instructions.as_deref().unwrap_or(INSTRUCTIONS);
-            let wider = with_records.then(|| records::instructions(instructions));
+            let wider = with_records.then(|| {
+                let rule = if may_search { search::RULE } else { "" };
+                records::instructions(instructions) + rule
+            });
             let output = self.bot.read(
                 AkraWorkBotRequest {
                     instructions: wider.as_deref().unwrap_or(instructions),
                     data: &data,
-                    output_schema: answer_schema(with_records),
+                    output_schema: answer_schema(with_records, may_search),
                     model: None,
                 },
                 cancel,
@@ -316,20 +376,41 @@ impl ListenService {
                     .iter()
                     .find(|t| !t.heard.is_empty() && remaining.starts_with(&t.heard));
                 let Some(turn) = found else {
-                    if missed.insert(number) {
+                    if last_try.insert(number) {
                         // Preserve order. Do not count a valid later turn as missed.
                         for &n in &remaining[1..] {
-                            if !turns.iter().any(|t| t.heard.contains(&n)) {
-                                missed.insert(n);
+                            if at_most_twice || !turns.iter().any(|t| t.heard.contains(&n)) {
+                                last_try.insert(n);
                             }
                         }
                         break;
                     }
                     self.notice(context, vec![number], MISSED, now())?;
-                    missed.remove(&number);
+                    last_try.remove(&number);
                     remaining = &remaining[1..];
                     continue;
                 };
+                let terms = if turn.heard.iter().all(|n| searchable.contains(n)) {
+                    search::again(turn, &response.search)
+                } else {
+                    vec![]
+                };
+                if !terms.is_empty() {
+                    // 지금의 답은 적지 않는다: 다시 부르다 실패하면 말만 남고, 다음에 처음부터 듣는다.
+                    last_try.extend(&turn.heard);
+                    let second = Second {
+                        heard: &turn.heard,
+                        terms: &terms,
+                    };
+                    let heard = self.hear(hearing, last_try, Some(&second));
+                    last_try.retain(|n| !turn.heard.contains(n));
+                    heard?;
+                    if cancel.load(Ordering::Relaxed) {
+                        break 'listen;
+                    }
+                    remaining = &remaining[turn.heard.len()..];
+                    continue;
+                }
                 match self.apply(context, &mut batch, turn, wait, now()) {
                     Ok(true) => (),
                     Ok(false) => self.notice(
@@ -346,18 +427,22 @@ impl ListenService {
                         if matches!(
                             e.downcast_ref::<AkraWorkStoreError>(),
                             Some(AkraWorkStoreError::Stale)
-                        ) && conflicts < 2 =>
+                        ) && conflicts < 2
+                            && !(at_most_twice && turn.heard.iter().any(|n| last_try.contains(n))) =>
                     {
                         // No acknowledgement. Rebuild the cards, including new
                         // arrivals, without replaying already committed turns.
                         conflicts += 1;
+                        if at_most_twice {
+                            last_try.extend(remaining);
+                        }
                         continue 'listen;
                     }
                     Err(e) => return Err(e),
                 }
                 conflicts = 0;
                 for n in &turn.heard {
-                    missed.remove(n);
+                    last_try.remove(n);
                 }
                 remaining = &remaining[turn.heard.len()..];
             }
@@ -374,6 +459,7 @@ impl ListenService {
         history: &[Said],
         batch: &mut Batch,
         wait: Duration,
+        terms: &[String],
     ) -> Result<Vec<u64>> {
         // 일이 있는 말은 이미 적힌 선택이다. 찾을 것이 없다.
         let said = history
@@ -393,7 +479,8 @@ impl ListenService {
         let picked: Vec<_> = questions.iter().filter_map(Question::pick).collect();
         let root = context.repository.as_ref().ok().map(|r| &r.workspace);
         let folders = context.workspace.iter().chain(root).cloned().collect();
-        match self.records.read(port, wait, folders, questions) {
+        let port = search::wider(port, terms);
+        match self.records.read(&port, wait, folders, questions) {
             Past::Off => return Ok(vec![]),
             Past::Unread => batch.unread = true,
             Past::Read(records) => {

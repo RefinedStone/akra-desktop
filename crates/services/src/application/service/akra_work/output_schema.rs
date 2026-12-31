@@ -109,11 +109,27 @@ mod tests {
 
     #[test]
     fn strict_accepts_what_the_listener_asks_with_and_without_the_past_records() {
-        let schemas = [false, true].map(super::super::listen::answer_schema);
+        let schema = super::super::listen::answer_schema;
+        let schemas = [
+            schema(false, false),
+            schema(true, false),
+            schema(true, true),
+        ];
         for schema in &schemas {
             assert_eq!(problem(schema), None);
         }
-        let [plain, wider] = schemas.map(|schema| schema["$defs"].clone());
+        // 다시 찾을 수 있을 때만 검색어를 받고, 나머지 모양은 같다. 수와 길이에 상한이 있다.
+        let [_, last, first] = &schemas;
+        assert!(last["properties"].get("search").is_none());
+        assert_eq!(first["required"], json!(["turns", "search"]));
+        assert_eq!(first["$defs"]["Turn"], last["$defs"]["Turn"]);
+        let terms = &first["$defs"]["Search"]["properties"]["terms"];
+        assert_eq!(
+            (&terms["minItems"], &terms["maxItems"]),
+            (&json!(1), &json!(8))
+        );
+        assert_eq!(terms["items"]["maxLength"], 40);
+        let [plain, wider, _] = schemas.map(|schema| schema["$defs"].clone());
         assert_eq!(
             wider["Action"]["enum"],
             json!(["reply", "talk", "ask", "decide", "plan"])

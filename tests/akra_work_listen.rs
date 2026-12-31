@@ -76,7 +76,9 @@ impl AkraWorkBotPort for Bot {
         }
         let next = self.outputs.lock().unwrap().remove(0);
         anyhow::ensure!(!next.is_null(), "offline");
-        Ok(json!({"turns":next}).to_string())
+        // 검색어도 내는 답은 통째로 적는다.
+        let whole = next.is_object().then(|| next.clone());
+        Ok(whole.unwrap_or_else(|| json!({"turns":next})).to_string())
     }
 }
 
