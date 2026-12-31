@@ -73,6 +73,15 @@ impl PlanService<'_> {
             return Ok(Step::Idle);
         };
         match last.state {
+            AttemptState::Deferred => {
+                if (self.now)() >= now.work.budget.until {
+                    return self.ask(&now, Some(SPENT.into()));
+                }
+                // 같은 시도에 이미 횟수를 썼다. 다시 자리를 얻기 전에는 코드도 읽지 않는다.
+                let mut pending = last.clone();
+                pending.state = AttemptState::Sending;
+                self.save(&mut now.work.clone(), &[pending])
+            }
             AttemptState::Sending => self.call(&now, last, cancel, context),
             AttemptState::Passed if last.role == Role::Explore => {
                 self.reserve(&now, None, Role::Plan)

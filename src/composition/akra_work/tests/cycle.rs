@@ -1038,6 +1038,53 @@ mod many {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn an_unsent_kernel_reservation_needs_a_place_again_but_no_extra_send() {
+        let world = World::cycling(vec![]);
+        let repo = connect(&world);
+        *repo.refused.lock().unwrap() = Some("p1".into());
+        cap(&world, 3, 0, 3);
+        let mut one = project_work(1);
+        let job = Attempt {
+            id: format!("c-1/{}/codex", one.chunks[0].revision),
+            chunk_id: Some("c-1".into()),
+            work_id: one.id.clone(),
+            role: Role::Build,
+            revision: one.chunks[0].revision,
+            state: AttemptState::Sending,
+            ..attempt()
+        };
+        one.chunks[0].state = ChunkState::Building;
+        one.chunks[0].attempt_id = Some(job.id.clone());
+        one.budget.sends_left -= 1;
+        world
+            .ledger()
+            .save(
+                &mut one,
+                WorkChange {
+                    attempts: std::slice::from_ref(&job),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        world.start();
+        until(|| !world.work_of("w-1").questions.is_empty()).await;
+        let stored = || world.ledger().attempts(Some("w-1")).unwrap().remove(0);
+        assert_eq!(stored().state, AttemptState::Deferred);
+        assert!(held(&world, Place::Kernel).is_empty());
+        *repo.refused.lock().unwrap() = None;
+        world.say().await;
+        until(|| world.host().waiting_for_place("w-1")).await;
+        minutes(55).await;
+        assert!(stored().observation.is_none());
+        assert!(world.kernel.jobs.lock().unwrap().is_empty());
+        cap(&world, 3, 1, 3);
+        until(|| !world.kernel.jobs.lock().unwrap().is_empty()).await;
+        assert_eq!(world.kernel.jobs.lock().unwrap().as_slice(), [job.id]);
+        assert_eq!(stored().state, AttemptState::Thrown);
+        assert_eq!(world.work_of("w-1").budget.sends_left, 29);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_stopped_kernel_keeps_its_place_across_unknown_and_restart() {
         let mut world = World::cycling(vec![project_work(1), project_work(2)]);
         connect(&world);
@@ -1283,6 +1330,67 @@ mod many {
         assert_eq!(task.budget.sends_left, 30);
         assert_eq!(warnings(&world), 1);
         assert!(bot.prompts.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_prepaid_plan_with_a_bad_repository_yields_the_only_place_and_resumes_once() {
+        let (mut world, _, ids) = planning(&[1, 2]);
+        let mut first = world.work_of(&ids[0]);
+        let reservation = Attempt {
+            id: "plan-1-1-1".into(),
+            work_id: first.id.clone(),
+            role: Role::Plan,
+            revision: first.revision,
+            state: AttemptState::Sending,
+            ..attempt()
+        };
+        first.budget.sends_left -= 1;
+        world
+            .ledger()
+            .save(
+                &mut first,
+                WorkChange {
+                    attempts: std::slice::from_ref(&reservation),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        world.stop().await;
+        world.restart();
+        let repo = connect(&world);
+        *repo.refused.lock().unwrap() = Some("p1".into());
+        let bot = Arc::<Counter>::default();
+        cap(&world, 1, 2, 3);
+        world
+            .host()
+            .start_planning(bot.clone(), world.settings.clone(), repo.clone());
+        soon(|| bot.live.load(Ordering::SeqCst) == 1).await;
+        let state = || world.ledger().attempts(Some(&ids[0])).unwrap();
+        assert_eq!(state()[0].state, AttemptState::Deferred);
+        assert_eq!(state()[0].id, reservation.id);
+        assert_eq!(held(&world, Place::Codex)[0].work_id, ids[1]);
+        assert!(!world.work_of(&ids[0]).questions.is_empty());
+        *repo.refused.lock().unwrap() = None;
+        world.say().await;
+        soon(|| world.host().waiting_for_place(&ids[0])).await;
+        assert_eq!(state()[0].state, AttemptState::Deferred);
+        assert_eq!(world.work_of(&ids[0]).budget.sends_left, 29);
+        bot.release.store(true, Ordering::SeqCst);
+        soon(|| {
+            ids.iter()
+                .all(|id| world.work_of(id).stage == WorkStage::Doing)
+        })
+        .await;
+        assert_eq!(state().len(), 1);
+        assert_eq!(state()[0].id, reservation.id);
+        assert_eq!(world.work_of(&ids[0]).budget.sends_left, 29);
+        assert_eq!(
+            world.ledger().receipts(&ids[0]).unwrap()[0].attempt_id,
+            reservation.id
+        );
+        assert_eq!(bot.high.load(Ordering::SeqCst), 1);
+        assert_eq!(bot.prompts.lock().unwrap().len(), 2);
+        assert!(held(&world, Place::Codex).is_empty());
     }
 
     #[tokio::test]

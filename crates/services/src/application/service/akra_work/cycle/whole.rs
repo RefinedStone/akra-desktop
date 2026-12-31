@@ -44,7 +44,10 @@ impl CycleService<'_> {
         } else {
             first
         };
-        if let Some(review) = now.attempt(&id) {
+        let prepaid = now
+            .attempt(&id)
+            .is_some_and(|a| a.state == AttemptState::Deferred);
+        if let Some(review) = now.attempt(&id).filter(|_| !prepaid) {
             return self.judge_whole(now, review, sha, &unclean, cancel);
         }
         let Some(files) = self.merged_files(work)? else {
@@ -89,7 +92,7 @@ impl CycleService<'_> {
             attempts: std::slice::from_ref(&review),
             ..WorkChange::default()
         };
-        if !work.budget.reserve_send(clock) || !self.write(&mut work, change)? {
+        if (!prepaid && !work.budget.reserve_send(clock)) || !self.write(&mut work, change)? {
             return Ok(Act::Moved);
         }
         let request = SpecialistRequest {
@@ -242,7 +245,10 @@ impl CycleService<'_> {
     fn read_facts(&self, now: &Now, cancel: &AtomicBool) -> Result<Option<Act>> {
         let work = &now.work;
         let id = read_id(&work.id);
-        if now.attempt(&id).is_some() || self.halted(work).is_some() {
+        let prepaid = now
+            .attempt(&id)
+            .is_some_and(|a| a.state == AttemptState::Deferred);
+        if (now.attempt(&id).is_some() && !prepaid) || self.halted(work).is_some() {
             return Ok(None);
         }
         let replies = self.replies(now);
@@ -258,7 +264,7 @@ impl CycleService<'_> {
             attempts: std::slice::from_ref(&read),
             ..WorkChange::default()
         };
-        if !work.budget.reserve_send(clock) || !self.write(&mut work, change)? {
+        if (!prepaid && !work.budget.reserve_send(clock)) || !self.write(&mut work, change)? {
             return Ok(Some(Act::Moved));
         }
         let request = SpecialistRequest {
@@ -330,7 +336,10 @@ impl CycleService<'_> {
             .attempt(review_id)
             .context("akra_attempt_missing")?
             .clone();
-        if !super::is_open(review.state) || now.work.stage == WorkStage::Stopped {
+        if !super::is_open(review.state)
+            || review.state == AttemptState::Deferred
+            || now.work.stage == WorkStage::Stopped
+        {
             return Ok(());
         }
         review.state = AttemptState::Failed;

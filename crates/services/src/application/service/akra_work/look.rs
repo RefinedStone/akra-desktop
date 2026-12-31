@@ -62,7 +62,7 @@ pub fn next_deadline(attempt: &Attempt, now: i64) -> Option<i64> {
 /// Empty: every deadline has been used, or the attempt is not observed.
 pub(super) fn deadlines(attempt: &Attempt) -> impl Iterator<Item = i64> + '_ {
     let (since, offsets): (i64, &[i64]) = match attempt.engine {
-        _ if attempt.state.is_closed() => (0, &[]),
+        _ if attempt.state.is_closed() || attempt.state == AttemptState::Deferred => (0, &[]),
         Engine::Dot => (attempt.started_at, &DEADLINES),
         Engine::Codex => (codex::since(attempt), &codex::DEADLINES),
         _ => (0, &[]),
@@ -545,6 +545,7 @@ fn current(work: &Work, attempt: &Attempt) -> bool {
     attempt.work_id == work.id
         && matches!(attempt.engine, Engine::Dot | Engine::Codex)
         && attempt.role == Role::Build
+        && attempt.state != AttemptState::Deferred
         && !attempt.state.is_closed()
         && !matches!(work.stage, WorkStage::Done | WorkStage::Stopped)
         && work.chunks.iter().any(|chunk| {
