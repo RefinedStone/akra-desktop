@@ -45,6 +45,7 @@ export function ManyProjects({ stage, startWithMap }: { stage: ManyStage; startW
   const [finished, setFinished] = useState(stage === "twelve");
   const [draft, setDraft] = useState(stage === "typing" ? "예약한 날짜를 바꾸면 " : "");
   const [spoken, setSpoken] = useState<string[]>([]);
+  const input = useRef<HTMLInputElement>(null);
   const timer = useRef<number | null>(null);
   const count = scene === "twelve" ? 12 : 3;
   const [recent, setRecent] = useState(0);
@@ -52,7 +53,16 @@ export function ManyProjects({ stage, startWithMap }: { stage: ManyStage; startW
   const item = TASKS[current]!;
   const questions = scene === "unknown" ? PART_QUESTIONS : (scene === "questions" || scene === "together") ? TASK_QUESTIONS : [];
   const open = questions.filter((q) => !answers[q.id]);
-  const answer = (id: string, label: string) => setAnswers((old) => old[id] ? old : { ...old, [id]: label });
+  const answer = (id: string, label: string) => {
+    if (answers[id]) return;
+    // 내가 누르던 단추가 없어질 때만 초점을 옮긴다. 다른 창의 답은 입력을 끊지 않는다.
+    if (document.getElementById(id)?.contains(document.activeElement)) {
+      const next = open.find((question) => question.id !== id);
+      if (next) jump(next.id);
+      else input.current?.focus({ preventScroll: true });
+    }
+    setAnswers((old) => old[id] ? old : { ...old, [id]: label });
+  };
   const select = (index: number | null) => { setPinned(index); setTask(0); };
   const status = (index: number) => {
     if (open.some((q) => q.tag === title(index))) return "답을 기다림";
@@ -91,7 +101,8 @@ export function ManyProjects({ stage, startWithMap }: { stage: ManyStage; startW
         {scene === "unknown" && <p className="cx-me">버튼도 키워 줘. 알림도 넣고.</p>}
         {questions.map((q) => <div className="cx-ask" id={q.id} key={q.id} data-closed={!!answers[q.id]}>
           <b>{q.tag}</b><p>{q.text}</p>
-          {answers[q.id] ? <p className="cx-state">{answers[q.id]}</p> : <div className="cx-line">
+          <div role="status" className="cx-state">{answers[q.id] && `${q.tag} · ${answers[q.id]}`}</div>
+          {!answers[q.id] && <div className="cx-line">
             {q.choices.map((choice) => <button type="button" key={choice} onClick={() => answer(q.id, choice)}>{choice}</button>)}
           </div>}
         </div>)}
@@ -110,7 +121,7 @@ export function ManyProjects({ stage, startWithMap }: { stage: ManyStage; startW
         setDraft("");
       }}>
         <div className="cx-line">
-          <input className="cx-input" data-testid="context-input" aria-label="Akra 에게 말하기" value={draft}
+          <input ref={input} className="cx-input" data-testid="context-input" aria-label="Akra 에게 말하기" value={draft}
             onChange={(event) => { setDraft(event.target.value); if (scene === "typing") showOtherCompletion(); }}
             onCompositionStart={() => { if (scene === "typing") showOtherCompletion(); }}
             onKeyDown={(event) => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }}

@@ -37,9 +37,10 @@
   .cx-many .cx-tabs button { padding: var(--space-1) var(--space-2); }
   .cx-many .cx-head { padding-block: var(--space-1); }
 }
-.cx-many { display: grid; grid-template-columns: minmax(0, 44fr) minmax(0, 56fr); grid-template-rows: minmax(0, 1fr); }
+.cx.cx-many { display: grid; grid-template-columns: minmax(0, 44fr) minmax(0, 56fr); grid-template-rows: minmax(0, 1fr); }
 @container (max-width: 680px) {
   .cx-many > .cx-col { grid-column: 1 / -1; }
   .cx-many > .cx-talk { grid-row: 1; height: 59%; }
   .cx-many > .cx-col:last-child { grid-row: 1; align-self: end; height: 41%; }
 }
+.cx-many .cx-ask [role="status"]:empty { position: absolute; }
