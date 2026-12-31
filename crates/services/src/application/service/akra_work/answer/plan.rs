@@ -1,7 +1,7 @@
 use super::super::{PastAnswer, PastContext};
 use crate::domain::akra_work::attempt::{Finding, ReceiptResult};
 use crate::domain::akra_work::sheet::{
-    MAX_OPEN_SHEET_PARTS, MAX_SHEET_PARTS, SheetBody, SheetPart,
+    FactRow, MAX_OPEN_SHEET_PARTS, MAX_SHEET_PARTS, SheetBody, SheetPart,
 };
 use crate::domain::akra_work::{DecidedBy, Decision, Question, QuestionOption, Work};
 use crate::domain::project_context::PieceRef;
@@ -279,6 +279,33 @@ impl Plan {
     }
 }
 
+const PAST_SUMMARY: &str = "/past-summary";
+
+fn fact(name: &str, value: String, source: &str) -> FactRow {
+    FactRow::Value {
+        name: name.into(),
+        value,
+        source: source.into(),
+        mark: None,
+    }
+}
+
+/// 채운 수와 고친 수는 장부에 적지 않고, 읽을 때마다 결정에서 센다.
+pub(in super::super) fn count_past(work: &mut Work) {
+    let count = |by| {
+        let borrowed = work.decisions.iter().filter(|it| it.borrowed.is_some());
+        borrowed.filter(|it| it.by == by).count()
+    };
+    let (filled, corrected) = (count(DecidedBy::Past), count(DecidedBy::Person));
+    let mut parts = work.sheet.iter_mut();
+    if let Some(part) = parts.find(|part| part.id.ends_with(PAST_SUMMARY))
+        && let SheetBody::Facts { rows } = &mut part.body
+    {
+        let counts = format!("채움 {filled}개 · 고침 {corrected}개");
+        rows.insert(0, fact("지난 결정", counts, ""));
+    }
+}
+
 /// 기존 모양은 그대로 두고, 실제 지난 물음을 줄 때만 더한 계약이다.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -363,7 +390,7 @@ impl ContextPlan {
                         && coverage.project_id.is_empty(),
                     "akra_invalid_past_skip"
                 );
-                skipped.push(format!("{}: {}", question.ask, coverage.why));
+                skipped.push(fact(&question.ask, coverage.why.clone(), "이번에는 아님"));
             } else {
                 ensure!(coverage.why.is_empty(), "akra_invalid_past_coverage");
                 let proposal = self
@@ -540,29 +567,23 @@ impl ContextPlan {
                 decision.locked = true;
             }
         }
-        let filled = work
-            .decisions
-            .iter()
-            .filter(|decision| decision.borrowed.is_some() && decision.by == DecidedBy::Past)
-            .count();
-        let corrected = work
-            .decisions
-            .iter()
-            .filter(|decision| decision.borrowed.is_some() && decision.by == DecidedBy::Person)
-            .count();
-        let mut text = format!(
-            "지난 결정: 채움 {filled}개 · 고침 {corrected}개 · 찾은 물음 {found}개 · 이번에는 아님 {}개",
-            skipped.len()
-        );
-        if !skipped.is_empty() {
-            text.push('\n');
-            text.push_str(&skipped.join("\n"));
-        }
+        let found = format!("찾은 물음 {found}개 · 이번에는 아님 {}개", skipped.len());
+        let mut rows = vec![fact("지난 물음", found, "")];
+        // 답은 화면이 결정에서 읽는다. 글로 옮겨 적으면 사람이 고친 뒤에도 앞의 답이 남는다.
+        let linked = work.decisions.iter().filter(|decision| {
+            let name = decision.research_ask.as_ref().unwrap_or(&decision.ask);
+            let mut links = self.coverage.iter().map(|it| &it.decision);
+            links.any(|link| link == &decision.id || link == name)
+        });
+        rows.extend(linked.map(|decision| FactRow::Decision {
+            decision_id: decision.id.clone(),
+        }));
+        rows.extend(skipped);
         work.sheet.push(SheetPart {
-            id: format!("{id}/past-summary"),
+            id: format!("{id}{PAST_SUMMARY}"),
             title: Some("지난 기획에서 확인한 물음".into()),
             folded: true,
-            body: SheetBody::Text { text },
+            body: SheetBody::Facts { rows },
         });
         Ok(findings)
     }
