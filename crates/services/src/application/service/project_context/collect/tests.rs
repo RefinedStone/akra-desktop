@@ -43,7 +43,11 @@ fn three_hundred_talks_pause_at_a_turn_and_resume_recent_first() {
     }
     f.idle.store(true, Ordering::SeqCst);
     finish(&s);
+    // 색인은 여는 때마다 파일의 신원을 확인한다. 목록 하나에 한 번이고 대화의 수와 관계없다.
+    let before = f.data.lock().unwrap().index_reads;
+    assert_eq!(s.list_projects(asked(true)).unwrap()[0].talks, 300);
     let d = f.data.lock().unwrap();
+    assert_eq!(d.index_reads, before + 1);
     assert_eq!(d.indexed.len(), 300);
     assert!(
         d.indexed

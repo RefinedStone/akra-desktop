@@ -28,6 +28,7 @@ pub(super) struct Data {
     pub writes: usize,
     pub adds: Vec<String>,
     pub reject: BTreeSet<String>,
+    pub index_reads: usize,
 }
 
 #[derive(Default)]
@@ -232,14 +233,13 @@ impl TalkIndexPort for Fake {
         d.writes += 1;
         Ok(())
     }
-    fn checkpoint(&self, provider: TalkProvider, id: &str) -> StoreResult<Option<TalkCheckpoint>> {
-        Ok(self
-            .data
-            .lock()
-            .unwrap()
-            .checkpoints
-            .get(&source_key(provider, id))
-            .cloned())
+    fn checkpoint(&self, _: TalkProvider, _: &str) -> StoreResult<Option<TalkCheckpoint>> {
+        unreachable!("M16 reads all checkpoints at once, not one for each talk")
+    }
+    fn checkpoints(&self) -> StoreResult<Vec<TalkCheckpoint>> {
+        let mut d = self.data.lock().unwrap();
+        d.index_reads += 1;
+        Ok(d.checkpoints.values().cloned().collect())
     }
     fn find(&self, _: &TalkSearch) -> StoreResult<Vec<TalkMatch>> {
         Ok(vec![])

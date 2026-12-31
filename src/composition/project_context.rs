@@ -505,6 +505,10 @@ impl TalkIndexPort for TalkIndex {
         self.if_exists(|index| index.checkpoint(provider, source_id))
     }
 
+    fn checkpoints(&self) -> StoreResult<Vec<TalkCheckpoint>> {
+        self.if_exists(SqliteTalkIndex::checkpoints)
+    }
+
     fn find(&self, request: &TalkSearch) -> StoreResult<Vec<TalkMatch>> {
         self.if_exists(|index| index.find(request))
     }

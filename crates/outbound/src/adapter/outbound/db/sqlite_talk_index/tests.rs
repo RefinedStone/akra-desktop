@@ -685,3 +685,50 @@ mod performance;
 mod before;
 mod cache;
 mod forgetting;
+
+#[test]
+fn all_checkpoints_are_the_same_as_each_one() {
+    let home = Home::new();
+    let index = home.open();
+    assert!(index.checkpoints().unwrap().is_empty());
+    let mut talks = [
+        talk("orchard", "one", "결제"),
+        talk("orchard", "one", "배송"),
+        talk("harbor", "two", "환불"),
+    ];
+    talks[1].provider = TalkProvider::Claude;
+    for talk in &talks {
+        put(&index, talk);
+    }
+    let mut unread = checkpoint(&talk("harbor", "three", ""));
+    (unread.cursor, unread.complete) = (None, false);
+    index.put(&[], &unread).unwrap();
+
+    let all = index.checkpoints().unwrap();
+    assert_eq!(all.len(), 4);
+    assert!(all.contains(&unread));
+    for talk in &talks {
+        assert!(all.contains(&checkpoint(talk)));
+    }
+    for one in &all {
+        let read = index.checkpoint(one.provider, &one.source_id).unwrap();
+        assert_eq!(read.as_ref(), Some(one));
+    }
+}
+
+/// Windows does not let a person delete or replace the file while it is open.
+#[cfg(unix)]
+#[test]
+fn a_deleted_or_replaced_file_is_an_error_and_not_an_empty_or_old_list() {
+    for replaced in [false, true] {
+        let home = Home::new();
+        let index = home.open();
+        put(&index, &talk("orchard", "one", "결제"));
+        assert_eq!(index.checkpoints().unwrap().len(), 1);
+        std::fs::remove_file(home.file()).unwrap();
+        if replaced {
+            drop(home.open());
+        }
+        assert!(matches!(index.checkpoints(), Err(StoreError::Storage(_))));
+    }
+}
