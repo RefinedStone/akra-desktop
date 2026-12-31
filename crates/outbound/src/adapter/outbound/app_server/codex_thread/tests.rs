@@ -33,7 +33,7 @@ fn real_no_turn_empty_profile_isolation() {
 }
 
 /// 사용자의 CODEX_HOME 에 있는 이름과 임시 폴더의 경로가 실제 Codex 의 요청에 들지 않는다. CI 에는 Codex 가 없어서 손으로
-/// 돌린다 (0.166.0 이상): `AKRA_TEST_CODEX=<codex 실행 파일> cargo test -p akra-outbound --lib real_request -- --ignored`.
+/// 돌린다 (0.179.0 이상): `AKRA_TEST_CODEX=<codex 실행 파일> cargo test -p akra-outbound --lib real_request -- --ignored`.
 #[cfg(unix)]
 #[test]
 #[ignore = "requires stock Codex at AKRA_TEST_CODEX; a local server answers instead of the model"]
@@ -43,6 +43,8 @@ fn real_request_keeps_the_users_own_names_out() {
     let config = r#"
 notify = ["/usr/bin/touch", "NOTIFIED"]
 developer_instructions = "moonstone"
+instructions = "moonstone"
+model_instructions_file = "base.md"
 [features]
 enable_fanout = true
 code_mode_only = true
@@ -74,6 +76,7 @@ command = "moonstone"
     assert_eq!(answer.unwrap(), r#"{"a":"b"}"#);
     let sent = fs::read_to_string(fixture.root.join("sent.json")).unwrap();
     assert!(sent.contains("지어낸 말 $moonstone 값은 $5"));
+    assert!(sent.contains(BOT_BASE) && sent.contains(" 오늘은 20"));
     let sent = sent.replace("$moonstone", "");
     for name in ["moonstone", "sunstone", "akra-delegation-"] {
         assert!(!sent.contains(name), "{name}");
@@ -104,7 +107,7 @@ fn only_a_known_version_before_the_minimum_is_too_old() {
         ("codex-cli 0.144", None),
         ("", None),
     ] {
-        assert_eq!(old_codex(told).as_deref(), old, "{told}");
+        assert_eq!(old_codex(told, MIN_CODEX).as_deref(), old, "{told}");
     }
 }
 
@@ -125,8 +128,74 @@ fn the_installed_version_is_read_each_time() {
     ] {
         let script = format!("#!/bin/sh\necho codex-cli {version}\n");
         crate::test_utils::write_executable_script(&directory.root, "codex", &script);
-        assert_eq!(old_codex_of(&config).as_deref(), expected, "{version}");
+        let read = old_codex_of(&config, MIN_CODEX);
+        assert_eq!(read.as_deref(), expected, "{version}");
     }
+}
+
+/// 전역 지시가 있는 사람만 새 판이 있어야 한다. 없으면 옛 판도 그대로 쓴다. 부르기 전에 보므로 시도를 쓰지 않는다.
+#[cfg(unix)]
+#[test]
+fn a_bot_waits_for_a_newer_codex_only_when_there_are_global_instructions() {
+    let directory = IsolatedDirectory::create().unwrap();
+    let codex = directory.root.join("codex");
+    let config = AppServerConnectionConfig::default().with_test_process(codex, []);
+    let home = &directory.home;
+    let old = |version: &str| {
+        let script = format!("#!/bin/sh\necho codex-cli {version}\n");
+        crate::test_utils::write_executable_script(&directory.root, "codex", &script);
+        old_codex_for_bots(&config, home)
+    };
+    assert_eq!(old("0.144.6").as_deref(), Some("0.144.6"));
+    assert_eq!(old("0.145.0"), None);
+    for name in GLOBAL_INSTRUCTIONS {
+        fs::write(home.join(name), " \n").unwrap();
+        assert_eq!(old("0.178.0"), None, "{name}");
+        fs::write(home.join(name), "invented").unwrap();
+        assert_eq!(old("0.178.0").as_deref(), Some("0.178.0"), "{name}");
+        assert_eq!(old("0.179.0"), None, "{name}");
+        fs::remove_file(home.join(name)).unwrap();
+    }
+}
+
+/// 봇은 우리의 바탕글로만 시작한다. 새 판이 적용했다고 답하지 않거나, 옛 판이 전역 지시를 읽었으면 보내지 않는다.
+#[cfg(unix)]
+#[test]
+fn a_bot_starts_only_without_the_users_global_instructions() {
+    for (scenario, starts) in [
+        ("specialist_old", true),
+        ("specialist_global_instructions", false),
+        ("specialist_new", true),
+        ("specialist_new_ignored", false),
+    ] {
+        let fixture = Fixture::new(scenario);
+        let request = AkraWorkBotRequest {
+            instructions: "지어낸 규칙",
+            data: "{}",
+            output_schema: json!({"type":"object"}),
+            model: None,
+        };
+        let read = fixture.backend();
+        let answer = read.read(request, &AtomicBool::new(false), Duration::from_secs(5));
+        assert_eq!(answer.is_ok(), starts, "{scenario}");
+        assert_eq!(fixture.calls().contains("turn/start"), starts, "{scenario}");
+        if let Err(error) = answer {
+            assert!(error.to_string().contains("codex_global_instructions"));
+            continue;
+        }
+        let (thread, _) = fixture.specialist_params();
+        let base = thread["baseInstructions"].as_str().unwrap();
+        assert!(base.starts_with(BOT_BASE) && base.contains(" 오늘은 20"));
+        assert_eq!(thread["developerInstructions"], "지어낸 규칙");
+        assert_eq!(thread["isolatedDynamicTools"], true);
+        assert_eq!(thread["dynamicTools"], json!([]));
+    }
+    // 읽기 전용 위임은 사용자의 전역 지시를 일부러 받는다.
+    let fixture = Fixture::new("global_instructions");
+    let outcome = run(&fixture.backend(), &AtomicBool::new(false), || {});
+    assert!(matches!(outcome, CodexThreadOutcome::Complete(_)));
+    let sent = fs::read_to_string(fixture.0.root.join("thread.json")).unwrap();
+    assert!(!sent.contains("baseInstructions") && !sent.contains("isolatedDynamicTools"));
 }
 
 #[cfg(unix)]
@@ -140,6 +209,7 @@ fn run(
         CodexThreadRequest {
             effort: None,
             model: Some("fixture-model"),
+            base_instructions: None,
             developer_instructions: ISSUE_DRAFT_REVIEW_SKILL_TEXT,
             text: draft,
             output_schema: None,

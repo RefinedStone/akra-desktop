@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 
 import type { Question, ReadResult, Said, WorkView } from "../../shared/akraWork";
 import { t } from "../../shared/i18n";
-import { codexTooOldNote } from "../session/codexVersion";
+import { botCodexNote } from "../session/codexVersion";
 import type { ListContextResult } from "../../shared/projectContext";
 import { isNewLineKey, isSendKey } from "../conversation/composerKeys";
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
@@ -91,7 +91,7 @@ function Note({ snapshot, source }: { snapshot: ReadResult; source: AkraSurfaceS
     : snapshot.oldCodex || snapshot.listening === "failed" ? "akra.listenFailed" : "akra.keepTalking";
   const failed = text === "akra.listenFailed";
   return <div className="akra-line">
-    <p className="akra-dim" role="status" data-testid="akra-note">{failed && snapshot.oldCodex ? codexTooOldNote(snapshot.oldCodex) : t(text)}</p>
+    <p className="akra-dim" role="status" data-testid="akra-note">{failed && snapshot.oldCodex ? botCodexNote(snapshot.oldCodex) : t(text)}</p>
     {failed && <button type="button" className="akra-link" data-testid="akra-listen"
       onClick={() => void source.listen().catch(() => undefined)}>{t("common.retry")}</button>}
   </div>;

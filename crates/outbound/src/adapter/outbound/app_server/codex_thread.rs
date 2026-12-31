@@ -39,6 +39,12 @@ const CONFIG_INCOMPATIBLE: &str = "codex_config_incompatible";
 /// 격리한 호출 (봇, 읽기 전용 위임, 이슈 판정) 이 받는 가장 낮은 Codex 이다. 옛 판은 `agents.enabled=false` 를 모르고, 그
 /// 가운데 0.144.0 은 모델 목록이 정한 sub-agent 도구로 사용자의 agent 역할을 보낸다 (#4658). 보통 대화는 이 판을 보지 않는다.
 const MIN_CODEX: [u32; 3] = [0, 145, 0];
+/// 이 판부터 `isolatedDynamicTools` 를 안다. 봇의 요청에서 사용자의 전역 지시를 빼는 길은 이것뿐이다. 옛 판은 말없이 버린다.
+const ISOLATING_CODEX: [u32; 3] = [0, 179, 0];
+const GLOBAL_INSTRUCTIONS: [&str; 2] = ["AGENTS.md", "AGENTS.override.md"];
+/// 봇의 바탕글이다. Codex 의 바탕글과 사용자의 전역 `AGENTS.md`, `instructions` 를 대신한다 (#4658). 규칙은 봇마다의
+/// `developerInstructions` 에 있다. 글을 바꾸면 봇의 답이 바뀐다.
+const BOT_BASE: &str = "너는 Akra의 봇이다. 사용자의 말 듣기, 기획, 일 나누기, 검토 가운데 지시받은 하나를 한다. 규칙은 뒤의 지시에 있다. 도구는 없다. 지정한 모양의 답 하나만 낸다.";
 /// 상태의 까닭이다. 뒤에 지금 판을 붙인다. 화면은 이것을 나누어 할 일과 함께 보인다.
 const CODEX_TOO_OLD: &str = "codex_too_old:";
 const MAX_VERSION_CHARS: usize = 32;
@@ -81,6 +87,8 @@ pub(crate) enum CodexThreadOutcome {
 pub(crate) struct CodexThreadRequest<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
+    /// 봇만 준다. 없으면 Codex 의 바탕글과 사용자의 전역 `AGENTS.md` 가 함께 간다.
+    pub base_instructions: Option<&'a str>,
     pub developer_instructions: &'a str,
     pub text: &'a str,
     pub output_schema: Option<Value>,
@@ -88,7 +96,8 @@ pub(crate) struct CodexThreadRequest<'a> {
 
 impl AkraWorkBotPort for CodexThreadBackend {
     fn old_codex(&self) -> Option<String> {
-        installed_old_codex()
+        let home = crate::runtime_roots::codex_home().ok()?;
+        old_codex_for_bots(&AppServerConnectionConfig::installed_codex(), &home)
     }
 
     fn read(
@@ -97,9 +106,13 @@ impl AkraWorkBotPort for CodexThreadBackend {
         cancellation: &AtomicBool,
         timeout: Duration,
     ) -> Result<String> {
+        // 격리한 thread 에는 Codex 가 날짜를 넣지 않는다. "지난주" 를 풀려면 있어야 한다.
+        let today = chrono::Local::now().format("%Y-%m-%d (UTC%:z)");
+        let base = format!("{BOT_BASE} 오늘은 {today}이다.");
         let turn = CodexThreadRequest {
             model: request.model.map(|choice| choice.model.as_str()),
             effort: request.model.map(|choice| choice.effort.as_str()),
+            base_instructions: Some(&base),
             developer_instructions: request.instructions,
             text: request.data,
             output_schema: Some(request.output_schema),
@@ -143,7 +156,7 @@ impl CodexThreadBackend {
             !subscription_available(&mut connection).map_err(anyhow::Error::msg)?,
             "fresh test profile unexpectedly authenticated"
         );
-        prepare_thread(&mut connection, &directory.cwd, &home, None, "")?;
+        prepare_thread(&mut connection, &directory.cwd, &home, None, None, "")?;
         Ok(())
     }
 
@@ -151,7 +164,7 @@ impl CodexThreadBackend {
         let directory = IsolatedDirectory::create().map_err(|_| UNAVAILABLE)?;
         let (mut connection, _, home) = self.connect_authenticated(&directory)?;
         refuse_old_codex(&connection)?;
-        prepare_thread(&mut connection, &directory.cwd, &home, None, "")
+        prepare_thread(&mut connection, &directory.cwd, &home, None, None, "")
             .map_err(|_| UNAVAILABLE)?;
         Ok(())
     }
@@ -223,6 +236,7 @@ impl CodexThreadBackend {
                 &directory.cwd,
                 &home,
                 request.model,
+                request.base_instructions,
                 request.developer_instructions,
             )?;
             Ok::<_, anyhow::Error>((connection, directory, signal, thread))
@@ -565,6 +579,7 @@ fn prepare_thread(
     cwd: &Path,
     codex_home: &Path,
     model: Option<&str>,
+    base: Option<&str>,
     instructions: &str,
 ) -> Result<String> {
     let workspace = protected_thread_workspace(cwd.to_str().context("invalid isolation path")?)?;
@@ -592,6 +607,11 @@ fn prepare_thread(
     if let Some(model) = model {
         params["model"] = json!(model);
     }
+    if let Some(base) = base {
+        params["baseInstructions"] = json!(base);
+        params["isolatedDynamicTools"] = json!(true);
+        params["dynamicTools"] = json!([]);
+    }
     let response = connection.isolated_request("thread/start", params)?;
     ensure!(
         response["cwd"]
@@ -604,6 +624,14 @@ fn prepare_thread(
             && response["thread"].get("path").is_some_and(Value::is_null)
             && allowed_instruction_sources(&response["instructionSources"], codex_home),
         "app-server did not apply the isolated thread policy"
+    );
+    // 새 판은 적용했다고 답한다. 옛 판은 버리므로, 읽은 전역 지시가 없을 때에만 보낸다.
+    ensure!(
+        base.is_none()
+            || response["instructionSources"] == json!([])
+                && (response["isolatedDynamicTools"] == true
+                    || old_codex(&connection.user_agent, ISOLATING_CODEX).is_some()),
+        "codex_global_instructions"
     );
     let thread_id = response["thread"]["id"]
         .as_str()
@@ -640,15 +668,23 @@ fn every_skill_off(connection: &mut AppServerConnection, cwd: &str) -> Result<Ve
 
 /// 부르기 전에 보는 옛 판이다. 답을 기억하지 않는다: Gateway 가 켜진 동안에도 판을 올리거나 내릴 수 있다.
 pub(crate) fn installed_old_codex() -> Option<String> {
-    old_codex_of(&AppServerConnectionConfig::installed_codex())
+    old_codex_of(&AppServerConnectionConfig::installed_codex(), MIN_CODEX)
 }
 
-fn old_codex_of(config: &AppServerConnectionConfig) -> Option<String> {
-    old_codex(&read_codex_version(config)?)
+/// 봇은 전역 지시가 있으면 그것을 뺄 수 있는 판이어야 한다. 여기서 보면 시도를 쓰지 않고 쉰다.
+fn old_codex_for_bots(config: &AppServerConnectionConfig, home: &Path) -> Option<String> {
+    let global = GLOBAL_INSTRUCTIONS
+        .iter()
+        .any(|name| fs::read(home.join(name)).is_ok_and(|text| !text.trim_ascii().is_empty()));
+    old_codex_of(config, if global { ISOLATING_CODEX } else { MIN_CODEX })
+}
+
+fn old_codex_of(config: &AppServerConnectionConfig, min: [u32; 3]) -> Option<String> {
+    old_codex(&read_codex_version(config)?, min)
 }
 
 fn refuse_old_codex(connection: &AppServerConnection) -> std::result::Result<(), String> {
-    match old_codex(&connection.user_agent) {
+    match old_codex(&connection.user_agent, MIN_CODEX) {
         Some(version) => Err(format!("{CODEX_TOO_OLD}{version}")),
         None => Ok(()),
     }
@@ -656,16 +692,16 @@ fn refuse_old_codex(connection: &AppServerConnection) -> std::result::Result<(),
 
 /// `codex-cli 0.144.0` 이나 `akra/0.144.0 (…)` 이 말하는 옛 판이다. 판을 읽지 못하거나 소스에서 만든 0.0.0 이면 옛 판으로
 /// 보지 않는다. 그것이 사실은 옛 판이면 `agents.enabled=false` 를 역할로 읽어 `thread/start` 를 거절한다.
-fn old_codex(told: &str) -> Option<String> {
+fn old_codex(told: &str, min: [u32; 3]) -> Option<String> {
     let mut words = told.split(['/', ' ']);
     let version = words.find(|word| word.starts_with(|c: char| c.is_ascii_digit()))?;
     let (numbers, ahead) = version
         .split_once('-')
         .map_or((version, false), |(numbers, _)| (numbers, true));
     let numbers: Vec<u32> = numbers.split('.').map_while(|it| it.parse().ok()).collect();
-    let old = numbers.len() == MIN_CODEX.len()
+    let old = numbers.len() == min.len()
         && numbers != [0, 0, 0]
-        && (numbers[..] < MIN_CODEX[..] || (numbers == MIN_CODEX && ahead));
+        && (numbers[..] < min[..] || (numbers == min && ahead));
     old.then(|| version.chars().take(MAX_VERSION_CHARS).collect())
 }
 
@@ -687,7 +723,7 @@ fn disabled_mcp_status(mcp: &Value) -> bool {
 /// Only the explicitly shared global instruction files may be loaded. Resolve
 /// aliases to their existing physical files; reject other or malformed sources.
 fn allowed_instruction_sources(sources: &Value, home: &Path) -> bool {
-    let allowed: Vec<_> = ["AGENTS.md", "AGENTS.override.md"]
+    let allowed: Vec<_> = GLOBAL_INSTRUCTIONS
         .into_iter()
         .filter_map(|name| fs::canonicalize(home.join(name)).ok())
         .collect();

@@ -22,6 +22,13 @@ export function tooOldCodex(text: string | null | undefined): string | null {
 /** 지금 판과 할 일이다. */
 export const codexTooOldNote = (version: string): string => t("session.codexTooOld", { min: MIN_ISOLATED_CODEX, version });
 
+/** 전역 AGENTS.md 가 있을 때 봇이 받는 가장 낮은 판이다. 정본은 Rust 의 `ISOLATING_CODEX` 이다. */
+const MIN_WITH_GLOBAL_INSTRUCTIONS = "0.179.0";
+
+/** 봇이 쉬는 까닭이다. 가장 낮은 판을 넘었는데도 쉬면 전역 AGENTS.md 때문이다. */
+export const botCodexNote = (version: string): string => tooOldCodex(version) ? codexTooOldNote(version)
+  : t("session.codexGlobalInstructions", { min: MIN_WITH_GLOBAL_INSTRUCTIONS, version });
+
 export interface CodexVersionCheck {
   generated: string | null;
   gateway: string | null;

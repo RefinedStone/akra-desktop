@@ -60,6 +60,8 @@ describe("Akra sheet contract", () => {
       expect(old).toContain('data-testid="akra-listen"');
     }
     expect(view({ ...samples.question!, listening: "now", oldCodex: "0.144.0" })).toContain("Akra가 듣는 중입니다…");
+    // 가장 낮은 판은 넘었다. 전역 AGENTS.md 를 뺄 수 없는 판이다.
+    expect(view({ ...samples.question!, oldCodex: "0.178.0" })).toContain("전역 AGENTS.md가 있으면 Codex 0.179.0 이상이 필요합니다. 지금은 0.178.0입니다. Codex를 업데이트해 주세요.");
     setLanguage("en");
     expect(view({ ...samples.question!, oldCodex: "0.144.0" })).toContain("This needs Codex 0.145.0 or later. You have 0.144.0. Please update Codex.");
     expect(view({ ...samples.question!, listening: "failed" })).toMatch(/couldn’t reply.*>Retry</);
