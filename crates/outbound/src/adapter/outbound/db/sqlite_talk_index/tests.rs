@@ -725,10 +725,15 @@ fn a_deleted_or_replaced_file_is_an_error_and_not_an_empty_or_old_list() {
         let index = home.open();
         put(&index, &talk("orchard", "one", "결제"));
         assert_eq!(index.checkpoints().unwrap().len(), 1);
-        std::fs::remove_file(home.file()).unwrap();
-        if replaced {
-            drop(home.open());
-        }
+        // The file changes after the first check: what was read is not given.
+        let during = index.transact(TransactionBehavior::Deferred, |_| {
+            std::fs::remove_file(home.file())?;
+            if replaced {
+                drop(home.open());
+            }
+            Ok(())
+        });
+        assert!(matches!(during, Err(StoreError::Storage(_))));
         assert!(matches!(index.checkpoints(), Err(StoreError::Storage(_))));
     }
 }
