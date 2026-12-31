@@ -45,6 +45,7 @@ const DISABLED_FEATURES: &[&str] = &[
     "plugins",
     "hooks",
     "memories",
+    "multi_agent",
 ];
 const POLL: Duration = Duration::from_millis(25);
 const MAX_TOLD_CHARS: usize = 500;
@@ -531,6 +532,10 @@ fn prepare_thread(
     if can_switch_agents_off(&connection.user_agent) {
         overrides.insert("agents".into(), json!({"enabled":false}));
     }
+    overrides.insert(
+        "skills".into(),
+        json!({"include_instructions":false, "config":every_skill_off(connection, &workspace.cwd)?}),
+    );
     // 빈 `environments` 는 임시 폴더의 경로를 요청에서 뺀다. 그 경로에 OS 사용자 이름이 있다.
     let mut params = json!({
         "cwd":workspace.cwd,
@@ -576,8 +581,24 @@ fn prepare_thread(
     Ok(thread_id.to_owned())
 }
 
+/// 보내는 글에 `$이름` 이 있으면 Codex 는 목록을 끈 뒤에도 그 skill 의 경로와 본문을 요청에 넣는다. 한 번에 모두 끄는
+/// 설정은 없으므로 찾은 것을 하나씩 끈다. 목록을 읽지 못하면 thread 를 시작하지 않는다.
+fn every_skill_off(connection: &mut AppServerConnection, cwd: &str) -> Result<Vec<Value>> {
+    let listed = connection.isolated_request("skills/list", json!({"cwds":[cwd]}))?;
+    let skills = listed["data"][0]["skills"]
+        .as_array()
+        .context("skill list missing")?;
+    skills
+        .iter()
+        .map(|skill| {
+            let path = skill["path"].as_str().context("skill path missing")?;
+            Ok(json!({"path":path, "enabled":false}))
+        })
+        .collect()
+}
+
 /// 사용자가 만든 agent 역할의 이름과 설명은 `agents.enabled=false` 로만 요청에서 빠진다. 0.145.0 보다 옛 Codex 는
-/// 역할을 보내지 않고, 이 설정을 `enabled` 라는 역할로 읽어 시작을 거절한다 (0.144.6 실측).
+/// 이 설정을 `enabled` 라는 역할로 읽어 시작을 거절한다 (0.144.6 실측). 그 판에서는 `features.multi_agent=false` 가 뺀다.
 fn can_switch_agents_off(user_agent: &str) -> bool {
     let version = user_agent.split_once('/').map_or("", |(_, rest)| rest);
     let mut numbers = version

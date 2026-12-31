@@ -11,7 +11,7 @@ import threading
 here = Path(__file__).parent
 home = Path(os.environ["CODEX_HOME"])
 for name, text in {
-    "skills/moonstone/SKILL.md": "---\nname: moonstone\ndescription: moonstone\n---\n",
+    "skills/moonstone/SKILL.md": "---\nname: moonstone\ndescription: moonstone\n---\n\nsunstone\n",
     "agents/moonstone.toml": 'name = "moonstone"\ndescription = "moonstone"\ndeveloper_instructions = "moonstone"\n',
     "memories/memory_summary.md": "moonstone\n",
 }.items():
