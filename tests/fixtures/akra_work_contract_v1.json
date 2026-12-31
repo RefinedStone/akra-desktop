@@ -100,7 +100,7 @@
           "workId": null,
           "candidates": [
             {
-              "projectId": "p2",
+              "project": { "id": "p2", "generation": 1 },
               "name": "노랑"
             }
           ]

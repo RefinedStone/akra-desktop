@@ -21,6 +21,14 @@ let count = 0;
 const typed = (type: string, value: unknown) => `const sample${count++}: ${type} = ${JSON.stringify(value)};`;
 const refused = (type: string, value: unknown) => `// @ts-expect-error\n${typed(type, value)}`;
 
+it("builds a pick from the original question without looking up the project again", () => {
+  const read: ReadResult = contract.manyProjects.read;
+  const part = read.parts![1]!;
+  const project = part.candidates![0]!.project;
+  expect(read.projects!.some((p) => p.id === project.id)).toBe(false);
+  expect({ partId: part.id, version: part.version, project, previous: null }).toEqual(contract.manyProjects.pick.assignment);
+});
+
 it("types every sample that the screen sends and reads", () => {
   expect(typeErrors([
     typed("ReadResult", contract.manyProjects.read),

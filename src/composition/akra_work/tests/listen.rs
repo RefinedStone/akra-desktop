@@ -15,6 +15,7 @@ const FOLDER: &str = "/work/sample-booking";
 /// 부를 때마다 받은 자료를 적고, 시험이 답을 줄 때까지 기다린다.
 struct Bot {
     asked: Mutex<Vec<(String, Value)>>,
+    raw: Mutex<Vec<String>>,
     answers: Mutex<Receiver<Answer>>,
     calling: AtomicBool,
     /// 답할 때 이미 멈추라고 했는지이다. 부른 순서대로이다.
@@ -42,6 +43,15 @@ impl AkraWorkBotPort for Bot {
     ) -> Result<String> {
         assert!(timeout <= Duration::from_secs(120));
         assert!(!self.calling.swap(true, Ordering::SeqCst), "one at a time");
+        self.raw.lock().unwrap().push(
+            serde_json::to_string(&(
+                request.instructions,
+                request.data,
+                &request.output_schema,
+                request.model,
+            ))
+            .unwrap(),
+        );
         let data: Value = serde_json::from_str(request.data).unwrap();
         self.asked
             .lock()
@@ -95,6 +105,7 @@ impl Talk {
         let (answers, received) = channel();
         let bot = Arc::new(Bot {
             asked: Mutex::default(),
+            raw: Mutex::default(),
             answers: Mutex::new(received),
             calling: AtomicBool::new(false),
             cancelled: Mutex::default(),
@@ -553,4 +564,32 @@ async fn delegation_without_a_readable_login_never_sends_or_creates_work() {
     assert!(!state.said[1].text.contains("private-provider-detail"));
     assert_eq!(talk.calls(), 0);
     assert_eq!(talk.world.dots.sends(), 0);
+}
+
+#[tokio::test]
+async fn with_context_off_the_marker_changes_neither_a_prompt_nor_a_read_byte() {
+    async fn run(marker: bool) -> (String, String) {
+        let context = crate::composition::project_context::tests::World::new();
+        let mut talk = Talk::new();
+        talk.world.context = Some(context.context());
+        if marker {
+            std::fs::write(
+                work_directory(&talk.world.home.0).join("many-projects-enabled"),
+                [],
+            )
+            .unwrap();
+        }
+        talk.world.restart();
+        talk.start();
+        talk.say("첫 물음", Some(FOLDER)).await;
+        talk.asked(1).await;
+        talk.answer(Answer::Turn("talk", "답"));
+        let read = talk
+            .until(|read| read.listening.is_none() && read.said.len() == 2)
+            .await;
+        assert!(read.projects.is_none() && read.parts.is_none());
+        let prompt = talk.bot.raw.lock().unwrap()[0].clone();
+        (prompt, serde_json::to_string(&read).unwrap())
+    }
+    assert_eq!(run(true).await, run(false).await);
 }

@@ -708,14 +708,18 @@ pub(crate) fn build_gateway_backend(
     let dots = build_dots()?;
     let delegations = build_delegations(dots.clone());
     // 던지기는 보내기 직전에 같은 설정을 읽는다: 설정에서 dot 을 끄면 다음 말부터 가지 않는다.
+    let home = crate::configuration::akra_home_dir()?;
     let engine_settings_store = Arc::new(
         crate::adapter::outbound::db::engine_settings::SqliteEngineSettingsStore::new(
-            super::akra_work::work_directory(&crate::configuration::akra_home_dir()?),
+            super::akra_work::work_directory(&home),
         ),
     );
-    let akra_work = dots.clone().and_then(|dots| {
-        super::akra_work::build_host(dots, engine_settings_store.clone(), project_context.clone())
-    });
+    let akra_work = super::akra_work::build_host(
+        &home,
+        dots.clone(),
+        engine_settings_store.clone(),
+        project_context.clone(),
+    )?;
     let listening = akra_work.clone();
     let engine_settings = Arc::new(crate::application::service::engine_settings::EngineSettingsService::new(
         engine_settings_store,

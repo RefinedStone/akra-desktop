@@ -382,6 +382,7 @@ impl World {
             }),
             Arc::new(move || clock.load(Ordering::SeqCst)),
             self.context.clone(),
+            many_projects_enabled(&self.home.0, self.context.as_deref()).unwrap(),
         );
         self.host = Some(host.unwrap());
     }
