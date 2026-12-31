@@ -285,7 +285,7 @@ impl ProjectContextStorePort for Fake {
     fn forgotten(&self) -> StoreResult<Vec<ForgottenProject>> {
         Ok(self.call("forgotten").forgotten.clone())
     }
-    fn forget_talk(&self, _: &str, _: &str) -> StoreResult<()> {
+    fn forget_talks(&self, _: &str, _: &[String]) -> StoreResult<()> {
         panic!("only M16 forgets later talks")
     }
     fn save_progress(&self, _: &ReadProgress) -> StoreResult<()> {

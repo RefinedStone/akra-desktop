@@ -226,11 +226,11 @@ impl ProjectContextStorePort for Fake {
     fn forgotten(&self) -> StoreResult<Vec<ForgottenProject>> {
         Ok(self.data.lock().unwrap().forgotten.clone())
     }
-    fn forget_talk(&self, id: &str, source: &str) -> StoreResult<()> {
+    fn forget_talks(&self, id: &str, sources: &[String]) -> StoreResult<()> {
         let mut d = self.data.lock().unwrap();
         d.writes += 1;
         let marker = d.forgotten.iter_mut().find(|it| it.project_id == id);
-        marker.unwrap().source_ids.push(source.into());
+        marker.unwrap().source_ids.extend_from_slice(sources);
         Ok(())
     }
     fn save_progress(&self, progress: &ReadProgress) -> StoreResult<()> {

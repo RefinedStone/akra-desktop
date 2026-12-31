@@ -190,3 +190,41 @@ fn interrupted_retry_with_ambiguous_checkpoints_requires_explicit_retry() {
     assert_eq!(f.data.lock().unwrap().status.progress.read_talks, 2);
     assert_eq!(f.data.lock().unwrap().status.progress.failed_talks, 0);
 }
+
+/// 목록을 기다리는 동안 껐거나, 껐다가 다시 켰다 (#4727). 동의를 거두는 것도 같은 길이다. 늦은 목록은 잊은 표식에 적지 않는다.
+#[test]
+fn a_list_that_crosses_off_does_not_write_in_a_forget_marker() {
+    for (is_on_again, lists) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (s, f) = fixture(true);
+        add_talk(&f, TalkProvider::Codex, "later", "/fixture/garden", 1);
+        {
+            let mut d = f.data.lock().unwrap();
+            let project_id = d.found[0].project.id.clone();
+            d.forgotten.push(ForgottenProject {
+                project_id,
+                generation: 1,
+                source_ids: Vec::new(),
+            });
+        }
+        let weak = Arc::downgrade(&s);
+        let fake = f.clone();
+        *f.on_list.lock().unwrap() = Some(Arc::new(move || {
+            *fake.on_list.lock().unwrap() = None;
+            for enabled in [false, true].into_iter().take(1 + usize::from(is_on_again)) {
+                let change = || {
+                    fake.configure(enabled, &[], false).map_err(storage)?;
+                    Ok(())
+                };
+                let service = weak.upgrade().unwrap();
+                service.with_configuration_change(change).unwrap();
+            }
+        }));
+        if lists {
+            let refused = s.list_projects(asked(true)).unwrap_err();
+            assert_eq!(refused, ProjectContextError::Stale);
+        } else {
+            assert_eq!(s.step().unwrap(), CollectionStep::Waiting);
+        }
+        assert!(f.data.lock().unwrap().forgotten[0].source_ids.is_empty());
+    }
+}

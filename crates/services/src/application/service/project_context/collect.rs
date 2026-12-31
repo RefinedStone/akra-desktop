@@ -54,6 +54,13 @@ struct Entry {
     checkpoint: Option<TalkCheckpoint>,
 }
 
+struct Inventory {
+    entries: Vec<Entry>,
+    /// Talks that were left out because a person forgot their folder, by the marker that tells it. The folder can be moved
+    /// again. Then nothing tells its identity, so the marker has to keep the talks themselves.
+    left_out: BTreeMap<String, Vec<String>>,
+}
+
 impl Entry {
     fn complete(&self) -> bool {
         self.checkpoint.as_ref().is_some_and(|c| c.complete)
@@ -123,16 +130,16 @@ impl ProjectContextCollectService {
     /// Existing ledger rows are never saved or overwritten by collection.
     pub fn list_projects(&self, asked: ContextStatus) -> ContextResult<Vec<ListedProject>> {
         let epoch = self.state()?.epoch;
-        let mut entries = self.inventory(Some(asked))?;
-        {
+        let inventory = self.inventory(Some(asked))?;
+        let entries = {
             let mut state = self.state()?;
             if state.epoch != epoch {
                 return Err(ProjectContextError::Stale);
             }
             let status = self.store.status().map_err(storage)?;
-            self.hydrate(&mut state, &entries, status.progress);
+            self.hydrate(&mut state, &inventory.entries, status.progress);
             if asked.enabled && status.enabled && !state.shutdown && !state.configuring {
-                entries = self.publish(entries)?;
+                let entries = self.publish(inventory)?;
                 let mut progress = status.progress;
                 progress.total_talks = entries.len() as u64;
                 // Claude Code 를 그만 읽으면 목록이 줄어든다. 전체보다 많이 읽었다고 하지 않는다.
@@ -148,8 +155,11 @@ impl ProjectContextCollectService {
                 self.store.save_progress(&progress).map_err(storage)?;
                 state.refresh = true;
                 state.revision += 1;
+                entries
+            } else {
+                inventory.entries
             }
-        }
+        };
         let mut listed: Vec<ListedProject> = Vec::new();
         for entry in entries {
             if let Some(row) = listed
@@ -248,7 +258,7 @@ impl ProjectContextCollectService {
 
     /// Includes not-yet-indexed originals, using the same opaque provider-qualified keys as M3.
     pub fn source_ids(&self, project: &Project) -> ContextResult<Vec<String>> {
-        let entries = self.inventory(None)?;
+        let entries = self.inventory(None)?.entries;
         Ok(entries
             .iter()
             .filter(|entry| entry.project.id == project.id)
@@ -327,7 +337,7 @@ impl ProjectContextCollectService {
             (state.epoch, needed)
         };
         let snapshot = if needs_snapshot {
-            Some(self.inventory(None)?)
+            Some(self.inventory(None)?.entries)
         } else {
             None
         };
@@ -417,12 +427,12 @@ impl ProjectContextCollectService {
         };
         if refresh {
             let looked_at = (self.inputs.now_ms)() / 1000;
-            let entries = self.inventory(None)?;
+            let inventory = self.inventory(None)?;
             let mut state = self.state()?;
             if state.epoch != epoch || !self.may_read(&state)? {
                 return Ok(CollectionStep::Waiting);
             }
-            let entries = self.publish(entries)?;
+            let entries = self.publish(inventory)?;
             let progress = self.store.status().map_err(storage)?.progress;
             self.hydrate(&mut state, &entries, progress);
             if state.catch_up {
@@ -706,7 +716,7 @@ impl ProjectContextCollectService {
     }
 
     /// 동의가 없으면 Claude 의 기록을 열지 않는다. `asked` 는 아직 장부에 적지 않은 사람의 답이고, 없으면 장부를 따른다.
-    fn inventory(&self, asked: Option<ContextStatus>) -> ContextResult<Vec<Entry>> {
+    fn inventory(&self, asked: Option<ContextStatus>) -> ContextResult<Inventory> {
         let epoch = self.state()?.epoch;
         let ledger = self.store.status().map_err(storage)?;
         // 동의가 아직 장부에 없다: 켜기 전이거나, 이미 켠 사람이 지금 동의한다.
@@ -747,7 +757,6 @@ impl ProjectContextCollectService {
         let found = self.places.projects(&all);
         let saved = self.store.projects().map_err(storage)?;
         let markers = self.store.forgotten().map_err(storage)?;
-        let mut forgotten_folders = BTreeMap::new();
         // A folder or an identity that was forgotten wins over every project that has it.
         let found = found.into_iter().map(|it| {
             let is_it = |id: &String| it.old_ids.contains(id) || it.project.id == *id;
@@ -765,18 +774,15 @@ impl ProjectContextCollectService {
                         .find(|marker| marker.source_ids.contains(&key))
                 })
             });
-            if let Some(marker) = gone {
-                let folders = it.folders.iter().cloned();
-                forgotten_folders.extend(folders.map(|folder| (folder, &marker.project_id)));
-            }
             // It can be a copy of a locked repository. Other people can change the identity, so it does not tell which one.
             let new = || Project {
                 locked: it.is_doubtful,
                 ..it.project.clone()
             };
-            let project = gone
-                .is_none()
-                .then(|| known(&saved, &it.project).cloned().unwrap_or_else(new));
+            let project = match gone {
+                Some(marker) => Err(marker.project_id.clone()),
+                None => Ok(known(&saved, &it.project).cloned().unwrap_or_else(new)),
+            };
             (it, project)
         });
         let own: Vec<_> = found.collect();
@@ -788,12 +794,14 @@ impl ProjectContextCollectService {
             .map(|it| (source_key(it.provider, &it.source_id), it))
             .collect();
         let mut entries = Vec::new();
+        let mut left_out: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (source, talk) in talks {
             let provider = self.sources[source].provider;
             let key = source_key(provider, &talk.id);
             let checkpoint = checkpoints.remove(&key);
             let here = found.iter().find(|it| it.0.folders.contains(&talk.cwd));
-            let owner = here.and_then(|(_, project)| project.as_ref());
+            let forgotten_by = here.and_then(|(_, project)| project.as_ref().err());
+            let owner = here.and_then(|(_, project)| project.as_ref().ok());
             let project = if let Some(checkpoint) = &checkpoint {
                 // Never reassign, including when the assigned project is now missing or forgotten.
                 saved
@@ -806,11 +814,10 @@ impl ProjectContextCollectService {
                 owner.cloned()
             };
             let Some(project) = project else {
-                // The folder can be moved again. Then nothing tells its identity, so the marker keeps the talk itself.
-                let marker = forgotten_folders.get(&talk.cwd);
-                let is_new = ledger.enabled && !forgotten(&markers, "", &key);
-                if let Some(marker) = marker.filter(|_| is_new) {
-                    self.store.forget_talk(marker, &key).map_err(storage)?;
+                if let Some(marker) = forgotten_by
+                    && !forgotten(&markers, "", &key)
+                {
+                    left_out.entry(marker.clone()).or_default().push(key);
                 }
                 continue;
             };
@@ -842,11 +849,18 @@ impl ProjectContextCollectService {
                 entry.project.locked |= !known.contains(&entry.project.id);
             }
         }
-        Ok(entries)
+        Ok(Inventory { entries, left_out })
     }
 
     /// Caller holds the control gate after checking its snapshot epoch and enabled state.
-    fn publish(&self, mut entries: Vec<Entry>) -> ContextResult<Vec<Entry>> {
+    fn publish(&self, inventory: Inventory) -> ContextResult<Vec<Entry>> {
+        let Inventory {
+            mut entries,
+            left_out,
+        } = inventory;
+        for (marker, talks) in &left_out {
+            self.store.forget_talks(marker, talks).map_err(storage)?;
+        }
         let saved = self.store.projects().map_err(storage)?;
         // One invalid project must not roll back unrelated insertions.
         let mut rejected = BTreeSet::new();
@@ -949,19 +963,19 @@ fn known<'a>(saved: &'a [Project], found: &Project) -> Option<&'a Project> {
     first.or_else(|| saved.iter().find(same_path))
 }
 
-/// Who has the talks of a folder. `own` pairs each found project with the project of its folder itself, or with nothing when a
-/// person forgot that folder. A folder that is no longer a repository may be the rest of a removed worktree. The lock of the
+/// Who has the talks of a folder, or the marker that tells that a person forgot them. `own` pairs each found project with the
+/// same for its folder itself. A folder that is no longer a repository may be the rest of a removed worktree. The lock of the
 /// folder itself comes first. Then it follows the repositories with its address: a forgotten one, then a locked one. With two
 /// or more nobody knows which one it was, so it is locked from the start.
 fn owner(
     saved: &[Project],
-    own: &[(FoundProject, Option<Project>)],
-    (it, project): &(FoundProject, Option<Project>),
-) -> Option<Project> {
-    let mut project = project.as_ref()?;
+    own: &[(FoundProject, Result<Project, String>)],
+    (it, project): &(FoundProject, Result<Project, String>),
+) -> Result<Project, String> {
+    let mut project = project.as_ref().map_err(String::clone)?;
     let candidates = it.candidates.as_ref().filter(|_| !project.locked);
     let Some(candidates) = candidates else {
-        return Some(project.clone());
+        return Ok(project.clone());
     };
     // What the person already sees in the list keeps its talks, but not when the other one is locked.
     let is_saved = |project: &Project| saved.iter().any(|old| old.id == project.id);
@@ -981,15 +995,15 @@ fn owner(
         project = around;
     }
     if project.locked || candidates.is_empty() {
-        return Some(project.clone());
+        return Ok(project.clone());
     }
     let is_same = |other: &Project| candidates.contains(&other.id);
     let same = own.iter().filter(|(other, _)| is_same(&other.project));
-    let same: Option<Vec<_>> = same.map(|(_, project)| project.as_ref()).collect();
-    match &*same? {
-        [only] if wins(only, project) => Some((*only).clone()),
-        [_] => Some(project.clone()),
-        _ => Some(Project {
+    let same: Result<Vec<_>, _> = same.map(|(_, project)| project.as_ref()).collect();
+    match &*same.map_err(String::clone)? {
+        [only] if wins(only, project) => Ok((*only).clone()),
+        [_] => Ok(project.clone()),
+        _ => Ok(Project {
             locked: !is_saved(project),
             ..project.clone()
         }),

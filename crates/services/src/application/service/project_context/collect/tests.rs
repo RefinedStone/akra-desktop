@@ -834,7 +834,7 @@ fn a_repository_with_a_doubtful_identity_is_locked_until_a_person_unlocks_it() {
             Vec::from_iter(expected.or(kept)),
             "{saved:?} {forgotten}"
         );
-        assert!(s.inventory(None).unwrap().len() == if expected.is_some() { 3 } else { 0 });
+        assert!(s.inventory(None).unwrap().entries.len() == if expected.is_some() { 3 } else { 0 });
     }
 }
 

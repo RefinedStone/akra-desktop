@@ -439,9 +439,11 @@ fn a_talk_that_comes_after_a_forget_is_forgotten_once() {
     store.add_projects(&["a", "b"].map(project)).unwrap();
     store.configure(true, &[], false).unwrap();
     let forgotten = store.forget("a", 0, &ids(&["codex:대화-1"])).unwrap();
-    for id in ["codex:대화-1", "codex:대화-2", "codex:대화-2"] {
-        store.forget_talk("a", id).unwrap();
-        store.forget_talk("b", id).unwrap();
+    for _ in 0..2 {
+        for project_id in ["a", "b"] {
+            let later = ids(&["codex:대화-1", "codex:대화-2"]);
+            store.forget_talks(project_id, &later).unwrap();
+        }
     }
     let both = ForgottenProject {
         source_ids: ids(&["codex:대화-1", "codex:대화-2"]),
