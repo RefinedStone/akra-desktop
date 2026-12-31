@@ -130,3 +130,28 @@ fn the_model_waits_for_the_context_the_turn_and_the_reading_of_the_user() {
     world.context().set_reading(true).unwrap();
     ready(&world);
 }
+
+/// 끈 뒤에도 받은 모델을 지울 수 있어야 하므로 답은 한다. 그동안 벡터를 만들지 않는다.
+#[test]
+fn a_context_that_is_off_makes_no_vector_and_still_lets_the_model_go() {
+    let world = World::new();
+    world.turn_on();
+    world.collected(3);
+    world.context().configure(configure(false)).unwrap();
+    world.model.here.store(true, Ordering::SeqCst);
+    let none = ModelStatus {
+        state: ModelState::Making,
+        made: 0,
+        total: 5,
+    };
+    assert_eq!(model(&world, Some(true)), none);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(model(&world, None), none);
+    assert_eq!(world.model.read.load(Ordering::SeqCst), 0);
+
+    world.turn_on();
+    ready(&world);
+    world.context().configure(configure(false)).unwrap();
+    assert_eq!(model(&world, Some(false)), ModelStatus::default());
+    assert_eq!(model(&world, Some(true)), none);
+}
