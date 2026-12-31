@@ -178,7 +178,16 @@ impl AkraWorkHost {
             return Ok(response);
         }
         let attempts = self.store.attempts(Some(&work.id)).map_err(store_error)?;
-        let closed = dropped(&attempts);
+        let closed = if work.project_id.is_some() {
+            use crate::domain::akra_work::share::{Execution, stop_change};
+            attempts
+                .iter()
+                .filter(|a| a.state != AttemptState::Passed)
+                .filter_map(|a| stop_change(a, Execution::Unknown))
+                .collect()
+        } else {
+            dropped(&attempts)
+        };
         work.stage = WorkStage::Stopped;
         work.questions.clear();
         for chunk in &mut work.chunks {
@@ -205,6 +214,7 @@ impl AkraWorkHost {
     fn after_stop(self: &Arc<Self>, id: &str, closed: Vec<super::Attempt>) {
         self.throws.clear_choices(id);
         self.cycles.stop_work(id);
+        if self.throws.projects.get().is_some() { self.start_cycle(id); }
         // The ledger is final even when a remote stop cannot be delivered.
         // Never wait for a network round trip before acknowledging the stop.
         for attempt in closed

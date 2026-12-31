@@ -742,3 +742,501 @@ async fn a_long_review_blocks_neither_the_looks_nor_another_work() {
     assert_eq!(world.reviews(), 4);
     assert_eq!(world.merged().len(), 2);
 }
+
+mod many {
+    use super::*;
+    use crate::application::port::inbound::akra_work_host_port::WORK_STOP_METHOD;
+    use crate::application::port::outbound::akra_work_code_port::{AkraWorkCodePort, CodeFile};
+    use crate::application::port::outbound::akra_work_project_port::AkraWorkProjectPort;
+    use crate::application::port::outbound::akra_work_store_port::WorkBatch;
+    use crate::domain::akra_work::{
+        Said, Speaker,
+        attempt::Role,
+        share::{Limits, Place},
+        speech::{PartId, PartState, ProjectKey, SpeechPart},
+    };
+    use crate::test_utils::project_context::FakeProjectContext;
+
+    #[derive(Default)]
+    struct Repos {
+        refused: Mutex<Option<String>>,
+    }
+
+    impl AkraWorkProjectPort for Repos {
+        fn lock_changes(&self) -> u64 {
+            0
+        }
+        fn resolve(
+            &self,
+            key: &ProjectKey,
+            expected: Option<&WorkRepository>,
+        ) -> Result<(String, WorkRepository), RepositoryIssue> {
+            if self.refused.lock().unwrap().as_ref() == Some(&key.id) {
+                return Err(RepositoryIssue::LoginRequired);
+            }
+            Ok(("sample/booking".into(), expected.unwrap().clone()))
+        }
+    }
+    impl AkraWorkCodePort for Repos {
+        fn paths(&self, _: &WorkRepository) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
+        fn read(&self, _: &WorkRepository, _: &[String]) -> Result<Vec<CodeFile>> {
+            Ok(vec![])
+        }
+    }
+
+    fn connect(world: &World) -> Arc<Repos> {
+        let port = Arc::new(FakeProjectContext::default());
+        port.state.lock().unwrap().status.enabled = true;
+        let host = world.host();
+        assert!(host.connect_project_context(port).is_ok());
+        let repos = Arc::<Repos>::default();
+        host.connect_many_projects(true, Some(repos.clone()))
+            .unwrap();
+        repos
+    }
+
+    fn key(n: usize) -> ProjectKey {
+        ProjectKey {
+            id: format!("p{n}"),
+            generation: 1,
+        }
+    }
+
+    fn project_work(n: usize) -> Work {
+        let mut w = work(&format!("w-{n}"), &[(&format!("c-{n}"), &[])]);
+        w.project_id = Some(key(n));
+        w
+    }
+
+    fn planning(ids: &[usize]) -> (World, Arc<Repos>, Vec<String>) {
+        let mut world = World::cycling(vec![]);
+        world.cycle_on = false;
+        world.restart();
+        let repos = connect(&world);
+        let ledger = world.ledger();
+        let goals: Vec<_> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!("요청{i}의 검색을 고쳐 줘."))
+            .collect();
+        let speech = Said {
+            who: Speaker::Me,
+            number: 0,
+            text: goals.join(" "),
+            at: START,
+            work_id: None,
+            workspace: None,
+            answers: vec![],
+            read_pieces: vec![],
+            project_candidates: vec![],
+            project_id: None,
+            question_number: None,
+        };
+        let number = ledger.say(&speech).unwrap();
+        let mut batch = WorkBatch::default();
+        for (i, &project) in ids.iter().enumerate() {
+            let id = PartId {
+                number,
+                order: i as u32 + 1,
+            };
+            let mut w = work(&id.work_id(1), &[]);
+            w.project_id = Some(key(project));
+            w.goal = goals[i].clone();
+            w.decisions.clear();
+            w.stage = WorkStage::Deciding;
+            batch.parts.push(SpeechPart {
+                id,
+                version: 1,
+                text: w.goal.clone(),
+                occurrence: 1,
+                project: w.project_id.clone(),
+                work_id: Some(w.id.clone()),
+                state: PartState::Assigned,
+                candidates: vec![],
+            });
+            batch.works.push(w);
+        }
+        ledger
+            .many()
+            .unwrap()
+            .commit(&batch, Limits::default())
+            .unwrap();
+        let names = batch.works.into_iter().map(|w| w.id).collect();
+        (world, repos, names)
+    }
+
+    // 중단을 받았어도 실제 호출이 돌아오기 전까지는 자리가 남아 있어야 한다.
+    #[derive(Default)]
+    struct Counter {
+        live: AtomicUsize,
+        high: AtomicUsize,
+        prompts: Mutex<Vec<String>>,
+        release: AtomicBool,
+        ask: AtomicBool,
+    }
+    impl AkraWorkBotPort for Counter {
+        fn read(&self, r: AkraWorkBotRequest<'_>, _: &AtomicBool, _: Duration) -> Result<String> {
+            let n = self.live.fetch_add(1, Ordering::SeqCst) + 1;
+            self.high.fetch_max(n, Ordering::SeqCst);
+            self.prompts.lock().unwrap().push(r.data.into());
+            let until = std::time::Instant::now() + Duration::from_secs(25);
+            while !self.release.load(Ordering::SeqCst) && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            self.live.fetch_sub(1, Ordering::SeqCst);
+            let (result, choices) = if self.ask.load(Ordering::SeqCst) && r.data.contains("요청0")
+            {
+                (
+                    "person",
+                    json!([{"ask":"목록 위치","personAsk":"어디에 둘까요?","answer":"","by":"person","source":"","check":"","options":["앞","뒤"]}]),
+                )
+            } else {
+                ("small", json!([]))
+            };
+            Ok(json!({"result":result,"line":"기획","artifact":{"check":"동작을 확인","sheet":[],"decisions":choices}}).to_string())
+        }
+    }
+
+    fn cap(world: &World, codex: usize, kernel: usize, dot: usize) {
+        world.host().set_work_limits(Limits { codex, kernel, dot });
+    }
+    async fn stop_work(world: &World, id: &str) {
+        let revision = world.work_of(id).revision;
+        ask::<Value>(
+            world.host(),
+            WORK_STOP_METHOD,
+            json!({"workId":id,"revision":revision}),
+        )
+        .await
+        .unwrap();
+    }
+    fn held(world: &World, place: Place) -> Vec<Attempt> {
+        world
+            .ledger()
+            .attempts(None)
+            .unwrap()
+            .into_iter()
+            .filter(|a| Place::held_by(a) == Some(place))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn five_plans_have_three_real_places_even_with_building_off() {
+        let (world, repo, ids) = planning(&[1, 1, 1, 2, 3]);
+        let bot = Arc::<Counter>::default();
+        cap(&world, 0, 2, 3);
+        let host = world.host();
+        host.start_planning(bot.clone(), world.settings.clone(), repo);
+        soon(|| ids.iter().all(|id| host.waiting_for_place(id))).await;
+        assert!(held(&world, Place::Codex).is_empty());
+        for id in &ids {
+            assert_eq!(world.work_of(id).budget.sends_left, 30);
+        }
+        cap(&world, 3, 2, 3);
+        soon(|| bot.live.load(Ordering::SeqCst) == 3).await;
+        let active = held(&world, Place::Codex);
+        assert_eq!(active.len(), 3);
+        for i in [0, 3, 4] {
+            assert!(
+                active
+                    .iter()
+                    .any(|a| a.work_id == ids[i] && a.id == format!("plan-1-{}-1", i + 1))
+            );
+        }
+        assert_eq!(world.work_of(&ids[1]).budget.sends_left, 30);
+        stop_work(&world, &ids[0]).await;
+        assert_eq!(world.work_of(&ids[0]).stage, WorkStage::Stopped);
+        assert_eq!(held(&world, Place::Codex).len(), 3);
+        assert_eq!(bot.prompts.lock().unwrap().len(), 3);
+        bot.release.store(true, Ordering::SeqCst);
+        soon(|| {
+            ids[1..]
+                .iter()
+                .all(|id| world.work_of(id).stage == WorkStage::Doing)
+        })
+        .await;
+        assert_eq!(bot.high.load(Ordering::SeqCst), 3);
+        let prompts = bot.prompts.lock().unwrap();
+        assert_eq!(prompts.len(), 5);
+        for prompt in prompts.iter() {
+            assert_eq!(prompt.matches("요청").count(), 1);
+        }
+        assert!(held(&world, Place::Codex).is_empty());
+        assert!(world.ledger().receipts(&ids[0]).unwrap().is_empty());
+        for id in ids {
+            assert_eq!(world.work_of(&id).budget.sends_left, 29);
+        }
+        world.assert_nothing_went_out();
+    }
+
+    #[tokio::test]
+    async fn a_question_a_bad_repo_and_an_empty_budget_leave_two_plans_running() {
+        let (world, repo, ids) = planning(&[1, 2, 3, 4, 5]);
+        let bot = Arc::<Counter>::default();
+        bot.release.store(true, Ordering::SeqCst);
+        bot.ask.store(true, Ordering::SeqCst);
+        *repo.refused.lock().unwrap() = Some("p2".into());
+        let mut spent = world.work_of(&ids[2]);
+        spent.budget.sends_left = 0;
+        world
+            .ledger()
+            .save(&mut spent, WorkChange::default())
+            .unwrap();
+        cap(&world, 1, 2, 3);
+        world
+            .host()
+            .start_planning(bot.clone(), world.settings.clone(), repo);
+        soon(|| {
+            ids[..3]
+                .iter()
+                .all(|id| !world.work_of(id).questions.is_empty())
+                && ids[3..]
+                    .iter()
+                    .all(|id| world.work_of(id).stage == WorkStage::Doing)
+        })
+        .await;
+        assert_eq!(bot.prompts.lock().unwrap().len(), 3);
+        assert!(held(&world, Place::Codex).is_empty());
+        assert_eq!(world.work_of(&ids[1]).budget.sends_left, 30);
+        assert_eq!(world.work_of(&ids[2]).budget.sends_left, 0);
+    }
+
+    #[tokio::test]
+    async fn a_following_split_also_waits_without_spending() {
+        let (world, repo, ids) = planning(&[1]);
+        let mut task = world.work_of(&ids[0]);
+        let first = Attempt {
+            id: "plan-1-1-1".into(),
+            work_id: task.id.clone(),
+            role: Role::Plan,
+            revision: task.revision,
+            ..attempt()
+        };
+        let receipt = split_receipt(&first);
+        task.budget.sends_left -= 1;
+        world
+            .ledger()
+            .save(
+                &mut task,
+                WorkChange {
+                    attempts: &[first],
+                    receipt: Some(&receipt),
+                    said: None,
+                },
+            )
+            .unwrap();
+        cap(&world, 0, 2, 3);
+        let bot = Arc::<Counter>::default();
+        let host = world.host();
+        host.start_planning(bot.clone(), world.settings.clone(), repo);
+        soon(|| host.waiting_for_place(&task.id)).await;
+        assert_eq!(task, world.work_of(&task.id));
+        assert!(held(&world, Place::Codex).is_empty());
+        assert!(bot.prompts.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stopped_kernel_keeps_its_place_across_unknown_and_restart() {
+        let mut world = World::cycling(vec![project_work(1), project_work(2)]);
+        connect(&world);
+        let mut settings = world.settings.load();
+        settings.on = vec![Engine::Codex];
+        world.settings.save(&settings).unwrap();
+        cap(&world, 3, 1, 3);
+        world.start();
+        until(|| world.kernel.jobs.lock().unwrap().len() == 1).await;
+        let first = held(&world, Place::Kernel).pop().unwrap();
+        let other = if first.work_id == "w-1" { "w-2" } else { "w-1" };
+        until(|| world.host().waiting_for_place(other)).await;
+        stop_work(&world, &first.work_id).await;
+        assert_eq!(world.work_of(&first.work_id).stage, WorkStage::Stopped);
+        minutes(6).await;
+        assert_eq!(held(&world, Place::Kernel)[0].id, first.id);
+        assert_eq!(world.work_of(other).budget.sends_left, 30);
+        world.stop().await;
+        *world.kernel.known.lock().unwrap() = None;
+        world.restart();
+        connect(&world);
+        cap(&world, 3, 1, 3);
+        world.host().start_observing();
+        minutes(11).await;
+        assert_eq!(held(&world, Place::Kernel)[0].id, first.id);
+        assert_eq!(world.kernel.jobs.lock().unwrap().len(), 1);
+        *world.kernel.known.lock().unwrap() = Some(first.id.clone());
+        *world.kernel.pull.lock().unwrap() = Some(pull_ref(51));
+        until(|| world.kernel.jobs.lock().unwrap().len() == 2).await;
+        *world.kernel.pull.lock().unwrap() = None;
+        let jobs = world.kernel.jobs.lock().unwrap().clone();
+        assert_eq!(jobs[0], first.id);
+        assert_ne!(jobs[0], jobs[1]);
+        assert_eq!(world.work_of(other).budget.sends_left, 29);
+        let old = world.ledger().attempts(Some(&first.work_id)).unwrap();
+        assert_eq!(old[0].state, AttemptState::Dropped);
+        assert!(old[0].linked.is_none());
+        assert!(world.ledger().receipts(&first.work_id).unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dot_released_at_ten_seconds_waits_for_the_sixty_second_alarm() {
+        let world = World::cycling(vec![project_work(1), project_work(2)]);
+        connect(&world);
+        cap(&world, 3, 2, 1);
+        world.start();
+        until(|| world.dots.sends() == 1).await;
+        let first = held(&world, Place::Dot).pop().unwrap();
+        let started = first.started_at;
+        until(|| world.clock.load(Ordering::SeqCst) >= started + 10_000).await;
+        stop_work(&world, &first.work_id).await;
+        assert!(held(&world, Place::Dot).is_empty());
+        until(|| world.clock.load(Ordering::SeqCst) >= started + 55_000).await;
+        assert_eq!(world.dots.sends(), 1);
+        until(|| world.dots.sends() == 2).await;
+        let second = held(&world, Place::Dot).pop().unwrap();
+        assert_ne!(first.work_id, second.work_id);
+        assert!(
+            (60_000..65_000).contains(&(second.started_at - started)),
+            "{}",
+            second.started_at - started
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_queued_plan_gets_one_warning_and_its_deadline_without_a_send() {
+        let (mut world, repo, ids) = planning(&[1]);
+        let mut task = world.work_of(&ids[0]);
+        task.budget.until = START + 7 * MINUTE;
+        world
+            .ledger()
+            .save(&mut task, WorkChange::default())
+            .unwrap();
+        let bot = Arc::<Counter>::default();
+        cap(&world, 0, 2, 3);
+        world
+            .host()
+            .start_planning(bot.clone(), world.settings.clone(), repo);
+        world.start();
+        let warnings = |world: &World| {
+            world
+                .ledger()
+                .said(0)
+                .unwrap()
+                .into_iter()
+                .filter(|s| s.text.contains("5분 이내"))
+                .count()
+        };
+        until(|| warnings(&world) == 1).await;
+        world.stop().await;
+        world.restart();
+        let repo = connect(&world);
+        cap(&world, 0, 2, 3);
+        world
+            .host()
+            .start_planning(bot.clone(), world.settings.clone(), repo);
+        until(|| !world.work_of(&ids[0]).questions.is_empty()).await;
+        let task = world.work_of(&ids[0]);
+        assert!((0..10_000).contains(&(world.clock.load(Ordering::SeqCst) - task.budget.until)));
+        assert_eq!(task.budget.sends_left, 30);
+        assert_eq!(warnings(&world), 1);
+        assert!(bot.prompts.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn five_projects_arrive_together_after_a_restart_with_one_prepaid_reservation() {
+        let (mut world, _, ids) = planning(&[1, 2, 3, 4, 5]);
+        let mut task = world.work_of(&ids[3]);
+        let initial = Attempt {
+            id: "plan-1-4-1".into(),
+            work_id: task.id.clone(),
+            role: Role::Plan,
+            revision: task.revision,
+            state: AttemptState::Sending,
+            ..attempt()
+        };
+        task.budget.sends_left -= 1;
+        world
+            .ledger()
+            .save(
+                &mut task,
+                WorkChange {
+                    attempts: &[initial],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        world.stop().await;
+        world.restart();
+        let repo = connect(&world);
+        let bot = Arc::<Counter>::default();
+        world
+            .host()
+            .start_planning(bot.clone(), world.settings.clone(), repo);
+        soon(|| bot.live.load(Ordering::SeqCst) == 3).await;
+        assert_eq!(held(&world, Place::Codex).len(), 3);
+        let left: u32 = ids
+            .iter()
+            .map(|id| world.work_of(id).budget.sends_left)
+            .sum();
+        assert_eq!(left, 147);
+        assert_eq!(world.work_of(&ids[3]).budget.sends_left, 29);
+        bot.release.store(true, Ordering::SeqCst);
+        soon(|| {
+            ids.iter()
+                .all(|id| world.work_of(id).stage == WorkStage::Doing)
+        })
+        .await;
+        assert_eq!(bot.high.load(Ordering::SeqCst), 3);
+        assert_eq!(bot.prompts.lock().unwrap().len(), 5);
+        assert_eq!(world.ledger().attempts(None).unwrap().len(), 5);
+        assert!(held(&world, Place::Codex).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn two_projects_merge_while_an_answer_a_budget_and_a_repository_wait() {
+        let mut person = project_work(1);
+        person.stage = WorkStage::Deciding;
+        person.questions.push(crate::domain::akra_work::Question {
+            id: "q".into(),
+            decision_id: None,
+            text: "언제 할까요?".into(),
+            options: vec![],
+        });
+        let mut spent = project_work(2);
+        spent.budget.sends_left = 0;
+        let world = World::cycling(vec![
+            person,
+            spent,
+            project_work(3),
+            project_work(4),
+            project_work(5),
+        ]);
+        let repo = connect(&world);
+        *repo.refused.lock().unwrap() = Some("p3".into());
+        // 앞 일의 검토가 자리를 기다려도 다른 일은 자료를 줄 수 있다.
+        cap(&world, 0, 2, 3);
+        world.start();
+        until(|| world.dots.sends() == 1).await;
+        world.answer_with(41);
+        until(|| world.dots.sends() == 2).await;
+        world.answer_with(42);
+        until(|| world.host().waiting_for_place("w-4") && world.host().waiting_for_place("w-5"))
+            .await;
+        for id in ["w-4", "w-5"] {
+            assert_eq!(world.work_of(id).budget.sends_left, 29);
+        }
+        assert_eq!(world.reviews(), 0);
+        cap(&world, 1, 2, 3);
+        until(|| world.is_done("w-4") && world.is_done("w-5")).await;
+        assert_eq!(world.merged().len(), 2);
+        assert_eq!(world.reviews(), 4);
+        assert_eq!(world.dots.sends(), 2);
+        for id in ["w-1", "w-2", "w-3"] {
+            assert_eq!(world.work_of(id).questions.len(), 1);
+            assert!(world.ledger().attempts(Some(id)).unwrap().is_empty());
+        }
+        for place in [Place::Codex, Place::Kernel, Place::Dot] {
+            assert!(held(&world, place).is_empty());
+        }
+    }
+}

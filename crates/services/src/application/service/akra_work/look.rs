@@ -37,7 +37,7 @@ use crate::domain::akra_work::pull_link::{
 use crate::domain::akra_work::{ChunkState, Work, WorkStage};
 use crate::domain::github_review::GithubPullRequestTarget;
 
-const DEADLINES: [i64; 3] = [5 * 60_000, 15 * 60_000, 45 * 60_000];
+use crate::domain::akra_work::share::DOT_DEADLINES as DEADLINES;
 /// The host waits 1, 2 and 4 seconds between these looks (`LocalRetry`).
 const MAX_UNREAD_LOOKS: u8 = 3;
 const NUDGE_KEY: &str = "observe-evidence";

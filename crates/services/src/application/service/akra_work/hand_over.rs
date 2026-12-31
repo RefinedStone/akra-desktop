@@ -282,7 +282,7 @@ impl HandOverService<'_> {
                 said: said.as_ref(),
                 ..WorkChange::default()
             };
-            match self.ledger.save(&mut current.work, change) {
+            match super::cycle::admission::save(self.ledger, &mut current.work, change) {
                 Err(AkraWorkStoreError::Stale) => continue,
                 saved => saved?,
             }
@@ -386,7 +386,7 @@ impl HandOverService<'_> {
             .map_err(HandOverError::Kernel)?;
         // Reserving an attempt and dispatching it are separate operations.
         // A stop, changed decision or a new owner can land between them.
-        let latest = self.current(&current.work.id, &chunk.id)?;
+        let mut latest = self.current(&current.work.id, &chunk.id)?;
         if latest.work.version != current.work.version
             || latest.handed()? != Some(attempt)
             || latest.chunk() != chunk
@@ -399,6 +399,17 @@ impl HandOverService<'_> {
         materials
             .verify(self.dots)
             .map_err(HandOverError::Context)?;
+        // V3에서 Sending은 확정 미전송이다. kernel에 건네기 전에 시도 id와 함께
+        // Thrown을 적는다. 그 사이 중단되면 판이 바뀌어 전송하지 않는다.
+        if current.work.project_id.is_some() && attempt.state == AttemptState::Sending {
+            let mut sent = attempt.clone();
+            sent.state = AttemptState::Thrown;
+            let change = WorkChange {
+                attempts: &[sent],
+                ..Default::default()
+            };
+            self.ledger.save(&mut latest.work, change)?;
+        }
         let outcome = self.kernel.hand_over(AkraWorkHandOver {
             attempt_id: &attempt.id,
             cancel: self.cancel,
@@ -417,10 +428,46 @@ impl HandOverService<'_> {
                 // 영수증에는 code 만 둔다. kernel 의 글에 비밀로 보이는 것이 있으면 장부가 거절한다.
                 tracing::warn!(%reason, detail = %message, attempt = %attempt.id, "the kernel refused the work");
                 let line = format!("Codex 에게 맡기지 못했습니다 ({reason})");
-                self.record(&current.work.id, &chunk.id, attempt, Seen::Failed(&line))
+                let saved = self.record(&current.work.id, &chunk.id, attempt, Seen::Failed(&line));
+                if current.work.project_id.is_some()
+                    && matches!(saved, Err(HandOverError::WorkEnded))
+                {
+                    self.release_refused(attempt)?;
+                }
+                saved
             }
             HandOverOutcome::Unknown { detail } => Ok(HandOver::Unknown { detail }),
         }
+    }
+
+    /// 중단을 먼저 적고 뒤늦게 거절을 받았다. 새 일이나 다른 실행의 자리를 놓지 않는다.
+    fn release_refused(&self, sent: &Attempt) -> Result<(), HandOverError> {
+        use crate::domain::akra_work::share::{Execution, stop_change};
+        for _ in 0..SAVE_TRIES {
+            let Some(mut work) = self.ledger.work(&sent.work_id)? else {
+                return Ok(());
+            };
+            if work.stage != WorkStage::Stopped {
+                return Ok(());
+            }
+            let attempts = self.ledger.attempts(Some(&sent.work_id))?;
+            let Some(closed) = attempts
+                .iter()
+                .find(|a| a.id == sent.id)
+                .and_then(|a| stop_change(a, Execution::NotSent))
+            else {
+                return Ok(());
+            };
+            let change = WorkChange {
+                attempts: &[closed],
+                ..Default::default()
+            };
+            match self.ledger.save(&mut work, change) {
+                Err(AkraWorkStoreError::Stale) => continue,
+                saved => return Ok(saved?),
+            }
+        }
+        Err(AkraWorkStoreError::Stale.into())
     }
 
     /// 본 것을 적는다. 그 사이에 조각이 다른 시도로 갔으면 적지 않는다.
