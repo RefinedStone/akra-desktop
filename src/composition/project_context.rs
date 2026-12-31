@@ -58,7 +58,7 @@ use crate::domain::akra_work::Speaker;
 use crate::domain::git_graph::is_git_commit_id;
 use crate::domain::kernel_event::TurnEndOutcome;
 use crate::domain::pr_creation_offer::ObservedCommand;
-use crate::domain::project_context::*;
+use crate::domain::project_context::{locked_names::LockedNames, *};
 use crate::domain::work_context::ExternalResourceRef;
 
 type Idle = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -439,6 +439,10 @@ impl ProjectContextPort for ProjectContext {
     /// 장부만 읽으므로 Codex 를 기다리지 않는다.
     fn known(&self) -> ContextResult<Vec<Project>> {
         self.then_collect(Event::Asked, self.service()?.known())
+    }
+
+    fn locked_names(&self) -> ContextResult<LockedNames> {
+        self.service()?.locked_names()
     }
 
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {

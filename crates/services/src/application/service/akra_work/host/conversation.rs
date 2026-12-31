@@ -8,7 +8,6 @@ use crate::application::port::inbound::akra_work_host_port::{
     AkraWorkRequestError, AnswerRequest, CalledBot, DotRoom, ReadRequest, ReadResponse, SayRequest,
     SayResponse, StopRequest, StopResponse, WorkView,
 };
-use crate::application::port::inbound::project_context_port::ProjectContextError;
 use crate::application::port::outbound::akra_work_store_port::{AkraWorkStoreError, WorkChange};
 use crate::application::service::akra_work::answer::plan::show_past;
 use crate::application::service::akra_work::cycle::{MORE, dropped, thrown_by_person};
@@ -18,7 +17,6 @@ use crate::application::service::akra_work::unclean::Origins;
 use crate::domain::akra_work::attempt::AttemptState;
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::{ChunkState, Said, Speaker, WorkStage};
-use crate::domain::project_context::locked_names::LockedNames;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -199,34 +197,28 @@ impl AkraWorkHost {
         Ok(response)
     }
 
-    /// 지난 기록으로 한 답과 그 출처는 그때의 글이다. 그 뒤에 잠근 프로젝트의 이름을 가린다.
+    /// Akra 의 말과 그 출처는 그때의 글이다. 그 뒤에 잠근 프로젝트의 이름을 가린다. 출처가 없는 말에도 이름이 있다: 찾은 기록의
+    /// 이름들, 다른 폴더를 열라는 안내, 옛 대화만 인용한 답이다. 사람의 말은 바꾸지 않는다.
     fn hide_locked_names(&self, said: &mut [Said]) {
-        let sourced: Vec<_> = said
-            .iter_mut()
-            .filter(|it| !it.read_pieces.is_empty())
-            .collect();
-        let Some(port) = self.project_context().filter(|_| !sourced.is_empty()) else {
+        let answers = said.iter_mut().filter(|it| it.who == Speaker::Akra);
+        let mut answers = answers.peekable();
+        let Some(port) = self.project_context().filter(|_| answers.peek().is_some()) else {
             return;
         };
-        let projects = match port.known() {
-            Ok(projects) => projects,
-            // 꺼져 있으면 화면이 출처를 보이지 않는다.
-            Err(ProjectContextError::Disabled) => return,
-            Err(_) => {
-                tracing::warn!(
-                    "the locked projects are not known; the sourced answers are left out"
-                );
-                for said in sourced {
-                    said.text = UNCHECKED.to_owned();
-                    said.read_pieces.clear();
-                }
-                return;
+        let Ok(names) = port.locked_names() else {
+            tracing::warn!("the locked projects are not known; the sourced answers are left out");
+            // 맥락의 장부가 상해도 다른 답은 읽을 수 있어야 한다.
+            for said in answers.filter(|it| !it.read_pieces.is_empty()) {
+                said.text = UNCHECKED.to_owned();
+                said.read_pieces.clear();
             }
+            return;
         };
-        let names = LockedNames::new(&projects, None, &[]);
-        for said in sourced {
+        for said in answers {
             said.text = names.mask(&said.text);
             said.read_pieces.iter_mut().for_each(|it| names.hide(it));
+            let candidates = said.project_candidates.iter_mut();
+            candidates.for_each(|it| it.name = names.mask(&it.name));
         }
     }
 

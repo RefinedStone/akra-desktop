@@ -2628,9 +2628,9 @@ async fn a_granted_piece_is_sent_without_the_name_of_another_locked_project() {
     assert!(!said.contains("sample-secret"), "{said}");
 }
 
-/// 답한 뒤에 잠갔다. 장부의 답과 출처는 그대로이고 화면에만 가려서 준다 (#4692).
+/// 답한 뒤에 잠갔다. 장부의 답과 출처는 그대로이고 화면에만 가려서 준다 (#4692). 출처가 없는 답도 같고, 맥락을 꺼도 같다 (#4705).
 #[tokio::test]
-async fn an_earlier_answer_from_records_is_read_without_the_name_that_was_locked_later() {
+async fn an_earlier_answer_is_read_without_the_name_that_was_locked_later() {
     let mut world = World::one();
     let (context, host) = world.context(true);
     assert!(host.connect_project_context(context.clone()).is_ok());
@@ -2643,10 +2643,10 @@ async fn an_earlier_answer_from_records_is_read_without_the_name_that_was_locked
             ..ReadPiece::from(&state.listed.pieces[0].piece)
         }
     };
-    let said = |read_pieces| Said {
+    let said = |who, text: &str, read_pieces| Said {
         number: 0,
-        who: Speaker::Akra,
-        text: "sample-secret 처럼 하기로 했습니다.".into(),
+        who,
+        text: text.into(),
         at: 1,
         work_id: None,
         workspace: None,
@@ -2656,24 +2656,45 @@ async fn an_earlier_answer_from_records_is_read_without_the_name_that_was_locked
         project_id: None,
         question_number: None,
     };
-    let number = world.ledger.db.say(&said(vec![piece])).unwrap();
+    let answer = "sample-secret 처럼 하기로 했습니다.";
+    let note = "찾은 지난 기록은 2개입니다 (sample-secret). 아직 답이 아닙니다.";
+    let asked = "sample-secret 은 어떻게 했지?";
+    let lines = [
+        said(Speaker::Akra, answer, vec![piece]),
+        said(Speaker::Akra, note, vec![]),
+        said(Speaker::Me, asked, vec![]),
+    ];
+    let numbers = lines.map(|it| world.ledger.db.say(&it).unwrap());
     let read = async || {
-        let after = json!({"after":number - 1});
+        let after = json!({"after":numbers[0] - 1});
         let read = host.clone().request(WORK_READ_METHOD.into(), after).await;
-        read.unwrap()["said"][0].clone()
+        read.unwrap()["said"].clone()
     };
-    let hidden = read().await;
-    assert_eq!(hidden["text"], "(잠긴 프로젝트) 처럼 하기로 했습니다.");
-    assert_eq!(hidden["readPieces"][0]["text"], "(잠긴 프로젝트) 처럼 한다");
-    // 무엇이 잠겼는지 모르면 답도 출처도 보이지 않는다.
+    for enabled in [true, false] {
+        context.state.lock().unwrap().status.enabled = enabled;
+        let hidden = read().await;
+        assert_eq!(hidden[0]["text"], "(잠긴 프로젝트) 처럼 하기로 했습니다.");
+        assert_eq!(
+            hidden[0]["readPieces"][0]["text"],
+            "(잠긴 프로젝트) 처럼 한다"
+        );
+        assert_eq!(
+            hidden[1]["text"],
+            "찾은 지난 기록은 2개입니다 ((잠긴 프로젝트)). 아직 답이 아닙니다."
+        );
+        // 사람의 말은 바꾸지 않는다.
+        assert_eq!(hidden[2]["text"], asked);
+    }
+    // 무엇이 잠겼는지 모르면 출처가 있는 답을 보이지 않는다.
     context.state.lock().unwrap().fails = Some("known");
-    assert!(!read().await.to_string().contains("sample-secret"));
+    assert!(!read().await[0].to_string().contains("sample-secret"));
     context.state.lock().unwrap().fails = None;
     context.state.lock().unwrap().listed.projects[0]
         .project
         .locked = false;
     let shown = read().await;
-    assert_eq!(shown["readPieces"][0]["text"], "sample-secret 처럼 한다");
+    assert_eq!(shown[0]["readPieces"][0]["text"], "sample-secret 처럼 한다");
+    assert_eq!(shown[1]["text"], note);
 }
 
 #[tokio::test]

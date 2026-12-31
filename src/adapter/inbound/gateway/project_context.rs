@@ -7,7 +7,6 @@ use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 
 use crate::application::port::inbound::project_context_port::*;
-use crate::domain::project_context::locked_names::LockedNames;
 
 pub(super) const PREFIX: &str = "akra/project/";
 
@@ -169,7 +168,7 @@ fn dispatch(port: &dyn ProjectContextPort, method: &str, text: &str) -> Result<V
             let request: LendsRequest = params(text)?;
             let mut lent = port.lends(&request.attempt_ids).map_err(port_error)?;
             // 빌려준 뒤에 잠갔을 수 있다.
-            let names = LockedNames::new(&port.known().map_err(port_error)?, None, &[]);
+            let names = port.locked_names().map_err(port_error)?;
             for lend in &mut lent.lends {
                 names.hide(&mut lend.piece);
             }

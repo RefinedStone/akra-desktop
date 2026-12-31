@@ -52,6 +52,23 @@ fn tells(text: &str) -> bool {
         .any(|name| text.contains(name))
 }
 
+/// 켜져 있을 때 받은 답은 끈 뒤에도 화면에 있다.
+#[test]
+fn the_names_to_hide_are_known_while_context_is_off() {
+    for locked in [true, false] {
+        let (s, _) = service(Data {
+            projects: vec![project("a", false), shop(locked)],
+            ..Data::default()
+        });
+        assert_eq!(s.known(), Err(ProjectContextError::Disabled));
+        let shown = s
+            .locked_names()
+            .unwrap()
+            .mask("비밀가게의 일은 D:/일터/비밀가게 를 연 뒤");
+        assert_eq!(tells(&shown), !locked, "{shown}");
+    }
+}
+
 #[test]
 fn a_locked_name_leaves_no_answer_and_returns_unchanged_after_the_lock_is_opened() {
     let find = |locked, words: &str, granted: &[&str]| {

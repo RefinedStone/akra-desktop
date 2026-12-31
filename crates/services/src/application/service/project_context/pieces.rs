@@ -155,12 +155,6 @@ impl ProjectContextService {
             .ok_or(ProjectContextError::Stale)
     }
 
-    /// 화면에서 가리는 이름이다. 화면은 지금 프로젝트라도 잠겼으면 이름을 보이지 않는다.
-    fn locked_names(&self) -> ContextResult<LockedNames> {
-        let projects = self.store.projects().map_err(storage)?;
-        Ok(LockedNames::new(&projects, None, &[]))
-    }
-
     fn listed(&self, status: ContextStatus) -> ContextResult<Vec<Project>> {
         let listed = (self.inputs.list_projects)(status)?;
         Ok(listed.into_iter().map(|it| it.project).collect())
@@ -371,6 +365,11 @@ impl ProjectContextPort for ProjectContextService {
     fn known(&self) -> ContextResult<Vec<Project>> {
         let _state = self.readable()?;
         self.store.projects().map_err(storage)
+    }
+
+    fn locked_names(&self) -> ContextResult<LockedNames> {
+        let projects = self.store.projects().map_err(storage)?;
+        Ok(LockedNames::new(&projects, None, &[]))
     }
 
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {
