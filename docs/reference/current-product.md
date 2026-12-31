@@ -1920,8 +1920,9 @@ the Claude Code conversations of this computer after the user agrees to that. Co
 - Search: `akra project find --query <text> --json` or `akra/project/find`. A locked project is not searched
   unless it is the current project or the request grants it.
 - When it is on, Akra also uses the search to answer what the user says to it, and keeps decisions with their source.
-  The answer uses the projects that are in the ledger at that moment. It does not wait for the Codex server or for a list.
-  New conversations are looked for behind the answer, so the first question in a new folder can have no current project.
+  The answer takes the projects from the ledger and does not list the conversations to know them. Only the source of a
+  piece of kind `state` is read again, and that can need the Codex server. New conversations are looked for behind the
+  answer, so the first question in a new folder can have no current project.
   Akra then takes no other project as the current one, and says so if it could not keep a decision. A later question
   knows the project.
   It gives matching pieces to the bots that build a work, records what each attempt read, and asks before it gives a

@@ -1080,7 +1080,12 @@ fn a_lock_waits_for_the_running_search_and_the_next_search_obeys_it() {
     std::thread::scope(|scope| {
         let finding = scope.spawn(|| s.find(query("가을 정원")));
         begun.recv().unwrap();
-        let locking = scope.spawn(lock);
+        let (entering, entered) = channel();
+        let locking = scope.spawn(move || {
+            entering.send(()).unwrap();
+            lock()
+        });
+        entered.recv().unwrap();
         std::thread::sleep(Duration::from_millis(100));
         assert!(!locking.is_finished());
         drop(release);
