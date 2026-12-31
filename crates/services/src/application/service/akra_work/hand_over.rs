@@ -245,7 +245,14 @@ impl HandOverService<'_> {
                     chunk.state = ChunkState::Fixing;
                     chunk.note = Some(fix.seen.to_owned());
                 }
-                Why::Withdrawn(_) => chunk.state = before,
+                Why::Withdrawn(_) => {
+                    chunk.state = before;
+                    // 시작하지 않은 봇이 만든 코드는 없다. 빌려준 글이 변경에 있는지 이 시도로는 묻지 않는다.
+                    for withdrawn in &mut changed {
+                        withdrawn.findings.clear();
+                        withdrawn.granted_projects = Some(Vec::new());
+                    }
+                }
             }
             // 일을 맡긴 사람은 왜 다시 시작했는지 화면에서 본다.
             let said = matches!(why, Why::Withdrawn(_)).then(|| withdrawn(work_id, now));
@@ -264,6 +271,7 @@ impl HandOverService<'_> {
                 .map_err(HandOverError::Context)?;
             attempt.granted_projects = materials.granted_projects();
             if !materials.is_empty() {
+                attempt.findings = materials.given(&with_lend);
                 attempt.id = with_lend;
                 current.chunk_mut().attempt_id = Some(attempt.id.clone());
             }
@@ -343,19 +351,23 @@ impl HandOverService<'_> {
             return Err(HandOverError::Context(BorrowError::Unavailable));
         }
         let task = current.task(&materials)?;
-        // 다시 보낼 때 받은 허락도 보내기 전에 적는다. 옛 장부의 시도는 앞의 허락을 모르므로 모르는 채로 둔다.
-        let (mut current, mut attempt) = (current.clone(), attempt.clone());
+        // 다시 보낼 때 받은 허락과 준 프로젝트도 보내기 전에 적는다. 앞에 보낸 것이 갔을 수 있으므로 적은 것은 지우지 않는다. 옛
+        // 장부의 시도는 앞의 허락을 모르므로 모르는 채로 둔다.
+        let (mut current, before, mut attempt) = (current.clone(), attempt, attempt.clone());
         if let Some(known) = &mut attempt.granted_projects {
             let mut granted = materials.granted_projects().unwrap_or_default();
             granted.retain(|project| !known.contains(project));
-            if !granted.is_empty() {
-                known.append(&mut granted);
-                let change = WorkChange {
-                    attempts: std::slice::from_ref(&attempt),
-                    ..WorkChange::default()
-                };
-                self.ledger.save(&mut current.work, change)?;
-            }
+            known.append(&mut granted);
+        }
+        let mut given = materials.given(&attempt.id);
+        given.retain(|it| !attempt.findings.contains(it));
+        attempt.findings.append(&mut given);
+        if attempt != *before {
+            let change = WorkChange {
+                attempts: std::slice::from_ref(&attempt),
+                ..WorkChange::default()
+            };
+            self.ledger.save(&mut current.work, change)?;
         }
         self.send_task(&current, &attempt, &task, &materials)
     }

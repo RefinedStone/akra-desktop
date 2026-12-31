@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use sha2::{Digest, Sha256};
 
 use super::look::deadlines;
-use super::unclean::{Locks, Origins, Projects, full_ids, marks, shown_by};
+use super::unclean::{Locks, Origins, Projects, full_ids, given, marks, shown_by};
 use crate::application::port::inbound::project_context_port::{
     ContextRecipient, FindRequest, LendRequest, ListResponse, ProjectContextError,
     ProjectContextPort,
@@ -20,7 +20,7 @@ use crate::application::port::outbound::dots_port::{
     DotAccountMismatch, DotMessage, DotSummary, DotsPort,
 };
 use crate::domain::akra_work::attempt::{
-    Attempt, AttemptState, MessageKind, Role, SentMessage, Throw, ThrowMessage,
+    Attempt, AttemptState, Finding, MessageKind, Role, SentMessage, Throw, ThrowMessage,
 };
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::pull_link::work_branch;
@@ -167,6 +167,8 @@ pub(super) struct Materials {
     pub(super) seen: Vec<String>,
     /// 그 가운데 사람이 이번에 허락한 것이다. 잠겨 있어도 되지만, 그 뒤에 잊었으면 보내지 않는다.
     pub(super) granted: Vec<String>,
+    /// 빌린 조각과 그 조각을 쓴 봇이 본 프로젝트이다. Codex 에게 주는 자기 프로젝트의 것은 뺀다.
+    lent: Projects,
 }
 
 /// `lend` 가 이 요청의 답에서 가리는 이름이다.
@@ -301,6 +303,17 @@ impl Materials {
     pub(super) fn granted_projects(&self) -> Option<Vec<String>> {
         let request = self.request.as_ref();
         request.map(|request| request.granted_projects.clone())
+    }
+
+    /// Codex 의 시도에 적는다. 빌림의 기록은 잊으면 지워진다.
+    pub(super) fn given(&self, attempt_id: &str) -> Vec<Finding> {
+        let pieces = self.pieces.iter().map(|it| &it.project_id);
+        let lent: Projects = pieces
+            .filter(|it| self.lent.contains(*it))
+            .cloned()
+            .collect();
+        let writers_saw = self.lent.difference(&lent).cloned().collect();
+        given(attempt_id, lent, writers_saw)
     }
 
     /// 적힌 자료에 있는 결정은 답을 지시문으로 복사하지 않고 번호만 가리킨다. 자료에 없거나 그 글이 답과 달라졌으면
@@ -533,14 +546,16 @@ impl DotThrowService {
         let lent = pieces.iter();
         let lent = lent.flat_map(|it| shown_by(&it.project_id, &it.piece_id));
         let known = listed.projects.iter().map(|it| &it.project);
-        let mut seen = full_ids(known, lent.collect());
-        seen.retain(|it| Some(it) != own);
+        let mut lent = full_ids(known, lent.collect());
+        lent.retain(|it| Some(it) != own);
+        let mut seen = lent.clone();
         seen.extend(writers_saw);
         seen.retain(|it| !request.granted_projects.contains(it));
         Ok(Materials {
             names: locked_names(&listed, &request),
             seen: seen.into_iter().collect(),
             granted: request.granted_projects.clone(),
+            lent,
             request: Some(request),
             pieces,
         })

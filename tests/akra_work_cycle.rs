@@ -43,6 +43,8 @@ use std::time::Duration;
 
 #[path = "akra_work_cycle/give_back.rs"]
 mod give_back;
+#[path = "akra_work_cycle/lent.rs"]
+mod lent;
 #[path = "akra_work_cycle/same_folder.rs"]
 mod same_folder;
 #[path = "akra_work_cycle/unclean.rs"]
@@ -3321,20 +3323,24 @@ async fn a_past_answer_of_a_project_locked_later_is_not_sent_without_a_choice() 
     }
 }
 
-/// 풀려 있을 때 맡긴 뒤에 잠그고 껐다.
+/// 풀려 있을 때 맡긴 뒤에 잠그고 껐다. 자료로 빌려준 것은 무엇이었는지 읽을 수 없으므로 늘 멈춘다 (#4732). 꺼진 채 맡겨 답만 할 일에
+/// 적었으면 그 답이 변경에 있는지 볼 수 있다.
 #[test]
 fn a_review_after_locking_and_disabling_never_gets_the_past_answer() {
-    for changed in [false, true] {
+    for (lent, changed) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut world = World::one();
         world.build_with(Engine::Codex);
         let (context, _) = world.context(false);
         let answer = {
             let mut state = context.state.lock().unwrap();
             state.listed.projects[0].project.locked = false;
+            state.status.enabled = lent;
             state.listed.pieces[0].piece.text.clone()
         };
         world.edit(|work| fill_from_past(work, &answer));
         world.run();
+        assert!(world.sent_by(Engine::Codex)[0].contains(&answer));
+        assert_eq!(context.state.lock().unwrap().lends.is_empty(), !lent);
         world.done(Engine::Codex, 40);
         if changed {
             world.github.edit(40, |read| {
@@ -3348,7 +3354,7 @@ fn a_review_after_locking_and_disabling_never_gets_the_past_answer() {
             state.status.enabled = false;
         }
         world.run();
-        assert_eq!(world.merges().is_empty(), changed);
+        assert_eq!(world.merges().is_empty(), lent || changed);
         for asked in world.bot.asked.lock().unwrap().iter() {
             assert!(!asked.contains(&answer), "{asked}");
         }

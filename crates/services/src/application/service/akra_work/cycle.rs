@@ -17,7 +17,7 @@ use super::dot_throw::{
 use super::hand_over::{CODEX_LENT, HandOver, HandOverError, HandOverService};
 use super::look::next_deadline;
 use super::review::{ReviewOutcome, ReviewRequest, ReviewService};
-use super::unclean::{Locks, Origins, Projects, Unclean, shown_by};
+use super::unclean::{Locks, Origins, Projects, Unclean, may_hold, shown_by};
 use crate::application::port::inbound::project_context_port::{
     LendResponse, ProjectContextError, ProjectContextPort,
 };
@@ -52,6 +52,8 @@ const RECHECK_MS: i64 = 5 * 60_000;
 const REVIEW_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const REVIEW_TIMEOUT_MS: i64 = 10 * 60_000;
 const READ_TRIES: usize = 8;
+/// 검토할 변경에 빌려준 글이 있거나, 있는지 확인할 수 없다.
+const LOCKED_CHANGE: &str = "변경에 잠기거나 잊은 프로젝트의 글이 들어 있거나 들어 있는지 확인할 수 없어 검토를 멈췄으니, 변경에서 그 글을 빼거나 맥락을 켜 주세요. 잊은 프로젝트의 글이면 직접 보고 말씀해 주세요.";
 /// 조각이 아니라 일 전체에 대한 물음이다.
 pub(super) const WHOLE: &str = "whole";
 /// 예산이 끝나 멈춘 물음이다. 이것에만 이어서 하는 선택지가 있다.
@@ -148,9 +150,14 @@ impl ReviewContext {
     fn new(now: &Now, port: Option<Arc<dyn ProjectContextPort>>) -> Self {
         let mut builders = Vec::new();
         let mut granted = Vec::new();
+        let mut seen = Origins::of(&now.work, &now.attempts).into_all();
         // 고치거나 넘긴 뒤에도 앞 시도의 코드가 남는다. 닫힌 시도까지 전부 본다.
         for attempt in now.attempts.iter().filter(|a| a.role == Role::Build) {
             builders.push(attempt.id.clone());
+            if never_sent(attempt) {
+                continue;
+            }
+            seen.append(&mut may_hold(attempt));
             match &attempt.granted_projects {
                 Some(projects) => {
                     let projects = projects.iter().cloned();
@@ -161,8 +168,7 @@ impl ReviewContext {
             }
         }
         let decisions = now.work.decisions.iter();
-        let mut seen = Origins::of(&now.work, &now.attempts).into_all();
-        // Codex 에게 빌려준 것은 시도가 아니라 맥락의 장부에 있다. 만든 코드에 그 글이 있을 수 있다.
+        // 옛 장부의 Codex 의 시도에는 빌려준 것이 적혀 있지 않다. 맥락의 장부에는 있다.
         let lends = match &port {
             Some(port) if !builders.is_empty() => port.lends(&builders),
             _ => Ok(LendResponse::default()),
@@ -188,8 +194,8 @@ impl ReviewContext {
         }
     }
 
-    /// 검토에 넘어가면 안 되는 글이다. 맥락을 쓰지 않는 일이면 없다.
-    fn locked_texts(&self) -> Result<Option<Vec<String>>> {
+    /// 검토에 넘어가면 안 되는 글이다. 맥락을 쓰지 않는 일이면 없다. `of_change` 이면 만든 변경을 넘긴다.
+    fn locked_texts(&self, of_change: bool) -> Result<Option<Vec<String>>> {
         let port = self.port.as_deref();
         let enabled = port.map_or(Ok(false), |port| port.status().map(|it| it.enabled))?;
         let lends = match port {
@@ -205,6 +211,12 @@ impl ReviewContext {
             self.granted.iter().all(recorded),
             super::prompt::ProtectedInput
         );
+        // 열려 있을 때 빌려준 것도, 지금 보일 수 없으면 기록에서 그 글을 읽을 수 있어야 한다 (#4732).
+        let locks = Locks::new(port);
+        let sent = |it: &&Attempt| it.role == Role::Build && !never_sent(it);
+        for attempt in self.attempts.iter().filter(|_| of_change).filter(sent) {
+            anyhow::ensure!(!locks.lost(attempt, &lends)?, super::prompt::ProtectedInput);
+        }
         let Some(port) = port.filter(|_| enabled || !self.past.is_empty()) else {
             return Ok(None);
         };
@@ -224,6 +236,12 @@ fn was_lent(attempt: &Attempt) -> bool {
     attempt.id.ends_with(CODEX_LENT) || first.is_some_and(|it| it.text.contains(DATA_HEADER))
 }
 
+/// 보내지 않은 것이 분명한 시도이다. 만든 코드가 없다.
+fn never_sent(attempt: &Attempt) -> bool {
+    let throw = attempt.throw.as_ref();
+    throw.is_some_and(|it| it.messages.iter().all(|message| message.not_sent))
+}
+
 /// 순환이 부르는 봇에게 보낼 글이 나온 프로젝트이다. 보내기 바로 앞에서 다시 본다 (#4704). 읽지 못했으면 오류이다: 부르는 쪽은
 /// 아무것도 적지 않고, 호스트가 쉬었다가 다시 부르며 사람에게 알린다.
 pub(super) fn seen() -> Result<(Projects, Option<Arc<dyn ProjectContextPort>>)> {
@@ -241,12 +259,13 @@ pub(super) fn unclean(work: &Work) -> Result<Unclean> {
         .unwrap_or_else(|_| Ok(Unclean::default()))
 }
 
-/// 있으면 맥락을 쓰는 일의 검토이다: 만든 봇의 설명과 빌린 조각을 빼고, 여기 있는 잠긴 글이 들어가면 멈춘다.
-pub(super) fn review_materials(work: &Work) -> Result<Option<Vec<String>>> {
+/// 있으면 맥락을 쓰는 일의 검토이다: 만든 봇의 설명과 빌린 조각을 빼고, 여기 있는 잠긴 글이 들어가면 멈춘다. 만든 변경을 넘기는데
+/// (`of_change`) 그 안에 무엇이 있을지 모르면 여기서 멈춘다.
+pub(super) fn review_materials(work: &Work, of_change: bool) -> Result<Option<Vec<String>>> {
     let locked = REVIEW_CONTEXT
         .try_with(|ctx| {
             anyhow::ensure!(ctx.work_id == work.id, super::prompt::ProtectedInput);
-            ctx.locked_texts()
+            ctx.locked_texts(of_change)
         })
         .unwrap_or(Ok(None))?;
     // 꺼도, 잊어도, 보기만 하고 빌리지 않았어도 맥락을 쓴 일이다.
@@ -585,18 +604,16 @@ impl CycleService<'_> {
             pull_fixes: built.fixes(),
         };
         let unchanged = || (self.unchanged)(Some(built.builder)).unwrap_or(false);
-        let reviewed = match self.review.run_guarded(
-            request,
-            cancel,
-            REVIEW_TIMEOUT,
-            self.now,
-            unchanged,
-        ) {
-            Err(error) if error.is::<super::prompt::ProtectedInput>() => {
-                return Ok(Act::Ask("변경에 잠긴 프로젝트의 글이 들어 있거나 들어 있는지 확인할 수 없어 검토를 멈췄으니, 변경에서 그 글을 빼거나 맥락을 켜 주세요.".into()));
-            }
-            result => result?,
-        };
+        let reviewed =
+            match self
+                .review
+                .run_guarded(request, cancel, REVIEW_TIMEOUT, self.now, unchanged)
+            {
+                Err(error) if error.is::<super::prompt::ProtectedInput>() => {
+                    return Ok(Act::Ask(LOCKED_CHANGE.into()));
+                }
+                result => result?,
+            };
         match reviewed {
             ReviewOutcome::Merge(Merge::Merged { merge_sha }) => {
                 self.merged(built, merge_sha.as_str())
