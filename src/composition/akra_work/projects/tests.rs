@@ -243,10 +243,18 @@ fn windows_case_long_paths_and_a_junction_to_one_checkout_are_one_choice() {
     assert!(resolve_selected(&p, None, github).is_ok());
     fs::remove_dir(junction).unwrap();
 
-    let long_name = std::iter::repeat_n("abcdefghi", 27)
+    let long_name = std::iter::repeat_n("a-long-directory-for-a-local-sample-project", 7)
         .collect::<Vec<_>>()
         .join("\\");
-    let long = root.repo(&long_name);
+    root.repo("short");
+    let dst = root.0.join(&long_name);
+    fs::create_dir_all(dst.parent().unwrap()).unwrap();
+    fs::rename(root.0.join("short"), &dst).unwrap();
+    let long = root.folder(&long_name);
     assert!(place_path(&long).len() > 260);
-    assert!(resolve_selected(&project(vec![long]), None, github).is_ok());
+    let (_, found) = resolve_selected(&project(vec![long]), None, github).unwrap();
+    assert_eq!(
+        fs::canonicalize(&found.workspace.0).unwrap(),
+        fs::canonicalize(dst).unwrap()
+    );
 }

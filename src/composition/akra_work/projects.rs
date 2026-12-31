@@ -103,16 +103,48 @@ fn original(project: &Project) -> Result<Checkout, Issue> {
         {
             return Err(Issue::Changed);
         }
-        let checkout = Checkout {
-            root: root.to_owned(),
-            local,
-        };
+        #[cfg(windows)]
+        let root = git_folder(root, &real)?;
+        #[cfg(not(windows))]
+        let root = root.to_owned();
+        let checkout = Checkout { root, local };
         if chosen.as_ref().is_some_and(|other| other != &checkout) {
             return Err(Issue::Ambiguous);
         }
         chosen = Some(checkout);
     }
     chosen.ok_or(missing)
+}
+
+/// Git for Windows 는 core.longpaths 가 켜져도 긴 경로로 chdir 하지 못한다.
+/// Windows 가 돌려준 짧은 이름이 같은 원본을 여는 경우에만 인자로 쓴다.
+#[cfg(windows)]
+fn git_folder(root: &str, real: &Path) -> Result<String, Issue> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+    if root.encode_utf16().count() < 260 {
+        return Ok(root.into());
+    }
+    let input: Vec<_> = real.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: input is NUL-terminated and a null buffer requests the length.
+    let size = unsafe { GetShortPathNameW(input.as_ptr(), std::ptr::null_mut(), 0) };
+    if size == 0 {
+        return Err(Issue::NoFolder);
+    }
+    let mut buffer = vec![0; size as usize];
+    // SAFETY: the output buffer has the exact number of UTF-16 units requested above.
+    let n = unsafe { GetShortPathNameW(input.as_ptr(), buffer.as_mut_ptr(), size) };
+    if n == 0 || n >= size {
+        return Err(Issue::NoFolder);
+    }
+    let short = String::from_utf16(&buffer[..n as usize]).map_err(|_| Issue::NoFolder)?;
+    let short = short.strip_prefix(r"\\?\").unwrap_or(&short);
+    if short.encode_utf16().count() >= 260
+        || std::fs::canonicalize(short).ok().as_deref() != Some(real)
+    {
+        return Err(Issue::NoFolder);
+    }
+    Ok(short.into())
 }
 
 /// 읽는 origin, origin 의 모든 push URL, 배달용 push 대상이 하나임을 확인한다.
