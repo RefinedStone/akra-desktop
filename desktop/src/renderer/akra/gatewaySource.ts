@@ -1,4 +1,4 @@
-import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, LISTENING, type AnswerParams, type AssignmentParams, type ReadResult, type Said, type SayParams, type SayResult, type StopResult, type WorkView } from "../../shared/akraWork";
+import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, LISTENING, type AnswerParams, type AssignmentParams, type ReadResult, type SayParams, type SayResult, type StopResult, type WorkView } from "../../shared/akraWork";
 import { PROJECT_CHANGED, type ProjectChanged } from "../../shared/projectContext";
 import { isDefiniteRejection, JsonRpcError, type JsonRpcClient } from "../rpc/jsonRpcClient";
 import { AkraWriteNotSent, installAkraSurface, useAkraSurface, type AkraSurfaceSource, type Resend } from "./akraSurface";
@@ -61,16 +61,22 @@ function combine(previous: ReadResult, next: ReadResult): ReadResult {
   if (!Array.isArray(next?.said) || !Array.isArray(next.works)) throw new Error("Invalid Akra snapshot");
   if (next.projects !== undefined && (!Array.isArray(next.projects) || !Array.isArray(next.parts) ||
       !next.others || !Number.isSafeInteger(next.lockChanges) || next.lockChanges! < 0)) throw new Error("Invalid project snapshot");
+  const proofs = { ...previous.deliveryProofs };
   const lines = new Map(previous.said.map(line => [line.number, line]));
   for (const line of next.said) {
     if (!Number.isSafeInteger(line.number) || line.number <= 0 || typeof line.text !== "string") throw new Error("Invalid speech number");
     lines.set(line.number, line);
+    // 본문과 함께 교체한다. 겹쳐 읽은 번호에 옛 폴더의 확인을 남기지 않는다.
+    const proof = next.projects && next.deliveryProofs?.[line.number];
+    if (proof !== undefined && line.who === "me" && line.workspace === null) proofs[line.number] = proof;
+    else delete proofs[line.number];
   }
   return {
     answering: next.answering === true, listening: LISTENING.find(state => state === next.listening),
     oldCodex: typeof next.oldCodex === "string" ? next.oldCodex : undefined,
     // 말만 증분이다. 빈 탭은 켜짐이고 네 칸이 없을 때만 이전 화면이다.
     ...(next.projects !== undefined && { projects: next.projects, others: next.others, lockChanges: next.lockChanges, parts: next.parts }),
+    ...(Object.keys(proofs).length > 0 && { deliveryProofs: proofs }),
     works: next.works, said: [...lines.values()].sort((a, b) => a.number - b.number),
   };
 }
@@ -82,8 +88,12 @@ async function observed(row: Pending, snapshot: ReadResult): Promise<number> {
     if (!work || work.questions.some(q => q.id === question[1])) return 0;
   }
   const candidates = snapshot.said.filter(line => line.number > row.after && line.who === "me" && (!question || line.workId === question[0]));
-  const matches = async (line: Said) => (await fingerprint(line.text, question ? line.workId : line.workspace)) === row.fingerprint;
-  for (const line of candidates) if (await matches(line)) return line.number;
+  for (const line of candidates) {
+    // 가린 폴더는 폴더 없이 보낸 말과 다르다. 질문의 답은 언제나 일 번호로 확인한다.
+    const proof = question ? undefined : snapshot.deliveryProofs?.[line.number];
+    const actual = proof ?? await fingerprint(line.text, question ? line.workId : line.workspace);
+    if (actual === row.fingerprint) return line.number;
+  }
   return 0;
 }
 
@@ -103,7 +113,7 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
   // own RPC. Retain a copy until this reader sees the matching line too.
   const tracked = new Map<string, Pending>();
   let retry: ReturnType<typeof setTimeout> | undefined;
-  let retries = 0;
+  let retries = 0, catalogRetries = 0;
 
   const after = () => snapshot.said.at(-1)?.number ?? 0;
   const isCurrent = () => !disposed && useAkraSurface.getState().source === source;
@@ -179,7 +189,7 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
     whole = true;
     if (snapshot.projects === undefined) return;
     snapshot = {
-      ...snapshot, projects: [], parts: [], works: [], others: { count: 0, working: 0 }, lockChanges,
+      ...snapshot, deliveryProofs: undefined, projects: [], parts: [], works: [], others: { count: 0, working: 0 }, lockChanges,
       said: snapshot.said.filter(line => line.who === "me").map(line => ({
         ...line, workspace: null, projectCandidates: undefined, readPieces: undefined,
       })),
@@ -191,11 +201,11 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
   async function refresh() {
     dirty = true;
     if (reading || disposed) return;
-    clearTimeout(retry);
     reading = true;
     try {
       while (dirty && !disposed) {
         dirty = false;
+        clearTimeout(retry);
         const before = readJournal(storage).rows.filter(row => !sending.has(row.id));
         if (isCurrent() && Object.keys(useAkraSurface.getState().resends).length) useAkraSurface.setState({ resends: {} });
         const all = whole;
@@ -211,7 +221,8 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
           throw new Error("Stale project snapshot");
         }
         // 알림보다 읽기 답이 앞설 수도 있다. 잠금이 달라진 증분을 옛 말에 붙이지 않는다.
-        if (cursor && (delta.lockChanges !== undefined && delta.lockChanges > lockChanges ||
+        const unreadable = delta.projects?.some(project => project.reason === "unreadable");
+        if (cursor && (unreadable || delta.lockChanges !== undefined && delta.lockChanges > lockChanges ||
             (snapshot.projects === undefined) !== (delta.projects === undefined))) {
           invalidate(delta.lockChanges ?? lockChanges);
           dirty = true;
@@ -228,6 +239,10 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
         if (accepted !== lockChanges) continue;
         snapshot = next;
         retries = 0;
+        // 목록을 다시 읽으면 이전 답의 가림도 바뀐다. 자동 재시도는 두 번만 한다.
+        whole = !!unreadable;
+        if (!unreadable) catalogRetries = 0;
+        else if (!dirty && catalogRetries < 2) retry = setTimeout(() => void refresh(), 250 * ++catalogRetries);
         const resends = dirty ? {} : offers;
         const locks = readJournal(storage).rows;
         if (!uninstall) {

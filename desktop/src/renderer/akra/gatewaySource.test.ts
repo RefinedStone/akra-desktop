@@ -151,7 +151,8 @@ it("reconciles the original choice after restart and never resends on missing ac
   g.start();
   await vi.waitFor(() => expect(state().answers[key]).toBe("unknown"));
   await answerQuestion(state().source!, key, params);
-  g.api.read = async () => ({ works: feature.works, said: [{ ...feature.said[2]!, text: "체험 소개 바로 아래" }] });
+  const reply = { ...feature.said[2]!, text: "체험 소개 바로 아래", workspace: null };
+  g.api.read = async () => ({ ...multiple(1), works: feature.works, said: [reply], deliveryProofs: { [reply.number]: "different" } });
   g.change();
   await vi.waitFor(() => expect(state().answers[key]).toBe("sent"));
   expect(g.calls.filter(m => m === methods.answer)).toHaveLength(1);
@@ -603,4 +604,58 @@ it("requires both the work revision and the exact generation for a correction", 
   ]) await expect(source.say({ ...params, assignment: { ...assignment, ...bad } })).rejects.toBeInstanceOf(AkraWriteNotSent);
   await source.say(params);
   expect(g.writes).toEqual([params]);
+});
+
+it.each([["/sample/달빛", true], ["/sample/blue", false], [null, false]] as const)(
+  "reconciles a lost ACK for %s across restart using only the masked line's original proof", async (path, matched) => {
+    const g = setup();
+    const data: ReadResult = JSON.parse(raw).manyProjects.read;
+    const first = data.said[0]!;
+    g.api.write = async () => { throw new Error("disconnected"); };
+    const stop = g.start();
+    await vi.waitFor(() => expect(state().source).not.toBeNull());
+    setDraft(first.text);
+    await sendDraft(state().source!, path);
+    expect(state().sendFailed).toBe("unknown");
+    stop();
+    g.api.read = async () => data;
+    g.start();
+    await vi.waitFor(() => expect(state().source?.getSnapshot().deliveryProofs).toEqual(data.deliveryProofs));
+    expect(state().sendFailed).toBe(matched ? null : "unknown");
+    expect(g.writes).toHaveLength(1);
+  });
+
+it("keeps delivery evidence by speech number across deltas, replaces it with the line and resets it on lock", async () => {
+  const g = setup();
+  const data: ReadResult = JSON.parse(raw).manyProjects.read;
+  g.api.read = async () => data;
+  g.start();
+  await vi.waitFor(() => expect(state().source?.getSnapshot().deliveryProofs).toEqual(data.deliveryProofs));
+  const source = state().source!;
+  const line = { ...data.said[0]!, number: 3 };
+  g.api.read = async () => ({ ...data, said: [line], deliveryProofs: { 3: "new", 4: "absent" } });
+  g.change();
+  await vi.waitFor(() => expect(source.getSnapshot().deliveryProofs).toEqual({ ...data.deliveryProofs, 3: "new" }));
+  g.api.read = async () => ({ ...data, said: [{ ...line, workspace: "/other" }], deliveryProofs: undefined });
+  g.change();
+  await vi.waitFor(() => expect(source.getSnapshot().deliveryProofs).toEqual(data.deliveryProofs));
+  g.lockChanged(data.lockChanges! + 1);
+  expect(source.getSnapshot().deliveryProofs).toBeUndefined();
+});
+
+it("replaces the transcript on a catalog failure and restores it on a fresh complete read", async () => {
+  const g = setup();
+  const data = multiple(0);
+  g.api.read = async () => data;
+  g.start();
+  await vi.waitFor(() => expect(state().source?.getSnapshot()).toEqual(data));
+  const source = state().source!;
+  const hidden = { ...multiple(1), lockChanges: 0 };
+  g.api.read = async after => ({ ...hidden, projects: [{ ...hidden.projects![0]!, reason: "unreadable" }], said: after ? [] : hidden.said });
+  g.change();
+  await vi.waitFor(() => expect(source.getSnapshot().projects?.[0]?.reason).toBe("unreadable"));
+  expect(JSON.stringify(source.getSnapshot())).not.toContain("민트 서점");
+  g.api.read = async () => data;
+  await vi.waitFor(() => expect(source.getSnapshot()).toEqual(data));
+  expect(g.reads).toEqual([0, 2, 0, 0]);
 });
