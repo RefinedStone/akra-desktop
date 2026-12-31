@@ -42,20 +42,22 @@ export function talkedProjects(said: readonly Said[]): string[] {
   return [...new Set(said.toReversed().flatMap((line) => [...(line.projectId ? [line.projectId] : []), ...(line.readPieces ?? []).map((piece) => piece.projectId)]))];
 }
 
-export function projectOf(context: ListContextResult | null, projectId: string): Project | undefined {
+export function projectOf(context: ListContextResult | null | undefined, projectId: string): Project | undefined {
   return context?.projects.find(({ project }) => project.id === projectId)?.project;
 }
 
 /** `stale` 은 다시 읽지 못한 앞의 목록이다. 그 뒤에 잠갔을 수 있다. */
 export interface ContextSnapshot extends ListContextResult { readonly stale?: true }
+/** null 은 맥락이 꺼졌거나 맥락을 모르는 Gateway 이다. undefined 는 아직 모르는 것이다: 읽기 전이거나 읽지 못했다. */
+export type KnownContext = ContextSnapshot | null | undefined;
 
 /** 그 프로젝트가 지금 풀려 있다고 알지 못한다. 잠금, 잊음, 꺼짐, 아직 읽지 못함이다. */
-const mayBeLocked = (context: ContextSnapshot | null, projectId: string): boolean =>
+const mayBeLocked = (context: KnownContext, projectId: string): boolean =>
   !!context?.stale || projectOf(context, projectId)?.locked !== false;
 
 /** 한 장의 부분, 조각, 결정의 `id` 이다. 보일 수 없는 프로젝트를 본 봇이 썼는가. 답으로 채우지 않았어도 글에는 적었을 수 있고, 봇은
  * 답을 풀어 쓰므로 글을 견주지 않는다. */
-export const hidesText = (context: ContextSnapshot | null, { pastProjects = {} }: WorkView, id: string): boolean =>
+export const hidesText = (context: KnownContext, { pastProjects = {} }: WorkView, id: string): boolean =>
   (pastProjects[id] ?? []).some((projectId) => mayBeLocked(context, projectId));
 
 /** 화면에 적을 프로젝트의 이름이다. 잠긴 프로젝트는 이름 대신 잠겼다고만 한다. 목록에 없으면 이름을 모른다. */
@@ -71,9 +73,10 @@ export function projectOfWork(context: ListContextResult | null, { repository }:
   return here.length === 1 ? here[0]!.project : undefined;
 }
 
-/** 일의 프로젝트 이름이다. 맥락이 꺼져 있으면 일에 적힌 이름 그대로이고, 켜져 있으면 풀려 있다고 아는 때만 그 이름이다. */
-export function workProjectName(context: ListContextResult | null, work: Work): string {
-  if (!context) return work.project;
+/** 일의 프로젝트 이름이다. 맥락이 꺼져 있다고 알면 일에 적힌 이름 그대로이고, 켜져 있으면 풀려 있다고 아는 때만 그 이름이다. */
+export function workProjectName(context: KnownContext, work: Work): string {
+  if (context === null) return work.project;
+  if (!context || context.stale) return t("akra.context.checkingProject");
   const project = projectOfWork(context, work);
   return project ? project.locked ? t("akra.context.locked") : work.project : t("akra.context.unknownProject");
 }

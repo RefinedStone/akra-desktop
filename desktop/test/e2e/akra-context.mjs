@@ -50,7 +50,7 @@ let said = [
   line(7, "me", "말랭이 체험", { projectId: "mallang" }),
   line(8, "akra", "예약 페이지까지 됐습니다. 결제가 없어서 아직 돈을 받을 수 없습니다.", { readPieces: read("m-now", "m-size", "l-push") }),
 ];
-let works = [], enabled = false, listFails = false, refuse, says = [], unknownThread = false;
+let works = [], enabled = false, listFails = false, statusAfter, refuse, says = [], unknownThread = false;
 const asked = [], turnPages = [];
 const lends = [["attempt-dev", ["k-pay", "m-now", "l-push"]], ["attempt-price", ["m-size"]]];
 const turns = Array.from({ length: 80 }, (_, index) => 80 - index).map((number) => ({
@@ -66,7 +66,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
   },
   projectReply(method, params) {
     asked.push({ method, params });
-    if (method === "akra/project/status") return { result: { enabled, progress: { state: "done", readTalks: 122, failedTalks: 0, totalTalks: 122 } } };
+    if (method === "akra/project/status") return { result: { enabled, progress: { state: "done", readTalks: 122, failedTalks: 0, totalTalks: 122 } }, replyAfter: statusAfter };
     if (method === "akra/project/list" && listFails) return { error: { code: -32000, message: "fixture" } };
     if (method === "akra/project/list") return { result: { projects, pieces: enabled ? pieces : [] } };
     if (method === "akra/project/lends") return { result: { lends: lends.filter(([id]) => params.attemptIds.includes(id))
@@ -410,12 +410,45 @@ try {
   }
   passed("a part that a bot wrote from a past answer is hidden while that answer cannot be shown");
 
+  // 새로 접속했다. 첫 목록이 오기 전이거나 읽지 못했으면 일의 이름을 보이지 않는다. 그 사이에 잠갔을 수 있다.
+  const reopen = async () => { gateway.disconnectClients(); await at("akra-open").waitFor({ state: "hidden" }); await open(); };
+  const named = async (text) => {
+    await sheet.getByText(text, { exact: true }).waitFor();
+    assert.equal((await page.content()).includes("sample/mallang"), text === "sample/mallang", text);
+  };
+  const late = async () => {
+    let answer;
+    statusAfter = new Promise((done) => { answer = done; });
+    await reopen();
+    await named("프로젝트 확인 중");
+    statusAfter = undefined;
+    answer();
+  };
+  await named("sample/mallang");
+  projects[1].project.locked = true;
+  await late();
+  await named("잠긴 프로젝트");
+  listFails = true;
+  await reopen();
+  await named("프로젝트 확인 중");
+  await shot("name-unknown");
+  listFails = false;
+  projects[1].project.locked = false;
+  await back();
+  await named("sample/mallang");
+  enabled = false;
+  await late();
+  await named("sample/mallang");
+  assert.equal(await at("akra-map-toggle").count(), 0);
+  enabled = true;
+  await back();
+  await at("akra-map-toggle").waitFor();
+  passed("a work is named only after the first list says that its project is open, or that context is off");
+
   // 끄면 저절로 사라진다. 다시 접속해도 고치던 글은 남는다.
   await tool("한 번에 8명", "edit");
   await field.fill("한 번에 10명까지 받는다");
-  gateway.disconnectClients();
-  await at("akra-open").waitFor({ state: "hidden" });
-  await open();
+  await reopen();
   assert.equal(await field.inputValue(), "한 번에 10명까지 받는다");
   await at("akra-edit-cancel").click();
   enabled = false;

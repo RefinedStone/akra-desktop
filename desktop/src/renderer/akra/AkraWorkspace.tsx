@@ -9,7 +9,7 @@ import { useSettings } from "../session/settingsStore";
 import { MOD_KEY } from "../session/modifierKey";
 import { activeWork, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, setPartOpen, shownEdits, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { Candidates, ContextList, ContextMap, ReadContext, type OpenSource } from "./AkraContext";
-import { type ContextSnapshot, hidesText, projectOf, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
+import { hidesText, type KnownContext, projectOf, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
 import { SheetBody } from "./SheetBody";
 import "./akra.css";
 
@@ -45,7 +45,7 @@ function StopWork({ view, source }: { view: WorkView; source: AkraSurfaceSource 
     </div>;
 }
 
-function Sheet({ view, source, context, children }: { view: WorkView; source: AkraSurfaceSource; context: ContextSnapshot | null; children?: ReactNode }) {
+function Sheet({ view, source, context, children }: { view: WorkView; source: AkraSurfaceSource; context: KnownContext; children?: ReactNode }) {
   const folds = useAkraSurface((state) => state.folds);
   const [opening, setOpening] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -121,7 +121,7 @@ function Choice({ workId, question, hidden, source }: { workId: string; question
 }
 
 /** 말 하나이다. 맥락이 켜져 있을 때만 읽은 맥락과 고를 프로젝트가 붙는다. */
-function Line({ line, said, context, source, open }: { line: Said; said: readonly Said[]; context: ListContextResult | null; source: AkraSurfaceSource; open: OpenSource }) {
+function Line({ line, said, context, source, open }: { line: Said; said: readonly Said[]; context: ListContextResult | null | undefined; source: AkraSurfaceSource; open: OpenSource }) {
   const text = <p className={line.who === "me" ? "akra-me" : "akra-reply"} data-said={line.number}>{line.text}</p>;
   if (!context) return text;
   return <>
@@ -163,7 +163,7 @@ export function AkraWorkspace({ source, workspace, picker }: {
     return () => window.removeEventListener("focus", read);
   }, [source.context, contextLine]);
   const [structure, setStructure] = useState(false);
-  const map = structure && context !== null;
+  const map = structure && !!context;
   // 고치는 중이면 그 프로젝트에 머문다. 새 답이 와도 쓰던 글이 화면에서 사라지지 않는다.
   const edits = useAkraSurface((state) => state.edits);
   const contextProject = shownEdits(edits, context)[0]?.piece.projectId ?? talkedProjects(snapshot.said).find((id) => projectOf(context, id));

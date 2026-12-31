@@ -135,7 +135,7 @@ function ListedRow({ listed: { piece, status }, generation, source, open }: { li
 }
 
 /** 한 프로젝트의 맥락 목록이다. */
-export function ContextList({ projectId, context, source, open }: { projectId: string; context: ListContextResult | null; source: ContextSource; open: OpenSource }) {
+export function ContextList({ projectId, context, source, open }: { projectId: string; context: ListContextResult | null | undefined; source: ContextSource; open: OpenSource }) {
   const edits = useAkraSurface((state) => state.edits);
   const listed = context?.projects.find(({ project }) => project.id === projectId);
   const pieces = listed && !listed.project.locked ? context!.pieces.filter(({ piece }) => piece.projectId === projectId).sort((a, b) => pieceAt(b.piece) - pieceAt(a.piece)) : [];
