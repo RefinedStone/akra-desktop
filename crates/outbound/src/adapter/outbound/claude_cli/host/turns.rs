@@ -83,7 +83,7 @@ impl TurnReader {
             return Ok(false);
         };
         let whole = whole_lines(new);
-        if !self.add(&new[..whole]) {
+        if !self.add(&new[..whole])? {
             return Ok(false);
         }
         self.offset += whole as u64;
@@ -92,17 +92,17 @@ impl TurnReader {
         Ok(true)
     }
 
-    fn add(&mut self, bytes: &[u8]) -> bool {
-        let rows = rows(bytes);
+    fn add(&mut self, bytes: &[u8]) -> io::Result<bool> {
+        let rows = rows(bytes)?;
         if !self.branch.extend(&rows) {
-            return false;
+            return Ok(false);
         }
         for (_, range) in rows.iter().filter(|(row, _)| row.shown) {
             if let Ok(line) = serde_json::from_slice(&bytes[range.clone()]) {
                 self.put(&line);
             }
         }
-        true
+        Ok(true)
     }
 
     pub(super) fn describe(&self, record: &mut RecordThread) {
@@ -263,27 +263,31 @@ fn whole_lines(bytes: &[u8]) -> usize {
     }
 }
 
-fn rows(bytes: &[u8]) -> Vec<(Row, Range<usize>)> {
+/// 다 쓰지 않은 줄은 JSON 이 아니므로 빠진다.
+pub(super) fn rows(mut lines: impl BufRead) -> io::Result<Vec<(Row, Range<usize>)>> {
     let mut rows = Vec::new();
-    let (mut rest, mut line, mut start) = (bytes, Vec::new(), 0);
+    let (mut line, mut start) = (Vec::new(), 0);
     // `slice::split` 은 최적화하지 않은 빌드에서 바이트마다 함수를 부른다. 개발하는 사람은 그 빌드를 쓴다.
-    while let Ok(length @ 1..) = rest.read_until(b'\n', &mut line) {
+    loop {
+        let length = lines.read_until(b'\n', &mut line)?;
+        if length == 0 {
+            return Ok(rows);
+        }
         if let Ok(row) = Row::read(&line) {
             rows.push((row, start..start + length));
         }
         start += length;
         line.clear();
     }
-    rows
 }
 
 /// 줄에서 가지를 정하는 데 드는 것이다.
-struct Row {
+pub(super) struct Row {
     /// 화면이 쓰는 줄이다. 나머지는 훅의 기록과 요청의 사본 등이고, 기록의 3분의 1쯤이다.
-    shown: bool,
-    uuid: Option<String>,
+    pub shown: bool,
+    pub uuid: Option<String>,
     parent: Option<String>,
-    message: Option<String>,
+    pub message: Option<String>,
 }
 
 impl Row {
@@ -333,13 +337,13 @@ impl Row {
 
 /// 마지막 줄에서 부모를 따라간 줄이다. 사용자가 되돌린 가지는 들지 않는다.
 #[derive(Default)]
-struct Branch {
+pub(super) struct Branch {
     /// 처음부터 마지막 줄까지이다.
     chain: Vec<Link>,
     /// `chain` 의 id 이다.
-    lines: HashSet<String>,
+    pub lines: HashSet<String>,
     /// 그 줄들의 API 메시지 id 이다.
-    messages: HashSet<String>,
+    pub messages: HashSet<String>,
     /// 가지에서 빠지면 이미 읽은 턴이 달라지는 줄이다.
     fixed: HashSet<String>,
     /// 가지 밖의 줄도 든다.
@@ -358,7 +362,7 @@ impl Branch {
     }
 
     /// 새 줄을 잇는다. 이미 읽은 턴이 달라지면 아무것도 바꾸지 않고 `false` 이다.
-    fn extend(&mut self, rows: &[(Row, Range<usize>)]) -> bool {
+    pub(super) fn extend(&mut self, rows: &[(Row, Range<usize>)]) -> bool {
         let rows: Vec<(&str, &Row)> = rows
             .iter()
             .filter_map(|(row, _)| Some((row.uuid.as_deref()?, row)))

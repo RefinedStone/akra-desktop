@@ -152,6 +152,14 @@ impl HostState {
         })
     }
 
+    /// 이 host 가 시작했거나 이은 대화이다. 세션의 id 와 대화의 id 이다.
+    pub(super) fn sessions(&self) -> HashMap<String, String> {
+        let threads = self.store.threads().iter().map(|thread| &thread.record);
+        threads
+            .map(|record| (record.session_id.clone(), record.id.clone()))
+            .collect()
+    }
+
     pub(super) fn connect(&mut self, outbox: UnboundedSender<String>) -> ConnectionId {
         self.next_connection += 1;
         self.connections.insert(self.next_connection, outbox);

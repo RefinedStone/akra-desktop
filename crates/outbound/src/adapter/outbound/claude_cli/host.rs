@@ -10,6 +10,7 @@ mod search;
 mod settings;
 mod state;
 mod store;
+mod talk;
 #[cfg(all(test, unix))]
 mod tests;
 mod turns;
@@ -35,6 +36,7 @@ use self::search::Search;
 use self::settings::TurnSettings;
 use self::state::{HostState, MAX_MESSAGE_BYTES};
 use self::store::TurnStatus;
+pub use self::talk::ClaudeTalks;
 use super::process::{ClaudeProcess, ProcessOutput};
 use super::stream::{self, ClaudeEvent};
 use super::{ClaudeCliWorkerAdapter, Session, Turn, TurnIdentity, terminal_outcome};
@@ -56,6 +58,7 @@ const CONVERSATION_INSTRUCTION: &str = "The user talks to you in Akra Desktop. S
 
 pub struct ClaudeGatewayUpstream {
     host: Arc<ClaudeHost>,
+    claude_config_dir: PathBuf,
     started_at: String,
     generation: watch::Sender<u64>,
 }
@@ -120,13 +123,20 @@ impl ClaudeGatewayUpstream {
                 prompt_suggestions,
                 state: Mutex::new(HostState::open(
                     directory,
-                    ClaudeRecords::new(claude_config_dir),
+                    ClaudeRecords::new(claude_config_dir.clone()),
                 )?),
                 searching: Mutex::new(()),
             }),
+            claude_config_dir,
             started_at: chrono::Utc::now().to_rfc3339(),
             generation: watch::channel(0).0,
         })
+    }
+
+    /// 이 PC 의 Claude Code 대화에서 말만 읽는 길이다. 만들 때는 기록을 읽지 않는다.
+    pub fn talks(&self) -> ClaudeTalks {
+        let records = ClaudeRecords::new(self.claude_config_dir.clone());
+        ClaudeTalks::new(self.host.clone(), records)
     }
 }
 
