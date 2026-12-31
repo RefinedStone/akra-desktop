@@ -808,8 +808,8 @@ impl ProjectContextCollectService {
             let Some(project) = project else {
                 // The folder can be moved again. Then nothing tells its identity, so the marker keeps the talk itself.
                 let marker = forgotten_folders.get(&talk.cwd);
-                let marker = marker.filter(|_| ledger.enabled && checkpoint.is_none());
-                if let Some(marker) = marker.filter(|_| !forgotten(&markers, "", &key)) {
+                let is_new = ledger.enabled && !forgotten(&markers, "", &key);
+                if let Some(marker) = marker.filter(|_| is_new) {
                     self.store.forget_talk(marker, &key).map_err(storage)?;
                 }
                 continue;
