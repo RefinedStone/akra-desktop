@@ -174,7 +174,12 @@ impl Ledger {
         input: SpecialistInput<'_>,
         models: &[ModelChoice],
     ) -> anyhow::Result<Receipt> {
-        SpecialistService { ledger: self, bot }.run(
+        SpecialistService {
+            check_project: None,
+            ledger: self,
+            bot,
+        }
+        .run(
             SpecialistRequest {
                 work_id: &self.work.id,
                 attempt_id: &self.attempt.id,

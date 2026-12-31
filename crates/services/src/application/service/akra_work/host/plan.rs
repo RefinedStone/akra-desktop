@@ -37,7 +37,7 @@ impl AkraWorkHost {
     }
 
     /// 기획의 다음 하나를 한다. 모델을 기다린다. `cancel` 은 이번 한 번만의 것이다.
-    pub(super) fn plan(&self, work_id: &str, cancel: &AtomicBool) -> Result<Step> {
+    pub(super) fn plan(&self, work: &super::Work, cancel: &AtomicBool) -> Result<Step> {
         let Some(planner) = self.planner.get() else {
             return Ok(Step::Idle);
         };
@@ -48,6 +48,7 @@ impl AkraWorkHost {
             specialist: SpecialistService {
                 ledger: self.store.as_ref(),
                 bot: planner.bot.as_ref(),
+                check_project: Some(&self.project_check(work)),
             },
             settings: planner.settings.as_ref(),
             code: planner.code.as_ref(),
@@ -55,7 +56,7 @@ impl AkraWorkHost {
             now: self.now.as_ref(),
         };
         let step =
-            service.step_with_context(work_id, cancel, self.project_context().map(AsRef::as_ref));
+            service.step_with_context(&work.id, cancel, self.project_context().map(AsRef::as_ref));
         // 실패해도 앞에 적은 것이 있을 수 있다.
         if !matches!(step, Ok(Step::Idle)) {
             self.changes.send_replace(());

@@ -6,6 +6,7 @@ mod cycle;
 mod listen;
 mod observe;
 mod plan;
+mod projects;
 pub use cycle::CycleConnection;
 
 use std::collections::BTreeSet;
@@ -52,7 +53,6 @@ type RepositoryReader = Box<dyn Fn(&str) -> anyhow::Result<(String, WorkReposito
 
 pub struct AkraWorkHost {
     project_context: OnceLock<Arc<dyn ProjectContextPort>>,
-    many_projects: OnceLock<Arc<dyn AkraWorkProjectPort>>,
     store: Arc<dyn AkraWorkStorePort>,
     throws: Arc<DotThrowService>,
     look: LookService,
@@ -87,14 +87,16 @@ impl AkraWorkHost {
             "akra_many_projects_not_connected"
         );
         let projects = projects.ok_or_else(|| anyhow::anyhow!("akra_project_resolver_missing"))?;
-        self.many_projects
+        self.throws
+            .projects
             .set(projects)
-            .map_err(|_| anyhow::anyhow!("akra_many_projects_already_connected"))
+            .map_err(|_| anyhow::anyhow!("akra_many_projects_already_connected"))?;
+        Ok(self.replay_pieces()?)
     }
 
     /// 스위치는 고정이지만 맥락 동의는 실행 중에도 바뀐다.
     pub fn many_projects(&self) -> Option<&Arc<dyn AkraWorkProjectPort>> {
-        let projects = self.many_projects.get()?;
+        let projects = self.throws.projects.get()?;
         self.project_context()?
             .status()
             .ok()?
@@ -126,7 +128,6 @@ impl AkraWorkHost {
     ) -> Arc<Self> {
         Arc::new(Self {
             project_context: OnceLock::new(),
-            many_projects: OnceLock::new(),
             store,
             throws,
             look,

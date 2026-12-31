@@ -187,8 +187,11 @@ impl AkraWorkHost {
         if !self.has_step(&before, &attempts) {
             return Ok((Step::Idle, None));
         }
+        if let Some(step) = self.check_project_before_step(&before)? {
+            return Ok((step, None));
+        }
         if before.stage == WorkStage::Deciding {
-            return Ok((self.plan(work_id, cancel)?, None));
+            return Ok((self.plan(&before, cancel)?, None));
         }
         let connection = self.cycle.as_ref().context("akra_cycle_off")?;
         if matches!(before.stage, WorkStage::Done | WorkStage::Stopped) {
@@ -213,6 +216,7 @@ impl AkraWorkHost {
                 specialist: SpecialistService {
                     ledger: self.store.as_ref(),
                     bot: connection.bot.as_ref(),
+                    check_project: Some(&self.project_check(&work)),
                 },
                 github: github.as_ref(),
                 settings: connection.settings.as_ref(),
@@ -262,7 +266,12 @@ impl AkraWorkHost {
         let Some(repository) = &work.repository else {
             return Ok(false);
         };
-        let (project, found) = (self.repository)(&repository.workspace.0)?;
+        let (project, found) = if work.project_id.is_some() {
+            self.throws.verify_project(work)?;
+            (work.project.clone(), repository.clone())
+        } else {
+            (self.repository)(&repository.workspace.0)?
+        };
         // GitHub 을 읽는 동안 사람이 그만두거나 계정을 바꿀 수 있다.
         let latest = self.store.work(&work.id)?.context("akra_work_missing")?;
         let account = self.look.account();
