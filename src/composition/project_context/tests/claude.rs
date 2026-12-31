@@ -257,6 +257,53 @@ fn no_list_opens_a_record_after_the_withdrawal_is_answered() {
     }
 }
 
+/// 사람이 마지막에 한 것이 이긴다: 켜기가 Codex 를 기다리는 동안 끄거나 거두면, Codex 가 뜬 뒤에도 열지 않는다.
+#[test]
+fn a_turn_on_that_waits_for_codex_loses_to_a_later_off_or_withdrawal() {
+    for turns_off in [true, false] {
+        let mut world = world();
+        world.restart_before_codex();
+        let context = world.context();
+        context.set_claude(true).unwrap();
+        let turning = world.waiting(|context| context.configure(configure(true)));
+        if turns_off {
+            context.configure(configure(false)).unwrap();
+        } else {
+            context.set_claude(false).unwrap();
+        }
+        let ready = GatewayUpstreamReadiness::Ready;
+        world.codex.readiness.send_replace(ready);
+        let answer = turning.join().unwrap();
+        if turns_off {
+            assert_eq!(answer.unwrap_err(), ProjectContextError::Stale);
+        } else {
+            assert!(answer.unwrap().enabled);
+            world.collected(3);
+        }
+        listed(&world);
+        let status = context.status().unwrap();
+        assert_eq!((status.enabled, status.claude_talks), (!turns_off, false));
+        assert_eq!(world.claude.calls(), (0, 0), "turns off: {turns_off}");
+    }
+}
+
+/// 켠 뒤의 동의는 기다리지 않고 거절된다. 그래서 장부에 없는 답이 나중에 적히는 일이 없다.
+#[test]
+fn a_later_answer_is_refused_while_codex_starts() {
+    let mut world = world();
+    world.turn_on();
+    world.collected(3);
+    world.restart_before_codex();
+    let started = Instant::now();
+    list_unavailable(world.context().set_claude(true));
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(!world.context().status().unwrap().claude_talks);
+    let ready = GatewayUpstreamReadiness::Ready;
+    world.codex.readiness.send_replace(ready);
+    listed(&world);
+    assert_eq!(world.claude.calls(), (0, 0));
+}
+
 #[test]
 fn two_lists_at_once_both_lock_a_new_claude_only_project() {
     let world = world();

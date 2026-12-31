@@ -396,7 +396,12 @@ impl ProjectContextPort for ProjectContextService {
         self.index
             .clear(request.project_id.as_deref())
             .map_err(storage)?;
-        state.progress = (self.inputs.reading)(ReadingChange::IndexCleared(request.project_id))?;
+        let counted = (self.inputs.reading)(ReadingChange::IndexCleared(request.project_id));
+        state.progress = counted.map_err(|error| match error {
+            // 사본은 이미 지웠다. 목록을 읽지 못한 것을 "바꾸지 않았다" 는 거절로 답하지 않는다.
+            ProjectContextError::Refused(reason) => ProjectContextError::Storage(reason),
+            error => error,
+        })?;
         Ok(*state)
     }
 }

@@ -690,6 +690,28 @@ async fn a_request_that_fails_after_a_part_of_it_is_announced() {
     assert!(listed.all(|it| it.project.id != booking.id));
 }
 
+/// 사본은 지웠고 목록은 읽지 못했다. 바꾸지 않았다고 답하지 않고, 화면에 알린다.
+#[tokio::test(flavor = "multi_thread")]
+async fn clearing_without_codex_does_not_say_that_nothing_changed() {
+    let mut world = World::new();
+    world.turn_on();
+    world.collected(3);
+    world.restart_before_codex();
+    let unavailable = GatewayUpstreamReadiness::Unavailable;
+    world.codex.readiness.send_replace(unavailable);
+    assert!(!world.texts("환불").is_empty());
+    let mut changes = world.context().changes();
+    settled(&mut changes).await;
+    let project_id = None;
+    storage_error(
+        world
+            .context()
+            .clear_index(ClearIndexRequest { project_id }),
+    );
+    changed(&mut changes).await;
+    assert!(world.texts("환불").is_empty());
+}
+
 async fn changed(changes: &mut BoxStream<'static, ()>) {
     let change = tokio::time::timeout(LONG, changes.next());
     change.await.expect("a change is announced").unwrap();
@@ -799,7 +821,7 @@ fn a_list_waits_for_codex_to_start_and_no_other_request_waits_for_the_list() {
     assert!(started.elapsed() < Duration::from_secs(1));
 }
 
-/// 켜기와 켠 뒤의 동의도 목록을 읽는다. 끄기와 거두기는 읽지 않으므로 Codex 가 없어도 곧바로 된다.
+/// 켜기도 목록을 읽는다. 끄기는 읽지 않으므로 Codex 가 없어도 곧바로 된다.
 #[test]
 fn turning_on_waits_for_codex_to_start_and_turning_off_never_does() {
     let mut world = World::new();
@@ -812,15 +834,8 @@ fn turning_on_waits_for_codex_to_start_and_turning_off_never_does() {
     assert!(turning.join().unwrap().unwrap().enabled);
 
     readiness.send_replace(GatewayUpstreamReadiness::Starting);
-    let consent = world.waiting(|context| context.set_claude(true));
-    readiness.send_replace(GatewayUpstreamReadiness::Ready);
-    assert!(consent.join().unwrap().unwrap().claude_talks);
-
-    readiness.send_replace(GatewayUpstreamReadiness::Starting);
     let started = Instant::now();
-    assert!(!context.set_claude(false).unwrap().claude_talks);
     assert!(!context.configure(configure(false)).unwrap().enabled);
-    assert!(context.set_claude(true).unwrap().claude_talks);
     assert!(started.elapsed() < Duration::from_secs(1));
 
     // 뜨지 못하면 기다리던 켜기가 곧바로 거절되고 꺼진 채로 있다. 그 뒤에는 기다리지 않는다.
