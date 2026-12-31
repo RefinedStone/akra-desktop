@@ -299,6 +299,38 @@ fn only_the_speech_that_lacks_records_is_heard_again_and_the_order_stays() {
     });
 }
 
+/// 한 답이 주제가 다른 두 물음을 함께 들었다. 물음마다 자신의 검색어로 찾는다: 앞의 것이 여덟 개를 다 써도 뒤의 것이 남는다.
+#[test]
+fn questions_that_are_heard_together_keep_their_own_words() {
+    setup(|db, bot| {
+        let home = home("together");
+        let box_talk = "상자는 재생 종이로 하기로 했다";
+        let talks = [
+            (KEYCAP, "talk-1", ENGRAVING.to_owned()),
+            (KEYCAP, "talk-2", box_talk.to_owned()),
+        ];
+        let past = real(&home, projects, talks);
+        say(&db, QUESTION);
+        say(&db, "포장은 무엇으로 하지?");
+        let words = ["각인", "b1", "b2", "b3", "b4", "b5", "b6", "b7"];
+        let mut first = unknown(&[1, 2], &words);
+        let second = json!({"number": 2, "terms": ["재생"]});
+        first["search"].as_array_mut().unwrap().push(second);
+        *bot.outputs.lock().unwrap() = vec![first, talk(&[1, 2])];
+        hear_real(&db, &bot, past.clone()).unwrap();
+        let inputs = bot.inputs.lock().unwrap();
+        assert_eq!(inputs.len(), 2);
+        let texts = |input: &Value| -> Vec<Value> {
+            let excerpts = input["records"]["excerpts"].as_array().unwrap().iter();
+            excerpts.map(|it| it["text"].clone()).collect()
+        };
+        assert!(texts(&inputs[0]).is_empty());
+        assert_eq!(texts(&inputs[1]), [json!(ENGRAVING), json!(box_talk)]);
+        drop(past);
+        std::fs::remove_dir_all(home).unwrap();
+    });
+}
+
 /// 다시 부르는 까닭이 겹쳐도 한 말은 많아야 두 번이다: 빠뜨림, 모자란 기록, 그 사이에 바뀐 일.
 #[test]
 fn no_speech_is_called_three_times() {
@@ -381,21 +413,22 @@ fn turning_off_or_stopping_between_the_calls_leaves_the_speech() {
             first["turns"].as_array_mut().unwrap().push(hello);
             *bot.outputs.lock().unwrap() = vec![first, talk(&[1])];
             let stop = Arc::new(AtomicBool::new(false));
-            let (settings, other, stopped) = (bot.clone(), past.clone(), stop.clone());
+            let (next, stopped) = (bot.clone(), stop.clone());
             *bot.during.lock().unwrap() = Some(Box::new(move || {
+                let stop = move || stopped.store(true, std::sync::atomic::Ordering::Relaxed);
                 if off {
-                    settings.settings.lock().unwrap().on.clear();
-                    stopped.store(true, std::sync::atomic::Ordering::Relaxed);
+                    next.settings.lock().unwrap().on.clear();
+                    stop();
+                } else {
+                    // 두 번째 부름이 시작한 뒤, 그 답을 기다리는 동안 멈춘다.
+                    *next.during.lock().unwrap() = Some(Box::new(stop));
                 }
-                let more = piece("piece-1", KEYCAP, ENGRAVING);
-                other.state.lock().unwrap().found.pieces = vec![more];
             }));
             let service = ListenService::new(db.clone(), bot.clone(), bot.clone());
-            // 두 번째에 찾은 것을 보인 뒤, 그 답을 기다리는 동안 멈춘다.
-            let shown = || stop.store(true, std::sync::atomic::Ordering::Relaxed);
             let wait = Duration::from_millis(300);
             let context = context(Some(past));
-            service.drain(&context, &stop, wait, || 2, shown).unwrap();
+            service.drain(&context, &stop, wait, || 2, || ()).unwrap();
+            assert!(stop.load(std::sync::atomic::Ordering::Relaxed));
             assert_eq!(calls(&bot), if off { 1 } else { 2 });
             assert!(akra(&db).0.is_empty());
             assert_eq!(service.owed().unwrap().len(), 2);

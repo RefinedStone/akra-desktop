@@ -71,7 +71,9 @@ impl AkraWorkBotPort for Bot {
             say(&ledger, "둘");
             say(&ledger, "셋");
         }
-        if let Some(during) = self.during.lock().unwrap().take() {
+        // 부르는 동안 다음 부름의 일을 정할 수 있다.
+        let during = self.during.lock().unwrap().take();
+        if let Some(during) = during {
             during();
         }
         let next = self.outputs.lock().unwrap().remove(0);

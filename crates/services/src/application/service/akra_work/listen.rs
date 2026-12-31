@@ -197,7 +197,7 @@ struct Hearing<'a> {
 /// 이 말들만 넓힌 검색어로 다시 찾아 듣는다.
 struct Second<'a> {
     heard: &'a [u64],
-    terms: &'a [String],
+    terms: &'a search::Terms,
 }
 
 impl ListenService {
@@ -312,7 +312,7 @@ impl ListenService {
                 break;
             }
             let wait = timeout.min(records::WAIT);
-            let terms = second.map_or(&[][..], |it| it.terms);
+            let terms = second.map(|it| it.terms);
             let lost = self.find_records(context, &history, &mut batch, wait, terms)?;
             if cancel.load(Ordering::Relaxed) {
                 break;
@@ -332,7 +332,7 @@ impl ListenService {
             }
             let data = batch.input()?;
             let with_records = batch.records.is_some();
-            // 맥락이 켜져 있으면 어떤 말도 세 번 부르지 않는다.
+            // 기록을 찾는 말은 세 번 부르지 않는다. 고른 답만 온 말은 찾지 않으므로 전과 같다.
             let at_most_twice = with_records || batch.unread || second.is_some();
             // 일이 있는 말은 찾지 않는다.
             let searchable: HashSet<_> = batch
@@ -391,9 +391,9 @@ impl ListenService {
                     continue;
                 };
                 let terms = if turn.heard.iter().all(|n| searchable.contains(n)) {
-                    search::again(turn, &response.search)
+                    search::again(turn, &response.search, &batch.messages)
                 } else {
-                    vec![]
+                    search::Terms::new()
                 };
                 if !terms.is_empty() {
                     // 지금의 답은 적지 않는다: 다시 부르다 실패하면 말만 남고, 다음에 처음부터 듣는다.
@@ -459,7 +459,7 @@ impl ListenService {
         history: &[Said],
         batch: &mut Batch,
         wait: Duration,
-        terms: &[String],
+        terms: Option<&search::Terms>,
     ) -> Result<Vec<u64>> {
         // 일이 있는 말은 이미 적힌 선택이다. 찾을 것이 없다.
         let said = history
