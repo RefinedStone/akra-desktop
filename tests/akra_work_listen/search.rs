@@ -205,11 +205,11 @@ fn an_answer_that_needs_no_more_records_is_one_call() {
     let words = || search(json!(["각인"]));
     let long = "가".repeat(41);
     for (turn, search) in [
-        // 답했거나, 찾아서 풀 일이 아니면 검색어를 내도 다시 부르지 않는다.
-        (given("reply", &["k1"]), words()),
-        (given("ask", &[]), words()),
+        // 새 일은 검색어를 내도 다시 부르지 않는다.
         (given("plan", &[]), words()),
         // 쓸 검색어가 없다. 봇의 답은 믿지 않는다.
+        (given("reply", &["k1"]), json!([])),
+        (given("ask", &[]), json!([])),
         (given("talk", &[]), json!([])),
         (given("talk", &[]), search(json!([]))),
         (given("talk", &[]), search(json!([" ", long]))),
@@ -231,6 +231,77 @@ fn an_answer_that_needs_no_more_records_is_one_call() {
             assert_eq!(akra(&db).0[0].text, "들었습니다");
         });
     }
+}
+
+/// 토막을 인용했거나 프로젝트를 되물은 첫 답도 검색어를 냈으면 버린다. 두 번째 답만 사람에게 가고, 그것이 실패하면 말만 남는다.
+#[test]
+fn a_first_answer_that_cites_or_asks_is_dropped_when_it_gives_words() {
+    for first in ["reply", "ask"] {
+        for second in ["reply", "ask", "fails"] {
+            setup(|db, bot| {
+                let past = knows(found(
+                    &[HERE, KEYCAP],
+                    vec![],
+                    vec![excerpt(KEYCAP, ENGRAVING)],
+                ));
+                say(&db, QUESTION);
+                let answer = |action: &str, text: &str| {
+                    let mut turn = if action == "reply" {
+                        let keep = kept("fact", "", ENGRAVING, "t1", "");
+                        told(&[1], action, &["t1"], "p2", keep)
+                    } else {
+                        told(&[1], action, &[], "", json!([]))
+                    };
+                    turn["reply"] = json!(text);
+                    turn
+                };
+                *bot.outputs.lock().unwrap() = vec![
+                    json!({"turns": [answer(first, "앞의 답")],
+                        "search": [{"number": 1, "terms": ["각인"]}]}),
+                    match second {
+                        "fails" => Value::Null,
+                        _ => json!([answer(second, "뒤의 답")]),
+                    },
+                ];
+                let heard = hear(&db, &bot, past.clone());
+                assert_eq!((calls(&bot), heard.is_err()), (2, second == "fails"));
+                let state = past.state.lock().unwrap();
+                assert_eq!(state.finds[1].terms, ["각인"]);
+                assert_eq!(state.puts.len(), usize::from(second == "reply"));
+                assert!(!json!(db.said(0).unwrap()).to_string().contains("앞의 답"));
+                let answers = akra(&db).0;
+                let texts: Vec<_> = answers.iter().map(|it| it.text.as_str()).collect();
+                let expected: &[&str] = if second == "fails" {
+                    &[]
+                } else {
+                    &["뒤의 답"]
+                };
+                assert_eq!(texts, expected, "{first} {second}");
+                if let [answer] = &answers[..] {
+                    assert_eq!(answer.project_candidates.is_empty(), second == "reply");
+                }
+            });
+        }
+    }
+}
+
+/// 결정에 답한 말은 검색어를 내도 다시 찾지 않는다.
+#[test]
+fn an_answer_to_a_decision_is_not_searched_again() {
+    setup(|db, bot| {
+        db.save(&mut work(), WorkChange::default()).unwrap();
+        let past = knows(found(&[HERE], vec![], vec![]));
+        say(&db, "누구나 쓰게 하자");
+        let mut decide = told(&[1], "decide", &[], "", json!([]));
+        decide["workId"] = json!("w-1");
+        decide["answers"] = json!([{"decisionId":"d-who","answer":"누구나"}]);
+        *bot.outputs.lock().unwrap() = vec![json!({"turns": [decide],
+            "search": [{"number": 1, "terms": ["각인"]}]})];
+        hear(&db, &bot, past.clone()).unwrap();
+        assert_eq!(calls(&bot), 1);
+        assert_eq!(past.state.lock().unwrap().finds.len(), 1);
+        assert_eq!(akra(&db).0[0].work_id.as_deref(), Some("w-1"));
+    });
 }
 
 /// 꺼져 있거나 자리가 비었으면 검색어를 묻지 않고, 내더라도 쓰지 않는다. 보내는 바이트는

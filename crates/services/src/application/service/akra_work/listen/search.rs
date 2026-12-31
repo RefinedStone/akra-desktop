@@ -16,7 +16,7 @@ const MAX_TERMS: usize = 8;
 const MAX_TERM_CHARS: usize = 40;
 
 /// 다시 찾을 수 있는 말이 있을 때만 `records::instructions` 의 뒤에 붙인다.
-pub(super) const RULE: &str = " search: 지난 일을 물었는데 records가 모자라 talk로 모른다고 답한 말만 적는다. number에 그 말의 번호를, terms에 다시 찾을 낱말을 적는다. 코드가 사람의 말 대신 terms로만 지난 기록을 찾아 한 번 더 묻는다. 그 일을 이야기할 때 썼을 만한 낱말을 한 칸에 하나씩 8개까지 적는다. 말의 핵심 낱말, 뜻이 같은 다른 낱말, 영어 이름을 함께 적고 조사와 흔한 말은 뺀다. cards나 records로 답했거나, 지난 일을 물은 말이 아니거나, 어느 프로젝트인지 물을 때는 search를 비운다.";
+pub(super) const RULE: &str = " search: 지난 일을 물었는데 records로 물은 것에 다 답하지 못한 말을 적는다. 모른다고 답했을 때, 일부만 답했을 때, records의 때나 이름이 물음과 맞지 않을 때, 어느 프로젝트인지 물을 때가 모두 그렇다. number에 그 말의 번호를, terms에 다시 찾을 낱말을 적는다. 코드가 사람의 말 대신 terms로만 지난 기록을 찾아 한 번 더 묻는다. 그 일을 이야기할 때 썼을 만한 낱말을 한 칸에 하나씩 8개까지 적는다. 말의 핵심 낱말, 뜻이 같은 다른 낱말, 영어 이름을 함께 적고 조사와 흔한 말은 뺀다. 물은 것에 모두 답했거나 지난 일을 물은 말이 아니면 search를 비운다.";
 
 /// 다시 들을 때만 `records::instructions` 의 뒤에 붙인다. 더 주는 토막은 다른 프로젝트의 것일 수 있다.
 pub(super) const MORE: &str = " excerpts에는 여러 프로젝트의 글이 섞여 있다. project가 그 글의 프로젝트이다. 말이 가리키는 프로젝트의 글을 먼저 쓴다. 다른 프로젝트의 글을 한 가지 일로 잇지 않는다. 다른 프로젝트의 글로 답하면 reply에 그 프로젝트의 name을 함께 적는다.";
@@ -44,17 +44,11 @@ struct Search {
 /// 찾을 말마다 그 말의 검색어이다. 한 답이 여러 말을 함께 들어도 섞지 않는다.
 pub(super) type Terms = HashMap<String, Vec<String>>;
 
-/// 다시 찾을 검색어이다. 비었으면 지금의 답으로 끝낸다. 언제 다시 부르는지는 여기서만 정한다: 처음부터 두 번 부르려면
-/// `Reply` 도 답하지 않은 것으로 보고 `RULE` 에서 늘 적게 한다. 한 말에 많아야 두 번인 것은 부르는 쪽이 지킨다.
+/// 다시 찾을 검색어이다. 비었으면 지금의 답으로 끝낸다. 언제 다시 부르는지는 여기서만 정한다: 결정과 일이 아니면 봇의 말을
+/// 그대로 따른다. 인용한 답도 물은 것의 일부만 답할 수 있다 (#4567). 한 말에 많아야 두 번인 것은 부르는 쪽이 지킨다.
 pub(super) fn again(turn: &Turn, search: &[Value], messages: &[Message]) -> Terms {
-    let answered = match turn.action {
-        Action::Reply => !turn.cites.is_empty(),
-        // 어느 프로젝트인지 묻는 것은 더 찾아서 풀 일이 아니다.
-        Action::Talk => turn.more.asks,
-        Action::Decide | Action::Plan => true,
-    };
     let mut again = Terms::new();
-    if answered {
+    if matches!(turn.action, Action::Decide | Action::Plan) {
         return again;
     }
     let asked: Vec<_> = search
