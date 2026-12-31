@@ -29,7 +29,8 @@ export function connectContext(client: Pick<JsonRpcClient, "requestBounded" | "o
   let stopped = false, dirty = false;
   /** 이름을 가려야 할 수도 있는 알림의 수이다. */
   let changes = 0;
-  let lockChanges = 0;
+  // work/read는 Gateway가 켜진 뒤부터, project/changed는 이 접속부터 센다.
+  let readLocks = 0, notifiedLocks = 0;
   let reading: Promise<void> | undefined;
   let again: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
@@ -79,18 +80,24 @@ export function connectContext(client: Pick<JsonRpcClient, "requestBounded" | "o
   }
 
   // work/read로 잠금 변경을 먼저 알 수도 있다. 진행 중이던 목록의 답은 그때부터 버린다.
-  function observeLocks(seen?: number): void {
-    if (seen !== undefined && seen <= lockChanges) return;
-    lockChanges = seen ?? lockChanges;
+  function invalidate(): void {
     changes += 1;
     doubt();
+  }
+  function observeLocks(seen: number): void {
+    if (seen <= readLocks) return;
+    readLocks = seen;
+    invalidate();
     if (listeners.size > 0 || reading) void refresh();
   }
   const unsubscribe = client.onNotification((method, params) => {
     if (method !== PROJECT_CHANGED) return;
     const seen = (params as Partial<ProjectChanged> | undefined)?.lockChanges;
-    if (seen === undefined || seen > lockChanges) observeLocks(seen);
-    else if (listeners.size > 0 || reading) void refresh();
+    if (seen === undefined || seen > notifiedLocks) {
+      notifiedLocks = seen ?? notifiedLocks;
+      invalidate();
+    }
+    if (listeners.size > 0 || reading) void refresh();
   });
   return {
     observeLocks,
