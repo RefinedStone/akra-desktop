@@ -560,6 +560,205 @@ try {
     assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls))[0].params.text, "shortcut fixture");
     passed(platform + " user-agent fixture displays the matching shortcut; keyboard sends once (not native OS proof)");
   }
+  {
+    // V3. 주어진 소속과 세대만 쓴다. 저장소와 일의 이름은 일부러 모두 같게 둔다.
+    await hidden.window.evaluate(window => window.setSize(1280, 850));
+    const many = async (count = 3) => {
+      await open("feature");
+      await page.evaluate(count => {
+        const f = window.__akraSheetFixture;
+        const data = structuredClone(f.source.getSnapshot());
+        const names = ["키캡", "말랭이", "별빛 서점", "우리 동네에서 매주 토요일에만 여는 작은 도서관",
+          "Sunrise Community Garden Booking Calendar", "메모", "메모"];
+        const goals = ["환불을 넣어 줘", "예약 화면을 고쳐 줘", "절판을 표시해 줘"];
+        const project = i => ({ id: "project-" + i, generation: 4 });
+        data.lockChanges = 0;
+        data.projects = Array.from({ length: count }, (_, i) => ({
+          ...project(i), name: names[i] ?? "프로젝트 " + (i + 1), state: i < 2 ? "deciding" : "working",
+          reason: i < 2 ? "answer" : "place", workIds: ["job-" + i],
+        }));
+        data.others = { count: 300 - count, working: 1 };
+        const initial = data.works[0];
+        const question = { id: "q", decisionId: null, text: "이번 주에 적용할까요?",
+          options: [{ id: "yes", label: "이번 주" }, { id: "no", label: "다음 주" }] };
+        data.works = data.projects.map((p, i) => ({ ...initial, dotRoom: null, work: {
+          ...initial.work, id: p.workIds[0], projectId: project(i), project: "옛 이름", goal: goals[i] ?? "일 " + (i + 1),
+          questions: i < 2 ? [question] : [], revision: 7, stage: i < 2 ? "deciding" : "doing",
+          sheet: [{ id: "extra", title: "자세한 설명", folded: true, body: { kind: "text", text: "확인할 내용\n".repeat(46) } }],
+        } }));
+        data.works.push(...["done", "stopped"].map(stage => ({
+          ...data.works[0], work: { ...data.works[0].work, id: stage, stage, goal: "이전 " + stage, questions: [] },
+        })));
+        data.projects[0].workIds.push("done", "stopped");
+        data.said = [
+          { ...data.said[0], number: 1, who: "me", text: goals.join(". "), workId: null, answers: [] },
+          { ...data.said[0], number: 2, who: "akra", text: "프로젝트마다 따로 맡겼습니다.", workId: null, answers: [1] },
+        ];
+        data.parts = data.projects.map((p, order) => ({
+          id: { number: 1, order }, occurrence: 0, text: data.works[order].work.goal, version: 3,
+          project: project(order), workId: p.workIds[0], state: "assigned",
+        }));
+        const context = { projects: data.projects.map((p, i) => ({ project: {
+          ...project(i), name: "목록의 다른 이름", locked: false, aliases: [], places: [],
+        }, talks: 0 })), pieces: [] };
+        f.source.context = { getSnapshot: () => context, subscribe: () => () => {}, refresh: async () => {}, lends: async () => [] };
+        f.publish(data);
+      }, count);
+      await page.getByRole("tablist", { name: "말한 프로젝트" }).waitFor();
+    };
+    await many();
+    const tabs = page.getByRole("tablist", { name: "말한 프로젝트" }).getByRole("tab");
+    const jumps = page.getByTestId("akra-decisions").getByRole("button");
+    const answers = page.getByTestId("akra-choice");
+    const inputV3 = page.getByTestId("akra-input");
+    assert.equal(await tabs.count(), 3);
+    assert.equal(await jumps.count(), 2);
+    assert.equal(await answers.count(), 2);
+    assert.equal(await page.getByTestId("akra-project").count(), 0);
+    await tabs.nth(2).click();
+    assert.match(await page.getByTestId("akra-sheet").innerText(), /절판을 표시해 줘/);
+    assert.match(await page.getByTestId("akra-context").innerText(), /별빛 서점 맥락/);
+    assert.match(await page.getByTestId("akra-project-hint").innerText(), /자동으로 이어/);
+    assert.doesNotMatch(await page.getByTestId("akra-workspace").innerText(), /옛 이름|목록의 다른 이름/);
+    await hidden.captureViewport({ path: join(output, "many.png"), stage: "many" });
+    await jumps.first().click();
+    assert.equal(await answers.first().evaluate(node => document.activeElement.contains(node)), true);
+    await page.evaluate(() => window.__akraSheetFixture.fail(true));
+    await answers.first().getByRole("button", { name: "이번 주" }).click();
+    await answers.first().getByRole("alert").waitFor();
+    await page.evaluate(() => window.__akraSheetFixture.fail(false));
+    await tabs.nth(0).click();
+    await jumps.last().click();
+    await answers.last().getByText("다음 주").click();
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="akra-choice"]').length === 1);
+    assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.calls.map(c => c.params)), [
+      { workId: "job-0", questionId: "q", optionId: "yes" }, { workId: "job-1", questionId: "q", optionId: "no" },
+    ]);
+    assert.equal(await jumps.count(), 1);
+    assert.match(await jumps.first().textContent(), /키캡/);
+    await page.evaluate(() => {
+      const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot());
+      data.works[0].work.questions = []; // 다른 창의 답
+      const candidates = data.projects.slice(0, 2).map(({ id, generation, name }) => ({ project: { id, generation }, name }));
+      data.said.push({ ...data.said[0], number: 3, text: "알림도 넣고. 색도 바꿔." });
+      data.parts.push(...["알림도 넣고", "색도 바꿔"].map((text, order) => ({
+        id: { number: 3, order }, text, occurrence: 0, state: "asking", project: null, workId: null, version: 2, candidates,
+      })));
+      f.publish(data);
+    });
+    const parts = page.getByTestId("akra-part-choice");
+    await parts.last().waitFor();
+    assert.equal(await parts.count(), 2);
+    assert.equal(await answers.count(), 0);
+    await inputV3.fill("지우면 안 되는 초안");
+    await jumps.last().click();
+    await parts.last().getByText("말랭이").click();
+    await parts.first().getByText("키캡").click();
+    assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.calls.slice(2).map(c => c.params.assignment)), [1, 0].map(order => ({
+      partId: { number: 3, order }, version: 2, project: { id: "project-" + order, generation: 4 }, previous: null,
+    })));
+    assert.equal(await inputV3.inputValue(), "지우면 안 되는 초안");
+    passed("V3 global links focus both same-id questions, isolate lost ACKs and overlapping project candidates by part");
+
+    const select = page.getByTestId("akra-work-select");
+    await select.selectOption("done");
+    assert.equal(await page.getByTestId("akra-stage").textContent(), "완료");
+    await select.selectOption("stopped");
+    assert.match(await page.getByTestId("akra-sheet").innerText(), /새로 말씀/);
+    await select.selectOption("job-0");
+    await page.getByTestId("akra-correct").locator("summary").click();
+    await page.getByTestId("akra-correct").getByText("말랭이", { exact: true }).click();
+    assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.calls.at(-1).params), {
+      text: "말랭이", workspace: null, assignment: { partId: { number: 1, order: 0 }, version: 3,
+        project: { id: "project-1", generation: 4 }, previous: { workId: "job-0", revision: 7 } },
+    });
+    assert.match(await page.getByTestId("akra-context").innerText(), /키캡 맥락/);
+    await tabs.nth(1).click();
+    await page.getByTestId("akra-send").click();
+    assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.calls.at(-1).params), { text: "지우면 안 되는 초안", workspace: null });
+    passed("V3 earlier work, revision-guarded correction, server-owned selection and folderless speech");
+
+    await many();
+    await page.evaluate(() => {
+      const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot());
+      data.projects.unshift(data.projects.pop());
+      data.said.push({ ...data.said[0], number: 3, workId: "job-2", text: "품절 표시도." });
+      f.publish(data);
+    });
+    await page.getByTestId("akra-sheet").getByText("절판을 표시해 줘", { exact: true }).waitFor();
+    await page.getByTestId("akra-map-toggle").click();
+    assert.match(await page.getByTestId("akra-map").innerText(), /별빛 서점/);
+    assert.doesNotMatch(await page.getByTestId("akra-map").innerText(), /목록의 다른 이름|옛 이름|키캡/);
+    await page.getByTestId("akra-map-toggle").click();
+    await page.evaluate(() => {
+      const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot());
+      data.lockChanges += 1;
+      data.projects[0].name = null;
+      data.said.push({ ...data.said[1], number: 4, workId: "job-1", text: "예약이 끝났습니다." });
+      f.publish(data);
+    });
+    await tabs.first().getByText("잠긴 프로젝트").waitFor();
+    assert.doesNotMatch(await page.getByTestId("akra-workspace").evaluate(node => node.outerHTML), /별빛 서점|목록의 다른 이름|옛 이름/);
+    assert.match(await page.getByTestId("akra-sheet").innerText(), /절판을 표시해 줘/);
+    await page.evaluate(() => {
+      const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot());
+      data.lockChanges += 1;
+      data.projects.shift();
+      delete data.works[2].work.projectId;
+      f.publish(data);
+    });
+    assert.doesNotMatch(await page.getByTestId("akra-workspace").evaluate(node => node.outerHTML), /별빛 서점|목록의 다른 이름|옛 이름/);
+    passed("V3 follows a person's project, keeps its map aligned, and retires locked or forgotten display names");
+
+    await many(12);
+    assert.match(await tabs.nth(5).innerText(), /메모 · 1/);
+    assert.match(await tabs.nth(6).innerText(), /메모 · 2/);
+    const fold = page.getByTestId("akra-part-extra").getByRole("button");
+    await fold.click();
+    const sheetScroll = page.getByTestId("akra-sheet").locator(".akra-scroll");
+    await sheetScroll.evaluate(node => { node.scrollTop = 120; });
+    await inputV3.fill("쓰고 있는 한글");
+    await inputV3.evaluate(node => {
+      node.setSelectionRange(3, 3);
+      node.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot());
+      data.works[1].work.stage = "done";
+      data.works[1].work.questions = [];
+      data.projects[1].state = "idle";
+      data.projects[1].reason = null;
+      data.projects.unshift(data.projects.splice(2, 1)[0]);
+      data.said.push({ ...data.said[0], number: 3, text: "절판도 부탁해.", workId: "job-2" },
+        { ...data.said[1], number: 4, text: "고쳤습니다.", workId: "job-1" });
+      f.publish(data);
+    });
+    await page.getByTestId("akra-follow").waitFor();
+    assert.equal(await inputV3.inputValue(), "쓰고 있는 한글");
+    assert.equal(await inputV3.evaluate(node => document.activeElement === node && node.selectionStart), 3);
+    assert.equal(await fold.getAttribute("aria-expanded"), "true");
+    assert.equal(await sheetScroll.evaluate(node => node.scrollTop), 120);
+    assert.match(await page.getByTestId("akra-sheet").innerText(), /환불을 넣어 줘/);
+    await commitComposition(inputV3);
+    assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.calls), []);
+    await page.getByTestId("akra-follow").click();
+    assert.match(await page.getByTestId("akra-sheet").innerText(), /절판을 표시해 줘/);
+    passed("V3 typing and IME preserve the draft, caret, scroll, fold and sheet when a different project finishes");
+
+    await hidden.window.evaluate(window => window.setSize(945, 780));
+    await page.evaluate(() => window.__akraSheetFixture.zoom(1.5));
+    await page.waitForFunction(() => getComputedStyle(document.querySelector(".main-view")).zoom === "1.5");
+    assert.equal(await tabs.count(), 12);
+    await tabs.first().press("End");
+    assert.equal(await tabs.last().getAttribute("aria-selected"), "true");
+    assert.ok(await tabs.last().evaluate(node => node === document.activeElement && node.parentNode.scrollLeft > 0));
+    assert.ok(await page.getByTestId("akra-workspace").evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    await hidden.captureViewport({ path: join(output, "many-zoom.png"), stage: "many-zoom" });
+    await tabs.last().press("ArrowRight");
+    assert.equal(await tabs.first().getAttribute("aria-selected"), "true");
+    await tabs.first().press("ArrowLeft");
+    await tabs.last().press("Home");
+    assert.equal(await tabs.first().getAttribute("aria-selected"), "true");
+    passed("V3 twelve tabs at 150 percent in a narrow window with roving focus, Home, End and wrapped arrows");
+  }
   await hidden.assertHidden("complete");
   assert.deepEqual(errors, []);
   assert.deepEqual(await page.evaluate(() => window.__akraScenario.missing), []);

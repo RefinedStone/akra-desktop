@@ -1,4 +1,7 @@
 import raw from "../../../../tests/fixtures/akra_work_contract_v1.json?raw";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AkraWorkspace } from "./AkraWorkspace";
 import { afterEach, expect, it, vi } from "vitest";
 import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, type ReadResult } from "../../shared/akraWork";
 import { PROJECT_CHANGED, type Piece } from "../../shared/projectContext";
@@ -458,4 +461,146 @@ it("reads every line again when a lock changes, because the Gateway then hides o
   g.lockChanged();
   await new Promise(resolve => setTimeout(resolve, 20));
   expect(g.reads).toHaveLength(reads);
+});
+
+function multiple(lockChanges: number): ReadResult {
+  const project = { id: "first", generation: 3 };
+  const name = lockChanges ? null : "민트 서점";
+  const view = feature.works[0]!;
+  return {
+    ...feature, lockChanges, others: { count: 298, working: 2 },
+    projects: [{ ...project, name, state: "working", reason: "place", workIds: [view.work.id] }],
+    parts: [{ id: { number: 1, order: 0 }, version: 3, text: "여기도.", occurrence: 0, project: null, workId: null,
+      state: "asking", candidates: [{ project, name }] }],
+    works: [{ ...view, work: { ...view.work, projectId: project, project: name ?? "(잠긴 프로젝트)" } }],
+    said: [
+      { ...feature.said[0]!, number: 1, who: "me", text: "사람이 한 말" },
+      { ...feature.said[0]!, number: 2, who: "akra", text: name ?? "숨김" },
+    ],
+  };
+}
+
+it("keeps the four complete V3 fields through connectAkra and distinguishes empty tabs from a legacy Gateway", async () => {
+  const g = setup();
+  let result = multiple(0);
+  g.api.read = async () => result;
+  g.start();
+  await vi.waitFor(() => expect(state().source?.getSnapshot()).toEqual(result));
+  const source = state().source!;
+  result = { ...result, projects: [], parts: [], said: [], works: [] };
+  g.change();
+  await vi.waitFor(() => expect(source.getSnapshot()).toEqual({ ...result, said: multiple(0).said }));
+  result = empty;
+  g.change();
+  await vi.waitFor(() => expect(source.getSnapshot().projects).toBeUndefined());
+  expect(source.getSnapshot().parts).toBeUndefined();
+  expect(g.reads).toEqual([0, 2, 2, 0]);
+});
+
+it("invalidates names immediately, ignores a late read, and never rolls back the lock number", async () => {
+  const g = setup();
+  g.api.read = async () => multiple(0);
+  g.start();
+  await vi.waitFor(() => expect(state().source?.getSnapshot().lockChanges).toBe(0));
+  const source = state().source!;
+  const seen: ReadResult[] = [];
+  source.subscribe(() => seen.push(source.getSnapshot()));
+  let release!: (value: ReadResult) => void;
+  g.api.read = () => new Promise(resolve => { release = resolve; });
+  g.change();
+  g.lockChanged(2);
+  expect(source.getSnapshot().said.map(s => s.text)).toEqual(["사람이 한 말"]);
+  g.api.read = async () => multiple(2);
+  release(multiple(0));
+  await vi.waitFor(() => expect(source.getSnapshot()).toEqual(multiple(2)));
+  g.lockChanged(1);
+  g.api.read = async () => multiple(0);
+  g.change();
+  await vi.waitFor(() => expect(g.reads).toEqual([0, 2, 0, 2]));
+  g.api.read = async () => multiple(2);
+  g.change();
+  await vi.waitFor(() => expect(g.reads.at(-1)).toBe(0));
+  expect(JSON.stringify(seen)).not.toContain("민트 서점");
+});
+
+it("replaces old lines if a newer lock arrives in a delta before its notification", async () => {
+  const g = setup();
+  g.api.read = async () => multiple(0);
+  g.start();
+  await vi.waitFor(() => expect(state().source?.getSnapshot().lockChanges).toBe(0));
+  g.api.read = async after => after ? { ...multiple(1), said: [] } : multiple(1);
+  g.change();
+  await vi.waitFor(() => expect(state().source?.getSnapshot()).toEqual(multiple(1)));
+  expect(g.reads).toEqual([0, 2, 0]);
+});
+
+it("assigns by part and version independently of a draft, accepts an acknowledgement of the original number, and rejects stale picks", async () => {
+  const g = setup();
+  const result = multiple(0);
+  g.api.read = async () => result;
+  g.start();
+  await vi.waitFor(() => expect(state().source?.getSnapshot()).toEqual(result));
+  const source = state().source!;
+  setDraft("쓰던 말");
+  const assignment = { partId: { number: 1, order: 0 }, version: 3, project: { id: "first", generation: 3 }, previous: null };
+  const params = { text: "민트 서점", workspace: null, assignment };
+  await source.say(params);
+  await expect(source.say({ ...params, assignment: { ...assignment, version: 2 } })).rejects.toBeInstanceOf(AkraWriteNotSent);
+  await expect(source.say({ ...params, assignment: { ...assignment, project: { ...assignment.project, generation: 4 } } })).rejects.toBeInstanceOf(AkraWriteNotSent);
+  expect(g.writes).toEqual([params]);
+  expect(g.saved()).toBeNull();
+  expect(state().draft).toBe("쓰던 말");
+});
+
+it("renders live project fields on the sheet, in links and in accessible names, then retires them on a lock", async () => {
+  const g = setup();
+  function response(locks: number) {
+    const data = multiple(locks);
+    const view = data.works[0]!;
+    const work = { ...view.work, project: "old repository name", questions: deciding.works[0]!.work.questions };
+    return { ...data, works: [{ ...view, work }] };
+  }
+  g.api.read = async () => response(0);
+  g.start();
+  await vi.waitFor(() => expect(state().source).not.toBeNull());
+  const source = state().source!;
+  const markup = () => renderToStaticMarkup(createElement(AkraWorkspace, { source, workspace: null }));
+  const initial = markup();
+  expect(initial).toContain('role="tab"');
+  expect(initial).toContain("그 밖 298개");
+  expect(initial).toContain("정할 것 2개");
+  expect(initial).toContain('aria-label="민트 서점 · ');
+  expect(initial).toContain('title="민트 서점 · ');
+  expect(initial).not.toContain("old repository name");
+  g.api.read = async () => response(1);
+  g.lockChanged(1);
+  expect(markup()).not.toContain("민트 서점");
+  await vi.waitFor(() => expect(source.getSnapshot().projects?.[0]?.name).toBeNull());
+  expect(markup()).not.toMatch(/민트 서점|old repository name/);
+  expect(markup()).toContain("잠긴 프로젝트");
+  expect(markup()).toContain("사람이 한 말");
+});
+
+it("requires both the work revision and the exact generation for a correction", async () => {
+  const g = setup();
+  const data = multiple(0);
+  const first = data.projects![0]!, second = { ...first, id: "other", name: "봄날", workIds: [] };
+  const work = data.works[0]!.work;
+  const part = { ...data.parts![0]!, state: "assigned" as const, workId: work.id, project: work.projectId!, candidates: [] };
+  g.api.read = async () => ({ ...data, projects: [first, second], parts: [part] });
+  g.start();
+  await vi.waitFor(() => expect(state().source).not.toBeNull());
+  const source = state().source!;
+  const assignment = { partId: part.id, version: part.version, project: { id: second.id, generation: second.generation },
+    previous: { workId: work.id, revision: work.revision } };
+  const params = { text: second.name, workspace: null, assignment };
+  for (const bad of [
+    { previous: { ...assignment.previous, revision: work.revision - 1 } },
+    { previous: { ...assignment.previous, workId: "wrong" } },
+    { project: { ...assignment.project, generation: 7 } },
+    { project: work.projectId! },
+    { version: part.version + 1 },
+  ]) await expect(source.say({ ...params, assignment: { ...assignment, ...bad } })).rejects.toBeInstanceOf(AkraWriteNotSent);
+  await source.say(params);
+  expect(g.writes).toEqual([params]);
 });
