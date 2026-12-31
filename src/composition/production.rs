@@ -958,6 +958,10 @@ fn build_dots() -> Result<Option<Arc<dyn DotsPort>>> {
     if !dots_cloud_enabled() {
         return Ok(None);
     }
+    #[cfg(test)]
+    if let Some(dots) = super::akra_work::fixture_dots() {
+        return Ok(Some(dots));
+    }
     let dots: Arc<dyn DotsPort> = Arc::new(CloudDotsRestAdapter::new(codex_auth_path()?));
     Ok(Some(dots))
 }

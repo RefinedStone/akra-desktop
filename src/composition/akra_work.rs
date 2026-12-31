@@ -79,28 +79,13 @@ pub(crate) fn build_host(
         return Ok(None);
     };
     let github_home = home.to_path_buf();
+    let (account, pulls, bot) = work_connections(home);
     let opened = open_host(
         home,
         dots,
         settings.clone(),
-        // 요청마다 다시 읽는다: 던지는 사이에 사람이 계정을 바꿀 수 있다.
-        Arc::new(|| codex_auth_path().ok().and_then(|path| dots_account(&path))),
-        PullConnections {
-            cycle: cycle_enabled(home)
-                .then(|| Arc::new(CodexThreadBackend::default()) as Arc<dyn AkraWorkBotPort>),
-            kernel: Arc::new(super::akra_work_kernel::AkraWorkKernelAdapter::new()),
-            reader: Box::new(|work| {
-                let repo = work
-                    .repository
-                    .as_ref()
-                    .context("akra_repository_missing")?;
-                Ok(Arc::new(
-                    GithubPullRequestAdapter::from_local_github_credentials(Path::new(
-                        &repo.workspace.0,
-                    ))?,
-                ))
-            }),
-        },
+        account,
+        pulls,
         Box::new(move |workspace| read_repository(&github_home, workspace)),
         Arc::new(|| chrono::Utc::now().timestamp_millis()),
         Some(context),
@@ -121,7 +106,6 @@ pub(crate) fn build_host(
         }
     });
     host.start_observing();
-    let bot = Arc::new(CodexThreadBackend::default());
     host.start_planning(
         bot.clone(),
         settings.clone(),
@@ -129,6 +113,36 @@ pub(crate) fn build_host(
     );
     host.start_listening(bot, settings);
     Ok(Some(host))
+}
+
+type WorkConnections = (AccountReader, PullConnections, Arc<dyn AkraWorkBotPort>);
+
+fn work_connections(home: &Path) -> WorkConnections {
+    #[cfg(test)]
+    if let Some(connections) = tests::many_gateway::connections(home) {
+        return connections;
+    }
+    (
+        // 요청마다 다시 읽는다: 던지는 사이에 사람이 계정을 바꿀 수 있다.
+        Arc::new(|| codex_auth_path().ok().and_then(|path| dots_account(&path))),
+        PullConnections {
+            cycle: cycle_enabled(home)
+                .then(|| Arc::new(CodexThreadBackend::default()) as Arc<dyn AkraWorkBotPort>),
+            kernel: Arc::new(super::akra_work_kernel::AkraWorkKernelAdapter::new()),
+            reader: Box::new(|work| {
+                let repo = work
+                    .repository
+                    .as_ref()
+                    .context("akra_repository_missing")?;
+                Ok(Arc::new(
+                    GithubPullRequestAdapter::from_local_github_credentials(Path::new(
+                        &repo.workspace.0,
+                    ))?,
+                ))
+            }),
+        },
+        Arc::new(CodexThreadBackend::default()),
+    )
 }
 
 /// `context` 는 시작하기 전에 꽂는다. 꺼져 있으면 듣기, 던지기, 관찰은 지금과 같다.
@@ -250,3 +264,6 @@ fn repository_issue(error: anyhow::Error) -> RepositoryIssue {
 mod tests;
 #[cfg(test)]
 pub(crate) use tests::World as AkraWorkTestWorld;
+
+#[cfg(test)]
+pub(super) use tests::many_gateway::dots as fixture_dots;

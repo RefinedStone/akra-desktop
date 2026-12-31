@@ -208,6 +208,7 @@ mod context;
 mod conversation;
 mod cycle;
 mod listen;
+pub(super) mod many_gateway;
 mod plan;
 use cycle::FakeReviewBot;
 
