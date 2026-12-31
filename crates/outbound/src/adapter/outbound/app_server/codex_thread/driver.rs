@@ -82,6 +82,7 @@ impl CodexThreadDriver {
         Self {
             backend: CodexThreadBackend {
                 fixture: Some(command),
+                ..CodexThreadBackend::default()
             },
             attempts: Mutex::new(HashMap::new()),
         }
@@ -134,7 +135,7 @@ impl CodexThreadDriver {
                         let request = CodexThreadRequest {
                             effort: None,
                             model: model.as_deref(),
-                            base_instructions: None,
+                            bot: false,
                             developer_instructions: profile.map_or(
                                 "Use the read-only isolated environment. Return text only.",
                                 |profile| profile.developer_instructions,

@@ -2,10 +2,12 @@
 //! This is not an all-tools-off backend for untrusted review inputs.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
@@ -14,7 +16,7 @@ use serde_json::{Value, json};
 use super::approval::AppServerApprovalBroker;
 use super::connection::{
     AppServerApprovalMode, AppServerConnection, AppServerConnectionConfig,
-    AppServerTurnInterruptSignal,
+    AppServerTurnInterruptSignal, codex_command,
 };
 use super::gateway_upstream::read_codex_version;
 use super::{AppServerEventSender, AppServerEventTrySendError, protected_thread_workspace};
@@ -24,6 +26,7 @@ use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, Ak
 use crate::application::port::outbound::issue_account_quota_port::IssueAccountQuota;
 use crate::domain::delegation::{Delivery, EndReason};
 use crate::domain::turn_terminal::{ConversationTurnErrorInfo, ConversationTurnTerminalOutcome};
+use crate::subprocess::command_output_with_timeout;
 
 pub(super) mod account_limits;
 pub mod auxiliary;
@@ -42,12 +45,13 @@ const MIN_CODEX: [u32; 3] = [0, 145, 0];
 /// 이 판부터 `isolatedDynamicTools` 를 안다. 봇의 요청에서 사용자의 전역 지시를 빼는 길은 이것뿐이다. 옛 판은 말없이 버린다.
 const ISOLATING_CODEX: [u32; 3] = [0, 179, 0];
 const GLOBAL_INSTRUCTIONS: [&str; 2] = ["AGENTS.md", "AGENTS.override.md"];
-/// 봇의 바탕글이다. Codex 의 바탕글과 사용자의 전역 `AGENTS.md`, `instructions` 를 대신한다 (#4658). 규칙은 봇마다의
-/// `developerInstructions` 에 있다. 글을 바꾸면 봇의 답이 바뀐다.
+/// Codex 의 바탕글을 읽지 못할 때 봇이 받는 바탕글이다. 규칙은 봇마다의 `developerInstructions` 에 있다. 글을 바꾸면 봇의 답이
+/// 바뀐다.
 const BOT_BASE: &str = "너는 Akra의 봇이다. 사용자의 말 듣기, 기획, 일 나누기, 검토 가운데 지시받은 하나를 한다. 규칙은 뒤의 지시에 있다. 도구는 없다. 지정한 모양의 답 하나만 낸다.";
 /// 상태의 까닭이다. 뒤에 지금 판을 붙인다. 화면은 이것을 나누어 할 일과 함께 보인다.
 const CODEX_TOO_OLD: &str = "codex_too_old:";
 const MAX_VERSION_CHARS: usize = 32;
+const CODEX_MODELS_TIMEOUT: Duration = Duration::from_secs(10);
 const CHATGPT_BASE_URL: &str = "https://chatgpt.com/backend-api/";
 const DISABLED_FEATURES: &[&str] = &[
     "shell_tool",
@@ -69,8 +73,12 @@ const DISABLED_FEATURES: &[&str] = &[
 const POLL: Duration = Duration::from_millis(25);
 const MAX_TOLD_CHARS: usize = 500;
 
+/// Codex 의 판과 부른 모델마다, 답한 모델과 그 바탕글이다.
+type CodexBases = HashMap<(String, Option<String>), (String, String)>;
+
 #[derive(Clone, Default)]
 pub struct CodexThreadBackend {
+    bases: Arc<Mutex<CodexBases>>,
     #[cfg(any(test, feature = "test-support"))]
     fixture: Option<PathBuf>,
 }
@@ -87,8 +95,8 @@ pub(crate) enum CodexThreadOutcome {
 pub(crate) struct CodexThreadRequest<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
-    /// 봇만 준다. 없으면 Codex 의 바탕글과 사용자의 전역 `AGENTS.md` 가 함께 간다.
-    pub base_instructions: Option<&'a str>,
+    /// 봇은 사용자의 전역 `AGENTS.md`, `instructions` 를 받지 않는다. 봇이 아니면 함께 간다.
+    pub bot: bool,
     pub developer_instructions: &'a str,
     pub text: &'a str,
     pub output_schema: Option<Value>,
@@ -106,13 +114,10 @@ impl AkraWorkBotPort for CodexThreadBackend {
         cancellation: &AtomicBool,
         timeout: Duration,
     ) -> Result<String> {
-        // 격리한 thread 에는 Codex 가 날짜를 넣지 않는다. "지난주" 를 풀려면 있어야 한다.
-        let today = chrono::Local::now().format("%Y-%m-%d (UTC%:z)");
-        let base = format!("{BOT_BASE} 오늘은 {today}이다.");
         let turn = CodexThreadRequest {
             model: request.model.map(|choice| choice.model.as_str()),
             effort: request.model.map(|choice| choice.effort.as_str()),
-            base_instructions: Some(&base),
+            bot: true,
             developer_instructions: request.instructions,
             text: request.data,
             output_schema: Some(request.output_schema),
@@ -231,14 +236,7 @@ impl CodexThreadBackend {
                 .connect_authenticated(&directory)
                 .map_err(anyhow::Error::msg)?;
             refuse_old_codex(&connection).map_err(anyhow::Error::msg)?;
-            let thread = prepare_thread(
-                &mut connection,
-                &directory.cwd,
-                &home,
-                request.model,
-                request.base_instructions,
-                request.developer_instructions,
-            )?;
+            let thread = self.start_thread(&mut connection, &directory, &home, &request)?;
             Ok::<_, anyhow::Error>((connection, directory, signal, thread))
         })();
         let (mut connection, directory, signal, thread) = match prepared {
@@ -394,6 +392,65 @@ impl CodexThreadBackend {
         outcome
     }
 
+    /// 봇에게는 Codex 가 그 모델에 쓰는 바탕글을 그대로 준다. 우리의 짧은 글로는 듣는 봇의 바른 답이 줄었다 (#4658). 어느 모델인지는
+    /// `thread/start` 가 답하므로, 기억한 글이 그 모델의 것이 아니면 한 번 더 시작한다. 글을 읽지 못해도 전역 지시는 가지 않는다.
+    fn start_thread(
+        &self,
+        connection: &mut AppServerConnection,
+        directory: &IsolatedDirectory,
+        home: &Path,
+        request: &CodexThreadRequest<'_>,
+    ) -> Result<String> {
+        let asked = (
+            connection.user_agent.clone(),
+            request.model.map(str::to_owned),
+        );
+        let mut start = |base: Option<String>| {
+            let rules = request.developer_instructions;
+            let (cwd, base) = (&directory.cwd, base.as_deref());
+            prepare_thread(connection, cwd, home, request.model, base, rules)
+        };
+        if !request.bot {
+            return Ok(start(None)?.0);
+        }
+        let bases = || self.bases.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = bases().get(&asked).cloned();
+        let (known_model, known_text) = known.unzip();
+        let (thread, model) = start(Some(bot_base(known_text.as_deref())))?;
+        if model.is_none() || model == known_model {
+            return Ok(thread);
+        }
+        let text = model
+            .as_deref()
+            .and_then(|model| self.codex_base(directory, home, model));
+        let base = bot_base(text.as_deref());
+        if let Some(read) = model.zip(text) {
+            bases().insert(asked, read);
+        }
+        Ok(start(Some(base))?.0)
+    }
+
+    /// 설치된 Codex 가 그 모델에 쓰는 바탕글이다. `debug` 는 바뀔 수 있는 명령이므로, 모양이 다르면 없는 것으로 본다.
+    fn codex_base(
+        &self,
+        directory: &IsolatedDirectory,
+        home: &Path,
+        model: &str,
+    ) -> Option<String> {
+        let mut command = codex_command(&self.process(directory, home, &[]).ok()?).ok()?;
+        command
+            .args(["debug", "models"])
+            .current_dir(&directory.cwd)
+            .stdin(Stdio::null());
+        let label = "codex debug models";
+        let output = command_output_with_timeout(&mut command, label, CODEX_MODELS_TIMEOUT).ok()?;
+        let listed: Value = serde_json::from_slice(&output.stdout).ok()?;
+        let models = listed["models"].as_array()?;
+        let found = models.iter().find(|listed| listed["slug"] == model)?;
+        let text = found["base_instructions"].as_str()?;
+        (!text.is_empty() && text.len() <= MAX_TEXT_BYTES).then(|| text.to_owned())
+    }
+
     fn connect(
         &self,
         directory: &IsolatedDirectory,
@@ -434,6 +491,22 @@ impl CodexThreadBackend {
         Ok(home)
     }
 
+    fn process(
+        &self,
+        directory: &IsolatedDirectory,
+        codex_home: &Path,
+        disable: &[String],
+    ) -> Result<AppServerConnectionConfig> {
+        let (cwd, home) = (&directory.cwd, &directory.home);
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(fixture) = &self.fixture {
+            return Ok(AppServerConnectionConfig::isolated_delegation_fixture(
+                cwd, home, codex_home, disable, fixture,
+            ));
+        }
+        AppServerConnectionConfig::isolated_delegation(cwd, home, codex_home, disable)
+    }
+
     fn spawn(
         &self,
         directory: &IsolatedDirectory,
@@ -441,29 +514,7 @@ impl CodexThreadBackend {
         disable: &[String],
         signal: AppServerTurnInterruptSignal,
     ) -> Result<AppServerConnection> {
-        #[cfg(any(test, feature = "test-support"))]
-        let config = match &self.fixture {
-            Some(fixture) => AppServerConnectionConfig::isolated_delegation_fixture(
-                &directory.cwd,
-                &directory.home,
-                codex_home,
-                disable,
-                fixture,
-            ),
-            None => AppServerConnectionConfig::isolated_delegation(
-                &directory.cwd,
-                &directory.home,
-                codex_home,
-                disable,
-            )?,
-        };
-        #[cfg(not(any(test, feature = "test-support")))]
-        let config = AppServerConnectionConfig::isolated_delegation(
-            &directory.cwd,
-            &directory.home,
-            codex_home,
-            disable,
-        )?;
+        let config = self.process(directory, codex_home, disable)?;
         let mut connection = AppServerConnection::spawn(
             "akra-codex-delegation".into(),
             env!("CARGO_PKG_VERSION").into(),
@@ -475,6 +526,12 @@ impl CodexThreadBackend {
         connection.initialize()?;
         Ok(connection)
     }
+}
+
+/// 격리한 thread 에는 Codex 가 날짜를 넣지 않는다. "지난주" 를 풀려면 있어야 한다.
+fn bot_base(codex: Option<&str>) -> String {
+    let today = chrono::Local::now().format("%Y-%m-%d (UTC%:z)");
+    format!("{}\n\n오늘은 {today}이다.", codex.unwrap_or(BOT_BASE))
 }
 
 /// Collect enabled server names without starting a discovery app-server.
@@ -581,7 +638,7 @@ fn prepare_thread(
     model: Option<&str>,
     base: Option<&str>,
     instructions: &str,
-) -> Result<String> {
+) -> Result<(String, Option<String>)> {
     let workspace = protected_thread_workspace(cwd.to_str().context("invalid isolation path")?)?;
     read_checked_config(connection, Path::new(&workspace.cwd)).map_err(anyhow::Error::msg)?;
     let mut overrides = workspace.config;
@@ -647,7 +704,8 @@ fn prepare_thread(
         disabled_mcp_status(&mcp),
         "MCP server available on isolated thread"
     );
-    Ok(thread_id.to_owned())
+    let model = response["model"].as_str().map(str::to_owned);
+    Ok((thread_id.to_owned(), model))
 }
 
 /// 보내는 글에 `$이름` 이 있으면 Codex 는 목록을 끈 뒤에도 그 skill 의 경로와 본문을 요청에 넣는다. 한 번에 모두 끄는

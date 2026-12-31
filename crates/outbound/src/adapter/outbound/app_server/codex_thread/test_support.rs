@@ -26,6 +26,7 @@ impl Fixture {
     pub fn backend(&self) -> CodexThreadBackend {
         CodexThreadBackend {
             fixture: Some(self.0.root.join("codex-fixture")),
+            ..CodexThreadBackend::default()
         }
     }
     pub fn driver(&self) -> CodexThreadDriver {

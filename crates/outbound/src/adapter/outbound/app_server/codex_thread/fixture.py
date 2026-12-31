@@ -15,6 +15,13 @@ assert profile.name == "codex-home"
 assert cwd != Path(os.environ["HOME"])
 assert "OPENAI_API_KEY" not in os.environ
 assert "CODEX_API_KEY" not in os.environ
+if sys.argv[1:] == ["debug", "models"]:
+    with calls.open("a", encoding="utf8") as f:
+        f.write("debug models\n")
+    models = [{"slug": slug, "base_instructions": f"INVENTED BASE OF {slug}"} for slug in ("first", "second")]
+    print({"specialist_new_no_models": "", "specialist_new_other_shape": json.dumps({"data": models})}.get(
+        scenario, json.dumps({"models": models})))
+    sys.exit(2 if scenario == "specialist_new_no_models" else 0)
 assert not any("cli_auth_credentials_store" in arg or "forced_login_method" in arg for arg in sys.argv)
 features = ["shell_tool", "unified_exec", "code_mode", "view_image", "apps", "plugins", "hooks", "memories", "multi_agent", "multi_agent_v2",
             "enable_fanout", "code_mode_only", "connectors", "memory_tool"]
@@ -136,8 +143,11 @@ for line in sys.stdin:
                   "modelProvider": "openai", "approvalPolicy": "never",
                   "sandbox": {"type": "readOnly", "networkAccess": scenario == "bad_policy"},
                   "instructionSources": sources}
-        if scenario == "specialist_new":
+        if scenario.startswith("specialist_new") and scenario != "specialist_new_ignored":
             result["isolatedDynamicTools"] = True
+        if scenario.startswith("specialist_new_"):
+            chosen = calls.with_name("model")
+            result["model"] = chosen.read_text() if chosen.exists() else "first"
     elif method == "mcpServerStatus/list":
         assert params["threadId"] == "thread"
         assert "limit" not in params
