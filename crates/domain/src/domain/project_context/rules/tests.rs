@@ -669,9 +669,10 @@ fn a_repeated_text_keeps_every_project_that_was_seen_and_the_words_of_the_person
         (("1", true), ("2/saw/b", false), None),
         (("1", true), ("2/saw/b", true), None),
         (("1", false), ("2", false), None),
+        // 봇의 글이지만 사람이 고정했다.
+        (("1", false), ("2/saw/b", false), None),
         (("1/saw/b", false), ("2", false), None),
         (("1/saw/b,c", true), ("2/saw/c", true), None),
-        (("1", false), ("2/saw/b", false), Some("2/saw/b")),
         (("1/saw/b", true), ("2/saw/c", true), Some("2/saw/b,c")),
         // 사람이 자기 말로 다시 했다.
         (("1/saw/b", false), ("2", true), Some("2")),
@@ -684,6 +685,9 @@ fn a_repeated_text_keeps_every_project_that_was_seen_and_the_words_of_the_person
         assert_eq!(marked.as_ref().map(|it| it.id.as_str()), after);
         assert!(marked.is_none_or(|it| it.pinned && same_piece(&it, &current)));
     }
+    // 사람이 고정하지 않은 봇의 글에는 표시가 붙는다.
+    let marked = seen_together(&made("1", false), &made("2/saw/b", false));
+    assert_eq!(marked.unwrap().id, "2/saw/b");
     // 대화의 인용과 사람이 고친 글도 B 를 보기 전부터 여기에 있었다.
     let quote = Piece {
         source_kind: SourceKind::Talk,
