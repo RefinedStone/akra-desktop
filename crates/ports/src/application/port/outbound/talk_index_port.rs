@@ -12,6 +12,9 @@ pub trait TalkIndexPort: Send + Sync {
     ) -> StoreResult<Option<TalkCheckpoint>>;
     /// 허용 목록을 질의 조건에 적용한다. 목록 밖의 글은 점수 계산에도 들어가지 않는다.
     fn find(&self, request: &TalkSearch) -> StoreResult<Vec<TalkMatch>>;
+    /// 검색어를 색인의 낱말로 나누고, 같은 범위에서 드문 만큼 무게를 준다. 조각을 토막과 같은 무게로 견줄 때 쓴다.
+    /// 목록 밖의 글은 무게에도 들어가지 않는다.
+    fn weigh(&self, allowed_projects: &[String], terms: &[String]) -> StoreResult<Vec<TalkTerm>>;
     fn source_ids(&self, project_id: &str) -> StoreResult<Vec<String>>;
     /// 잊기를 반영하고 이전 세대의 늦은 put 도 거절한다.
     fn forget(&self, forgotten: &ForgottenProject) -> StoreResult<()>;
@@ -25,6 +28,14 @@ pub struct TalkSearch {
     pub terms: Vec<String>,
     pub limit: usize,
     pub excerpt_chars: usize,
+}
+/// 색인에 넣는 낱말이다. 한글은 이어진 두 글자이다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TalkTerm {
+    pub text: String,
+    pub weight: f64,
+    /// 허용한 대화에 이 낱말이 있다. 없으면 찾아도 나오는 토막이 없다.
+    pub in_talks: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct TalkMatch {

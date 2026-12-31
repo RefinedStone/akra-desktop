@@ -9,7 +9,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use crate::application::port::outbound::project_context_store_port::{
     ProjectContextStoreError as StoreError, StoreResult,
 };
-use crate::application::port::outbound::talk_index_port::{TalkIndexPort, TalkMatch, TalkSearch};
+use crate::application::port::outbound::talk_index_port::{
+    TalkIndexPort, TalkMatch, TalkSearch, TalkTerm,
+};
 use crate::domain::issue_masking::IssueTextField;
 use crate::domain::issue_secret_spans::secret_spans;
 use crate::domain::project_context::{
@@ -233,6 +235,30 @@ impl TalkIndexPort for SqliteTalkIndex {
                     },
                 )
                 .optional()?)
+        })
+    }
+
+    fn weigh(&self, allowed_projects: &[String], terms: &[String]) -> StoreResult<Vec<TalkTerm>> {
+        let shares = shares(terms);
+        self.scoped(allowed_projects, &shares, |_, corpus| {
+            let mut documents = corpus
+                .connection
+                .prepare("SELECT rowid FROM scoped_fts WHERE scoped_fts MATCH ?1")?;
+            let mut weighed = Vec::new();
+            for (term, share) in &shares {
+                let found: Vec<usize> = documents
+                    .query_map([phrase(term)], |row| row.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                let weight = share
+                    * rarity(corpus.talks_of(found.iter().copied()), corpus.talks)
+                    * rarity(found.len(), corpus.documents.len());
+                weighed.push(TalkTerm {
+                    text: term.clone(),
+                    weight,
+                    in_talks: !found.is_empty(),
+                });
+            }
+            Ok(weighed)
         })
     }
 

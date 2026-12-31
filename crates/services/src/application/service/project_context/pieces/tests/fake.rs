@@ -2,7 +2,7 @@ use super::*;
 use crate::application::port::outbound::project_context_store_port::{
     ProjectGeneration, StoreResult,
 };
-use crate::application::port::outbound::talk_index_port::TalkSearch;
+use crate::application::port::outbound::talk_index_port::{TalkSearch, TalkTerm};
 
 #[derive(Default)]
 pub(super) struct Data {
@@ -282,6 +282,10 @@ impl TalkIndexPort for Fake {
             .take(request.limit)
             .cloned()
             .collect())
+    }
+    fn weigh(&self, _: &[String], _: &[String]) -> StoreResult<Vec<TalkTerm>> {
+        // 색인을 읽지 못해도 조각은 답이 된다. 낱말을 그대로 같은 무게로 본다.
+        Err(ProjectContextStoreError::Stale)
     }
     fn source_ids(&self, _: &str) -> StoreResult<Vec<String>> {
         Ok(self.call("source_ids").source_ids.clone())

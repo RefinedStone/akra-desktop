@@ -319,7 +319,58 @@ fn the_answer_stays_in_the_records_whatever_else_was_talked_about() {
     assert_eq!(lost, []);
 }
 
-/// 잠긴 프로젝트의 글은 순위에도 들어가지 않는다. 있어도 없어도 같은 답이다.
+/// 정한 것의 물음에는 "어떻게" 가 흔하다. 그 말만 같은 조각이 대화의 답을 막지 않는다.
+#[test]
+fn a_kept_piece_about_something_else_does_not_hide_the_answer() {
+    let kept: Vec<_> = (0..12)
+        .map(|at| {
+            let about = format!("{} {}", THINGS[at], PARTS[at % 10]);
+            let ask = format!("{about}은 어떻게 하나");
+            ([0, 1, 2][at % 3], ask, format!("{about}은 지난번처럼 둔다"))
+        })
+        .collect();
+    // 다른 대화가 없어도, 많아도 같다.
+    for others in [0, 30] {
+        let mut talks = decided();
+        talks.extend((0..others).map(unrelated));
+        let missed = Records::new(&talks, &kept).missed();
+        let found = ANSWERED - missed.len();
+        println!("12 unrelated pieces and {others} unrelated talks: {found}/{ANSWERED}");
+        assert_eq!(missed, [""; 0]);
+    }
+}
+
+/// 낱말의 조사가 달라도 맞는 조각이 말투만 같은 조각보다 먼저이다.
+#[test]
+fn the_kept_piece_that_answers_comes_first() {
+    let mut kept: Vec<_> = (0..12)
+        .map(|at| {
+            let about = format!("{} {}", THINGS[at], PARTS[at % 10]);
+            (
+                0,
+                format!("{about}은 어떻게 하나"),
+                format!("{about}은 그대로 둔다"),
+            )
+        })
+        .collect();
+    let answers = ["각인은 염료 승화로 한다", "사흘 전까지 전액 환불한다"];
+    kept.push((0, "각인은 어떻게 하나".into(), answers[0].into()));
+    kept.push((1, "환불은 어떻게 하나".into(), answers[1].into()));
+    let mut talks = decided();
+    talks.extend((0..30).map(unrelated));
+    let records = Records::new(&talks, &kept);
+    for (question, answer) in [
+        ("각인을 어떻게 하기로 했지?", answers[0]),
+        ("환불을 어떻게 해 주기로 했는지 알려 줘", answers[1]),
+    ] {
+        let found = records.service.find(find(question)).unwrap();
+        assert_eq!(found.pieces[0].text, answer, "{question}");
+        // 조각이 답하면 대화를 찾지 않는다. "알려 줘" 처럼 대화에 없는 말은 모자란 것이 아니다.
+        assert_eq!(found.excerpts, [], "{question}");
+    }
+}
+
+/// 잠긴 프로젝트의 글은 순위와 무게에도 들어가지 않는다. 있어도 없어도 같은 답이다.
 #[test]
 fn a_locked_project_does_not_change_what_is_found() {
     let mut talks = decided();

@@ -3,7 +3,7 @@ use crate::application::port::outbound::project_context_store_port::{
     ProjectGeneration, StoreResult,
 };
 use crate::application::port::outbound::project_places_port::FoundProject;
-use crate::application::port::outbound::talk_index_port::{TalkMatch, TalkSearch};
+use crate::application::port::outbound::talk_index_port::{TalkMatch, TalkSearch, TalkTerm};
 use crate::application::port::outbound::thread_transcript_port::ThreadTextFragment;
 use crate::domain::project_context::{ContextStatus, Lend, Piece, PieceRef};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -231,6 +231,9 @@ impl TalkIndexPort for Fake {
     }
     fn find(&self, _: &TalkSearch) -> StoreResult<Vec<TalkMatch>> {
         Ok(vec![])
+    }
+    fn weigh(&self, _: &[String], _: &[String]) -> StoreResult<Vec<TalkTerm>> {
+        unreachable!("M16 does not weigh terms")
     }
     fn source_ids(&self, id: &str) -> StoreResult<Vec<String>> {
         Ok(self

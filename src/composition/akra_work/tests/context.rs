@@ -66,7 +66,7 @@ impl AkraWorkBotPort for Bot {
         let (cites, keep) = if said["text"].as_str().unwrap().ends_with("정하자") {
             let text = json!("환불은 전액으로 한다");
             (vec![], keep("환불", &text, said["number"].to_string()))
-        } else if excerpt.is_object() {
+        } else if ids("pieces").is_empty() && excerpt.is_object() {
             let id = excerpt["id"].as_str().unwrap().to_owned();
             (vec![json!(id)], keep("좌석", &excerpt["text"], id))
         } else {
