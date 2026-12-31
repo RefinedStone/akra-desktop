@@ -20,7 +20,7 @@ pub(super) const TABLES: [&str; 4] = [
 ];
 
 /// V3 의 첫 쓰기와 함께 바꾼다. 그 쓰기가 실패하면 표와 판도 앞의 그대로이다.
-fn prepare(tx: &Transaction<'_>) -> Result<()> {
+pub(super) fn prepare(tx: &Transaction<'_>) -> Result<()> {
     if schema_version(tx)? == SCHEMA_VERSION {
         tx.execute_batch(&TABLES.join(";"))?;
         tx.pragma_update(None, "user_version", VERSION)?;
@@ -33,12 +33,13 @@ impl ManyProjectStore for SqliteAkraWorkStore {
     fn snapshot(&self, after: u64) -> StoreResult<WorkSnapshot> {
         self.read(|tx| {
             let mut said = read_said(tx, 0)?;
-            let parts = parts(tx, &said)?;
+            let works = rows(tx, "SELECT payload FROM work ORDER BY rowid", [])?;
+            let parts = parts(tx, &said, &works)?;
             said.retain(|s| s.number > after);
             Ok(WorkSnapshot {
                 said,
                 parts,
-                works: rows(tx, "SELECT payload FROM work ORDER BY rowid", [])?,
+                works,
                 attempts: attempts_with_messages(tx)?,
             })
         })
@@ -119,7 +120,7 @@ impl ManyProjectStore for SqliteAkraWorkStore {
     }
 }
 
-fn parts(tx: &Transaction<'_>, said: &[Said]) -> Result<Vec<SpeechPart>> {
+fn parts(tx: &Transaction<'_>, said: &[Said], works: &[Work]) -> Result<Vec<SpeechPart>> {
     let mut parts: Vec<SpeechPart> = if schema_version(tx)? == VERSION {
         rows(
             tx,
@@ -130,6 +131,10 @@ fn parts(tx: &Transaction<'_>, said: &[Said]) -> Result<Vec<SpeechPart>> {
         vec![]
     };
     let split = parts.iter().map(|p| p.id.number).collect::<BTreeSet<_>>();
+    let owners: BTreeMap<_, _> = works
+        .iter()
+        .filter_map(|work| Some((&work.id, work.project_id.as_ref()?)))
+        .collect();
     let mut replies = BTreeMap::new();
     for answer in said.iter().filter(|s| s.who == Speaker::Akra) {
         for number in &answer.answers {
@@ -140,7 +145,19 @@ fn parts(tx: &Transaction<'_>, said: &[Said]) -> Result<Vec<SpeechPart>> {
         .iter()
         .filter(|s| s.who == Speaker::Me && !split.contains(&s.number))
     {
-        parts.push(legacy_part(s, replies.get(&s.number).copied()));
+        let mut part = legacy_part(s, replies.get(&s.number).copied());
+        // 고르거나 고쳐 맡길 때에는 원래 절의 새 판이 일을 갖는다. 같은 거래에서 쓴
+        // 단추의 말은 이미 처리한 답이다. 그 뒤 다시 옮겨도 당시의 소속을 유지한다.
+        if let Some(work) = &s.work_id
+            && let Some(project) = owners.get(work)
+            && s.project_id.as_ref() == Some(&project.id)
+            && s.question_number.is_some()
+        {
+            part.project = Some((*project).clone());
+            part.state = PartState::Answered;
+            part.work_id = Some(work.clone());
+        }
+        parts.push(part);
     }
     parts.sort_unstable_by_key(|p| p.id);
     Ok(parts)

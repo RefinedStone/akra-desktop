@@ -337,3 +337,52 @@ fn two_works_and_their_attempts_cross_the_boundary_together() {
     )
     .unwrap();
 }
+
+#[test]
+fn reopening_after_the_writer_process_exits_mid_transaction() {
+    const TRIAL: &str = "AKRA_TEST_WORK_CRASH_DIRECTORY";
+    if let Some(root) = std::env::var_os(TRIAL) {
+        let db = SqliteAkraWorkStore::open(Path::new(&root)).unwrap();
+        let _: Result<(), _> = db.write(|tx| {
+            many::prepare(tx)?;
+            write_work(tx, &batch(1).works[0])?;
+            // Transaction, Connection 모두 drop 하지 않는다.
+            std::process::exit(77)
+        });
+        panic!("the child failed before the first insert");
+    }
+    let home = Home::new();
+    let db = home.open();
+    let a = batch(say(&db, "하나. 둘."));
+    let before = db.snapshot(0).unwrap();
+    drop(db);
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .env(TRIAL, &home.0)
+        .arg("many_projects::reopening_after_the_writer_process_exits_mid_transaction")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(77), "{output:?}");
+    let db = home.open();
+    assert_eq!(db.read(schema_version).unwrap(), SCHEMA_VERSION);
+    assert_eq!(db.snapshot(0).unwrap(), before);
+    assert_eq!(db.commit(&a, Limits::default()).unwrap().numbers, [2]);
+}
+
+#[test]
+fn the_button_that_assigned_a_part_is_not_another_unheard_task() {
+    let home = Home::new();
+    let db = home.open();
+    let mut picked = batch(say(&db, "하나. 둘."));
+    let mut choice = said("이 프로젝트");
+    choice.who = Speaker::Me;
+    choice.project_id = Some(picked.works[0].project_id.as_ref().unwrap().id.clone());
+    choice.question_number = Some(1);
+    choice.work_id = Some(picked.works[0].id.clone());
+    picked.said.insert(0, choice);
+    db.commit(&picked, Limits::default()).unwrap();
+    let part = home.open().snapshot(0).unwrap().parts.pop().unwrap();
+    assert_eq!(part.id.number, 2);
+    assert_eq!(part.state, PartState::Answered);
+    assert_eq!(part.project, picked.works[0].project_id);
+    assert_eq!(part.work_id.as_ref(), Some(&picked.works[0].id));
+}
