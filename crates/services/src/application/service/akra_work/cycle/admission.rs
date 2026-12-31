@@ -8,6 +8,23 @@ use crate::domain::akra_work::share::{Limits, Occupied, Owner, Place, Waiting, c
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+/// 한 조각이 자리를 기다려도 이미 나간 조각의 확인 시각은 남긴다.
+#[derive(Debug)]
+pub(crate) struct RetryAt(pub(crate) i64);
+
+impl std::fmt::Display for RetryAt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "check running chunk at {}", self.0)
+    }
+}
+
+pub(crate) fn full(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<AkraWorkStoreError>(),
+        Some(AkraWorkStoreError::Full(_))
+    )
+}
+
 #[derive(Default)]
 pub(crate) struct Admission(Mutex<Line>);
 
@@ -48,8 +65,9 @@ impl Admission {
 
     /// 첫 기획은 같은 묶음을 한꺼번에 줄에 놓는다. 먼저 깨어난 프로젝트가
     /// 스레드 실행 순서만으로 첫 자리들을 모두 가져가지 않게 한다.
-    pub(crate) fn first_plans(&self, view: &WorkSnapshot, now: i64) {
+    pub(crate) fn first_plans(&self, view: &WorkSnapshot, now: i64) -> bool {
         let mut line = self.line();
+        let before = line.waiting.len();
         for (position, w) in view.works.iter().enumerate() {
             if w.project_id.is_none()
                 || w.stage != WorkStage::Deciding
@@ -79,6 +97,7 @@ impl Admission {
                 position,
             });
         }
+        line.waiting.len() != before
     }
 
     /// 시도가 닫혔거나 대기하던 일이 물음·중단으로 빠졌다. 일찍 온 깨움도 watch가 기억한다.
