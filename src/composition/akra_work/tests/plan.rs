@@ -21,6 +21,8 @@ struct Bot {
     small: bool,
     past_context: bool,
     private_question: bool,
+    /// 지난 답이 서로 다른 둘째 물음을 사람에게 묻는다.
+    asks_second: bool,
     // 실제 맥락 장부를 이은 시험은 주제에 맞는 물음과 할 일을 만든다.
     context_topic: Option<(&'static str, &'static str)>,
     /// 기획을 부를 때마다 받은, 돌려보낸 까닭이다.
@@ -87,7 +89,7 @@ impl AkraWorkBotPort for Bot {
             }
             let (ask, _) = self.context_topic.unwrap_or(("저장 위치", "만든다"));
             let existing = data["decisions"].as_array().unwrap().first();
-            let (decisions, link) = if let Some(existing) = existing {
+            let (mut decisions, link) = if let Some(existing) = existing {
                 (
                     json!([]),
                     json!({"number":0, "decision":existing["id"], "why":"", "pieceId":"", "projectId":""}),
@@ -99,7 +101,21 @@ impl AkraWorkBotPort for Bot {
                     json!({"number":0, "decision":ask, "why":"", "pieceId":answer["pieceId"], "projectId":answer["projectId"]}),
                 )
             };
-            json!({"result":"ready","line":"기획","artifact":{"plan":{"check":"샘플 저장 위치 확인","decisions":decisions,"sheet":[]}, "coverage":[link]}})
+            let mut coverage = vec![link];
+            if self.asks_second {
+                decisions.as_array_mut().unwrap().push(
+                    json!({"ask":"이름", "personAsk":"샘플 이름은?", "answer":"",
+                    "by":"person", "source":"", "check":"", "options":[]}),
+                );
+                coverage.push(
+                    json!({"number":1, "decision":"이름", "why":"", "pieceId":"", "projectId":""}),
+                );
+            }
+            // 실제 봇도 하지 말라는 말을 어기고 지난 답을 글에 옮길 수 있다.
+            let copied = format!("정한 것: {}", answer["text"].as_str().unwrap());
+            let result = if self.asks_second { "person" } else { "ready" };
+            json!({"result":result,"line":"기획","artifact":{"plan":{"check":copied,"decisions":decisions,
+                "sheet":[{"title":"정한 것","text":copied,"folded":false}]}, "coverage":coverage}})
         } else if data.get("files").is_some() {
             self.note("explore");
             json!({"result": "done", "line": "고름", "artifact": {"paths": ["app/reserve.rs"]}})
@@ -854,7 +870,129 @@ async fn plan_then_correct(
             .any(|chunk| chunk.keeps.contains(&past.id))
     );
     world.assert_nothing_went_out();
+    let shown = read(world).await.works.pop().unwrap().work;
+    assert_eq!(past_counts(&shown), "채움 0개 · 고침 1개");
+    let shown = serde_json::to_string(&shown).unwrap();
+    assert!(shown.contains(corrected), "{shown}");
+    assert!(
+        !shown.contains(previous),
+        "고치기 전 답이 화면에 남음: {shown}"
+    );
     work
+}
+
+/// 화면이 받은 한 장에서 채운 수와 고친 수를 읽는다.
+fn past_counts(work: &Work) -> &str {
+    use crate::domain::akra_work::sheet::{FactRow, SheetBody};
+    let SheetBody::Facts { rows } = &work.sheet.last().unwrap().body else {
+        panic!("{:?}", work.sheet);
+    };
+    let FactRow::Value { value, .. } = &rows[0] else {
+        panic!("{rows:?}");
+    };
+    value
+}
+
+/// 채운 답을 말로 고치면 "고침" 이다. 비어 있던 물음을 단추로 고른 것은 고친 것이 아니다.
+#[tokio::test]
+async fn the_sheet_follows_an_answer_changed_by_speech_and_one_chosen_by_a_button() {
+    use crate::domain::akra_work::sheet::{FactRow, SheetBody};
+    use crate::domain::project_context::{PieceStatus, ReadPiece};
+    const PREVIOUS: &str = "샘플은 로컬에 둔다.";
+    const CORRECTED: &str = "샘플은 서버에 둔다.";
+    let mut world = World::cycling(vec![]);
+    world.cycle_on = false;
+    world.stop().await;
+    world.restart();
+    let context = Arc::new(PlanFixtureContext::from_fixture());
+    {
+        let mut state = context.state.lock().unwrap();
+        state.status.enabled = true;
+        state.listed.pieces.truncate(1);
+        for (id, name) in [
+            ("name-1", "첫째 샘플이라고 부른다."),
+            ("name-2", "둘째 샘플이라고 부른다."),
+        ] {
+            let mut other = state.listed.pieces[0].clone();
+            other.piece.id = id.into();
+            other.piece.ask = Some("샘플 이름은?".into());
+            other.piece.text = name.into();
+            state.listed.pieces.push(other);
+        }
+        state.found.pieces = state
+            .listed
+            .pieces
+            .iter()
+            .map(|listed| {
+                let mut piece = ReadPiece::from(&listed.piece);
+                piece.status = PieceStatus::Current;
+                piece
+            })
+            .collect();
+    }
+    connect_context(&mut world, context);
+    let bot = Arc::new(Bot {
+        past_context: true,
+        asks_second: true,
+        ..Default::default()
+    });
+    bot.will_hear(["plan", "", "", ""]);
+    open(&world, &bot);
+    say(&world, "샘플 저장 화면을 만들어 주세요").await;
+    soon(|| planned(&world).is_some_and(|work| !work.questions.is_empty())).await;
+    let shown = read(&world).await.works.pop().unwrap().work;
+    assert_eq!(past_counts(&shown), "채움 1개 · 고침 0개");
+
+    bot.will_hear(["decide", &shown.id, &shown.decisions[0].id, CORRECTED]);
+    say(&world, "샘플 저장 위치는 서버로 바꿔 주세요").await;
+    soon(|| {
+        planned(&world).is_some_and(|work| work.decisions[0].answer.as_deref() == Some(CORRECTED))
+    })
+    .await;
+    let shown = read(&world).await.works.pop().unwrap().work;
+    assert_eq!(past_counts(&shown), "채움 0개 · 고침 1개");
+    let text = serde_json::to_string(&shown).unwrap();
+    assert!(
+        text.contains(CORRECTED) && !text.contains(PREVIOUS),
+        "{text}"
+    );
+
+    let question = &shown.questions[0];
+    let option = &question.options[1];
+    assert_eq!(option.label, "둘째 샘플이라고 부른다.");
+    let chosen = json!({"workId": shown.id, "questionId": question.id, "optionId": option.id});
+    ask::<Value>(world.host(), WORK_ANSWER_METHOD, chosen)
+        .await
+        .unwrap();
+    soon(|| {
+        planned(&world).is_some_and(|work| work.stage == WorkStage::Doing)
+            && !world.host().has_pending_work()
+    })
+    .await;
+    let shown = read(&world).await.works.pop().unwrap().work;
+    assert_eq!(past_counts(&shown), "채움 0개 · 고침 1개");
+    let SheetBody::Facts { rows } = &shown.sheet.last().unwrap().body else {
+        panic!("{:?}", shown.sheet);
+    };
+    let answers: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match row {
+            FactRow::Decision { decision_id } => {
+                let mut decisions = shown.decisions.iter();
+                decisions.find(|it| it.id == *decision_id)
+            }
+            _ => None,
+        })
+        .map(|decision| decision.answer.as_deref().unwrap())
+        .collect();
+    assert_eq!(answers, [CORRECTED, "둘째 샘플이라고 부른다."]);
+    let text = serde_json::to_string(&shown).unwrap();
+    assert!(
+        !text.contains(PREVIOUS) && !text.contains("첫째 샘플이라고 부른다."),
+        "{text}"
+    );
+    world.assert_nothing_went_out();
+    world.stop().await;
 }
 
 /// 실제 DotThrowService 또는 HandOverService 가 보낸 전체 본문을 검사한다. 각 엔진은 독립 장부로 시험한다.
