@@ -10,6 +10,7 @@ use akra_services::application::service::project_context::pieces::{
     ContextInputs, ProjectContextService, Source,
 };
 use sha2::{Digest, Sha256};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 const HERE: &str = "p-here";
 const KEYCAP: &str = "p-keycap";
@@ -1059,6 +1060,7 @@ fn the_records_only_use_the_room_that_the_speech_leaves() {
 /// 실제 장부와 색인이다. 원본의 글만 지어냈다. 비밀 상점은 잠겨 있다.
 fn real(
     home: &std::path::Path,
+    projects: impl Fn() -> Vec<ListedProject> + Send + Sync + 'static,
     talks: [(&'static str, &'static str, String); 2],
 ) -> Arc<ProjectContextService> {
     let index = Arc::new(SqliteTalkIndex::open(home).unwrap());
@@ -1080,7 +1082,7 @@ fn real(
             }),
             source_ids: Box::new(|_| Ok(vec![])),
             reading: Box::new(|_| Ok(ReadProgress::default())),
-            list_projects: Box::new(|_| Ok(projects())),
+            list_projects: Box::new(move |_| Ok(projects())),
         },
     ));
     past.configure(ConfigureRequest {
@@ -1132,7 +1134,7 @@ fn the_real_store_answers_from_the_index_and_keeps_a_locked_project_out() {
             (KEYCAP, "talk-1", format!("{quote}. 끊겨도 주문이 남는다.")),
             (SECRET, "talk-2", "비밀 결제는 새벽에 저장한다".to_owned()),
         ];
-        let past = real(&home, talks);
+        let past = real(&home, projects, talks);
 
         say(&db, "결제 저장은 어떻게 하기로 했지?");
         let decided = |text: &str| kept("decision", "결제는 언제 저장하나", text, "t1", "");
@@ -1175,6 +1177,7 @@ fn the_real_store_answers_from_the_index_and_keeps_a_locked_project_out() {
         for hidden in ["비밀", SECRET, "새벽", "talk-2"] {
             assert!(!everything.contains(hidden), "{hidden}");
         }
+        drop(past);
         std::fs::remove_dir_all(home).unwrap();
     });
 }
@@ -1192,7 +1195,7 @@ fn a_button_does_not_open_a_project_that_was_locked_later() {
             (HERE, "talk-1", "결제 저장은 하루에 한 번 한다".to_owned()),
             (KEYCAP, "talk-2", "결제 저장은 주문서가 먼저이다".to_owned()),
         ];
-        let past = real(&home, talks);
+        let past = real(&home, projects, talks);
         say(&db, "결제 저장을 바꿔 줘");
         *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "ask", &[], "", json!([]))])];
         hear(&db, &bot, past.clone()).unwrap();
@@ -1217,6 +1220,50 @@ fn a_button_does_not_open_a_project_that_was_locked_later() {
             "{after}"
         );
         assert!(db.works().unwrap().is_empty());
+        std::fs::remove_dir_all(home).unwrap();
+    });
+}
+
+/// 설정의 화면이 목록을 읽는다. 대화가 많으면 몇 초가 걸린다. 그동안의 물음도 기록을 받는다.
+#[test]
+fn a_question_does_not_wait_for_a_list_that_is_being_read() {
+    setup(|db, bot| {
+        let home = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("listen-list-{:x}", rand::random::<u64>()));
+        std::fs::create_dir(&home).unwrap();
+        let talks = [
+            (HERE, "talk-1", "결제 저장은 하루에 한 번 한다".to_owned()),
+            (SECRET, "talk-2", "비밀 결제는 새벽에 저장한다".to_owned()),
+        ];
+        let gate = Arc::new(Mutex::new(None::<(Sender<()>, Receiver<()>)>));
+        let held = gate.clone();
+        let list = move || {
+            let first = held.lock().unwrap().take();
+            if let Some((started, wait)) = first {
+                started.send(()).unwrap();
+                let _ = wait.recv_timeout(Duration::from_secs(20));
+            }
+            projects()
+        };
+        let past = real(&home, list, talks);
+        let ((started, begun), (release, wait)) = (channel(), channel());
+        *gate.lock().unwrap() = Some((started, wait));
+        let listing = std::thread::spawn({
+            let past = past.clone();
+            move || past.list()
+        });
+        begun.recv().unwrap();
+
+        say(&db, "결제 저장은 어떻게 하지?");
+        *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "talk", &[], "", json!([]))])];
+        hear(&db, &bot, past).unwrap();
+        assert!(!listing.is_finished());
+        let sent = bot.requests.lock().unwrap().join("\n");
+        assert!(sent.contains("하루에 한 번"), "{sent}");
+        drop(release);
+        assert_eq!(listing.join().unwrap().unwrap().projects.len(), 3);
         std::fs::remove_dir_all(home).unwrap();
     });
 }
