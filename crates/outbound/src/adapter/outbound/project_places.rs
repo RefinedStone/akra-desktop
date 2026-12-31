@@ -1,5 +1,5 @@
 //! M5 (#4564): 원본 대화의 작업 폴더로 프로젝트 목록 만들기.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -20,27 +20,19 @@ pub struct ProjectPlacesAdapter;
 impl ProjectPlacesPort for ProjectPlacesAdapter {
     fn projects(&self, talks: &[Talk]) -> Vec<FoundProject> {
         let folders = folders(talks);
-        let mut repositories: HashMap<&RepositoryAddress, Vec<&Located>> = HashMap::new();
-        for folder in &folders {
-            if folder.located.kind == Kind::Repository {
-                for address in &folder.addresses {
-                    let known = repositories.entry(address).or_default();
-                    known.push(&folder.located);
-                }
-            }
-        }
         let mut found: Vec<(FoundProject, bool)> = Vec::new();
+        let mut repositories: HashMap<&RepositoryAddress, BTreeSet<String>> = HashMap::new();
+        let mut gone = Vec::new();
         for folder in &folders {
-            let mut same = Vec::new();
-            if folder.located.kind == Kind::Gone {
-                same = same_address(&folder.addresses, &repositories);
-            }
-            let (located, candidates) = match &*same {
-                [only] => (*only, &[][..]),
-                candidates => (&folder.located, candidates),
-            };
+            let located = &folder.located;
             let place = located.place.clone();
             let id = project_id(&located.key);
+            if located.kind == Kind::Repository {
+                for address in &folder.addresses {
+                    let same = repositories.entry(address).or_default();
+                    same.insert(id.clone());
+                }
+            }
             let index = found.iter().position(|(known, _)| known.project.id == id);
             let index = index.unwrap_or_else(|| {
                 let project = Project {
@@ -55,11 +47,14 @@ impl ProjectPlacesPort for ProjectPlacesAdapter {
                     project,
                     folders: Vec::new(),
                     old_ids: Vec::new(),
-                    candidates: candidates.iter().flat_map(|it| it.ids()).collect(),
+                    candidates: None,
                 };
                 found.push((project, false));
                 found.len() - 1
             });
+            if located.kind == Kind::Gone {
+                gone.push((index, &folder.addresses));
+            }
             let (known, stand_in) = &mut found[index];
             known.folders.push(folder.cwd.to_owned());
             let old_id = located.old_key.as_deref().map(project_id);
@@ -78,6 +73,12 @@ impl ProjectPlacesPort for ProjectPlacesAdapter {
                 // 통째로 복사한 저장소는 식별자가 같고 경로가 다르다.
                 project.places.push(place);
             }
+        }
+        // 한 자리로 모인 폴더의 주소를 모두 견준다. 폴더의 순서가 답을 바꾸지 않는다.
+        for (index, addresses) in gone {
+            let same = addresses.iter().filter_map(|it| repositories.get(it));
+            let candidates = found[index].0.candidates.get_or_insert_default();
+            candidates.extend(same.flatten().cloned());
         }
         found.into_iter().map(|(found, _)| found).collect()
     }
@@ -165,24 +166,6 @@ fn folders(talks: &[Talk]) -> Vec<Folder<'_>> {
     folders
 }
 
-/// 주소가 같은 저장소의 자리이다. 프로젝트마다 하나이다.
-fn same_address<'a>(
-    addresses: &HashSet<&RepositoryAddress>,
-    repositories: &HashMap<&RepositoryAddress, Vec<&'a Located>>,
-) -> Vec<&'a Located> {
-    let mut same: Vec<&Located> = Vec::new();
-    for located in addresses
-        .iter()
-        .filter_map(|it| repositories.get(it))
-        .flatten()
-    {
-        if same.iter().all(|known| known.key != located.key) {
-            same.push(located);
-        }
-    }
-    same
-}
-
 fn path_of(place: &ProjectPlace) -> &str {
     match place {
         ProjectPlace::Repository { workspace, .. } => workspace,
@@ -209,13 +192,6 @@ struct Located {
     /// git 은 뒤의 것의 대표 checkout 을 기록하지 않는다.
     stand_in: bool,
     kind: Kind,
-}
-
-impl Located {
-    fn ids(&self) -> impl Iterator<Item = String> {
-        let keys = [Some(&self.key), self.old_key.as_ref()];
-        keys.into_iter().flatten().map(|key| project_id(key))
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

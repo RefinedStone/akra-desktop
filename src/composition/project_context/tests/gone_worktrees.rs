@@ -1,4 +1,5 @@
 //! 지운 worktree 의 말은 본래 저장소의 잠금과 잊기를 따른다 (#4710). 어느 저장소의 것인지 모르면 잠근 채로 더한다.
+use super::new_folders::identify;
 use super::*;
 use crate::domain::project_context::repository_address::RepositoryAddress;
 
@@ -6,16 +7,29 @@ const SAME: &str = "https://code.example.invalid/team/shop.git";
 const MAIN: &str = "간판은 나무로 합니다";
 const COPY: &str = "간판은 돌로 합니다";
 const GONE: &str = "간판은 유리로 합니다";
+const INSIDE: &str = "간판은 종이로 합니다";
 
 impl World {
-    /// 주소가 적힌 대화이다. 폴더는 `gone` 이면 대화한 뒤에 지웠다.
+    /// 주소가 적힌 대화이다. 글마다 다른 대화이다. 폴더는 `gone` 이면 대화한 뒤에 지웠다.
     fn say_at_address(&self, name: &str, text: &str) {
-        self.say(&format!("talk-{name}"), name, &[text]);
+        self.say(text, name, &[text]);
         let mut talks = self.codex.talks.lock().unwrap();
         talks.last_mut().unwrap().talk.repository = RepositoryAddress::parse(SAME);
         if name == "gone" {
-            std::fs::remove_dir_all(self.home.0.join("work/gone")).unwrap();
+            self.remove("gone");
         }
+    }
+
+    fn remove(&self, folder: &str) {
+        std::fs::remove_dir_all(self.home.0.join("work").join(folder)).unwrap();
+    }
+
+    /// 검색용 사본을 지우고 모두 다시 읽는다.
+    fn reads_again(&self, talks: u64) {
+        let all = ClearIndexRequest { project_id: None };
+        self.context().clear_index(all).unwrap();
+        self.context().set_reading(true).unwrap();
+        self.collected(talks);
     }
 
     /// 주소가 같은 저장소가 둘이다.
@@ -120,9 +134,94 @@ fn a_worktree_that_was_read_alone_joins_its_repository_when_the_copy_is_made_aga
     world.set_lock("shop", true);
     assert_eq!(world.signs(), [GONE]);
 
-    let all = ClearIndexRequest { project_id: None };
-    world.context().clear_index(all).unwrap();
-    world.context().set_reading(true).unwrap();
-    world.collected(5);
+    world.reads_again(5);
     assert!(world.signs().is_empty());
+}
+
+/// 저장소의 `.git` 을 지우고 그 폴더에서 계속 말했거나, 폴더를 다 지웠다. 주소가 같은 다른 저장소로 가지 않고, 그런 저장소가
+/// 없어도 잠기지 않은 새 줄이 되지 않는다.
+#[test]
+fn what_a_person_did_with_the_folder_itself_comes_before_its_address() {
+    for (removed, copies) in [("shop/.git", 1), ("shop", 1), ("shop/.git", 0), ("shop", 0)] {
+        for act in ["lock", "lock later", "forget"] {
+            let world = World::new();
+            if copies == 1 {
+                world.two_shops();
+            } else {
+                world.repository("shop");
+                world.say_at_address("shop", MAIN);
+            }
+            identify(&world.folder("shop"));
+            world.turn_on();
+            world.collected(4 + copies);
+            match act {
+                "lock" => world.set_lock("shop", true),
+                "forget" => world.forget("shop"),
+                _ => {}
+            }
+            world.remove("shop/.git");
+            world.say_at_address("shop", GONE);
+            if act != "forget" {
+                world.say_at_address("shop/sub", INSIDE);
+            }
+            if removed == "shop" {
+                world.remove("shop");
+            }
+            if act == "forget" {
+                assert!(world.row("shop").is_none());
+                world.collected(3 + copies);
+                assert!(!world.stored(GONE));
+                continue;
+            }
+            assert_eq!(world.row("sub"), None, "{removed} {act}");
+            world.collected(6 + copies);
+            if act == "lock later" {
+                world.set_lock("shop", true);
+            }
+            assert_eq!(world.row("shop"), Some((true, false)));
+            let others = &[COPY][..copies as usize];
+            assert_eq!(world.signs(), others, "{removed} {act}");
+            world.reads_again(6 + copies);
+            assert_eq!(world.signs(), others, "{removed} {act}");
+        }
+    }
+}
+
+/// 둘 다 잠갔으면 그 폴더의 말은 자기 줄에 남는다. 다른 저장소의 잠금만 풀어도 나오지 않는다.
+#[test]
+fn a_locked_folder_does_not_move_to_another_locked_repository() {
+    let world = World::new();
+    world.two_shops();
+    world.turn_on();
+    world.collected(5);
+    world.set_lock("shop", true);
+    world.set_lock("shop-copy", true);
+    world.remove("shop/.git");
+    world.say_at_address("shop", GONE);
+    assert_eq!(world.row("shop"), Some((true, false)));
+    world.collected(6);
+    world.set_lock("shop-copy", false);
+    assert_eq!(world.signs(), [COPY]);
+}
+
+/// 등록을 잃은 worktree 의 뿌리에서 한 대화에는 주소가 없고 하위 폴더의 것에는 있다. 어느 것이 먼저 나와도 같다.
+#[test]
+fn the_folders_of_one_lost_worktree_are_locked_together_in_any_order() {
+    for root_is_last in [false, true] {
+        let world = World::new();
+        world.two_shops();
+        let file = Path::new(&world.folder("lost")).join(".git");
+        std::fs::write(file, "gitdir: ../nowhere/.git/worktrees/lost\n").unwrap();
+        for is_root in [!root_is_last, root_is_last] {
+            if is_root {
+                world.say("talk-lost", "lost", &[GONE]);
+            } else {
+                world.say_at_address("lost/sub", INSIDE);
+            }
+        }
+        assert_eq!(world.row("lost"), Some((true, true)));
+        world.turn_on();
+        world.collected(7);
+        assert_eq!(world.signs(), [MAIN, COPY]);
+    }
 }

@@ -394,7 +394,7 @@ pub(super) fn fixture(enabled: bool) -> (Arc<ProjectContextCollectService>, Arc<
             project: project("garden", "/fixture/garden"),
             folders: vec!["/fixture/garden".into()],
             old_ids: Vec::new(),
-            candidates: Vec::new(),
+            candidates: None,
         });
     }
     (collector(&fake), fake)

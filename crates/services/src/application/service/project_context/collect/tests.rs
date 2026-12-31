@@ -361,6 +361,50 @@ fn assigned_talks_keep_their_project_but_are_included_as_repository_hints() {
     );
 }
 
+/// 저장소를 통째로 복사하면 식별자는 하나이고 옛 id 는 경로마다 있다.
+#[test]
+fn a_removed_worktree_is_not_collected_when_any_id_of_its_repositories_was_forgotten() {
+    for (marker, reversed) in [
+        ("old-1", false),
+        ("old-2", false),
+        ("copy", true),
+        ("old-2", true),
+    ] {
+        let (s, f) = fixture(true);
+        for id in ["garden", "copy", "left"] {
+            add_talk(&f, TalkProvider::Codex, id, &format!("/fixture/{id}"), 1);
+        }
+        {
+            let mut d = f.data.lock().unwrap();
+            d.found[0].old_ids = ["old-1", "old-2"].map(String::from).into();
+            for id in ["copy", "left"] {
+                let mut found = d.found[0].clone();
+                let path = format!("/fixture/{id}");
+                (found.project, found.folders) = (project(id, &path), vec![path]);
+                found.old_ids.clear();
+                d.found.push(found);
+            }
+            d.found[2].candidates = Some(["garden", "copy"].map(String::from).into());
+            if reversed {
+                d.found.reverse();
+            }
+        }
+        let locked = |id: &str| {
+            let mut rows = s.list_projects(asked(false)).unwrap().into_iter();
+            rows.find(|row| row.project.id == id)
+                .map(|row| (row.project.locked, row.repository_unclear))
+        };
+        assert_eq!(locked("left"), Some((true, true)));
+        assert_eq!(locked("copy"), Some((false, false)));
+        f.data.lock().unwrap().forgotten.push(ForgottenProject {
+            project_id: marker.into(),
+            generation: 1,
+            source_ids: Vec::new(),
+        });
+        assert_eq!(locked("left"), None, "{marker} {reversed}");
+    }
+}
+
 #[test]
 fn rejected_project_is_omitted_without_blocking_valid_projects() {
     let (s, f) = fixture(true);
@@ -373,7 +417,7 @@ fn rejected_project_is_omitted_without_blocking_valid_projects() {
                 project: project("bad", "/fixture/bad"),
                 folders: vec!["/fixture/bad".into()],
                 old_ids: Vec::new(),
-                candidates: Vec::new(),
+                candidates: None,
             },
         );
         d.reject.insert("bad".into());
@@ -611,7 +655,7 @@ fn clearing_one_project_keeps_other_projects_failed_counts() {
                 project: project("other", "/fixture/other"),
                 folders: vec!["/fixture/other".into()],
                 old_ids: Vec::new(),
-                candidates: Vec::new(),
+                candidates: None,
             },
         );
         d.errors.insert("codex:bad".into());

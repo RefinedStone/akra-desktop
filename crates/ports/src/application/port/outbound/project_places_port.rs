@@ -1,4 +1,6 @@
 //! 대화의 작업 폴더로 프로젝트의 첫 목록을 만드는 경계이다 (plan 65-D1 §3).
+use std::collections::BTreeSet;
+
 use super::thread_transcript_port::Talk;
 use crate::domain::project_context::{Project, ProjectPlace};
 
@@ -12,8 +14,8 @@ pub struct FoundProject {
     pub folders: Vec<String>,
     /// 저장소에 식별자가 없던 때의 id 이다. 그때 잊은 표식에는 이 id 가 있다.
     pub old_ids: Vec<String>,
-    /// 지운 worktree 의 폴더인데 주소가 같은 저장소가 둘 이상이다: 그 저장소들의 `id` 와 `old_ids` 이다. 어느 것의 말인지 모른다.
-    pub candidates: Vec<String>,
+    /// 이제 저장소가 아닌 폴더에만 있다. 그 대화에 적힌 주소와 같은 주소의 저장소이다. 함께 준 프로젝트의 `project.id` 이다.
+    pub candidates: Option<BTreeSet<String>>,
 }
 
 /// 폴더 하나의 저장소이다.
@@ -32,9 +34,9 @@ pub trait ProjectPlacesPort: Send + Sync {
     /// - 같은 저장소의 worktree 와 하위 폴더는 한 프로젝트이다. 자리는 대표 checkout 이다. 대표 checkout 이 없거나 (bare)
     ///   알 수 없으면 공통 git 폴더이다.
     /// - 저장소가 아닌 폴더는 그 경로가 자리이다. 읽지 못한 저장소도 그 경로가 자리이고, 상위 저장소에 넣지 않는다.
-    /// - 없어진 폴더는 남은 상위 폴더의 저장소에 속한다. 그런 저장소가 없으면, 남아 있는 폴더 가운데 원격 주소가 같은
-    ///   저장소의 프로젝트가 꼭 하나일 때 거기에 속한다. 둘 이상이면 어느 복사본인지 모르므로 따로 둔다.
-    /// - 남아 있는 폴더는 주소로 묶지 않는다. fork 와 따로 받은 복사본은 다른 프로젝트이다.
+    /// - 없어진 폴더는 남은 상위 폴더의 저장소에 속한다. 그런 저장소가 없거나, 폴더가 남았어도 이제 저장소가 아니면 따로 주고,
+    ///   원격 주소가 같은 저장소를 `candidates` 로 알린다. 그 폴더의 잠금을 먼저 보아야 하므로 여기서 넣지 않는다.
+    /// - 남아 있는 저장소는 주소로 묶지 않는다. fork 와 따로 받은 복사본은 다른 프로젝트이다.
     ///
     /// 주소는 한 번에 받은 대화끼리만 견준다. 그래서 프로젝트를 이미 정한 대화도 함께 넘긴다. 폴더가 없어지면 답이 달라질 수
     /// 있으므로, 그 대화에는 답을 쓰지 않고 정한 프로젝트를 그대로 쓴다.

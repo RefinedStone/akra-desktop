@@ -96,6 +96,20 @@ fn projects_of(folders: &[(&str, Option<&str>)]) -> Vec<FoundProject> {
     ProjectPlacesAdapter.projects(&folders.iter().map(talk).collect::<Vec<_>>())
 }
 
+/// 이 폴더의 대화에 적힌 주소와 주소가 같은 저장소의 이름이다. 어느 폴더도 다른 폴더와 섞이지 않았다.
+fn same_address(talks: &[(&str, Option<&str>)], folder: &str) -> Vec<String> {
+    let found = projects_of(talks);
+    let own = found.iter().find(|it| it.folders == [folder]);
+    let own = own.unwrap_or_else(|| panic!("{found:#?}"));
+    let candidates = own.candidates.clone().unwrap_or_default();
+    let same = found
+        .iter()
+        .filter(|it| candidates.contains(&it.project.id));
+    let same: Vec<_> = same.map(|it| it.project.name.clone()).collect();
+    assert_eq!(same.len(), candidates.len());
+    same
+}
+
 fn shown(path: &str) -> String {
     text(&real(Path::new(path)))
 }
@@ -398,7 +412,7 @@ const HTTPS: &str = "https://code.example.invalid/team/sample";
 const FORK: &str = "https://code.example.invalid/fork/sample";
 
 #[test]
-fn a_removed_worktree_outside_the_repository_joins_the_only_project_with_its_address() {
+fn a_removed_worktree_outside_the_repository_knows_the_repository_with_its_address() {
     let fixture = Fixture::new();
     let main = fixture.repository("sample-app");
     let worktree = fixture.worktree("sample-app", "elsewhere/first");
@@ -421,8 +435,13 @@ fn a_removed_worktree_outside_the_repository_joins_the_only_project_with_its_add
         assert_eq!(before[0].folders, [&*worktree, &main]);
         fixture.git("sample-app", &["worktree", "remove", "--force", &worktree]);
         let files = fixture.files();
-        // 없어진 폴더의 대화가 먼저 나와도 이름, 자리, id 는 저장소의 것이다.
-        assert_eq!(projects_of(&talks), before);
+        // 저장소의 이름, 자리, id 는 그대로이다.
+        let after = projects_of(&talks);
+        assert_eq!(after.len(), 3);
+        assert_eq!(after[0].folders, [&*worktree]);
+        let same = [after[2].project.id.clone()].into();
+        assert_eq!(after[0].candidates, Some(same));
+        assert_eq!(after[2].project, before[0].project);
         assert_eq!(fixture.files(), files);
     }
 }
@@ -439,93 +458,104 @@ fn a_removed_folder_without_one_clear_repository_stays_alone() {
         let path = fixture.0.join(name);
         path.to_str().unwrap().to_owned()
     });
-    let alone = |talks: &[(&str, Option<&str>)]| {
-        let found = projects_of(talks);
-        let folder = found.iter().find(|found| found.folders.contains(&gone[0]));
-        assert_eq!(folder.unwrap().folders, [&*gone[0]], "{found:#?}");
-    };
+    let same = |talks: &[(&str, Option<&str>)]| same_address(talks, &gone[0]);
+    let none = [""; 0];
     // 적힌 주소가 한쪽에 없다.
-    alone(&[(&main, None), (&gone[0], Some(SSH))]);
-    alone(&[(&main, Some(SSH)), (&gone[0], None)]);
+    assert_eq!(same(&[(&main, None), (&gone[0], Some(SSH))]), none);
+    assert_eq!(same(&[(&main, Some(SSH)), (&gone[0], None)]), none);
     // 같은 주소의 저장소가 둘이다. 두 저장소도 섞지 않는다.
     let two = [
         (&*main, Some(SSH)),
         (&*copy, Some(HTTPS)),
         (&*gone[0], Some(SSH)),
     ];
-    alone(&two);
+    assert_eq!(same(&two), ["sample-app", "copy"]);
     let found = projects_of(&two);
     assert_eq!(found.len(), 3);
-    let ids = [&found[0], &found[1]].map(|it| it.project.id.clone());
-    assert_eq!(found[2].candidates, ids);
-    // 식별자가 생겨도 앞의 id 로 잊은 저장소를 알아본다.
-    identify(&copy);
-    let found = projects_of(&two);
-    let copy_id = found[1].project.id.clone();
-    assert_eq!(
-        found[2].candidates,
-        [&ids[0], &copy_id, &ids[1]].map(|id| id.clone())
-    );
-    assert!(found[..2].iter().all(|it| it.candidates.is_empty()));
-    // 다른 저장소이다. 저장소가 아닌 폴더와 없어진 폴더끼리는 묶지 않는다.
-    alone(&[
-        (&main, Some(FORK)),
-        (&notes, Some(SSH)),
-        (&gone[0], Some(SSH)),
-        (&gone[1], Some(SSH)),
-    ]);
+    assert!(found[..2].iter().all(|it| it.candidates.is_none()));
+    // 다른 저장소이다. 저장소가 아닌 폴더와 없어진 폴더끼리는 견주지 않는다.
+    let others = [
+        (&*main, Some(FORK)),
+        (&*notes, Some(SSH)),
+        (&*gone[0], Some(SSH)),
+        (&*gone[1], Some(SSH)),
+    ];
+    assert_eq!(same(&others), none);
     // 주소가 바뀐 적이 있어 저장소 둘과 이어진다.
-    alone(&[
-        (&main, Some(SSH)),
-        (&copy, Some(FORK)),
-        (&gone[0], Some(SSH)),
-        (&gone[0], Some(FORK)),
-    ]);
+    let changed = [
+        (&*main, Some(SSH)),
+        (&*copy, Some(FORK)),
+        (&*gone[0], Some(SSH)),
+        (&*gone[0], Some(FORK)),
+    ];
+    assert_eq!(same(&changed), ["sample-app", "copy"]);
 }
 
 /// 지운 worktree 가 폴더를 남겼거나, 남은 worktree 가 저장소를 잃었다. 대화에 적힌 주소만 본다.
 #[test]
-fn what_is_left_of_a_removed_worktree_joins_the_repository_only_by_its_address() {
+fn what_is_left_of_a_removed_worktree_knows_the_repository_only_by_its_address() {
     let fixture = Fixture::new();
     let main = fixture.repository("sample-app");
     let left = fixture.worktree("sample-app", "elsewhere/left");
     let lost = fixture.worktree("sample-app", "elsewhere/lost");
-    let inside = fixture.folder("elsewhere/lost/docs");
     fs::remove_file(format!("{left}/.git")).unwrap();
     fs::remove_dir_all(format!("{main}/.git/worktrees/lost")).unwrap();
     // 사람의 보통 폴더이다. 그 대화에는 주소가 없다.
     let notes = fixture.folder("notes");
-    let found = projects_of(&[
-        (&left, Some(SSH)),
-        (&main, Some(HTTPS)),
-        (&notes, None),
-        (&lost, Some(SSH)),
-        (&inside, Some(SSH)),
-    ]);
-    assert_eq!(found.len(), 2, "{found:#?}");
-    assert_eq!(found[0].folders, [&*left, &main, &lost, &inside]);
-    assert_eq!(found[0].project.places, folder_at(&shown(&main)));
-    assert_eq!(found[1].folders, [&*notes]);
-
-    // 주소가 없으면 앞과 같이 따로이다. 다른 저장소의 주소여도 그렇다.
-    for address in [None, Some(FORK)] {
-        let found = projects_of(&[(&main, Some(SSH)), (&left, address), (&lost, address)]);
-        assert_eq!(found.len(), 3, "{found:#?}");
-        assert_eq!(found[1].project.places, folder_at(&shown(&left)));
-        assert!(found.iter().all(|it| it.candidates.is_empty()));
+    let talks = |address| {
+        [
+            (&*left, address),
+            (&*main, Some(HTTPS)),
+            (&*notes, None),
+            (&*lost, address),
+        ]
+    };
+    for folder in [&left, &lost] {
+        assert_eq!(same_address(&talks(Some(SSH)), folder), ["sample-app"]);
+        for address in [None, Some(FORK)] {
+            assert_eq!(same_address(&talks(address), folder), [""; 0]);
+        }
     }
+    assert_eq!(same_address(&talks(Some(SSH)), &notes), [""; 0]);
     // 저장소를 옮겨도 worktree 의 `.git` 은 옛 자리를 가리킨다.
     let moved = format!("{main}-moved");
     let still = fixture.worktree("sample-app", "elsewhere/still");
     fs::rename(&main, &moved).unwrap();
-    let found = projects_of(&[(&moved, Some(SSH)), (&still, Some(SSH))]);
-    assert_eq!(found.len(), 1);
-    // 남아 있는 저장소는 주소가 같아도 묶지 않는다.
+    let talks = [(&*moved, Some(SSH)), (&*still, Some(SSH))];
+    assert_eq!(same_address(&talks, &still), ["sample-app-moved"]);
+    // 남아 있는 저장소는 주소가 같아도 견주지 않는다.
     let copy = fixture.repository("copy");
-    assert_eq!(
-        projects_of(&[(&moved, Some(SSH)), (&copy, Some(SSH))]).len(),
-        2
-    );
+    let talks = [(&*moved, Some(SSH)), (&*copy, Some(SSH))];
+    assert_eq!(same_address(&talks, &copy), [""; 0]);
+}
+
+/// 등록을 잃은 worktree 의 하위 폴더도 같은 자리이다. 뒤에 나온 폴더에만 주소가 적혀 있어도 저장소를 모두 안다.
+#[test]
+fn the_folders_of_one_lost_worktree_are_seen_together_in_any_order() {
+    let fixture = Fixture::new();
+    let main = fixture.repository("sample-app");
+    let copy = fixture.repository("copy");
+    let lost = fixture.worktree("sample-app", "elsewhere/lost");
+    let inside = ["docs", "src"].map(|it| fixture.folder(&format!("elsewhere/lost/{it}")));
+    fs::remove_dir_all(format!("{main}/.git/worktrees/lost")).unwrap();
+    let mut talks = [
+        (&*lost, None),
+        (&*inside[0], Some(SSH)),
+        (&*inside[1], Some(FORK)),
+        (&*main, Some(HTTPS)),
+        (&*copy, Some(FORK)),
+    ];
+    for _ in 0..2 {
+        let found = projects_of(&talks);
+        assert_eq!(found.len(), 3);
+        let known = |folder: &str| {
+            let mut found = found.iter();
+            found.find(|it| it.folders.iter().any(|it| it == folder))
+        };
+        let both = [&main, &copy].map(|it| known(it).unwrap().project.id.clone());
+        assert_eq!(known(&lost).unwrap().candidates, Some(both.into()));
+        talks.reverse();
+    }
 }
 
 #[test]
@@ -546,6 +576,8 @@ fn a_removed_folder_inside_a_repository_stays_there_whatever_its_address() {
         (&copy, Some(SSH)),
         (&gone, Some(SSH)),
     ]);
-    assert_eq!(found.len(), 2);
-    assert_eq!(found[1].folders, [&*copy, &gone]);
+    assert_eq!(found.len(), 3);
+    assert_eq!(found[2].folders, [&*gone]);
+    let same = [found[1].project.id.clone()].into();
+    assert_eq!(found[2].candidates, Some(same));
 }
