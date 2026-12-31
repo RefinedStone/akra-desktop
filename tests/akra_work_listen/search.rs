@@ -285,6 +285,170 @@ fn a_first_answer_that_cites_or_asks_is_dropped_when_it_gives_words() {
     }
 }
 
+/// 사람이 정해 둔 조각이다. 고정하지 않았으므로 낱말이 맞을 때만 온다.
+fn decide(past: &ProjectContextService, at: usize, ask: &str, text: &str) {
+    let piece = Piece {
+        id: format!("piece-{at:02}"),
+        project_id: KEYCAP.into(),
+        kind: PieceKind::Decision,
+        ask: Some(ask.into()),
+        text: text.into(),
+        source_kind: SourceKind::Said,
+        source_ref: "7".into(),
+        source_version: None,
+        seen_at: SEEN,
+        said_at: Some(SEEN),
+        author: PieceAuthor::Person {},
+        covered_by: None,
+        pinned: false,
+    };
+    past.put_piece(PutPieceRequest {
+        piece,
+        covers: None,
+        expected_generation: 4,
+    })
+    .unwrap();
+}
+
+/// 둘을 물었고 첫 답은 정한 조각으로 하나만 답했다. 검색어는 모자란 쪽의 것뿐이고, 옛 대화는 정한 것과 반대로 말한다. 그래도
+/// 두 번째 기록에 그 조각이 있다. 그 사이에 잠갔으면 없다.
+#[test]
+fn a_kept_decision_of_the_first_call_is_in_the_second_call_too() {
+    let kept_text = "오만 원부터 배송비를 받지 않는다";
+    let old = "배송비는 삼만 원부터 받지 말고, 환불은 이레 안에 하자";
+    for locked_meanwhile in [false, true] {
+        setup(|db, bot| {
+            let home = home("kept");
+            let past = real(&home, projects, [(KEYCAP, "talk-1", old.to_owned())]);
+            decide(&past, 1, "배송비는 얼마부터 받지 않나", kept_text);
+            say(&db, "배송비 기준이랑 환불 기한이 뭐였지?");
+            let reply = |cites: &[&str]| told(&[1], "reply", cites, "", json!([]));
+            *bot.outputs.lock().unwrap() = vec![
+                json!({"turns": [reply(&["k1"])],
+                    "search": [{"number": 1, "terms": ["환불", "refund"]}]}),
+                if locked_meanwhile {
+                    talk(&[1])
+                } else {
+                    json!([reply(&["k1"])])
+                },
+            ];
+            if locked_meanwhile {
+                let past = past.clone();
+                *bot.during.lock().unwrap() = Some(Box::new(move || {
+                    past.lock(LockRequest {
+                        project_id: KEYCAP.into(),
+                        locked: true,
+                        expected_generation: 4,
+                    })
+                    .unwrap();
+                }));
+            }
+            hear_real(&db, &bot, past.clone()).unwrap();
+            let inputs = bot.inputs.lock().unwrap();
+            assert_eq!(inputs.len(), 2);
+            let first = &inputs[0]["records"];
+            assert_eq!(first["pieces"][0]["text"], kept_text);
+            if locked_meanwhile {
+                for hidden in ["오만", "삼만", "키캡", KEYCAP] {
+                    assert!(!inputs[1].to_string().contains(hidden), "{hidden}");
+                }
+            } else {
+                let second = &inputs[1]["records"];
+                assert_eq!(second["pieces"], first["pieces"]);
+                assert_eq!(second["excerpts"][0]["text"], old);
+                assert_eq!(akra(&db).0[0].read_pieces[0].text, kept_text);
+            }
+            drop((inputs, past));
+            std::fs::remove_dir_all(home).unwrap();
+        });
+    }
+}
+
+/// 두 번째 글이 넘치면 토막이 먼저 빠진다. 처음에 준 조각도, 검색어로 찾은 조각도 남는다.
+#[test]
+fn a_full_second_call_drops_excerpts_and_keeps_every_piece() {
+    setup(|db, bot| {
+        let home = home("full");
+        let talks: [_; 31] = std::array::from_fn(|at| {
+            let id: &'static str = format!("talk-{at}").leak();
+            let about = ["환불", "환불 영수증", "배송비"][at.saturating_sub(28)];
+            (
+                KEYCAP,
+                id,
+                format!("{about} {at}. {}", "이레 안에 ".repeat(90)),
+            )
+        });
+        let past = real(&home, projects, talks);
+        for at in 0..20 {
+            let about = ["배송비", "환불"][at / 10];
+            let text = format!("{about} {at}. {}", "그대로 둔다 ".repeat(26));
+            let ask = format!("{about} {at}번은 {}하나", "어떻게 ".repeat(25));
+            decide(&past, at, &ask, &text);
+        }
+        let question = format!("배송비 규칙이 뭐였지{}", "?".repeat(1200));
+        say(&db, &question);
+        *bot.outputs.lock().unwrap() = vec![
+            json!({"turns": [told(&[1], "reply", &["k1"], "", json!([]))],
+                "search": [{"number": 1, "terms": ["환불", "영수증"]}]}),
+            talk(&[1]),
+        ];
+        hear_real(&db, &bot, past.clone()).unwrap();
+        let found = past.find_more(FindRequest {
+            query: question,
+            terms: vec!["환불".into(), "영수증".into()],
+            current_project: Some(HERE.into()),
+            granted_projects: vec![],
+        });
+        let found = found.unwrap();
+        let inputs = bot.inputs.lock().unwrap();
+        let texts = |at: usize, name: &str| -> Vec<Value> {
+            let records = inputs[at]["records"][name].as_array().unwrap().iter();
+            records.map(|it| it["text"].clone()).collect()
+        };
+        let (first, second) = (texts(0, "pieces"), texts(1, "pieces"));
+        assert_eq!((first.len(), second.len()), (10, 20));
+        assert_eq!(second[..10], first);
+        let left = texts(1, "excerpts").len();
+        let dropped = found.excerpts.len() - left;
+        assert!(left > 0 && dropped > 0, "{left} {dropped}");
+        let omitted = found.omitted + dropped as u64;
+        assert_eq!(inputs[1]["records"]["omitted"], json!(omitted));
+        assert!(inputs[1].to_string().chars().count() <= 16_000);
+        drop((inputs, past));
+        std::fs::remove_dir_all(home).unwrap();
+    });
+}
+
+/// 조각이 없으면 두 번째에 보내는 자료가 #4567 에서 잰 때와 같다. 값은 조각을 다시 주기 전의 `0253551b5` 에서 잰 것이다.
+#[test]
+fn without_pieces_the_second_call_is_the_measured_one() {
+    setup(|db, bot| {
+        let home = home("measured");
+        let talks: [_; 40] = std::array::from_fn(|at| {
+            let id: &'static str = format!("talk-{at}").leak();
+            let project = [KEYCAP, HERE, SECRET][at % 3];
+            (
+                project,
+                id,
+                format!("각인 {at}. {}", "염료 승화 ".repeat(at)),
+            )
+        });
+        let past = real(&home, projects, talks);
+        say(&db, "키캡 각인은 왜 달리했지?");
+        *bot.outputs.lock().unwrap() = vec![unknown(&[1], &["승화", "각인"]), talk(&[1])];
+        hear_real(&db, &bot, past.clone()).unwrap();
+        let inputs = bot.inputs.lock().unwrap();
+        let excerpts = inputs[1]["records"]["excerpts"].as_array().unwrap();
+        assert!(excerpts.len() > 10, "{}", excerpts.len());
+        assert_eq!(
+            format!("{:x}", Sha256::digest(inputs[1].to_string())),
+            "ae6fb856306711fd8b25db5b47acbac6f6b7cf9dd20e027cfac1c600292c90bb"
+        );
+        drop((inputs, past));
+        std::fs::remove_dir_all(home).unwrap();
+    });
+}
+
 /// 결정에 답한 말은 검색어를 내도 다시 찾지 않는다.
 #[test]
 fn an_answer_to_a_decision_is_not_searched_again() {

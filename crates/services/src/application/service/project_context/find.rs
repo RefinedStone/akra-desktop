@@ -33,15 +33,15 @@ pub(super) fn find(
     request: FindRequest,
 ) -> ContextResult<FindResponse> {
     let meaning = LazyCell::new(|| meaning(service, &request.query));
-    Ok(search(service, &request, &meaning)?.0)
+    search(service, &request, &meaning)?.response(service)
 }
 
-/// 답과, 글자 수를 세기 전에 고른 토막이다.
+/// 글자 수를 세기 전에 고른 것이다.
 fn search(
     service: &ProjectContextService,
     request: &FindRequest,
     meaning: &LazyCell<Option<Vec<f32>>, impl FnOnce() -> Option<Vec<f32>>>,
-) -> ContextResult<(FindResponse, Vec<TalkExcerpt>)> {
+) -> ContextResult<Selection> {
     let projects = service.store.projects().map_err(storage)?;
     let scope = allowed(
         &projects,
@@ -50,14 +50,13 @@ fn search(
         ContextRecipient::Local,
     );
     let ids = scope.ids();
-    if ids.is_empty() {
-        let response = FindResponse {
-            has_locked: scope.has_locked,
-            ..Default::default()
-        };
-        return Ok((response, Vec::new()));
-    }
     let initial = rules::rank(&scope, &request.query, &[]);
+    let chosen = |ranked, pieces, weights: &Weights| {
+        Selection::new(ranked, pieces, weights, scope.has_locked)
+    };
+    if ids.is_empty() {
+        return Ok(chosen(initial, Vec::new(), &Weights(Vec::new())));
+    }
     let terms = search_terms(request, &projects, &initial);
     let weights = Weights::new(service, &ids, &terms);
     let mut pieces = service.store.pieces(&ids).map_err(storage)?;
@@ -68,10 +67,9 @@ fn search(
                 || piece.kind == PieceKind::State
                 || weights.held_by(&words(piece)) > 0.0)
     });
-    let first = Selection::new(initial, pieces, &weights);
+    let first = chosen(initial, pieces, &weights);
     if terms.is_empty() || first.answered(&weights) {
-        let response = first.response(service, &[], scope.has_locked)?;
-        return Ok((response, Vec::new()));
+        return Ok(first);
     }
 
     let mut search = TalkSearch {
@@ -84,10 +82,9 @@ fn search(
     };
     let mut hits = service.index.find(&search).map_err(storage)?;
     let ranked = rank_hits(service, &scope, request, &search, &hits)?;
-    let selected = Selection::new(ranked, first.pieces, &weights);
+    let mut selected = chosen(ranked, first.pieces, &weights);
     if selected.answered(&weights) {
-        let response = selected.response(service, &[], scope.has_locked)?;
-        return Ok((response, Vec::new()));
+        return Ok(selected);
     }
     // 전체 허용 목록으로 찾은 열 자리가 다른 프로젝트로 찼을 수 있다.
     if hits.len() >= search.limit
@@ -100,19 +97,20 @@ fn search(
             .retain(|id| selected.ranked.contains(id));
         hits = service.index.find(&search).map_err(storage)?;
     }
-    let excerpts = ranked_excerpts(hits, &selected.ranked);
-    let response = selected.response(service, &excerpts, scope.has_locked)?;
-    Ok((response, excerpts))
+    selected.excerpts = ranked_excerpts(hits, &selected.ranked);
+    Ok(selected)
 }
 
 /// 다시 들을 때이다. 처음 답에 토막을 두 번 더한다: 프로젝트를 줄이지 않은 순위에서, 그리고 처음에 찾은 대화 안에서.
 /// 허용 목록은 `find` 와 같다. 이미 준 말은 건너뛰고, 글자 수를 넘기면 더 짧은 뒤의 토막도 되살리지 않는다 (#4664).
+/// 토막은 검색어로만 고른다. 조각은 처음에 준 것도 다시 준다: 첫 답이 그것으로 답했을 수 있고, 그 답은 버린다.
 pub(super) fn find_more(
     service: &ProjectContextService,
     request: FindRequest,
 ) -> ContextResult<FindResponse> {
     let meaning = LazyCell::new(|| meaning(service, &request.query));
-    let (mut response, chosen) = search(service, &request, &meaning)?;
+    let chosen = search(service, &request, &meaning)?;
+    let mut response = chosen.response(service)?;
     let projects = service.store.projects().map_err(storage)?;
     let scope = allowed(
         &projects,
@@ -125,6 +123,17 @@ pub(super) fn find_more(
     let terms = search_terms(&request, &projects, &named);
     if allowed_projects.is_empty() || terms.is_empty() {
         return Ok(response);
+    }
+    if !request.terms.is_empty() {
+        let kept = service.store.pieces(&allowed_projects).map_err(storage)?;
+        if !kept.is_empty() {
+            let asked = FindRequest {
+                terms: Vec::new(),
+                ..request.clone()
+            };
+            let before = search(service, &asked, &meaning)?;
+            add_pieces(service, &mut response, &chosen, &before)?;
+        }
     }
     let mut search = TalkSearch {
         allowed_projects,
@@ -169,12 +178,13 @@ pub(super) fn find_more(
     found.truncate(kept);
     // 처음에 글자 수로 뺀 토막이 이번에 들어왔으면 뺀 것이 아니다.
     let back = found[first..].iter();
-    let back = back.filter(|it| chosen.iter().any(|old| same(old, it)));
+    let back = back.filter(|it| chosen.excerpts.iter().any(|old| same(old, it)));
     response.omitted -= back.count() as u64;
-    for excerpt in &found[first..] {
+    let of_pieces = response.pieces.iter().map(|it| &it.project_id);
+    let of_excerpts = found[first..].iter().map(|it| &it.project_id);
+    for id in of_pieces.chain(of_excerpts) {
         let new = |it: &&Project| {
-            it.id == excerpt.project_id
-                && !(response.candidates.iter()).any(|old| old.project_id == it.id)
+            it.id == *id && !(response.candidates.iter()).any(|old| old.project_id == it.id)
         };
         if let Some(project) = projects.iter().find(new) {
             response.candidates.push(ProjectCandidate {
@@ -185,6 +195,36 @@ pub(super) fn find_more(
     }
     response.excerpts = found;
     Ok(response)
+}
+
+/// 처음에 준 조각을 앞에 둔다. 글이 넘치면 뒤의 것부터 빠진다. 장부에서 다시 읽은 것이므로 그 사이에 잠근 것은 없다.
+fn add_pieces(
+    service: &ProjectContextService,
+    response: &mut FindResponse,
+    chosen: &Selection,
+    before: &Selection,
+) -> ContextResult<()> {
+    let now = (service.inputs.now_ms)();
+    let mut left: BTreeSet<_> = (chosen.ranked_pieces().into_iter())
+        .chain(before.ranked_pieces())
+        .map(|it| (&it.project_id, &it.id))
+        .collect();
+    let counted = chosen.ranked_pieces().len() - response.pieces.len();
+    let mut given = std::mem::take(&mut response.pieces);
+    for piece in before.limited(&[]).pieces {
+        let same =
+            |it: &ReadPiece| (&it.project_id, &it.piece_id) == (&piece.project_id, &piece.id);
+        response.pieces.push(match given.iter().position(same) {
+            Some(at) => given.remove(at),
+            None => snapshot(service, piece, now)?,
+        });
+    }
+    response.pieces.append(&mut given);
+    left.retain(|(project, id)| {
+        !(response.pieces.iter()).any(|it| (&it.project_id, &it.piece_id) == (*project, *id))
+    });
+    response.omitted = response.omitted + left.len() as u64 - counted as u64;
+    Ok(())
 }
 
 /// 글자에는 검색어를 쓰고 뜻에는 물은 말을 그대로 쓴다. 모델을 쓰지 못하면 글자만으로 찾는다.
@@ -359,10 +399,17 @@ struct Selection {
     ranked: rules::RankedProjects,
     pieces: Vec<Piece>,
     cards: Vec<ProjectCard>,
+    excerpts: Vec<TalkExcerpt>,
+    has_locked: bool,
 }
 
 impl Selection {
-    fn new(ranked: rules::RankedProjects, mut pieces: Vec<Piece>, weights: &Weights) -> Self {
+    fn new(
+        ranked: rules::RankedProjects,
+        mut pieces: Vec<Piece>,
+        weights: &Weights,
+        has_locked: bool,
+    ) -> Self {
         // 물음에 가까운 조각이 먼저이고, 같으면 후보의 순서를 지킨다.
         pieces.sort_by_key(|piece| {
             ranked
@@ -385,7 +432,13 @@ impl Selection {
             ranked,
             pieces,
             cards,
+            excerpts: Vec::new(),
+            has_locked,
         }
+    }
+
+    fn ranked_pieces(&self) -> Vec<&Piece> {
+        rules::rank_pieces(&self.ranked, &self.pieces)
     }
 
     fn limited<'a>(&'a self, excerpts: &'a [TalkExcerpt]) -> rules::LimitedContext<'a> {
@@ -407,13 +460,8 @@ impl Selection {
         !given.is_empty() && weights.answered_by(&given.join("\n"))
     }
 
-    fn response(
-        &self,
-        service: &ProjectContextService,
-        excerpts: &[TalkExcerpt],
-        has_locked: bool,
-    ) -> ContextResult<FindResponse> {
-        let limited = self.limited(excerpts);
+    fn response(&self, service: &ProjectContextService) -> ContextResult<FindResponse> {
+        let limited = self.limited(&self.excerpts);
         let now = (service.inputs.now_ms)();
         let mut read = Vec::new();
         for piece in limited.pieces {
@@ -432,7 +480,7 @@ impl Selection {
             pieces: read,
             excerpts: limited.excerpts.into_iter().cloned().collect(),
             omitted: limited.omitted,
-            has_locked,
+            has_locked: self.has_locked,
             candidates: self.ranked.candidates().to_vec(),
         })
     }
