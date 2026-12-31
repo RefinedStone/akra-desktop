@@ -984,6 +984,12 @@ fn app_server_command_with_environment(
                 "-c",
                 "features.memories=false",
                 "-c",
+                // 이것이 켜져 있으면 Codex 는 `agents.enabled=false` 를 보지 않는다.
+                "features.multi_agent_v2=false",
+                "-c",
+                // 사용자가 설치한 skill 의 이름과 폴더 경로가 모델로 간다.
+                "skills.include_instructions=false",
+                "-c",
                 "web_search=\"disabled\"",
                 "-c",
                 "model_provider=\"openai\"",
@@ -1472,6 +1478,8 @@ pub(super) struct AppServerConnection {
     client_name: String,
     client_version: String,
     initialized: bool,
+    // `<클라이언트 이름>/<codex 판> (…)` 이다. `initialize` 전에는 비어 있다.
+    pub(super) user_agent: String,
     config: AppServerConnectionConfig,
     terminal_recovery_write_deadline: Option<Instant>,
     // 함께 쓰는 app-server 에서 시작을 확인했지만 끝을 보지 못한 `(thread id, turn id)` 이다. 그 턴은 이 연결이 끊겨도 계속된다.
@@ -1586,6 +1594,7 @@ impl AppServerConnection {
             client_name,
             client_version,
             initialized: false,
+            user_agent: String::new(),
             config,
             terminal_recovery_write_deadline: None,
             unfinished_shared_turn: None,
@@ -1617,7 +1626,7 @@ impl AppServerConnection {
             bail!("initialize was already called");
         }
 
-        let response = self.send_request(
+        let response: InitializeResponse = self.send_request(
             "initialize",
             json!({
                 "clientInfo": {
@@ -1625,10 +1634,12 @@ impl AppServerConnection {
                     "version": self.client_version,
                 },
                 "capabilities": {
-                    "experimentalApi": false,
+                    // 격리한 연결만 `environments` 를 비운다. 그 필드는 이 값을 요구한다.
+                    "experimentalApi": self.config.isolated_cwd.is_some(),
                 }
             }),
         )?;
+        self.user_agent.clone_from(&response.user_agent);
 
         self.send_notification("initialized", json!({}))?;
         self.initialized = true;
@@ -9801,6 +9812,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             client_name: "test-client".to_string(),
             client_version: "test-version".to_string(),
             initialized: true,
+            user_agent: String::new(),
             config,
             terminal_recovery_write_deadline: None,
             unfinished_shared_turn: None,
@@ -9936,6 +9948,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             client_name: "test-client".to_string(),
             client_version: "test-version".to_string(),
             initialized: true,
+            user_agent: String::new(),
             config: test_config(),
             terminal_recovery_write_deadline: None,
             unfinished_shared_turn: None,
@@ -9999,6 +10012,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             client_name: "test-client".to_string(),
             client_version: "test-version".to_string(),
             initialized: true,
+            user_agent: String::new(),
             config,
             terminal_recovery_write_deadline: None,
             unfinished_shared_turn: None,
@@ -10417,6 +10431,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
                     client_name: "test-client".to_string(),
                     client_version: "test-version".to_string(),
                     initialized,
+                    user_agent: String::new(),
                     config: test_config(),
                     terminal_recovery_write_deadline: None,
                     unfinished_shared_turn: None,

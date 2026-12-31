@@ -32,6 +32,48 @@ fn real_no_turn_empty_profile_isolation() {
     CodexThreadBackend::default().probe().unwrap();
 }
 
+/// 사용자의 CODEX_HOME 에 있는 이름과 임시 폴더의 경로가 실제 Codex 의 요청에 들지 않는다. CI 에는 Codex 가 없어서 손으로
+/// 돌린다: `AKRA_TEST_CODEX=<codex 실행 파일> cargo test -p akra-outbound --lib real_request -- --ignored`.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires stock Codex at AKRA_TEST_CODEX; a local server answers instead of the model"]
+fn real_request_keeps_the_users_own_names_out() {
+    let fixture = IsolatedDirectory::create().unwrap();
+    fs::write(
+        fixture.root.join("config.toml"),
+        r#"
+developer_instructions = "moonstone"
+[agents.moonstone]
+description = "moonstone"
+[projects."/moonstone"]
+trust_level = "trusted"
+[mcp_servers.moonstone]
+command = "moonstone"
+"#,
+    )
+    .unwrap();
+    let script = include_str!("real_codex.py")
+        .replace("\r\n", "\n")
+        .replace("REAL_CODEX", &std::env::var("AKRA_TEST_CODEX").unwrap());
+    crate::test_utils::write_executable_script(&fixture.root, "codex-fixture", &script);
+    let backend = CodexThreadBackend {
+        fixture: Some(fixture.root.join("codex-fixture")),
+    };
+    let request = AkraWorkBotRequest {
+        instructions: "지어낸 규칙",
+        data: "지어낸 말",
+        output_schema: json!({"type":"object","properties":{"a":{"type":"string"}},"required":["a"],"additionalProperties":false}),
+        model: None,
+    };
+    let answer = backend.read(request, &AtomicBool::new(false), Duration::from_secs(60));
+    assert_eq!(answer.unwrap(), r#"{"a":"b"}"#);
+    let sent = fs::read_to_string(fixture.root.join("sent.json")).unwrap();
+    assert!(sent.contains("지어낸 말"));
+    for name in ["moonstone", "akra-delegation-"] {
+        assert!(!sent.contains(name), "{name}");
+    }
+}
+
 #[cfg(unix)]
 fn run(
     backend: &CodexThreadBackend,
@@ -82,6 +124,7 @@ fn quota_probe_reads_once_without_preparing_a_thread() {
 fn fixture_classifies_terminal_receipts_and_accepts_only_final_text() {
     for (scenario, reason) in [
         ("completed", None),
+        ("old_codex", None),
         ("approval", None),
         ("quota", Some(EndReason::Quota)),
         ("failed", Some(EndReason::Transient)),
@@ -268,6 +311,7 @@ async fn codex_thread_auth_gate_requires_chatgpt_subscription_before_send() {
         ("auth_missing", AUTH_UNAVAILABLE),
         ("auth_api_key", AUTH_UNAVAILABLE),
         ("auth_tools_enabled", CONFIG_INCOMPATIBLE),
+        ("skills_on", CONFIG_INCOMPATIBLE),
         ("wrong_endpoint", CONFIG_INCOMPATIBLE),
         ("pinned_api_endpoint", CONFIG_INCOMPATIBLE),
     ] {

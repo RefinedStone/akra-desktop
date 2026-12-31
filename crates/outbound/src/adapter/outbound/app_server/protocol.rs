@@ -230,7 +230,7 @@ pub(super) fn is_runtime_notice(warning: &str) -> bool {
         || warning.contains(ACTIVE_STREAM_ISOLATION_NOTICE_FRAGMENT)
 }
 
-// 제품은 값을 읽지 않는다. 이 필드가 없는 응답이면 연결을 거절한다.
+// 제품은 `user_agent` 만 읽는다. 이 필드가 없는 응답이면 연결을 거절한다.
 #[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -249,6 +249,8 @@ impl CodexThreadBackend {
                 "cwd": directory.cwd,
                 "input": [{"type":"text","text":request.text,"textElements":[]}],
                 "approvalPolicy":"never",
+                "runtimeWorkspaceRoots":[],
+                "environments":[],
                 "sandboxPolicy":{"type":"readOnly","networkAccess":false}
             });
             if let Some(effort) = request.effort {
@@ -501,6 +503,7 @@ fn read_checked_config(
         || !DISABLED_FEATURES
             .iter()
             .all(|feature| config["features"][*feature] == false)
+        || config["skills"]["include_instructions"] != false
         || config["web_search"] != "disabled"
         || config["model_provider"] != "openai"
         || config["chatgpt_base_url"] != CHATGPT_BASE_URL
@@ -525,12 +528,18 @@ fn prepare_thread(
     let mut overrides = workspace.config;
     overrides.insert("web_search".into(), json!("disabled"));
     overrides.insert("sandbox_read_only".into(), json!({"network_access":false}));
+    if can_switch_agents_off(&connection.user_agent) {
+        overrides.insert("agents".into(), json!({"enabled":false}));
+    }
+    // 빈 `environments` 는 임시 폴더의 경로를 요청에서 뺀다. 그 경로에 OS 사용자 이름이 있다.
     let mut params = json!({
         "cwd":workspace.cwd,
         "modelProvider":"openai",
         "sandbox":"read-only",
         "approvalPolicy":"never",
         "ephemeral":true,
+        "runtimeWorkspaceRoots":[],
+        "environments":[],
         "developerInstructions":instructions,
         "config":overrides
     });
@@ -565,6 +574,16 @@ fn prepare_thread(
         "MCP server available on isolated thread"
     );
     Ok(thread_id.to_owned())
+}
+
+/// 사용자가 만든 agent 역할의 이름과 설명은 `agents.enabled=false` 로만 요청에서 빠진다. 0.145.0 보다 옛 Codex 는
+/// 역할을 보내지 않고, 이 설정을 `enabled` 라는 역할로 읽어 시작을 거절한다 (0.144.6 실측).
+fn can_switch_agents_off(user_agent: &str) -> bool {
+    let version = user_agent.split_once('/').map_or("", |(_, rest)| rest);
+    let mut numbers = version
+        .split('.')
+        .map_while(|part| part.parse::<u32>().ok());
+    (numbers.next(), numbers.next()) >= (Some(0), Some(145))
 }
 
 fn disabled_mcp_status(mcp: &Value) -> bool {
