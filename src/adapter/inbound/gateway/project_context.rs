@@ -3,10 +3,11 @@ use std::sync::Arc;
 
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 
 use crate::application::port::inbound::project_context_port::*;
+use crate::kernel::core_effect_worker::try_spawn_worker_with_panic_fallback;
 
 pub(super) const PREFIX: &str = "akra/project/";
 
@@ -36,7 +37,28 @@ pub(super) fn malformed_frame(text: &str) -> bool {
     serde_json::from_str::<Frame>(text).is_err()
 }
 
+/// 바꾸지 않는 요청이다. 목록이 찾은 프로젝트를 적는 것은 모으기의 `shutdown` 이 막는다.
+fn only_reads(method: &str) -> bool {
+    matches!(
+        method,
+        PROJECT_STATUS_METHOD | PROJECT_LIST_METHOD | PROJECT_FIND_METHOD | PROJECT_LENDS_METHOD
+    )
+}
+
+/// Tokio 의 블로킹 작업이 아니다: 그러면 프로세스의 끝이 느린 읽기를 기다린다. 핸들은 버린다.
+async fn read_apart(read: impl FnOnce() -> String + Send + 'static) -> Option<String> {
+    let (answered, answer) = oneshot::channel();
+    let work = move || {
+        let _ = answered.send(read());
+    };
+    // 스레드를 만들지 못했거나 읽다가 멈췄으면 보내는 쪽이 사라진다.
+    let _ = try_spawn_worker_with_panic_fallback(work, || {});
+    answer.await.ok()
+}
+
 /// 목록은 네트워크 폴더를 읽을 수 있다. 상태 확인을 포함해 동기 호출은 읽기 고리 밖에서 한다.
+/// 접속이 끝난 뒤의 읽기는 접속도 Gateway 도 붙잡지 않는다: 대화가 많으면 목록은 여러 초 걸리고, 그동안 `--stop` 이
+/// 거절된다. 쓰기는 끝날 때까지 붙잡는다.
 pub(super) fn spawn_request(
     port: Option<Arc<dyn ProjectContextPort>>,
     local: bool,
@@ -45,28 +67,42 @@ pub(super) fn spawn_request(
     text: Utf8Bytes,
     outbox: mpsc::Sender<Message>,
 ) {
-    super::lifecycle::spawn(async move {
+    let reads = only_reads(&method);
+    let waiting = outbox.downgrade();
+    let held = (!reads).then_some(outbox);
+    let request = async move {
         let reply = if !local {
             super::router::refuse_kernel_on_remote_host(id, &method)
         } else if let Some(port) = port.filter(|_| is_project_method(&method)) {
             let fallback_id = id.clone();
-            super::lifecycle::spawn_blocking(move || {
+            let answer = move || {
                 let mut reply = json!({"jsonrpc":"2.0","id":id});
                 match dispatch(port.as_ref(), &method, &text) {
                     Ok(value) => reply["result"] = value,
                     Err(error) => reply["error"] = error,
                 }
                 reply.to_string()
-            })
-            .await
-            .unwrap_or_else(|_| {
+            };
+            let reply = if reads {
+                read_apart(answer).await
+            } else {
+                super::lifecycle::spawn_blocking(answer).await.ok()
+            };
+            reply.unwrap_or_else(|| {
                 super::session::control_error(fallback_id, -32603, "project request failed")
             })
         } else {
             super::session::control_error(id, -32601, "unknown gateway method")
         };
-        let _ = outbox.send(Message::text(reply)).await;
-    });
+        if let Some(outbox) = held.or_else(|| waiting.upgrade()) {
+            let _ = outbox.send(Message::text(reply)).await;
+        }
+    };
+    if reads {
+        tokio::spawn(request);
+    } else {
+        super::lifecycle::spawn(request);
+    }
 }
 
 fn params<T: DeserializeOwned>(text: &str) -> Result<T, Value> {
