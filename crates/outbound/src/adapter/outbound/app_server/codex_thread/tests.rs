@@ -65,6 +65,7 @@ command = "moonstone"
     crate::test_utils::write_executable_script(&fixture.root, "codex-fixture", &script);
     let backend = CodexThreadBackend {
         fixture: Some(fixture.root.join("codex-fixture")),
+        ..CodexThreadBackend::default()
     };
     let request = AkraWorkBotRequest {
         instructions: "지어낸 규칙",
@@ -76,7 +77,9 @@ command = "moonstone"
     assert_eq!(answer.unwrap(), r#"{"a":"b"}"#);
     let sent = fs::read_to_string(fixture.root.join("sent.json")).unwrap();
     assert!(sent.contains("지어낸 말 $moonstone 값은 $5"));
-    assert!(sent.contains(BOT_BASE) && sent.contains(" 오늘은 20"));
+    // 바탕글은 그 Codex 의 것 그대로이다. 우리의 짧은 글은 그것을 읽지 못했을 때에만 간다.
+    assert!(sent.contains("You are Codex") && !sent.contains(BOT_BASE));
+    assert!(sent.contains("오늘은 20"));
     let sent = sent.replace("$moonstone", "");
     for name in ["moonstone", "sunstone", "akra-delegation-"] {
         assert!(!sent.contains(name), "{name}");
@@ -158,7 +161,7 @@ fn a_bot_waits_for_a_newer_codex_only_when_there_are_global_instructions() {
     }
 }
 
-/// 봇은 우리의 바탕글로만 시작한다. 새 판이 적용했다고 답하지 않거나, 옛 판이 전역 지시를 읽었으면 보내지 않는다.
+/// 봇은 전역 지시 없이만 시작한다. 새 판이 적용했다고 답하지 않거나, 옛 판이 전역 지시를 읽었으면 보내지 않는다.
 #[cfg(unix)]
 #[test]
 fn a_bot_starts_only_without_the_users_global_instructions() {
@@ -185,7 +188,7 @@ fn a_bot_starts_only_without_the_users_global_instructions() {
         }
         let (thread, _) = fixture.specialist_params();
         let base = thread["baseInstructions"].as_str().unwrap();
-        assert!(base.starts_with(BOT_BASE) && base.contains(" 오늘은 20"));
+        assert!(base.starts_with(BOT_BASE) && base.contains("\n\n오늘은 20"));
         assert_eq!(thread["developerInstructions"], "지어낸 규칙");
         assert_eq!(thread["isolatedDynamicTools"], true);
         assert_eq!(thread["dynamicTools"], json!([]));
@@ -196,6 +199,55 @@ fn a_bot_starts_only_without_the_users_global_instructions() {
     assert!(matches!(outcome, CodexThreadOutcome::Complete(_)));
     let sent = fs::read_to_string(fixture.0.root.join("thread.json")).unwrap();
     assert!(!sent.contains("baseInstructions") && !sent.contains("isolatedDynamicTools"));
+}
+
+/// Codex 의 바탕글은 답한 모델마다 한 번만 읽는다. 사용자가 기본 모델을 바꾸면 그 모델의 글로 다시 시작한다.
+#[cfg(unix)]
+#[test]
+fn a_bot_gets_the_base_text_of_the_model_that_answers() {
+    let fixture = Fixture::new("specialist_new_model");
+    let backend = fixture.backend();
+    for (model, starts, reads) in [
+        ("first", 2, 1),
+        ("first", 3, 1),
+        ("second", 5, 2),
+        ("second", 6, 2),
+        // 목록에 없는 모델이면 앞 모델의 글이 아니라 우리의 글로 간다.
+        ("unlisted", 8, 3),
+    ] {
+        fs::write(fixture.0.root.join("model"), model).unwrap();
+        assert!(bot_base_sent(&fixture, &backend).starts_with(match model {
+            "first" => "INVENTED BASE OF first\n\n오늘은 20",
+            "second" => "INVENTED BASE OF second\n\n오늘은 20",
+            _ => BOT_BASE,
+        }));
+        let calls = fixture.calls();
+        let count = |name| calls.lines().filter(|call| *call == name).count();
+        assert_eq!(
+            (count("thread/start"), count("debug models")),
+            (starts, reads),
+            "{model}"
+        );
+    }
+    for scenario in ["specialist_new_no_models", "specialist_new_other_shape"] {
+        let fixture = Fixture::new(scenario);
+        let base = bot_base_sent(&fixture, &fixture.backend());
+        assert!(base.starts_with(BOT_BASE), "{scenario}");
+    }
+}
+
+#[cfg(unix)]
+fn bot_base_sent(fixture: &Fixture, backend: &CodexThreadBackend) -> String {
+    let request = AkraWorkBotRequest {
+        instructions: "지어낸 규칙",
+        data: "{}",
+        output_schema: json!({"type":"object"}),
+        model: None,
+    };
+    let answer = backend.read(request, &AtomicBool::new(false), Duration::from_secs(20));
+    answer.unwrap();
+    let (thread, _) = fixture.specialist_params();
+    thread["baseInstructions"].as_str().unwrap().to_owned()
 }
 
 #[cfg(unix)]
@@ -209,7 +261,7 @@ fn run(
         CodexThreadRequest {
             effort: None,
             model: Some("fixture-model"),
-            base_instructions: None,
+            bot: false,
             developer_instructions: ISSUE_DRAFT_REVIEW_SKILL_TEXT,
             text: draft,
             output_schema: None,
@@ -366,6 +418,7 @@ fn fixture_interrupts_exact_turn_and_never_resumes() {
 fn missing_executable_is_unavailable_before_send() {
     let backend = CodexThreadBackend {
         fixture: Some(PathBuf::from("/__akra_d2_missing_fixture__")),
+        ..CodexThreadBackend::default()
     };
     assert_eq!(backend.readiness(), Err(UNAVAILABLE.into()));
     assert_eq!(
