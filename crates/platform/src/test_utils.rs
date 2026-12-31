@@ -195,7 +195,11 @@ mod tests {
         const USER: &str = "AKRA_TEST_USER_HOME";
         let Some(user) = std::env::var_os(USER).map(PathBuf::from) else {
             let user = platform_safe_temp_dir().join("akra-test-user");
-            for akra_home in [None, Some(".akra"), Some("own")] {
+            std::fs::create_dir_all(user.join(".akra")).unwrap();
+            let alias = if cfg!(windows) { ".AKRA" } else { "link" };
+            #[cfg(unix)]
+            let _ = std::os::unix::fs::symlink(".akra", user.join(alias));
+            for akra_home in [None, Some(".akra"), Some(alias), Some("own")] {
                 let mut child = Command::new(std::env::current_exe().unwrap());
                 child
                     .args([

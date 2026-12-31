@@ -1662,9 +1662,12 @@ pub fn akra_home_dir() -> Result<PathBuf> {
         None => default_akra_home(),
     }?;
     // Akra 가 띄운 셸은 `AKRA_HOME` 에 사용자의 홈을 넣는다. 그 셸의 단위 시험도 그 홈을 고르지 못한다.
+    // 같은 폴더의 다른 표기(대소문자, 링크)도 사용자의 홈이다.
     #[cfg(any(test, feature = "test-support"))]
-    if default_akra_home().is_ok_and(|user| user == home)
-        && let Some(home) = crate::test_utils::unit_test_user_home()?
+    if default_akra_home().is_ok_and(|user| {
+        let real = |path: &Path| fs::canonicalize(path).ok();
+        user == home || real(&user).is_some_and(|user| real(&home) == Some(user))
+    }) && let Some(home) = crate::test_utils::unit_test_user_home()?
     {
         return Ok(home);
     }
