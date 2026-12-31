@@ -472,8 +472,9 @@ impl PlanningWorkerOrchestrationService {
         }
     }
     /// 맡긴 일이 끝나도 계획 작업자를 부르지 않는다 (#4713). 답에는 다른 프로젝트에서 빌린 글이 있을 수 있고, 다음에 할 일은
-    /// Gateway 가 정하므로 새 작업을 만들 까닭이 없다. 공식 완료는 턴이 끝나고, 커밋이 있고, 호스트의 검증을 지난 실행만
-    /// 여기까지 오므로 kernel 이 스스로 끝났다고 적는다. 사람이 닫거나 지운 작업은 그대로 둔다.
+    /// Gateway 가 정하므로 새 작업을 만들 까닭이 없다. 공식 완료는 턴이 끝나고 커밋이 있는 실행만 여기까지 오므로 kernel 이
+    /// 스스로 끝났다고 적는다. 사람이 닫거나 지운 작업은 그대로 둔다. 맡긴 일에는 완료 기준이 없다. 사람이 필수 기준을
+    /// 더했으면 검사가 실패했어도 여기까지 올 수 있으므로, 끝났다고 말하지 않고 사람에게 남긴다.
     fn finish_handed_work(
         &self,
         request: &PlanningOfficialCompletionRefreshRequest<'_>,
@@ -488,7 +489,10 @@ impl PlanningWorkerOrchestrationService {
                 .load_task_authority_snapshot(request.workspace_directory)?
                 .is_some_and(|snapshot| {
                     let mut tasks = snapshot.task_authority.tasks.iter();
-                    tasks.any(|task| task.id == *task_id && !task.status.is_terminal())
+                    tasks.any(|task| {
+                        let judged_by_person = task.acceptance.iter().any(|item| item.essential);
+                        task.id == *task_id && !task.status.is_terminal() && !judged_by_person
+                    })
                 });
             let commands = open.then(|| {
                 PlanningTaskMutationCommand::UpdateTask(PlanningTaskUpdateInput {
@@ -1366,7 +1370,10 @@ mod tests {
 
     use crate::diagnostics::trace_event_log::AKRA_EVENT_TARGET;
     use crate::domain::planning::RESULT_OUTPUT_FILE_PATH;
-    use crate::domain::planning::{OriginSessionKind, PostTurnContinuationGate, TaskActor};
+    use crate::domain::planning::{
+        OriginSessionKind, PostTurnContinuationGate, TaskAcceptanceChannel,
+        TaskAcceptanceCriterion, TaskActor,
+    };
     use tracing_subscriber::EnvFilter;
     use tracing_subscriber::prelude::*;
 
@@ -2048,9 +2055,9 @@ mod tests {
                 .task_mutation_service
                 .apply_commands(PlanningTaskMutationRequest {
                     workspace_directory: self.workspace.clone(),
-                    source: PlanningTaskMutationSource::System,
+                    source: PlanningTaskMutationSource::User,
                     legacy_source_turn_id: None,
-                    provenance: TaskMutationProvenance::new(OriginSessionKind::System),
+                    provenance: TaskMutationProvenance::new(OriginSessionKind::Main),
                     commands,
                 })
                 .unwrap()
@@ -2139,6 +2146,33 @@ mod tests {
             [TaskStatus::Cancelled, TaskStatus::Ready]
         );
         assert!(ledger.worker.requests().is_empty());
+    }
+
+    /// 맡긴 일에는 완료 기준이 없다. 사람이 필수 기준을 더했으면 검사가 실패한 실행도 여기까지 온다. 그러면 끝났다고 적지 않는다.
+    #[test]
+    fn handed_work_with_an_essential_criterion_is_left_to_a_person() {
+        for (essential, status) in [(true, TaskStatus::Ready), (false, TaskStatus::Done)] {
+            let ledger = HandedLedger::new("handed-criterion");
+            let stored = ledger.repo.load_task_authority_snapshot(&ledger.workspace);
+            ledger.mutate(vec![PlanningTaskMutationCommand::UpdateTask(
+                PlanningTaskUpdateInput {
+                    task_id: ledger.handed.clone(),
+                    acceptance: Some(vec![TaskAcceptanceCriterion {
+                        id: "checked".into(),
+                        scenario: "The change passes the check.".into(),
+                        channel: TaskAcceptanceChannel::Command,
+                        essential,
+                        verification_recipe: None,
+                    }]),
+                    expected_planning_revision: Some(stored.unwrap().unwrap().planning_revision),
+                    ..Default::default()
+                },
+            )]);
+
+            ledger.complete(&ledger.handed).unwrap();
+            assert_eq!(ledger.statuses(), [status, TaskStatus::Ready]);
+            assert!(ledger.worker.requests().is_empty());
+        }
     }
 
     /// 다른 작업의 갱신과 고침에서도 같다. 제목도 다른 프로젝트를 본 봇이 쓴 글이다.

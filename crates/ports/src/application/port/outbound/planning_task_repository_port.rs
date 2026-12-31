@@ -268,7 +268,7 @@ pub trait PlanningTaskRepositoryPort: Send + Sync {
     /// Akra 가 맡긴 일 (`akra_work`) 의 작업들이다. 그 글에는 다른 프로젝트에서 빌린 것이 있을 수 있으므로, 그 일을 맡은
     /// 작업자가 아닌 대화와 봇에게는 주지 않는다 (#4713). 읽지 못한 오류를 빈 것으로 바꾸지 않는다.
     fn handed_task_ids(&self, _workspace_dir: &str) -> Result<BTreeSet<String>> {
-        Ok(BTreeSet::new())
+        Err(anyhow!("this repository cannot tell handed work"))
     }
 
     // task authority와 queue projection을 한 revision으로 조건부 저장한다.

@@ -819,7 +819,8 @@ Desktop or Gateway host sends it yet; that is #4449.
   Auto-follow in the main conversation uses the next task that is not handed work, also after an attempt that
   failed. The planning worker does not see this work in its prompt or in `akra planning-tool`. When the work
   ends, the kernel records `done` itself: it does not call the planning worker, so the answer creates no new
-  task. If the kernel cannot read which tasks are handed work, neither of them gets a task at that time.
+  task. If a person added an essential criterion to this work, the task stays open for that person.
+  If the kernel cannot read which tasks are handed work, neither of them gets a task at that time.
 - `handed_work` answers from the stored records: `not_known`, `waiting`, `running`, `pull` (number and head
   commit), or `failed` with a reason. `pull` is the state when the pull request opened; it does not say
   whether the pull request is merged or closed later. The caller reads that from GitHub. A blocked delivery
