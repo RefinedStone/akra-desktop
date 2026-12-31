@@ -397,8 +397,9 @@ impl DotThrowService {
         dot: Option<(&str, &str, &str)>,
         resend: bool,
     ) -> Result<Materials, BorrowError> {
-        self.check_quotes(work, chunk, dot.is_none())?;
+        // 이 차례여야 한다. 거꾸로 하면 둘 사이에 잊은 프로젝트를 아무도 보지 않는다.
         let (writers_saw, saw_own) = self.seen(work, chunk, dot.is_none())?;
+        self.check_quotes(work, chunk, dot.is_none())?;
         let sources = self.hidden(writers_saw.clone())?;
         let Some(port) = self.project_context() else {
             return match sources.is_empty() {
@@ -578,8 +579,9 @@ impl DotThrowService {
         chunk: &Chunk,
         local: bool,
     ) -> Result<Materials, BorrowError> {
+        let seen = self.seen(work, chunk, local)?;
         self.check_quotes(work, chunk, local)?;
-        Ok(Materials::unlent(self.seen(work, chunk, local)?))
+        Ok(Materials::unlent(seen))
     }
 
     /// 이 조각의 글이나 지킬 결정을 쓴 봇이 답을 본 프로젝트이다. 이 PC 의 Codex 는 잠긴 자기 프로젝트의 글도 볼 수 있으므로, 그것은

@@ -457,6 +457,46 @@ fn the_reason_that_quotes_a_lent_text_is_not_sent_again_after_it_was_closed() {
     }
 }
 
+/// 맡길 것을 준비하면서 목록을 여러 번 읽는다. 어느 읽기 뒤에 잊어도, 보내지 않거나 그 프로젝트를 kernel 에 알린다.
+#[test]
+fn a_project_forgotten_while_the_reason_is_prepared_is_always_noticed() {
+    static LEFT: AtomicUsize = AtomicUsize::new(0);
+    fn forget_later(state: &mut FakeContextState) {
+        if LEFT.load(SeqCst) == 0 {
+            state.listed.projects.retain(|it| it.project.id != OTHER);
+            state.lends.retain(|it| it.piece.project_id != OTHER);
+        } else {
+            LEFT.fetch_sub(1, SeqCst);
+            state.after = Some(("list", forget_later));
+        }
+    }
+    for resend in [false, true] {
+        let mut sent = 0;
+        for reads in 0..16 {
+            let (world, context) = World::lends(Engine::Codex);
+            world.run();
+            context.state.lock().unwrap().found.pieces.clear();
+            *world.bot.quote.lock().unwrap() = Some(TEXT);
+            world.bot.answers.lock().unwrap().push_back("fix");
+            world.codex_done("c-1", 40);
+            world.kernel.unknown.store(resend, SeqCst);
+            let next = [ChunkState::Checking, ChunkState::Fixing][usize::from(resend)];
+            while world.chunk("c-1").state != next {
+                world.step();
+            }
+            LEFT.store(reads, SeqCst);
+            context.state.lock().unwrap().after = Some(("list", forget_later));
+            world.clock.fetch_add(10 * MINUTE, SeqCst);
+            world.step();
+            if world.jobs().len() == 2 {
+                assert_eq!(world.kernel.seen.lock().unwrap()[1], [OTHER], "{reads}");
+                sent += 1;
+            }
+        }
+        assert!((1..16).contains(&sent), "{sent}");
+    }
+}
+
 /// dot 이 고치지 않아 Codex 가 이어받을 때도 같다. 잠그기만 했으면 기록의 글과 견주므로, 옮겨 적지 않은 까닭은 그대로 간다.
 #[test]
 fn codex_that_takes_over_from_a_dot_gets_the_reason_only_without_a_closed_text() {
