@@ -1,7 +1,7 @@
 import raw from "../../../../tests/fixtures/akra_work_contract_v1.json?raw";
 import { afterEach, expect, it, vi } from "vitest";
 import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, type ReadResult } from "../../shared/akraWork";
-import type { Piece } from "../../shared/projectContext";
+import { PROJECT_CHANGED, type Piece } from "../../shared/projectContext";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { AkraWriteNotSent, answerQuestion, pickProject, restoreDraft, sendDraft, setDraft, startEdit, useAkraSurface } from "./akraSurface";
 import { connectAkra, type AkraSessionDraft } from "./gatewaySource";
@@ -18,7 +18,7 @@ function setup() {
   const calls: string[] = [];
   const reads: number[] = [];
   const writes: unknown[] = [];
-  let notify: (name: string) => void = () => {};
+  let notify: (name: string, params?: unknown) => void = () => {};
   const open = vi.fn(async () => {});
   const api = {
     read: async (_after: number): Promise<ReadResult> => empty,
@@ -36,12 +36,13 @@ function setup() {
         writes.push(params);
         return await api.write() as T;
       },
-      onNotification(listener) { notify = name => listener(name, {}); return () => { notify = () => {}; }; },
+      onNotification(listener) { notify = (name, params = {}) => listener(name, params); return () => { notify = () => {}; }; },
     }, open, storage);
     disposers.push(stop);
     return stop;
   }
-  return { api, start, calls, reads, writes, storage, open, saved: () => saved, change: () => notify(AKRA_WORK_CHANGED) };
+  return { api, start, calls, reads, writes, storage, open, saved: () => saved, change: () => notify(AKRA_WORK_CHANGED),
+    lockChanged: (lockChanges?: number) => notify(PROJECT_CHANGED, { lockChanges }) };
 }
 
 it("never exposes an unsupported Gateway or accepts a stale connection's read", async () => {
@@ -434,4 +435,27 @@ it("keeps an unsaved context edit over a reconnection, and drops it for another 
   stop();
   await connect({ text: "", revision: 0 });
   expect(state().edits).toEqual({});
+});
+
+it("reads every line again when a lock changes, because the Gateway then hides other names", async () => {
+  const g = setup();
+  const line = (text: string) => ({ ...feature.said[0]!, number: 7, text });
+  g.api.read = async () => ({ ...empty, said: [line("샘플 가게처럼 합니다")] });
+  g.start();
+  await vi.waitFor(() => expect(state().source).not.toBeNull());
+  g.api.read = async () => { throw new Error("lost"); };
+  g.lockChanged(1);
+  await vi.waitFor(() => expect(g.reads).toEqual([0, 0]));
+  // 읽지 못했으면 다음에도 처음부터 읽는다.
+  g.api.read = async () => ({ ...empty, said: [line("(잠긴 프로젝트)처럼 합니다")] });
+  g.change();
+  await vi.waitFor(() => expect(state().source?.getSnapshot().said[0]?.text).toBe("(잠긴 프로젝트)처럼 합니다"));
+  g.change();
+  await vi.waitFor(() => expect(g.reads.at(-1)).toBe(7));
+  const reads = g.reads.length;
+  // 모으기가 나아간 알림과, 수를 말하지 않는 옛 Gateway 의 알림이다.
+  g.lockChanged(1);
+  g.lockChanged();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(g.reads).toHaveLength(reads);
 });

@@ -3,12 +3,12 @@ use akra_domain::domain::akra_work::attempt::*;
 use akra_domain::domain::akra_work::engine::{Engine, EngineSettings};
 use akra_domain::domain::akra_work::observation::{Observation, PendingNudge};
 use akra_domain::domain::akra_work::{
-    Budget, Chunk, ChunkState, DecidedBy, Decision, Said, Work, WorkStage,
+    Budget, Chunk, ChunkState, DecidedBy, Decision, Said, Speaker, Work, WorkStage,
 };
 use akra_domain::domain::github_review::{GithubCommitSha as Sha, GithubPullRequestTarget};
 use akra_domain::domain::handed_work::HandedWorkFailure;
 use akra_domain::domain::project_context::{
-    ContextStatus, ForgottenProject, Piece, PieceRef, Project, ProjectPlace, ReadPiece,
+    ContextStatus, ForgottenProject, Piece, PieceRef, Project, ProjectPlace, ReadPiece, SourceKind,
 };
 use akra_outbound::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
 use akra_ports::application::port::inbound::akra_work_host_port::{
@@ -2602,6 +2602,78 @@ async fn a_changed_piece_cannot_use_the_previous_choice_or_reach_the_reviewer() 
             assert!(!review.contains(hidden), "{review}");
         }
     }
+}
+
+/// 이번만 허락한 글이 또 다른 잠긴 프로젝트를 말하면 그 이름만 빠지고 맡기기는 간다 (#4692).
+#[tokio::test]
+async fn a_granted_piece_is_sent_without_the_name_of_another_locked_project() {
+    let mut world = World::one();
+    let (context, host) = world.context(true);
+    {
+        let mut state = context.state.lock().unwrap();
+        let mut other = state.listed.projects[0].clone();
+        other.project.id = "project-secret".into();
+        other.project.name = "sample-secret".into();
+        other.project.aliases.clear();
+        other.project.places.clear();
+        other.project.locked = true;
+        state.listed.projects.push(other);
+        state.listed.pieces[1].piece.text = "sample-secret 처럼 만든다".into();
+    }
+    assert_eq!(world.step(), Step::AskPerson);
+    world.choose(&host, true).await;
+    assert_eq!(world.step(), Step::Moved);
+    let said = &world.said()[0];
+    assert!(said.contains("(잠긴 프로젝트) 처럼 만든다"), "{said}");
+    assert!(!said.contains("sample-secret"), "{said}");
+}
+
+/// 답한 뒤에 잠갔다. 장부의 답과 출처는 그대로이고 화면에만 가려서 준다 (#4692).
+#[tokio::test]
+async fn an_earlier_answer_from_records_is_read_without_the_name_that_was_locked_later() {
+    let mut world = World::one();
+    let (context, host) = world.context(true);
+    assert!(host.connect_project_context(context.clone()).is_ok());
+    let piece = {
+        let mut state = context.state.lock().unwrap();
+        state.listed.projects[0].project.name = "sample-secret".into();
+        ReadPiece {
+            source_kind: SourceKind::Talk,
+            text: "sample-secret 처럼 한다".into(),
+            ..ReadPiece::from(&state.listed.pieces[0].piece)
+        }
+    };
+    let said = |read_pieces| Said {
+        number: 0,
+        who: Speaker::Akra,
+        text: "sample-secret 처럼 하기로 했습니다.".into(),
+        at: 1,
+        work_id: None,
+        workspace: None,
+        answers: vec![],
+        read_pieces,
+        project_candidates: vec![],
+        project_id: None,
+        question_number: None,
+    };
+    let number = world.ledger.db.say(&said(vec![piece])).unwrap();
+    let read = async || {
+        let after = json!({"after":number - 1});
+        let read = host.clone().request(WORK_READ_METHOD.into(), after).await;
+        read.unwrap()["said"][0].clone()
+    };
+    let hidden = read().await;
+    assert_eq!(hidden["text"], "(잠긴 프로젝트) 처럼 하기로 했습니다.");
+    assert_eq!(hidden["readPieces"][0]["text"], "(잠긴 프로젝트) 처럼 한다");
+    // 무엇이 잠겼는지 모르면 출처를 보이지 않는다.
+    context.state.lock().unwrap().fails = Some("known");
+    assert!(read().await["readPieces"].is_null());
+    context.state.lock().unwrap().fails = None;
+    context.state.lock().unwrap().listed.projects[0]
+        .project
+        .locked = false;
+    let shown = read().await;
+    assert_eq!(shown["readPieces"][0]["text"], "sample-secret 처럼 한다");
 }
 
 #[tokio::test]

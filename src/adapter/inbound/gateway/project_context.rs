@@ -7,6 +7,7 @@ use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 
 use crate::application::port::inbound::project_context_port::*;
+use crate::domain::project_context::locked_names::LockedNames;
 
 pub(super) const PREFIX: &str = "akra/project/";
 
@@ -156,11 +157,24 @@ fn dispatch(port: &dyn ProjectContextPort, method: &str, text: &str) -> Result<V
             if !enabled {
                 list.pieces.clear();
             }
+            let names = list.locked_names(None, &[]);
+            for listed in &mut list.pieces {
+                names.hide_quote(&mut listed.piece);
+            }
             Ok(json!(list))
         }
         PROJECT_FIND_METHOD => answer(port.find(params(text)?)),
         PROJECT_LEND_METHOD => answer(port.lend(params(text)?)),
-        PROJECT_LENDS_METHOD => answer(port.lends(&params::<LendsRequest>(text)?.attempt_ids)),
+        PROJECT_LENDS_METHOD => {
+            let request: LendsRequest = params(text)?;
+            let mut lent = port.lends(&request.attempt_ids).map_err(port_error)?;
+            // 빌려준 뒤에 잠갔을 수 있다.
+            let names = LockedNames::new(&port.known().map_err(port_error)?, None, &[]);
+            for lend in &mut lent.lends {
+                names.hide(&mut lend.piece);
+            }
+            Ok(json!(lent))
+        }
         PROJECT_PIECE_PUT_METHOD => answer(port.put_piece(params(text)?)),
         PROJECT_PIECE_EDIT_METHOD => answer(port.edit_piece(params(text)?)),
         PROJECT_PIECE_PIN_METHOD => answer(port.pin_piece(params(text)?)),
@@ -170,5 +184,65 @@ fn dispatch(port: &dyn ProjectContextPort, method: &str, text: &str) -> Result<V
         PROJECT_CLEAR_INDEX_METHOD => answer(port.clear_index(params(text)?)),
         PROJECT_MODEL_METHOD => answer(port.model(params(text)?)),
         _ => Err(json!({"code":-32601,"message":"unknown gateway method"})),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::project_context::{Lend, Project, ReadPiece, SourceKind};
+    use crate::test_utils::project_context::FakeProjectContext;
+
+    /// 잠그기 전에 적은 글이다. 장부에는 그대로 있다.
+    #[test]
+    fn the_screen_gets_no_locked_name_from_a_stored_quote_or_an_earlier_loan() {
+        let context = FakeProjectContext::from_fixture();
+        {
+            let mut state = context.state.lock().unwrap();
+            state.status.enabled = true;
+            let mut other = state.listed.projects[0].clone();
+            other.project = Project {
+                id: "project-secret".into(),
+                name: "sample-secret".into(),
+                aliases: vec![],
+                places: vec![],
+                locked: true,
+                ..other.project
+            };
+            state.listed.projects.push(other);
+            let piece = &mut state.listed.pieces[0].piece;
+            piece.source_kind = SourceKind::Talk;
+            piece.text = "sample-secret 처럼 한다".into();
+            let lent = Lend {
+                work_id: "w-1".into(),
+                attempt_id: "a-1".into(),
+                piece: ReadPiece::from(&*piece),
+                at: 1,
+            };
+            state.lends.push(lent);
+        }
+        let ask = |method, params: Value| {
+            let answer = dispatch(&context, method, &json!({"params":params}).to_string());
+            answer.unwrap()
+        };
+        let list = ask(PROJECT_LIST_METHOD, json!({}));
+        assert_eq!(
+            list["pieces"][0]["piece"]["text"],
+            "(잠긴 프로젝트) 처럼 한다"
+        );
+        let lent = ask(PROJECT_LENDS_METHOD, json!({"attemptIds":["a-1"]}));
+        assert_eq!(
+            lent["lends"][0]["piece"]["text"],
+            "(잠긴 프로젝트) 처럼 한다"
+        );
+        let last = context.state.lock().unwrap().listed.projects.len() - 1;
+        context.state.lock().unwrap().listed.projects[last]
+            .project
+            .locked = false;
+        let list = ask(PROJECT_LIST_METHOD, json!({}));
+        assert_eq!(
+            list["pieces"][0]["piece"]["text"],
+            "sample-secret 처럼 한다"
+        );
     }
 }

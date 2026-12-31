@@ -156,7 +156,10 @@ impl ProjectContextPort for FakeProjectContext {
     }
     fn lend(&self, request: LendRequest) -> ContextResult<LendResponse> {
         let mut state = self.enabled()?;
-        // 허락의 뜻만 흉내 낸다. 운영의 규칙은 M4 의 것이다.
+        // 허락의 뜻과 가린 이름만 흉내 낸다. 운영의 규칙은 M4 의 것이다.
+        let local = request.recipient == ContextRecipient::Local;
+        let current = request.current_project.as_deref().filter(|_| local);
+        let names = (state.listed).locked_names(current, &request.granted_projects);
         let needs_grant = |id: &String| {
             let own = request.recipient == ContextRecipient::Local
                 && request.current_project.as_ref() == Some(id);
@@ -181,7 +184,9 @@ impl ProjectContextPort for FakeProjectContext {
                         && lent.piece.piece_id == reference.piece_id
                         && lent.piece.project_id == reference.project_id
                 }) {
-                    return Ok(lent.clone());
+                    let mut lent = lent.clone();
+                    names.hide(&mut lent.piece);
+                    return Ok(lent);
                 }
                 let piece = state
                     .listed
@@ -192,10 +197,12 @@ impl ProjectContextPort for FakeProjectContext {
                             && p.piece.project_id == reference.project_id
                     })
                     .ok_or_else(|| ProjectContextError::Refused("fixture_piece_missing".into()))?;
+                let mut piece = ReadPiece::from(&piece.piece);
+                names.hide(&mut piece);
                 Ok(Lend {
                     work_id: request.work_id.clone(),
                     attempt_id: request.attempt_id.clone(),
-                    piece: ReadPiece::from(&piece.piece),
+                    piece,
                     at: state.now,
                 })
             })

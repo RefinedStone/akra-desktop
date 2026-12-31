@@ -1,4 +1,5 @@
 import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, LISTENING, type AnswerParams, type ReadResult, type Said, type SayParams, type SayResult, type StopResult, type WorkView } from "../../shared/akraWork";
+import { PROJECT_CHANGED, type ProjectChanged } from "../../shared/projectContext";
 import { isDefiniteRejection, JsonRpcError, type JsonRpcClient } from "../rpc/jsonRpcClient";
 import { AkraWriteNotSent, installAkraSurface, useAkraSurface, type AkraSurfaceSource, type Resend } from "./akraSurface";
 import { connectContext, type ContextSource } from "./contextSource";
@@ -88,6 +89,8 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
   const draft: AkraSessionDraft = sessionDraft ?? { text: "", revision: 0 };
   let snapshot: ReadResult = { said: [], works: [] };
   let disposed = false, reading = false, dirty = false;
+  // 잠그거나 풀면 앞의 답에서 가리는 이름이 바뀐다. 그때는 처음부터 다시 읽는다.
+  let lockChanges = 0, whole = false;
   let uninstall: (() => void) | undefined;
   const listeners = new Set<() => void>();
   const sending = new Set<string>();
@@ -174,7 +177,10 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
         dirty = false;
         const before = readJournal(storage).rows.filter(row => !sending.has(row.id));
         if (isCurrent() && Object.keys(useAkraSurface.getState().resends).length) useAkraSurface.setState({ resends: {} });
-        const delta = await client.requestBounded<ReadResult>(methods.read, { after: after() }, waitMs);
+        const all = whole;
+        whole = false;
+        const delta = await client.requestBounded<ReadResult>(methods.read, { after: all ? 0 : after() }, waitMs)
+          .catch((error: unknown) => { whole ||= all; throw error; });
         if (disposed) return;
         const next = combine(snapshot, delta);
         await reconcile(next);
@@ -315,7 +321,11 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
       await open(room);
     },
   };
-  const unsubscribe = client.onNotification(method => { if (method === AKRA_WORK_CHANGED) void refresh(); });
+  const unsubscribe = client.onNotification((method, params) => {
+    const seen = method === PROJECT_CHANGED ? (params as Partial<ProjectChanged> | undefined)?.lockChanges ?? lockChanges : lockChanges;
+    whole ||= seen !== lockChanges;
+    if (method === AKRA_WORK_CHANGED || seen !== lockChanges) { lockChanges = seen; void refresh(); }
+  });
   // The session is also compiled in the headless test target.
   type StorageListener = (event: { key: string | null }) => void;
   const events = globalThis as { addEventListener?(name: "storage", listener: StorageListener): void;

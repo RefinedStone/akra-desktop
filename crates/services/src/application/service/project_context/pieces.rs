@@ -6,7 +6,7 @@ use crate::application::port::outbound::project_context_store_port::{
     ProjectContextStoreError, ProjectContextStorePort,
 };
 use crate::application::port::outbound::talk_index_port::TalkIndexPort;
-use crate::domain::project_context::{rules, *};
+use crate::domain::project_context::{locked_names::LockedNames, rules, *};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// M16이 읽기를 멈춘 뒤에만 사본을 지운다. 지운 범위의 수는 M16에서 다시 센다.
@@ -155,6 +155,12 @@ impl ProjectContextService {
             .ok_or(ProjectContextError::Stale)
     }
 
+    /// 화면에서 가리는 이름이다. 화면은 지금 프로젝트라도 잠겼으면 이름을 보이지 않는다.
+    fn locked_names(&self) -> ContextResult<LockedNames> {
+        let projects = self.store.projects().map_err(storage)?;
+        Ok(LockedNames::new(&projects, None, &[]))
+    }
+
     fn listed(&self, status: ContextStatus) -> ContextResult<Vec<Project>> {
         let listed = (self.inputs.list_projects)(status)?;
         Ok(listed.into_iter().map(|it| it.project).collect())
@@ -184,19 +190,71 @@ impl ProjectContextService {
         Ok(rules::freshness(piece, source.version.as_deref(), now))
     }
 
-    fn verify(&self, piece: &Piece) -> ContextResult<()> {
+    /// 봇은 잠긴 이름을 가린 글을 인용한다. 원문의 그 자리를 적는다: 장부의 글은 가리지 않고, 줄 때마다 지금의 잠금으로
+    /// 가린다. 되돌린 글이 상한을 넘으면 가린 채로 적는다.
+    fn verify(&self, piece: &mut Piece, names: &LockedNames) -> ContextResult<()> {
         rules::validate_piece(piece).map_err(|_| refused("invalid_piece"))?;
         let source = (self.inputs.source)(&piece.project_id, piece.source_kind, &piece.source_ref)?
             .ok_or_else(|| refused("source_missing"))?;
-        if piece.source_kind == SourceKind::Talk
-            && !source
-                .text
-                .as_deref()
-                .is_some_and(|text| text.contains(&piece.text))
-        {
-            return Err(refused("quote_missing"));
+        if piece.source_kind == SourceKind::Talk {
+            let text = source.text.as_deref();
+            let quoted = text.and_then(|text| names.quoted(text, &piece.text));
+            let quoted = quoted.ok_or_else(|| refused("quote_missing"))?;
+            if quoted.chars().count() <= rules::MAX_PIECE_CHARS {
+                piece.text = quoted.to_owned();
+            }
         }
         Ok(())
+    }
+
+    fn put(&self, request: PutPieceRequest, names: &LockedNames) -> ContextResult<Piece> {
+        let PutPieceRequest {
+            mut piece,
+            covers,
+            expected_generation,
+        } = request;
+        self.project(&piece.project_id, expected_generation)?;
+        if piece.id.trim().is_empty() || piece.covered_by.is_some() {
+            return Err(refused("invalid_piece"));
+        }
+        self.verify(&mut piece, names)?;
+        let current = self
+            .store
+            .pieces(std::slice::from_ref(&piece.project_id))
+            .map_err(storage)?;
+        if let Some(same) = current
+            .into_iter()
+            .find(|p| p.covered_by.is_none() && rules::same_piece(p, &piece))
+        {
+            return Ok(same);
+        }
+        // save_piece는 고치기에도 쓰인다. 새 조각이 같은 ID로 덮기 판정을 건너뛰면 안 된다.
+        let reference = |piece_id| PieceRef {
+            project_id: piece.project_id.clone(),
+            piece_id,
+        };
+        if self
+            .store
+            .piece(&reference(piece.id.clone()))
+            .map_err(storage)?
+            .is_some()
+        {
+            return Err(refused("piece_id_in_use"));
+        }
+        let target = covers.map(reference);
+        if let Some(previous) = &target {
+            let old = self.active(previous)?;
+            match rules::cover(&old, &piece) {
+                rules::Cover::Ask => return Err(ProjectContextError::AskPerson),
+                rules::Cover::Keep => return Err(refused("cannot_cover")),
+                rules::Cover::Duplicate => return Ok(old),
+                rules::Cover::Replace => {}
+            }
+        }
+        self.store
+            .save_piece(&piece, target.as_ref(), expected_generation)
+            .map_err(storage)?;
+        Ok(piece)
     }
 
     fn save_change(
@@ -331,69 +389,36 @@ impl ProjectContextPort for ProjectContextService {
 
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece> {
         let _state = self.enabled()?;
-        let PutPieceRequest {
-            piece,
-            covers,
-            expected_generation,
-        } = request;
-        self.project(&piece.project_id, expected_generation)?;
-        if piece.id.trim().is_empty() || piece.covered_by.is_some() {
-            return Err(refused("invalid_piece"));
-        }
-        self.verify(&piece)?;
-        let current = self
-            .store
-            .pieces(std::slice::from_ref(&piece.project_id))
-            .map_err(storage)?;
-        if let Some(same) = current
-            .into_iter()
-            .find(|p| p.covered_by.is_none() && rules::same_piece(p, &piece))
-        {
-            return Ok(same);
-        }
-        // save_piece는 고치기에도 쓰인다. 새 조각이 같은 ID로 덮기 판정을 건너뛰면 안 된다.
-        let reference = |piece_id| PieceRef {
-            project_id: piece.project_id.clone(),
-            piece_id,
-        };
-        if self
-            .store
-            .piece(&reference(piece.id.clone()))
-            .map_err(storage)?
-            .is_some()
-        {
-            return Err(refused("piece_id_in_use"));
-        }
-        let target = covers.map(reference);
-        if let Some(previous) = &target {
-            let old = self.active(previous)?;
-            match rules::cover(&old, &piece) {
-                rules::Cover::Ask => return Err(ProjectContextError::AskPerson),
-                rules::Cover::Keep => return Err(refused("cannot_cover")),
-                rules::Cover::Duplicate => return Ok(old),
-                rules::Cover::Replace => {}
-            }
-        }
-        self.store
-            .save_piece(&piece, target.as_ref(), expected_generation)
-            .map_err(storage)?;
+        let projects = self.store.projects().map_err(storage)?;
+        // 봇은 이 프로젝트의 글을 받았으므로 그 이름은 가리지 않는다.
+        let names = LockedNames::new(&projects, Some(&request.piece.project_id), &[]);
+        let mut piece = self.put(request, &names)?;
+        // 답은 화면과 일 장부에 출처로 남는다.
+        names.hide_quote(&mut piece);
         Ok(piece)
     }
 
     fn edit_piece(&self, request: EditPieceRequest) -> ContextResult<Piece> {
         let _state = self.enabled()?;
-        self.save_change(&request.piece, request.expected_generation, |piece| {
-            piece.ask = request.ask;
-            piece.text = request.text;
+        let names = self.locked_names()?;
+        let mut piece = self.save_change(&request.piece, request.expected_generation, |piece| {
+            let before = piece.ask.as_deref().unwrap_or_default();
+            piece.ask = request.ask.map(|ask| names.restored(before, &ask));
+            piece.text = names.restored(&piece.text, &request.text);
             piece.author = PieceAuthor::Person {};
-        })
+        })?;
+        names.hide_quote(&mut piece);
+        Ok(piece)
     }
 
     fn pin_piece(&self, request: PinPieceRequest) -> ContextResult<Piece> {
         let _state = self.enabled()?;
-        self.save_change(&request.piece, request.expected_generation, |piece| {
+        let names = self.locked_names()?;
+        let mut piece = self.save_change(&request.piece, request.expected_generation, |piece| {
             piece.pinned = request.pinned
-        })
+        })?;
+        names.hide_quote(&mut piece);
+        Ok(piece)
     }
 
     fn delete_piece(&self, request: DeletePieceRequest) -> ContextResult<Empty> {
