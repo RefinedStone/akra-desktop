@@ -859,7 +859,10 @@ impl ProjectContextCollectService {
             left_out,
         } = inventory;
         for (marker, talks) in &left_out {
-            self.store.forget_talks(marker, talks).map_err(storage)?;
+            match self.store.forget_talks(marker, talks) {
+                Ok(()) | Err(ProjectContextStoreError::SecretInText) => {}
+                Err(error) => return Err(storage(error)),
+            }
         }
         let saved = self.store.projects().map_err(storage)?;
         // One invalid project must not roll back unrelated insertions.
