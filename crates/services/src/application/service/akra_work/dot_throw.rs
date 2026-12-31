@@ -403,13 +403,21 @@ impl DotThrowService {
             pieces,
             granted_projects: vec![],
         };
-        let mut lends = port.lend(request.clone())?.lends;
+        // 허락을 묻기 전에는 아무것도 빌려 적지 않는다. 적어 두면 묻는 동안 고친 답이 이 시도의 빌림으로 남아, 다시 보낼
+        // 때 나간다.
+        let own = request.current_project.as_ref().filter(|_| dot.is_none());
+        let needs_choice = |piece: &&PieceRef| {
+            let mut projects = listed.projects.iter().map(|entry| &entry.project);
+            Some(&piece.project_id) != own
+                && projects.any(|project| project.id == piece.project_id && project.locked)
+        };
         let missing: Vec<_> = request
             .pieces
             .iter()
-            .filter(|piece| !lends.iter().any(|l| reference(&l.piece) == **piece))
+            .filter(needs_choice)
             .cloned()
             .collect();
+        let mut granted = None;
         if !missing.is_empty() {
             let needed = missing.iter().any(|piece| required.contains(piece));
             let permission = Permission {
@@ -422,11 +430,18 @@ impl DotThrowService {
                 listed: &listed,
             };
             if self.permitted(&permission, needed)? {
-                (request, lends) = permission.record(port.as_ref())?;
+                granted = Some(permission.record(port.as_ref())?);
             } else {
                 request.pieces.retain(|r| !missing.contains(r));
             }
         }
+        let (request, lends) = match granted {
+            Some(granted) => granted,
+            None => {
+                let lends = port.lend(request.clone())?.lends;
+                (request, lends)
+            }
+        };
         if lends.len() != request.pieces.len()
             || lends.iter().zip(&request.pieces).any(|(l, r)| {
                 l.attempt_id != attempt || l.work_id != work.id || reference(&l.piece) != *r
