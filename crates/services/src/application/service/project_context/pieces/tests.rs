@@ -1306,4 +1306,15 @@ fn the_same_text_from_a_bot_that_saw_another_project_is_hidden_with_that_project
     };
     s.edit_piece(edit).unwrap();
     assert_eq!(s.put_piece(put(fact("1/saw/b", "노란 꽃"))), used);
+    // 표시가 있는 것을 고친 뒤에, 표시가 없거나 다른 앞의 글이 와도 같다.
+    let edit = EditPieceRequest {
+        piece: reference("a", "2/saw/b"),
+        ask: None,
+        text: "검은 꽃".into(),
+        expected_generation: 3,
+    };
+    s.edit_piece(edit).unwrap();
+    for id in ["2", "2/saw/c"] {
+        assert_eq!(s.put_piece(put(fact(id, "파란 꽃"))), used, "{id}");
+    }
 }
