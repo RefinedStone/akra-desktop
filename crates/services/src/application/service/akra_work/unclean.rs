@@ -358,7 +358,7 @@ impl<'a> Locks<'a> {
         }
     }
 
-    fn projects(&self) -> Result<&[Project], ProjectContextError> {
+    pub(super) fn projects(&self) -> Result<&[Project], ProjectContextError> {
         let Some(port) = self.port else {
             return Ok(&[]);
         };

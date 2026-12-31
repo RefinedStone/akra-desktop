@@ -33,7 +33,7 @@ use crate::domain::project_context::locked_names::LockedNames;
 use crate::domain::project_context::rules::{
     is_open, is_project, project_at, seen_by_writer, unmarked,
 };
-use crate::domain::project_context::{Lend, PieceRef, ReadPiece};
+use crate::domain::project_context::{Lend, PieceRef, Project, ReadPiece};
 
 /// 결과를 기다리는 던지기의 상한이다. 세는 것은 `takes_place` 가 정한다.
 pub const MAX_OPEN_THROWS: usize = 3;
@@ -167,10 +167,15 @@ pub(super) struct Materials {
     seen: Projects,
 }
 
-/// 허락은 프로젝트의 id 로 적고, 글을 쓴 봇이 본 것은 줄인 id 일 수 있다.
-fn without_granted(mut seen: Projects, granted: &[String]) -> Projects {
-    seen.retain(|it| !granted.iter().any(|id| is_project(it, id)));
-    seen
+/// 글을 쓴 봇이 본 표시는 줄인 id 일 수 있고, 여럿을 가리킬 수 있다. 지금 아는 긴 id 로 풀어야 하나를 허락해도 다른 하나의 잠금을
+/// 본다. 모르는 표시는 그대로 남아 잠긴 것과 같다.
+fn full_ids<'a>(known: impl Iterator<Item = &'a Project> + Clone, seen: Projects) -> Projects {
+    let named = |mark: String| {
+        let ids = known.clone().map(|it| &it.id);
+        let ids: Vec<_> = ids.filter(|id| is_project(&mark, id)).cloned().collect();
+        if ids.is_empty() { vec![mark] } else { ids }
+    };
+    seen.into_iter().flat_map(named).collect()
 }
 
 /// `lend` 가 이 요청의 답에서 가리는 이름이다.
@@ -535,14 +540,15 @@ impl DotThrowService {
         let pieces: Vec<_> = lends.into_iter().map(|l| l.piece).collect();
         let own = request.current_project.as_ref().filter(|_| dot.is_none());
         let lent = pieces.iter();
-        let mut lent: Projects = lent
-            .flat_map(|it| shown_by(&it.project_id, &it.piece_id))
-            .collect();
-        lent.retain(|it| !own.is_some_and(|own| is_project(it, own)));
-        lent.extend(writers_saw);
+        let lent = lent.flat_map(|it| shown_by(&it.project_id, &it.piece_id));
+        let known = listed.projects.iter().map(|it| &it.project);
+        let mut seen = full_ids(known, lent.collect());
+        seen.retain(|it| Some(it) != own);
+        seen.extend(writers_saw);
+        seen.retain(|it| !request.granted_projects.contains(it));
         Ok(Materials {
             names: locked_names(&listed, &request),
-            seen: without_granted(lent, &request.granted_projects),
+            seen,
             request: Some(request),
             pieces,
         })
@@ -562,11 +568,14 @@ impl DotThrowService {
     fn seen(&self, work: &Work, chunk: &Chunk, local: bool) -> Result<Projects, BorrowError> {
         let attempts = self.store.attempts(Some(&work.id));
         let attempts = attempts.map_err(|_| BorrowError::Unavailable)?;
-        let mut seen = Origins::of(work, &attempts).of_chunk(chunk);
-        if let Some(port) = self.project_context().filter(|_| local && !seen.is_empty())
-            && let Some(own) = current_project(work, &port.list()?)
-        {
-            seen.retain(|it| !is_project(it, &own));
+        let seen = Origins::of(work, &attempts).of_chunk(chunk);
+        let Some(port) = self.project_context().filter(|_| !seen.is_empty()) else {
+            return Ok(seen);
+        };
+        let locks = Locks::new(Some(port.as_ref()));
+        let mut seen = full_ids(locks.projects()?.iter(), seen);
+        if local && let Some(own) = current_project(work, &port.list()?) {
+            seen.remove(&own);
         }
         Ok(seen)
     }
@@ -969,8 +978,8 @@ impl DotThrowService {
         // 잠근 뒤에는 앞의 봇이 쓴 글을 허락 없이 더 보내지 않는다. 그만하라는 말은 조각의 이름 없이 한다.
         let granted = attempt.granted_projects.as_deref().unwrap_or_default();
         let seen = chunk.map_or(Ok(Projects::new()), |chunk| self.seen(&work, chunk, false));
-        let shown = seen.and_then(|seen| {
-            let seen = without_granted(seen, granted);
+        let shown = seen.and_then(|mut seen| {
+            seen.retain(|it| !granted.contains(it));
             let hidden = !self.hidden(seen.clone())?.is_empty();
             Ok((!hidden).then(|| Materials::unlent(seen)))
         });
