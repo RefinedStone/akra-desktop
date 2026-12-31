@@ -16,7 +16,7 @@ assert cwd != Path(os.environ["HOME"])
 assert "OPENAI_API_KEY" not in os.environ
 assert "CODEX_API_KEY" not in os.environ
 assert not any("cli_auth_credentials_store" in arg or "forced_login_method" in arg for arg in sys.argv)
-features = ["shell_tool", "unified_exec", "code_mode", "view_image", "apps", "plugins", "hooks", "memories", "multi_agent",
+features = ["shell_tool", "unified_exec", "code_mode", "view_image", "apps", "plugins", "hooks", "memories", "multi_agent", "multi_agent_v2",
             "enable_fanout", "code_mode_only", "connectors", "memory_tool"]
 mcp_off = "mcp_servers.user_server.enabled=false" in sys.argv
 if scenario == "user_mcp":
@@ -24,7 +24,6 @@ if scenario == "user_mcp":
 assert 'web_search="disabled"' in sys.argv
 assert 'model_provider="openai"' in sys.argv
 assert "skills.include_instructions=false" in sys.argv
-assert "features.multi_agent_v2=false" in sys.argv
 assert "notify=[]" in sys.argv
 assert 'chatgpt_base_url="https://chatgpt.com/backend-api/"' in sys.argv
 assert not any(arg.startswith("openai_base_url=") for arg in sys.argv)
@@ -103,7 +102,7 @@ for line in sys.stdin:
                                                  "pinned_api_endpoint": "https://api.openai.com/v1"}.get(scenario)}}
     elif method == "experimentalFeature/list":
         assert params == {}
-        on = {"unified_exec"} | ({"memories"} if scenario == "feature_back_on" else set())
+        on = {"unified_exec"} | {"feature_back_on": {"memories"}, "managed_feature_on": {"multi_agent_v2"}}.get(scenario, set())
         result = {"data": [{"name": name, "enabled": name in on} for name in features], "nextCursor": None}
     elif method == "skills/list":
         assert params == {"cwds": [str(cwd)]}

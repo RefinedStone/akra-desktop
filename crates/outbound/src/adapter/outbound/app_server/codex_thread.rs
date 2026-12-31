@@ -46,6 +46,7 @@ const DISABLED_FEATURES: &[&str] = &[
     "hooks",
     "memories",
     "multi_agent",
+    "multi_agent_v2",
     // 사용자가 켜 두면 Codex 가 위의 `multi_agent`, `code_mode`, `apps`, `memories` 를 차례로 다시 켠다.
     "enable_fanout",
     "code_mode_only",
