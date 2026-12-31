@@ -123,6 +123,20 @@ fn paths(found: &FoundProject) -> Vec<&str> {
     found.project.places.iter().map(path_of).collect()
 }
 
+fn marker(repository: &str) -> PathBuf {
+    Path::new(repository).join(".git/akra-repository-id")
+}
+
+/// 새 파일이 그 폴더의 권한을 물려받는다. Linux 에서는 권한을 넓혀 흉내 낸다.
+fn copy_as_windows_does(from: &Path, to: &Path) {
+    fs::copy(from, to).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(to, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+}
+
 /// Akra 가 저장소를 열 때처럼 식별자를 만든다.
 fn identify(repository: &str) -> String {
     SqlitePlanningAuthorityAdapter::resolve_authority_location_from_workspace(repository)
@@ -277,15 +291,62 @@ fn a_copied_repository_keeps_both_paths_in_one_project() {
     let main = fixture.repository("sample-app");
     identify(&main);
     let copy = fixture.repository("copy");
-    fs::copy(
-        format!("{main}/.git/akra-repository-id"),
-        format!("{copy}/.git/akra-repository-id"),
-    )
-    .unwrap();
+    // Linux 의 복사처럼 사용자만의 권한이 남는다.
+    identify(&copy);
+    fs::write(marker(&copy), fs::read(marker(&main)).unwrap()).unwrap();
 
     let found = projects(&[&main, &copy]);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].project.places.len(), 2);
+    assert_eq!(found[0].doubt, None);
+}
+
+/// Windows 의 복사는 그 자리의 권한을 물려받는다. 그 식별자는 목록에서만 쓰고, 장부는 그것으로 열지 않는다.
+#[test]
+fn an_identity_that_others_can_change_or_that_is_not_valid_is_told_apart() {
+    let fixture = Fixture::new();
+    let main = fixture.repository("sample-app");
+    let repository_id = identify(&main);
+    let copy = fixture.repository("copy");
+    let linked = fixture.worktree("copy", "linked");
+    copy_as_windows_does(&marker(&main), &marker(&copy));
+    let files = fixture.files();
+
+    let found = projects(&[&main, &copy, &linked]);
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].doubt, None);
+    let by_path = &found[1].project;
+    assert_eq!(by_path.places, folder_at(&shown(&copy)));
+    assert_eq!(found[1].folders, [&*copy, &linked]);
+    let claim = Project {
+        id: found[0].project.id.clone(),
+        places: vec![ProjectPlace::Repository {
+            repository_id,
+            workspace: shown(&copy),
+        }],
+        ..by_path.clone()
+    };
+    assert_eq!(found[1].doubt, Some(IdentityDoubt::Shared(claim)));
+    assert_eq!(ProjectPlacesAdapter.repository(&copy), None);
+    assert_eq!(ProjectPlacesAdapter.identify(&copy), None);
+    let open = SqlitePlanningAuthorityAdapter::resolve_authority_location_from_workspace;
+    assert!(open(&copy).is_err());
+    assert!(fixture.files() == files);
+
+    let doubt = || projects(&[&copy]).remove(0).doubt;
+    let long = [fs::read(marker(&main)).unwrap(), vec![b'\n'; 300]].concat();
+    for content in ["", "not an identity\n"]
+        .map(Vec::from)
+        .iter()
+        .chain([&long])
+    {
+        fs::write(marker(&copy), content).unwrap();
+        assert_eq!(doubt(), Some(IdentityDoubt::Invalid));
+    }
+    fs::remove_file(marker(&copy)).unwrap();
+    assert_eq!(doubt(), None);
+    fs::create_dir(marker(&copy)).unwrap();
+    assert_eq!(doubt(), Some(IdentityDoubt::Invalid));
 }
 
 /// `id` 는 목록이 이 저장소에 주는 것이다.

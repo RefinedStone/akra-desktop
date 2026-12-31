@@ -89,6 +89,7 @@ mod telegram_global_runner_lease;
 // workspace path를 canonical repo root와 authority DB 위치로 해석하는 모듈이다.
 mod workspace_paths;
 pub use kernel_events::StoredPlanning;
+pub(crate) use workspace_paths::ListedRepositoryIdentity;
 pub use workspace_paths::legacy_diagnosis::PlanningLegacyNamespaceAdapter;
 
 use self::active_documents::{

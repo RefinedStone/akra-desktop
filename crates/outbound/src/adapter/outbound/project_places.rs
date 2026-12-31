@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use super::db::SqlitePlanningAuthorityAdapter;
+use super::db::sqlite_planning_authority_adapter::ListedRepositoryIdentity;
 use crate::application::port::outbound::project_places_port::{
-    FoundProject, FoundRepository, ProjectPlacesPort,
+    FoundProject, FoundRepository, IdentityDoubt, ProjectPlacesPort,
 };
 use crate::application::port::outbound::thread_transcript_port::Talk;
 use crate::domain::project_context::repository_address::RepositoryAddress;
@@ -20,7 +21,7 @@ pub struct ProjectPlacesAdapter;
 impl ProjectPlacesPort for ProjectPlacesAdapter {
     fn projects(&self, talks: &[Talk]) -> Vec<FoundProject> {
         let folders = folders(talks);
-        let mut found: Vec<(FoundProject, bool)> = Vec::new();
+        let mut found: Vec<(FoundProject, bool, &ListedRepositoryIdentity)> = Vec::new();
         let mut repositories: HashMap<&RepositoryAddress, BTreeSet<String>> = HashMap::new();
         let mut gone = Vec::new();
         for folder in &folders {
@@ -33,7 +34,7 @@ impl ProjectPlacesPort for ProjectPlacesAdapter {
                     same.insert(id.clone());
                 }
             }
-            let index = found.iter().position(|(known, _)| known.project.id == id);
+            let index = found.iter().position(|it| it.0.project.id == id);
             let index = index.unwrap_or_else(|| {
                 let project = Project {
                     id,
@@ -48,14 +49,15 @@ impl ProjectPlacesPort for ProjectPlacesAdapter {
                     folders: Vec::new(),
                     old_ids: Vec::new(),
                     candidates: None,
+                    doubt: None,
                 };
-                found.push((project, false));
+                found.push((project, false, &located.identity));
                 found.len() - 1
             });
             if located.kind == Kind::Gone {
                 gone.push((index, &folder.addresses));
             }
-            let (known, stand_in) = &mut found[index];
+            let (known, stand_in, _) = &mut found[index];
             known.folders.push(folder.cwd.to_owned());
             let old_id = located.old_key.as_deref().map(project_id);
             let old_id = old_id.filter(|id| !known.old_ids.contains(id));
@@ -80,7 +82,11 @@ impl ProjectPlacesPort for ProjectPlacesAdapter {
             let candidates = found[index].0.candidates.get_or_insert_default();
             candidates.extend(same.flatten().cloned());
         }
-        found.into_iter().map(|(found, _)| found).collect()
+        let with_doubt = |(found, _, identity): (FoundProject, _, _)| FoundProject {
+            doubt: doubt(&found.project, identity),
+            ..found
+        };
+        found.into_iter().map(with_doubt).collect()
     }
 
     fn repository(&self, folder: &str) -> Option<FoundRepository> {
@@ -115,6 +121,21 @@ impl ProjectPlacesPort for ProjectPlacesAdapter {
 /// 잊은 프로젝트도 id 는 남는다. 그래서 경로를 그대로 쓰지 않는다.
 pub(super) fn project_id(key: &str) -> String {
     format!("project-{:x}", Sha256::digest(key))
+}
+
+/// `project` 는 경로만 보고 만들었다.
+fn doubt(project: &Project, identity: &ListedRepositoryIdentity) -> Option<IdentityDoubt> {
+    let repository_id = match identity {
+        ListedRepositoryIdentity::Shared(repository_id) => repository_id,
+        ListedRepositoryIdentity::Invalid => return Some(IdentityDoubt::Invalid),
+        ListedRepositoryIdentity::Missing | ListedRepositoryIdentity::Private(_) => return None,
+    };
+    let place = |place| repository_place(Some(repository_id.clone()), Path::new(path_of(place)));
+    Some(IdentityDoubt::Shared(Project {
+        id: project_id(repository_id),
+        places: project.places.iter().map(place).collect(),
+        ..project.clone()
+    }))
 }
 
 /// 끊긴 네트워크의 폴더는 오래 기다리게 한다. Windows 가 아니면 경로로 알 수 없다.
@@ -192,6 +213,7 @@ struct Located {
     /// git 은 뒤의 것의 대표 checkout 을 기록하지 않는다.
     stand_in: bool,
     kind: Kind,
+    identity: ListedRepositoryIdentity,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -230,19 +252,20 @@ fn locate(folder: &Path) -> Located {
             ..folder_place(&top, &top)
         };
     };
-    // 읽지 못한 식별자는 없는 것으로 본다. 경로가 남으므로 다음에 읽었을 때 이을 수 있다.
-    let identity = SqlitePlanningAuthorityAdapter::existing_repository_identity(&common_dir);
-    let located = match identity {
-        Ok(Some(repository_id)) => Located {
+    // 믿을 수 없는 식별자로는 묶지 않는다. 경로가 남으므로 다음에 읽었을 때 이을 수 있다.
+    let identity = SqlitePlanningAuthorityAdapter::repository_identity_for_list(&common_dir);
+    let by_path = folder_place(&main_folder(&common_dir), &checkout);
+    let located = match &identity {
+        ListedRepositoryIdentity::Private(repository_id) => Located {
             key: repository_id.clone(),
-            old_key: Some(text(&main_folder(&common_dir))),
-            place: repository_place(Some(repository_id), &checkout),
-            stand_in: false,
-            kind: Kind::Repository,
+            old_key: Some(by_path.key),
+            place: repository_place(Some(repository_id.clone()), &checkout),
+            ..by_path
         },
-        _ => folder_place(&main_folder(&common_dir), &checkout),
+        _ => by_path,
     };
     Located {
+        identity,
         stand_in: checkout == common_dir,
         kind: if is_missing(&folder) {
             Kind::Other
@@ -271,6 +294,7 @@ fn folder_place(key: &Path, path: &Path) -> Located {
         place: repository_place(None, path),
         stand_in: false,
         kind: Kind::Other,
+        identity: ListedRepositoryIdentity::Missing,
     }
 }
 
