@@ -853,6 +853,95 @@ mod many {
     }
 
     #[tokio::test]
+    async fn mixed_acknowledgements_follow_their_original_speech_after_forget() {
+        let world = World::new();
+        let (port, _) = connect(&world, 4);
+        let db = ledger(&world);
+        let mut first = task(3);
+        first.goal = "예시3의 검색을 고쳐 줘.".into();
+        let number = record(&db, vec![first, task(1)]);
+        let separate = record(&db, vec![task(4)]);
+        let reply = |n, text| {
+            let mut line = say(text);
+            line.who = Speaker::Akra;
+            line.answers = vec![n];
+            line
+        };
+        let acknowledgement = "예시3과 같은 이름에 맡겼습니다.";
+        let unrelated = "예시4에 맡겼습니다.";
+        db.many()
+            .unwrap()
+            .commit(
+                &WorkBatch {
+                    said: vec![reply(number, acknowledgement), reply(separate, unrelated)],
+                    ..Default::default()
+                },
+                Limits::default(),
+            )
+            .unwrap();
+        assert_eq!(read(&world, separate).await.said[0].text, acknowledgement);
+        let mut old = port.state.lock().unwrap().listed.projects.remove(2);
+        for after in [0, separate] {
+            let r = read(&world, after).await;
+            if after == 0 {
+                assert!(r.said[0].text.contains("예시3"));
+                assert_eq!(r.parts.unwrap()[0].text, "예시3의 검색을 고쳐 줘.");
+            }
+            let lines = &r.said[r.said.len() - 2..];
+            assert!(!lines[0].text.contains("예시3"));
+            assert_eq!(lines[1].text, unrelated);
+        }
+        old.project.generation += 1;
+        port.state.lock().unwrap().listed.projects.push(old);
+        assert!(!read(&world, separate).await.said[0].text.contains("예시3"));
+        assert_eq!(db.said(separate).unwrap()[0].text, acknowledgement);
+    }
+
+    #[tokio::test]
+    async fn the_old_acknowledgement_cannot_borrow_a_corrected_assignments_visibility() {
+        let world = World::new();
+        let (port, _) = connect(&world, 3);
+        let db = ledger(&world);
+        let mut original = task(3);
+        original.id = PartId {
+            number: 1,
+            order: 1,
+        }
+        .work_id(1);
+        original.stage = WorkStage::Stopped;
+        let number = record(&db, vec![original]);
+        let mut part = db.many().unwrap().snapshot(0).unwrap().parts.remove(0);
+        let mut answer = say("예시3에 맡겼습니다.");
+        answer.who = Speaker::Akra;
+        answer.answers = vec![number];
+        let mut new = task(2);
+        part.version += 1;
+        new.id = part.id.work_id(part.version);
+        part.project = new.project_id.clone();
+        part.work_id = Some(new.id.clone());
+        let mut correction = say("다른 곳에 다시 맡겼습니다.");
+        correction.who = Speaker::Akra;
+        correction.work_id = part.work_id.clone();
+        correction.answers = vec![number];
+        db.many()
+            .unwrap()
+            .commit(
+                &WorkBatch {
+                    parts: vec![part],
+                    works: vec![new],
+                    said: vec![answer, correction.clone()],
+                    ..Default::default()
+                },
+                Limits::default(),
+            )
+            .unwrap();
+        port.state.lock().unwrap().listed.projects.remove(2);
+        let r = read(&world, number).await;
+        assert!(!r.said[0].text.contains("예시3"));
+        assert_eq!(r.said[1].text, correction.text);
+    }
+
+    #[tokio::test]
     async fn lock_forget_and_generation_reuse_do_not_publish_old_names() {
         let world = World::new();
         let (port, policy) = with_names(&world);

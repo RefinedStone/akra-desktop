@@ -452,10 +452,9 @@ impl AkraWorkHost {
             }
             names.hide_work(&mut w.work);
         }
-        for s in &mut response.said {
-            let stale = s.work_id.as_ref().is_some_and(|id| unverified.contains(id));
-            names.hide_said(s, stale, &mut response.delivery_proofs);
-        }
+        // 한꺼번에 맡긴 답은 work_id 없이 answers에 발화 번호만 있다.
+        // 잊은 이름을 다시 모으지 않고, 그 배정이 든 답만 가린다.
+        let mut stale_speech = BTreeSet::new();
         for part in &mut parts {
             part.candidates.retain_mut(|candidate| {
                 candidate.name = names.display(&candidate.project);
@@ -463,7 +462,24 @@ impl AkraWorkHost {
             });
             if part.project.as_ref().is_some_and(|key| !names.present(key)) {
                 part.project = None;
+                stale_speech.insert(part.id.number);
             }
+            // 다시 맡기면 조각은 새 일을 가리키지만 최초 배정의 답도 남는다.
+            if part
+                .work_id
+                .as_ref()
+                .is_some_and(|id| unverified.contains(id))
+                || (part.version > 1 && unverified.contains(&part.id.work_id(1)))
+            {
+                stale_speech.insert(part.id.number);
+            }
+        }
+        for s in &mut response.said {
+            let stale = match &s.work_id {
+                Some(id) => unverified.contains(id),
+                None => s.answers.iter().any(|n| stale_speech.contains(n)),
+            };
+            names.hide_said(s, stale, &mut response.delivery_proofs);
         }
         let mut others = OtherProjects {
             count: names.projects.len(),
