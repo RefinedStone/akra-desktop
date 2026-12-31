@@ -1998,6 +1998,11 @@ the Claude Code conversations of this computer after the user agrees to that. Co
 - `akra/project/forget` deletes the pieces and the index of a project. Its conversations are not collected again,
   also after the switch is turned off and on. The conversation with Akra stays, with the text that each answer read.
   A new repository in the folder of a forgotten project does not appear in the context. In another folder it appears.
+- Conversations of a removed worktree belong to the repository that has the remote address written in them, also when
+  Git left files in the folder. When two or more repositories on this computer have that address, Akra cannot tell which
+  one it is: the folder is added as a locked project, and the settings show the reason. The user can unlock it. If one of
+  these repositories was forgotten before, the conversations are not collected. When no repository has the address, or
+  a conversation has none, the folder is a project of its own.
 - A lock stays when the folder of a repository is moved or renamed. For this, a lock by the user writes the small file
   `.git/akra-repository-id`, the same file that Akra writes when it opens a repository. Nothing is written for a project
   that Akra locked itself. Where the file cannot be written, and for a folder without Git, the lock is for that folder

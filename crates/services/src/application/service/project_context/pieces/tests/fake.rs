@@ -78,6 +78,7 @@ pub(super) fn service(data: Data) -> (ProjectContextService, Arc<Fake>) {
                 .map(|(i, project)| ListedProject {
                     project,
                     talks: i as u64 + 7,
+                    repository_unclear: false,
                 })
                 .collect())
         }),

@@ -13,6 +13,7 @@ use crate::application::port::outbound::thread_transcript_port::{
 };
 
 mod claude;
+mod gone_worktrees;
 mod meaning;
 mod moved;
 mod new_folders;

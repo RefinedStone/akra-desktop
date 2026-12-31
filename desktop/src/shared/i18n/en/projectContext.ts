@@ -43,6 +43,7 @@ export const projectContext = {
   "projectContext.model.failed.space": "There is not enough free disk space for the search model. Free at least {needed} MB.",
   "projectContext.model.failed.mismatch": "The downloaded file is not the expected search model, so it was deleted.",
   "projectContext.model.failed.files": "The search model could not be saved on this computer.",
+  "projectContext.repositoryUnclear": "Locked because Akra cannot tell which repository these conversations belong to.",
   "projectContext.lockedHint": "You can unlock a project that is already locked after you turn context on.",
   "projectContext.picked": { one: "{count} project to lock", other: "{count} projects to lock" },
   "projectContext.turnOn": "Turn on context",

@@ -25,6 +25,7 @@ fn found(fake: &Fake, id: &str) {
         project: project(id, &path),
         folders: vec![path],
         old_ids: Vec::new(),
+        candidates: Vec::new(),
     };
     fake.data.lock().unwrap().found.push(project);
 }

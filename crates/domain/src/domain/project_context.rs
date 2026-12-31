@@ -117,6 +117,9 @@ pub enum PieceStatus {
 pub struct ListedProject {
     pub project: Project,
     pub talks: u64,
+    /// 지운 worktree 의 대화인데 주소가 같은 저장소가 둘 이상이다. 처음 볼 때 잠근 채로 더한다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repository_unclear: bool,
 }
 
 /// 목록의 조각과 출처 확인 상태이다. 상태는 조회 값이며 정본 Piece 에 저장하지 않는다.

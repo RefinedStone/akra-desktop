@@ -49,6 +49,8 @@ struct Entry {
     project: Project,
     /// What the ledger does not know yet of the repository of `project`.
     places: Vec<ProjectPlace>,
+    /// A removed worktree of one of two or more repositories.
+    unclear: bool,
     checkpoint: Option<TalkCheckpoint>,
 }
 
@@ -155,10 +157,12 @@ impl ProjectContextCollectService {
                 .find(|row| row.project.id == entry.project.id)
             {
                 row.talks += 1;
+                row.repository_unclear |= entry.unclear;
             } else {
                 listed.push(ListedProject {
                     project: entry.project,
                     talks: 1,
+                    repository_unclear: entry.unclear,
                 });
             }
         }
@@ -169,7 +173,11 @@ impl ProjectContextCollectService {
                 if !listed.iter().any(|row| row.project.id == project.id) {
                     let read = self.index.source_ids(&project.id).map_err(storage)?;
                     let talks = read.len() as u64;
-                    listed.push(ListedProject { project, talks });
+                    listed.push(ListedProject {
+                        project,
+                        talks,
+                        repository_unclear: false,
+                    });
                 }
             }
         }
@@ -741,10 +749,16 @@ impl ProjectContextCollectService {
         let markers = self.store.forgotten().map_err(storage)?;
         // A folder or an identity that was forgotten wins over every project that has it.
         let found = found.into_iter().map(|it| {
-            let is_it = |id: &String| it.old_ids.contains(id) || it.project.id == *id;
+            let is_it =
+                |id| it.old_ids.contains(id) || it.candidates.contains(id) || it.project.id == *id;
             let gone = markers.iter().any(|marker| is_it(&marker.project_id));
-            let project = known(&saved, &it.project).unwrap_or(&it.project);
-            let project = (!gone).then(|| project.clone());
+            // Locked from the start: nobody can say later which lock of the candidates it had to follow.
+            let new = || Project {
+                locked: !it.candidates.is_empty(),
+                ..it.project.clone()
+            };
+            let project = known(&saved, &it.project).cloned().unwrap_or_else(new);
+            let project = (!gone).then_some(project);
             (it, project)
         });
         let found: Vec<_> = found.collect();
@@ -775,13 +789,15 @@ impl ProjectContextCollectService {
             if forgotten(&markers, &project.id, &key) || has_secret(&project) {
                 continue;
             }
-            let places = here.filter(|_| owner.is_some_and(|owner| owner.id == project.id));
-            let places = places.map_or_else(Vec::new, |(it, _)| learned(&project, &it.project));
+            let here = here.filter(|_| owner.is_some_and(|owner| owner.id == project.id));
+            let places = here.map_or_else(Vec::new, |(it, _)| learned(&project, &it.project));
+            let unclear = here.is_some_and(|(it, _)| !it.candidates.is_empty());
             entries.push(Entry {
                 source,
                 talk,
                 project,
                 places,
+                unclear,
                 checkpoint,
             });
         }

@@ -35,6 +35,7 @@ fn project(id: &str, name: &str, path: &str) -> ListedProject {
             generation: 4,
         },
         talks: 1,
+        repository_unclear: false,
     }
 }
 
