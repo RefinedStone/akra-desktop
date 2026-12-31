@@ -13,6 +13,7 @@ use crate::application::port::outbound::thread_transcript_port::{
 };
 
 mod claude;
+mod meaning;
 mod ranking;
 mod sources;
 
@@ -132,6 +133,7 @@ pub(crate) struct World {
     context: Option<Arc<ProjectContext>>,
     pub(crate) codex: Arc<Codex>,
     claude: Arc<claude::Claude>,
+    model: Arc<meaning::Model>,
     turns: Arc<TurnActivityRegistry>,
     home: Home,
 }
@@ -146,6 +148,7 @@ impl World {
             context: None,
             codex: Arc::default(),
             claude: Arc::new(claude::Claude::new(&home.0)),
+            model: Arc::default(),
             turns: Arc::default(),
             home,
         };
@@ -197,10 +200,11 @@ impl World {
         let turns = self.turns.clone();
         self.context = Some(ProjectContext::new(
             &self.home.0,
+            self.model.clone(),
             self.codex.clone(),
             Some(self.claude.clone()),
             self.codex.readiness.subscribe(),
-            Box::new(move || turns.running_folders().is_empty()),
+            Arc::new(move || turns.running_folders().is_empty()),
         ));
     }
 
@@ -630,6 +634,37 @@ async fn every_change_is_announced_and_reading_the_list_is_not() {
     context.configure(configure(false)).unwrap();
     assert_eq!(changed(&mut changes).await, 4);
     assert_eq!(changed(&mut late).await, 1);
+}
+
+/// 듣는 쪽이 늦으면 여러 알림이 하나로 합쳐진다. 그 사이에 잠근 것과 잊은 것은 수로 남는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lock_among_other_changes_is_not_lost_in_one_notice() {
+    let world = World::new();
+    world.turn_on();
+    world.collected(3);
+    let context = world.context();
+    let mut changes = context.changes();
+    settled(&mut changes).await;
+    let Project { id, generation, .. } = world.project("sample-booking");
+    context
+        .lock(LockRequest {
+            project_id: id.clone(),
+            locked: true,
+            expected_generation: generation,
+        })
+        .unwrap();
+    context.set_reading(false).unwrap();
+    context
+        .forget(ForgetRequest {
+            project_id: id,
+            expected_generation: generation,
+        })
+        .unwrap();
+    context.set_reading(true).unwrap();
+    assert_eq!(changed(&mut changes).await, 2);
+    settled(&mut changes).await;
+    context.set_claude(true).unwrap();
+    assert_eq!(changed(&mut changes).await, 3);
 }
 
 /// 새 말을 읽은 것도 알린다. 여러 쪽을 이어 읽는 동안에는 쪽마다 알리지 않는다.

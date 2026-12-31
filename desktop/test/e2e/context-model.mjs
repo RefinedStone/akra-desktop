@@ -145,6 +145,8 @@ try {
   await open();
   await at("context-model-count").filter({ hasText: "말 1,200개 중 40개" }).waitFor();
   await shot("ko-5-making");
+  model = { ...model, made: 640 };
+  await at("context-model-count").filter({ hasText: "말 1,200개 중 640개" }).waitFor();
   changed({ state: "ready", made: 1200, total: 1200 });
   await says("뜻이 비슷한 지난 대화도 찾습니다.");
   await shot("ko-6-ready");

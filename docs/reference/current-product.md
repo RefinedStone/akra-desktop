@@ -1927,8 +1927,8 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   unless it is the current project or the request grants it.
 - Search model: Desktop can download one model (`multilingual-e5-small`, 135 MB) for a search by meaning. It asks
   for this apart from the other answers, and shows the size, the source (Hugging Face, which sees the IP address), and
-  that no conversation text is sent there. It offers this only when the Gateway answers `akra/project/model`; the Gateway
-  does not have this request yet.
+  that no conversation text is sent there. It offers this only when the Gateway answers `akra/project/model`, which is
+  also answered while context is off.
   - The model is `intfloat/multilingual-e5-small`, which has the MIT license. `model.onnx` is the 7-bit int8 file that
     `Xenova/multilingual-e5-small` made from it (`onnx/model_quantized.onnx`). That repository names the original model
     and does not state a license itself. `tokenizer.json` comes from the original repository. Akra does not ship these
@@ -1939,7 +1939,14 @@ the Claude Code conversations of this computer after the user agrees to that. Co
     connection is lost, or sends nothing for 20 seconds, Desktop continues from the received bytes, up to 5 times. A stopped
     or failed download is deleted. It needs 335 MB of free disk space.
   - To delete the model, Desktop writes `search-model/removing`, tells the Gateway to let the files go
-    (`akra/project/model { use: false }`), and then deletes them. After a restart it continues.
+    (`akra/project/model { use: false }`), and then deletes them. After a restart it continues. The Gateway deletes what
+    it made with the model before it answers.
+  - With the model, the Gateway prepares the read messages for this search, the newest first. It does this only while
+    context is on, no conversation remains to be read now, and Codex runs no turn, and it stops when a turn starts. Until
+    nine of ten messages are prepared, and without a usable model, the search uses the words only.
+  - `akra/project/model {}` tells the state (`absent`, `making`, `ready`, `broken`) and how many messages are prepared.
+    `akra/project/changed` announces only a change of the state; Desktop asks for the number every five seconds while the
+    settings show it. A change of the state does not change `lockChanges`.
 - When it is on, Akra also uses the search to answer what the user says to it, and keeps decisions with their source.
   The answer takes the projects from the ledger and does not list the conversations to know them. Only the source of a
   piece of kind `state` is read again, and that can need the Codex server. New conversations are looked for behind the

@@ -41,7 +41,7 @@ use crate::application::port::outbound::project_context_store_port::{
     ProjectContextStoreError, ProjectContextStorePort, StoreResult,
 };
 use crate::application::port::outbound::talk_index_port::{
-    TalkIndexPort, TalkMatch, TalkSearch, TalkTerm,
+    TalkIndexPort, TalkMatch, TalkSearch, TalkTerm, TalkText, TalkVectorPort, TalkVectors,
 };
 use crate::application::port::outbound::text_embedder_port::TextEmbedderPort;
 use crate::application::port::outbound::thread_transcript_port::TalkSourcePort;
@@ -49,6 +49,7 @@ use crate::application::service::akra_work::give_back::GiveBackService;
 use crate::application::service::project_context::collect::{
     CollectionInputs, CollectionSource, CollectionStep, ProjectContextCollectService,
 };
+use crate::application::service::project_context::meaning::TalkMeaningService;
 use crate::application::service::project_context::pieces::{
     ContextInputs, ProjectContextService, Source,
 };
@@ -60,7 +61,7 @@ use crate::domain::pr_creation_offer::ObservedCommand;
 use crate::domain::project_context::*;
 use crate::domain::work_context::ExternalResourceRef;
 
-type Idle = Box<dyn Fn() -> bool + Send + Sync>;
+type Idle = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// 장부를 열지 않으므로 장부가 손상되어도 Gateway 는 시작한다.
 pub(crate) fn build(
@@ -72,13 +73,15 @@ pub(crate) fn build(
 ) -> Result<Arc<ProjectContext>> {
     let mut readiness = upstream.readiness();
     let ready = readiness.clone();
+    let home = crate::configuration::akra_home_dir()?;
     let context = ProjectContext::new(
-        &crate::configuration::akra_home_dir()?,
+        &home,
+        Arc::new(LocalTextEmbedder::new(&home)),
         Arc::new(AppServerThreadTranscript::new(upstream)),
         claude,
         readiness.clone(),
         // app-server 가 다시 켜지는 동안 읽으면 남은 대화가 모두 "읽지 못한 대화" 가 된다.
-        Box::new(move || {
+        Arc::new(move || {
             *ready.borrow() == GatewayUpstreamReadiness::Ready && turns.running_folders().is_empty()
         }),
     );
@@ -125,6 +128,8 @@ enum Event {
     Listed,
     /// 사람이 물었고, 답은 장부에 적힌 프로젝트만 보았다. Gateway 밖에서 생긴 대화는 여기서 찾는다.
     Asked,
+    /// 검색 모델을 쓰거나 놓기로 했다.
+    Model,
     TurnFinished(String),
 }
 
@@ -135,6 +140,7 @@ pub(crate) struct ProjectContext {
     sources: Arc<Sources>,
     /// 검색 모델이다. 사람이 받지 않았으면 벡터를 내지 않는다.
     embedder: Arc<dyn TextEmbedderPort>,
+    meaning: Arc<TalkMeaningService>,
     /// Codex 의 상태이다. 대화의 목록은 Codex 가 준다.
     readiness: watch::Receiver<GatewayUpstreamReadiness>,
     /// 끄기를 받은 수이다. 켜기는 기다리는 동안 이것이 늘었으면 켜지 않는다.
@@ -147,6 +153,7 @@ pub(crate) struct ProjectContext {
 impl ProjectContext {
     fn new(
         home: &Path,
+        embedder: Arc<dyn TextEmbedderPort>,
         codex: Arc<dyn TalkSourcePort>,
         claude: Option<Arc<dyn TalkSourcePort>>,
         readiness: watch::Receiver<GatewayUpstreamReadiness>,
@@ -166,13 +173,20 @@ impl ProjectContext {
             provider: TalkProvider::Claude,
             reader,
         }));
+        let (quiet, ledger) = (idle.clone(), store.clone());
+        let meaning = Arc::new(TalkMeaningService::new(
+            index.clone(),
+            embedder.clone(),
+            Box::new(move || quiet()),
+            Box::new(move || Ok(ledger.status()?.enabled)),
+        ));
         let collect = Arc::new(ProjectContextCollectService::new(
             store.clone(),
             index.clone(),
             Arc::new(ProjectPlacesAdapter),
             readers,
             CollectionInputs {
-                idle,
+                idle: Box::new(move || idle()),
                 now_ms: Box::new(now_ms),
             },
         ));
@@ -181,16 +195,28 @@ impl ProjectContext {
         let _ = events.send(Event::Changed);
         let changes = watch::Sender::default();
         let (collecting, progress, announced) = (collect.clone(), store.clone(), changes.clone());
+        let making = meaning.clone();
         Arc::new_cyclic(|context: &Weak<Self>| {
             let context = context.clone();
             start_worker(move || {
-                let progress = || progress.status().ok().map(|status| status.progress);
+                // 모델은 상태만 본다. 만든 수가 늘 때마다 알리면 모든 화면이 대화의 목록을 되풀이해서 읽는다.
+                let progress = || {
+                    let read = progress.status().ok().map(|status| status.progress);
+                    (read, making.status().ok().map(|status| status.state))
+                };
                 let give_back = || {
                     if let Some(context) = context.upgrade() {
                         context.give_back();
                     }
                 };
-                collect_talks(&collecting, &received, progress, &announced, give_back);
+                collect_talks(
+                    &collecting,
+                    &making,
+                    &received,
+                    progress,
+                    &announced,
+                    give_back,
+                );
             });
             Self {
                 service: OnceLock::new(),
@@ -204,7 +230,8 @@ impl ProjectContext {
                     said: OnceLock::new(),
                     outside: OnceLock::new(),
                 }),
-                embedder: Arc::new(LocalTextEmbedder::new(home)),
+                embedder,
+                meaning,
                 readiness,
                 turned_off: AtomicU64::new(0),
                 events,
@@ -253,6 +280,7 @@ impl ProjectContext {
 
     /// 읽던 쪽은 버린다. 느린 읽기를 기다리지 않는다.
     pub(crate) fn shutdown(&self) {
+        self.meaning.shutdown();
         if let Err(error) = self.collect.shutdown() {
             tracing::warn!(%error, "project context collection did not stop");
         }
@@ -434,6 +462,14 @@ impl ProjectContextPort for ProjectContext {
         self.then_announce(self.service()?.clear_index(request))
     }
 
+    fn model(&self, request: ModelRequest) -> ContextResult<ModelStatus> {
+        if let Some(used) = request.used {
+            // 상태가 바뀌었으면 모으는 스레드가 알린다.
+            self.then_collect(Event::Model, self.meaning.use_model(used))?;
+        }
+        self.meaning.status()
+    }
+
     fn changes(&self) -> BoxStream<'static, ProjectChanged> {
         let changes = self.changes.subscribe();
         let before = *changes.borrow();
@@ -445,11 +481,15 @@ impl ProjectContextPort for ProjectContext {
     }
 }
 
+/// 바뀌면 알리는 것이다.
+type Progress = (Option<ReadProgress>, Option<ModelState>);
+
 /// 바로 이을 것이 없으면 다음 일을 기다린다. 보내는 쪽이 모두 사라지면 끝난다. 읽은 만큼이 바뀌었으면 알린다.
 fn collect_talks(
     collect: &ProjectContextCollectService,
+    meaning: &TalkMeaningService,
     events: &Receiver<Event>,
-    progress: impl Fn() -> Option<ReadProgress>,
+    progress: impl Fn() -> Progress,
     changes: &watch::Sender<u64>,
     give_back: impl Fn(),
 ) {
@@ -465,7 +505,7 @@ fn collect_talks(
         for event in first.into_iter().chain(events.try_iter()) {
             gives |= match &event {
                 Event::Changed => true,
-                Event::Listed => false,
+                Event::Listed | Event::Model => false,
                 Event::Asked => {
                     asked = true;
                     false
@@ -485,15 +525,16 @@ fn collect_talks(
             give_back();
             gave_at = Some(Instant::now());
         }
-        more = match collect.step() {
-            Ok(CollectionStep::Read | CollectionStep::Failed | CollectionStep::Continue) => true,
-            Ok(CollectionStep::Waiting | CollectionStep::Done) => false,
+        let step = collect.step().and_then(|step| match step {
+            CollectionStep::Read | CollectionStep::Failed | CollectionStep::Continue => Ok(true),
+            // 읽을 것이 없는 동안에만 벡터를 만든다. 한 묶음마다 새 일을 먼저 본다.
+            CollectionStep::Waiting | CollectionStep::Done => meaning.step(),
+        });
+        more = step.unwrap_or_else(|error| {
             // 곧바로 다시 하면 같은 오류로 돈다. 다음 일이 왔을 때 한 번 더 해 본다.
-            Err(error) => {
-                tracing::warn!(%error, "project context collection waits for the next event");
-                false
-            }
-        };
+            tracing::warn!(%error, "project context collection waits for the next event");
+            false
+        });
         if more && announced_at.elapsed() < READING_NOTICE_GAP {
             continue;
         }
@@ -589,6 +630,24 @@ impl TalkIndexPort for TalkIndex {
 
     fn clear(&self, project_id: Option<&str>) -> StoreResult<()> {
         self.if_exists(|index| index.clear(project_id))
+    }
+}
+
+impl TalkVectorPort for TalkIndex {
+    fn without_vectors(&self, limit: usize) -> StoreResult<Vec<TalkText>> {
+        self.if_exists(|index| index.without_vectors(limit))
+    }
+
+    fn put_vectors(&self, talks: &[TalkVectors]) -> StoreResult<()> {
+        self.if_exists(|index| index.put_vectors(talks))
+    }
+
+    fn count_vectors(&self) -> StoreResult<(u64, u64)> {
+        self.if_exists(SqliteTalkIndex::count_vectors)
+    }
+
+    fn clear_vectors(&self) -> StoreResult<()> {
+        self.if_exists(SqliteTalkIndex::clear_vectors)
     }
 }
 

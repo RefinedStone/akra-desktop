@@ -15,12 +15,9 @@ export const PROJECT_METHODS = {
   lock: "akra/project/lock",
   forget: "akra/project/forget",
   clearIndex: "akra/project/index/clear",
+  model: "akra/project/model",
 } as const;
-/**
- * 받은 검색 모델을 쓰거나 놓는 요청이다 (#4664). `use` 가 없으면 묻기만 한다. `false` 의 답은 파일을 놓은 뒤에 온다.
- * 본보기 JSON 에 아직 없어서 `PROJECT_METHODS` 밖에 둔다.
- */
-export const PROJECT_MODEL = "akra/project/model";
+/** 받은 검색 모델을 쓰거나 놓는 요청이다 (#4664). `use` 가 없으면 묻기만 한다. `false` 의 답은 파일을 놓은 뒤에 온다. */
 export interface ModelParams { readonly use?: boolean }
 export const MODEL_STATES = ["absent", "making", "ready", "broken"] as const;
 /** `making` 은 읽은 말을 뒤에서 정리하는 중이다. `made` 와 `total` 은 말의 수이다. */

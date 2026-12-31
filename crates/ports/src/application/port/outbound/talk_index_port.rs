@@ -34,6 +34,10 @@ pub trait TalkVectorPort: Send + Sync {
     fn without_vectors(&self, limit: usize) -> StoreResult<Vec<TalkText>>;
     /// 한 말의 벡터는 모두 함께 넣는다. 읽은 뒤에 지우거나 바꾼 말의 것은 넣지 않는다.
     fn put_vectors(&self, talks: &[TalkVectors]) -> StoreResult<()>;
+    /// 벡터가 있는 말의 수와 전체 수이다. 빈 말은 세지 않는다.
+    fn count_vectors(&self) -> StoreResult<(u64, u64)>;
+    /// 모든 벡터를 지운다. 말은 남고, 다시 만들 수 있다.
+    fn clear_vectors(&self) -> StoreResult<()>;
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TalkText {

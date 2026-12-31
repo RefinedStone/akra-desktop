@@ -119,6 +119,7 @@ impl ProjectContextPort for Probe {
     forward!(lock, "lock", LockRequest, Project);
     forward!(forget, "forget", ForgetRequest, ForgottenProject);
     forward!(clear_index, "clearIndex", ClearIndexRequest, ContextStatus);
+    forward!(model, "model", ModelRequest, ModelStatus);
 }
 
 #[tokio::test]
