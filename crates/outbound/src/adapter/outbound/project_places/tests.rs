@@ -60,7 +60,8 @@ impl Fixture {
         while let Some(folder) = folders.pop() {
             for entry in fs::read_dir(folder).unwrap() {
                 let entry = entry.unwrap();
-                let metadata = entry.metadata().unwrap();
+                // Windows 의 폴더 목록이 주는 때는 늦게 바뀐다. 그래서 하나씩 열어 읽는다.
+                let metadata = fs::symlink_metadata(entry.path()).unwrap();
                 let mut content = Vec::new();
                 if metadata.is_dir() {
                     folders.push(entry.path());

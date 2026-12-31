@@ -28,6 +28,14 @@ const SAID: i64 = 1_700_000_000_000;
 const SECRET: &str = "ghp_abcdefghijklmnopqrstuvwxyz012345";
 const REFUND: &str = "체험 사흘 전까지 전액 환불로 정했습니다";
 
+fn until(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + LONG;
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 struct Home(PathBuf);
 
 impl Drop for Home {
@@ -254,15 +262,20 @@ impl World {
         assert!(status.enabled);
     }
 
-    /// 읽을 수 있는 것을 모두 읽었다.
+    /// 읽을 수 있는 것을 모두 읽었다. 바쁜 PC 에서는 오래 걸린다. 그래서 더 읽지 않은 지 오래일 때만 멈춘 것으로 본다.
     pub(crate) fn collected(&self, talks: u64) {
-        let deadline = Instant::now() + LONG;
+        let mut last = (0, ReadProgress::default());
+        let mut since = Instant::now();
         loop {
             let progress = self.context().status().unwrap().progress;
             if progress.state == ReadState::Done && progress.read_talks == talks {
                 return;
             }
-            assert!(Instant::now() < deadline, "not collected: {progress:?}");
+            let now = (self.codex.reads.lock().unwrap().len(), progress);
+            if now != last {
+                (last, since) = (now, Instant::now());
+            }
+            assert!(since.elapsed() < LONG, "not collected: {last:?}");
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -691,6 +704,11 @@ async fn pages_that_are_read_together_are_announced_together() {
     let started = Instant::now();
     world.turn_on();
     world.collected(33);
+    // 다 읽은 것까지 받은 뒤에 센다. 그 뒤의 알림은 늘지 않는다.
+    let is_last = |it: &ReadProgress| (it.state, it.read_talks) == (ReadState::Done, 33);
+    until("the last notice", || {
+        seen.lock().unwrap().last().is_some_and(is_last)
+    });
     tokio::time::sleep(Duration::from_millis(300)).await;
     listening.abort();
     assert!(world.codex.reads.lock().unwrap().len() > 90);

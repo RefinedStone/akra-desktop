@@ -10,14 +10,6 @@ fn has_identity(folder: &str) -> bool {
     Path::new(folder).join(".git/akra-repository-id").exists()
 }
 
-fn until(what: &str, done: impl Fn() -> bool) {
-    let deadline = Instant::now() + LONG;
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 impl World {
     /// 대화가 하나 있는 저장소이다. 예약 앱과 메모의 대화 셋도 있다.
     fn shop(&self) -> String {
