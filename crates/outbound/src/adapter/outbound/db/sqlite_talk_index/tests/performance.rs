@@ -1,6 +1,9 @@
 //! Opt-in synthetic measurement; no timing threshold or user data.
 use super::before::{Before, folder, questions, records};
 use super::*;
+use crate::application::port::outbound::talk_index_port::{
+    TalkVectorPort, TalkVectors, TalkWindow,
+};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -136,6 +139,44 @@ fn a_question_to_forty_thousand_lines_cost() {
         report(&format!("{label}: before"), old);
         report(&format!("{label}: now"), warm);
         report(&format!("{label}: now, each after a write"), written);
+    }
+}
+
+#[test]
+#[ignore = "synthetic 44,890 lines measurement; run explicitly with --release --ignored --nocapture"]
+fn forgetting_cost() {
+    let home = Home::new();
+    let index = home.open();
+    for talk in records(384, 44_890, 101) {
+        index.put(&talk, &checkpoint(&talk[0])).unwrap();
+    }
+    loop {
+        let talks = index.without_vectors(1_000).unwrap();
+        if talks.is_empty() {
+            break;
+        }
+        let vectors = talks.into_iter().map(|talk| TalkVectors {
+            windows: (0..talk.text.chars().count().max(1))
+                .step_by(400)
+                .map(|start| TalkWindow {
+                    start,
+                    vector: (0..384).map(|_| rand::random::<f32>() - 0.5).collect(),
+                })
+                .collect(),
+            talk,
+        });
+        index.put_vectors(&vectors.collect::<Vec<_>>()).unwrap();
+    }
+    for project in 0..4 {
+        let size = std::fs::metadata(home.file()).unwrap().len();
+        let marker = ForgottenProject {
+            project_id: folder(project),
+            generation: 1,
+            source_ids: vec![],
+        };
+        let started = Instant::now();
+        index.forget(&marker).unwrap();
+        println!("bytes={size} forget={:?}", started.elapsed());
     }
 }
 

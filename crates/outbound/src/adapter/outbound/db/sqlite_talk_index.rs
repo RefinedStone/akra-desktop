@@ -172,6 +172,24 @@ impl SqliteTalkIndex {
         run().map_err(|error: anyhow::Error| error.downcast().unwrap_or_else(StoreError::Storage))
     }
 
+    /// A deleted text leaves two traces, even with both ways of `secure-delete`. The word list keeps the first letters of
+    /// a word that was the border between two of its pages; `optimize` does nothing to a list in one piece, so the list is
+    /// made again. And a page that was divided or joined can keep old bytes in its empty part, so the file is copied.
+    fn rewrite(&self) -> StoreResult<()> {
+        let run = || {
+            let mut db = self
+                .database
+                .lock()
+                .map_err(|_| anyhow!("talk index lock poisoned"))?;
+            let (connection, guard) = db.parts();
+            guard.verify_identity()?;
+            connection
+                .execute_batch("INSERT INTO talk_fts(talk_fts) VALUES('rebuild'); VACUUM;")?;
+            guard.verify_identity()
+        };
+        run().map_err(StoreError::Storage)
+    }
+
     /// Reads the corpus of the final allow-list. One question then asks for the found projects only, and the same corpus
     /// answers it. Another question with a narrower list, as after a lock, reads its own corpus. Without a project or a
     /// term there is nothing to read, and the terms of an earlier question do not stay in memory.
@@ -335,7 +353,7 @@ impl TalkIndexPort for SqliteTalkIndex {
     }
 
     fn forget(&self, forgotten: &ForgottenProject) -> StoreResult<()> {
-        self.transact(TransactionBehavior::Immediate, |tx| {
+        let deleted = self.transact(TransactionBehavior::Immediate, |tx| {
             check_metadata(&forgotten.project_id)?;
             let current = generation(tx, &forgotten.project_id)?;
             ensure!(current.is_none_or(|value| forgotten.generation >= value), StoreError::Stale);
@@ -344,7 +362,7 @@ impl TalkIndexPort for SqliteTalkIndex {
                 [&forgotten.project_id], |row| row.get(0),
             ).optional()?.flatten();
             // A retried forget must not delete talks collected after that event.
-            if applied == Some(forgotten.generation) { return Ok(()); }
+            if applied == Some(forgotten.generation) { return Ok(false); }
             tx.execute(
                 "INSERT OR IGNORE INTO forgotten_sources
                  SELECT provider || ':' || source_id FROM talks WHERE project_id=?1 AND generation<?2
@@ -357,9 +375,8 @@ impl TalkIndexPort for SqliteTalkIndex {
                 tx.execute("INSERT OR IGNORE INTO forgotten_sources VALUES (?1)", [source])?;
             }
             tx.execute(
-                "INSERT INTO generations(project_id,generation,forgotten_generation) VALUES (?1,?2,?2)
-                 ON CONFLICT(project_id) DO UPDATE SET generation=excluded.generation,
-                 forgotten_generation=excluded.forgotten_generation",
+                "INSERT INTO generations(project_id,generation) VALUES (?1,?2)
+                 ON CONFLICT(project_id) DO UPDATE SET generation=excluded.generation",
                 params![forgotten.project_id, forgotten.generation],
             )?;
             // A replay after rebuilding may follow a fresh current-generation page. Preserve it,
@@ -370,6 +387,18 @@ impl TalkIndexPort for SqliteTalkIndex {
                      OR provider || ':' || source_id IN (SELECT source_id FROM forgotten_sources)"
                 ), params![forgotten.project_id, forgotten.generation])?;
             }
+            Ok(true)
+        })?;
+        if !deleted {
+            return Ok(());
+        }
+        self.rewrite()?;
+        // The marker comes last. A forget that stopped before it does all of this again.
+        self.transact(TransactionBehavior::Immediate, |tx| {
+            tx.execute(
+                "UPDATE generations SET forgotten_generation=?2 WHERE project_id=?1 AND generation=?2",
+                params![forgotten.project_id, forgotten.generation],
+            )?;
             Ok(())
         })
     }
@@ -377,7 +406,8 @@ impl TalkIndexPort for SqliteTalkIndex {
     fn clear(&self, project_id: Option<&str>) -> StoreResult<()> {
         self.transact(TransactionBehavior::Immediate, |tx| {
             clear_rows(tx, project_id)
-        })
+        })?;
+        self.rewrite()
     }
 }
 
