@@ -74,6 +74,15 @@ fn a_locked_name_leaves_no_answer_and_returns_unchanged_after_the_lock_is_opened
         ];
         assert_eq!(texts, expected);
     }
+    // 다시 들을 때는 봇의 낱말로 찾고, 처음에 준 조각을 다시 준다.
+    let (s, _) = service(data(true));
+    let again = s.find_more(FindRequest {
+        terms: vec!["표".into()],
+        ..query("배포")
+    });
+    let again = again.unwrap();
+    assert!(!tells(&written(&again)), "{}", written(&again));
+    assert_eq!((again.pieces.len(), again.excerpts.len()), (2, 2));
     let (hidden, _) = find(true, "배포", &[]);
     assert!(!tells(&written(&hidden)), "{}", written(&hidden));
     assert_eq!(hidden.pieces.len(), 2);
@@ -198,5 +207,10 @@ fn a_person_edits_and_pins_the_text_that_is_shown_and_the_name_stays() {
         expected_generation: 3,
     });
     assert!(!tells(&written(&pinned.unwrap())));
+    assert_eq!(stored(&f), expected);
+    // 고치는 동안 잠금을 풀었다. 가린 표시로 이름을 덮지 않는다.
+    f.0.lock().unwrap().projects[1].locked = false;
+    let late = s.edit_piece(edit(r"(잠긴 프로젝트)\deploy.ps1 을 뺀다"));
+    assert_eq!(late, Err(refused("hidden_names")));
     assert_eq!(stored(&f), expected);
 }

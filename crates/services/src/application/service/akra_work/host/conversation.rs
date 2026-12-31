@@ -22,6 +22,9 @@ use crate::domain::project_context::locked_names::LockedNames;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+/// 무엇이 잠겼는지 모르면 지난 기록으로 한 답을 보이지 않는다. 장부에는 그대로 있다.
+const UNCHECKED: &str =
+    "잠긴 프로젝트를 확인하지 못해 이 답을 보이지 않습니다. Akra 를 다시 열면 다시 확인합니다.";
 /// Desktop cursors and acknowledgements are JavaScript safe integers.
 const MAX_CURSOR: u64 = 9_007_199_254_740_991;
 
@@ -198,7 +201,7 @@ impl AkraWorkHost {
 
     /// 지난 기록으로 한 답과 그 출처는 그때의 글이다. 그 뒤에 잠근 프로젝트의 이름을 가린다.
     fn hide_locked_names(&self, said: &mut [Said]) {
-        let mut sourced: Vec<_> = said
+        let sourced: Vec<_> = said
             .iter_mut()
             .filter(|it| !it.read_pieces.is_empty())
             .collect();
@@ -210,8 +213,13 @@ impl AkraWorkHost {
             // 꺼져 있으면 화면이 출처를 보이지 않는다.
             Err(ProjectContextError::Disabled) => return,
             Err(_) => {
-                tracing::warn!("the locked projects are not known; the sources are left out");
-                sourced.iter_mut().for_each(|it| it.read_pieces.clear());
+                tracing::warn!(
+                    "the locked projects are not known; the sourced answers are left out"
+                );
+                for said in sourced {
+                    said.text = UNCHECKED.to_owned();
+                    said.read_pieces.clear();
+                }
                 return;
             }
         };

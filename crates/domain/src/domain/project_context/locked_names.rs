@@ -1,16 +1,11 @@
 //! 잠긴 프로젝트의 이름과 폴더를 가린다 (#4692). 잠기지 않은 프로젝트의 말에도 그 글자가 적혀 있다. 말을 빼지 않고 글자만
 //! 바꾼다: 빼면 열려 있는 프로젝트의 답까지 잃는다. 장부와 색인의 원문은 그대로이므로 잠금을 풀면 다시 보인다.
-use super::rules::{MAX_PIECE_CHARS, PARTICLES, is_denied};
+use super::rules::is_denied;
 use super::{Piece, Project, ProjectPlace, ReadPiece, SourceKind};
 use std::collections::BTreeSet;
 use std::ops::Range;
 
 pub const LOCKED_NAME: &str = "(잠긴 프로젝트)";
-
-/// 한글 이름 바로 뒤에 붙는 말의 첫 글자이다. 조사는 `PARTICLES` 에 있다.
-const ENDINGS: &[&str] = &[
-    "입", "라", "인", "였", "예", "하고", "나", "께", "한테", "마다", "조차", "마저", "밖",
-];
 
 /// 이번 요청에서 보일 수 없는 이름과 폴더이다. 견줄 모양 (`fold`) 이다.
 #[derive(Clone, Debug, Default)]
@@ -73,32 +68,29 @@ impl LockedNames {
         }
     }
 
-    /// 사람은 가린 글을 보고 고친다. 가린 자리의 수가 그대로면 앞의 이름을 차례로 되돌린다. 장부에서 이름을 잃지 않는다.
-    pub fn restored(&self, before: &str, edited: &str) -> String {
-        if edited == self.mask(before) {
-            return before.to_owned();
-        }
-        let names = self.spans(before, false);
+    /// 사람은 가린 글을 보고 고친다. 앞의 이름을 차례로 되돌린다. 가린 자리의 수가 다르면 없다: 그 사이에 잠금이 바뀌었거나
+    /// 하나만 지웠고, 어느 이름인지 모른다. 그대로 적으면 장부에서 이름을 잃는다.
+    pub fn restored(&self, before: &str, edited: &str) -> Option<String> {
+        let names = self.marks(before, false);
         let mut parts = edited.split(LOCKED_NAME);
         let mut text = parts.next().unwrap_or_default().to_owned();
         let parts: Vec<_> = parts.collect();
+        if parts.is_empty() {
+            return Some(text);
+        }
         if parts.len() != names.len() {
-            return edited.to_owned();
+            return None;
         }
         for (name, part) in names.into_iter().zip(parts) {
             text += &before[name];
             text += part;
         }
-        // 가린 글은 상한 안이어도 이름을 되돌리면 넘을 수 있다.
-        if text.chars().count() > MAX_PIECE_CHARS {
-            return edited.to_owned();
-        }
-        text
+        Some(text)
     }
 
     /// 봇은 가린 글을 인용한다. 원문에서 그 자리를 찾는다.
     pub fn quoted<'a>(&self, source: &'a str, quote: &str) -> Option<&'a str> {
-        let spans = self.spans(source, false);
+        let marks = self.marks(source, false);
         let (first, rest) = match quote.split_once(LOCKED_NAME) {
             None => (quote, Vec::new()),
             Some((first, rest)) => (first, rest.split(LOCKED_NAME).collect()),
@@ -106,7 +98,7 @@ impl LockedNames {
         source.match_indices(first).find_map(|(start, _)| {
             let mut end = start + first.len();
             for part in &rest {
-                end = spans.iter().find(|span| span.start == end)?.end;
+                end = marks.iter().find(|mark| mark.start == end)?.end;
                 end += source[end..].starts_with(part).then_some(part.len())?;
             }
             Some(&source[start..end])
@@ -114,18 +106,30 @@ impl LockedNames {
     }
 
     fn masked(&self, text: &str, cut: bool) -> String {
-        // 이미 가린 글을 다시 가려도 같다: `프로젝트` 도 이름일 수 있다.
-        let mut masked = Vec::new();
-        for text in text.split(LOCKED_NAME) {
-            let (mut shown, mut end) = (String::new(), 0);
-            for span in self.spans(text, cut) {
-                shown += &text[end..span.start];
-                shown += LOCKED_NAME;
-                end = span.end;
-            }
-            masked.push(shown + &text[end..]);
+        let (mut shown, mut end) = (String::new(), 0);
+        for mark in self.marks(text, cut) {
+            shown += &text[end..mark.start];
+            shown += LOCKED_NAME;
+            end = mark.end;
         }
-        masked.join(LOCKED_NAME)
+        shown + &text[end..]
+    }
+
+    /// 가린 글에서 `LOCKED_NAME` 이 되는 자리이다. 원문에 이미 그렇게 적힌 자리도 든다. 그 안의 `프로젝트` 도 이름일 수 있으므로
+    /// 나누어 보아야 다시 가려도 같다.
+    fn marks(&self, text: &str, cut: bool) -> Vec<Range<usize>> {
+        let (mut marks, mut start) = (Vec::new(), 0);
+        for part in text.split(LOCKED_NAME) {
+            let spans = self.spans(part, cut).into_iter();
+            marks.extend(spans.map(|span| start + span.start..start + span.end));
+            start += part.len();
+            let end = start + LOCKED_NAME.len();
+            if start < text.len() {
+                marks.push(start..end);
+            }
+            start = end;
+        }
+        marks
     }
 
     /// 겹친 것은 하나로 합친다.
@@ -137,14 +141,18 @@ impl LockedNames {
         let text_chars = fold(text);
         for (at, (first, from)) in text_chars.iter().enumerate() {
             let before = at.checked_sub(1).map(|at| text_chars[at].0);
-            if before.is_some_and(|it| joined(it, *first)) && !after_escape(&text[..from.start]) {
-                continue;
-            }
+            let is_first =
+                !before.is_some_and(|it| joined(it, *first)) || after_escape(&text[..from.start]);
             let rest = &text_chars[at..];
             let ends = self.0.iter().filter_map(|name| {
                 let whole = starts(rest, name).then_some(name.len());
-                let whole = whole.filter(|end| is_end(name, &rest[*end..]));
-                whole.or_else(|| cut.then(|| cut_name(rest, name, at == 0)).flatten())
+                let part = || cut.then(|| cut_name(rest, name, at == 0)).flatten();
+                let end = whole.or_else(part)?;
+                let next = rest.get(end).map(|it| it.0);
+                let is_last = !next.is_some_and(|it| joined(rest[end - 1].0, it));
+                // 한글은 앞뒤에 무엇이든 붙는다 (`새비밀가게용`). 붙는 말을 목록으로 정하면 빠진 말마다 이름이 샌다.
+                let anywhere = name.iter().any(|it| !it.is_ascii());
+                (anywhere || is_first && is_last).then_some(end)
             });
             let Some(end) = ends.max().map(|end| rest[end - 1].1.end) else {
                 continue;
@@ -202,27 +210,14 @@ fn starts(text: &[(char, Range<usize>)], name: &[char]) -> bool {
     text.len() >= name.len() && text.iter().zip(name).all(|((one, _), other)| one == other)
 }
 
-/// 한 낱말이 이어진다. `-`, `_`, `/`, `.` 는 낱말의 끝이고, 영문 이름에 바로 붙은 한글은 조사이다.
+/// 영문과 숫자의 한 낱말이 이어진다. `-`, `_`, `/`, `.` 와 한글은 낱말의 끝이다.
 fn joined(one: char, next: char) -> bool {
-    one.is_alphanumeric() && next.is_alphanumeric() && one.is_ascii() == next.is_ascii()
+    one.is_ascii_alphanumeric() && next.is_ascii_alphanumeric()
 }
 
 /// JSON 안의 `\n` 은 두 글자이다. 그 뒤의 이름은 새 낱말이다.
 fn after_escape(before: &str) -> bool {
     ["\\n", "\\r", "\\t"].iter().any(|it| before.ends_with(it))
-}
-
-fn is_end(name: &[char], after: &[(char, Range<usize>)]) -> bool {
-    let (Some(last), Some((next, _))) = (name.last(), after.first()) else {
-        return true;
-    };
-    if !joined(*last, *next) {
-        return true;
-    }
-    let word = after.iter().map(|(it, _)| *it);
-    let word: String = word.take_while(|it| it.is_alphanumeric()).collect();
-    let mut endings = PARTICLES.iter().chain(ENDINGS);
-    !last.is_ascii() && endings.any(|it| word.starts_with(it))
 }
 
 /// 토막의 끝에 남은 이름의 앞부분이나, 처음에 남은 뒷부분의 길이이다.
@@ -233,8 +228,8 @@ fn cut_name(text: &[(char, Range<usize>)], name: &[char], is_first: bool) -> Opt
         return Some(text.len());
     }
     let mut tails = (1..=name.len().saturating_sub(half)).map(|at| &name[at..]);
-    let tail = tails.find(|tail| starts(text, tail) && is_end(tail, &text[tail.len()..]));
-    tail.filter(|_| is_first).map(<[char]>::len)
+    let tail = tails.find(|tail| is_first && starts(text, tail));
+    tail.map(<[char]>::len)
 }
 
 #[cfg(test)]

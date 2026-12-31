@@ -184,7 +184,7 @@ fn named_projects<'a>(allowed: &AllowedProjects<'a>, query: &str) -> Vec<&'a str
     ids
 }
 
-pub(super) const PARTICLES: &[&str] = &[
+const PARTICLES: &[&str] = &[
     "은",
     "는",
     "이",

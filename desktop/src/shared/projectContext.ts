@@ -25,6 +25,8 @@ export interface ModelStatus { readonly state: (typeof MODEL_STATES)[number]; re
 export const PROJECT_CHANGED = "akra/project/changed";
 /** `PROJECT_CHANGED` 의 params 이다. 이 접속이 시작된 뒤에 잠금, 잊기, 켜고 끄기가 바뀐 수이다. 옛 Gateway 에는 없다. */
 export interface ProjectChanged { readonly lockChanges: number }
+/** Gateway 가 잠긴 프로젝트의 이름 자리에 적는 글이다 (`locked_names.rs`). */
+export const LOCKED_NAME = "(잠긴 프로젝트)";
 export const PROJECT_DISABLED = "project_context_disabled";
 /** 대화의 목록을 읽지 못해서 켜거나 동의를 받지 않았다. */
 export const PROJECT_LIST_UNAVAILABLE = "project_list_unavailable";
