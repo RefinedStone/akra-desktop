@@ -79,6 +79,7 @@ fn methods_round_trip_and_reject_unknown_fields_and_values() {
     method::<Empty, ContextStatus>("status", PROJECT_STATUS_METHOD);
     method::<ConfigureRequest, ContextStatus>("configure", PROJECT_CONFIGURE_METHOD);
     method::<SetReadingRequest, ContextStatus>("setReading", PROJECT_READING_METHOD);
+    method::<SetClaudeRequest, ContextStatus>("setClaude", PROJECT_CLAUDE_METHOD);
     method::<Empty, ListResponse>("list", PROJECT_LIST_METHOD);
     method::<FindRequest, FindResponse>("find", PROJECT_FIND_METHOD);
     method::<LendRequest, LendResponse>("lend", PROJECT_LEND_METHOD);
@@ -133,6 +134,14 @@ fn disabled_is_not_unsupported_and_never_defaults_on() {
     );
     assert!(!is_project_method("akra/context/status"));
     assert!(!available_when_disabled("akra/project/unknown"));
+}
+
+#[test]
+fn a_status_from_before_claude_has_no_consent() {
+    let mut old = contract()["methods"]["configure"]["result"].clone();
+    old.as_object_mut().unwrap().remove("claudeTalks").unwrap();
+    let status: ContextStatus = serde_json::from_value(old).unwrap();
+    assert!(status.enabled && !status.claude_talks);
 }
 
 #[test]

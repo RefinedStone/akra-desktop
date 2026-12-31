@@ -226,7 +226,7 @@ impl Records {
         });
         store.add_projects(&projects).unwrap();
         let locked = [PROJECTS[LOCKED].to_owned()];
-        let status = store.configure(true, &locked).unwrap();
+        let status = store.configure(true, &locked, false).unwrap();
         for (at, (project, ask, text)) in pieces.iter().enumerate() {
             let source = talk_item(&format!("kept-{at}"), 0);
             let project = &projects[*project];

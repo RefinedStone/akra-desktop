@@ -25,6 +25,8 @@ pub(super) struct Data {
     pub version: Option<String>,
     pub source_ids: Vec<String>,
     pub originals: Vec<String>,
+    /// 목록을 물을 때마다 Claude 의 대화도 물었는지이다.
+    pub asked_claude: Vec<bool>,
 }
 
 #[derive(Default)]
@@ -48,9 +50,10 @@ pub(super) fn service(data: Data) -> (ProjectContextService, Arc<Fake>) {
     let inputs = ContextInputs {
         now_ms: Box::new(|| NOW),
         source_ids: Box::new(move |_| Ok(originals.call("originals").originals.clone())),
-        list_projects: Box::new(move |enabled| {
-            let data = listing.0.lock().unwrap();
-            assert_eq!(enabled, data.status.enabled);
+        list_projects: Box::new(move |asked| {
+            let mut data = listing.0.lock().unwrap();
+            assert_eq!(asked.enabled, data.status.enabled);
+            data.asked_claude.push(asked.claude_talks);
             let mut listed = data.projects.clone();
             listed.extend(
                 data.discovered
@@ -124,7 +127,12 @@ impl ProjectContextStorePort for Fake {
     fn status(&self) -> StoreResult<ContextStatus> {
         Ok(self.call("status").status)
     }
-    fn configure(&self, enabled: bool, locked: &[String]) -> StoreResult<ContextStatus> {
+    fn configure(
+        &self,
+        enabled: bool,
+        locked: &[String],
+        claude: bool,
+    ) -> StoreResult<ContextStatus> {
         let mut data = self.call("configure");
         if data.fail_save {
             return Err(ProjectContextStoreError::Stale);
@@ -136,6 +144,7 @@ impl ProjectContextStorePort for Fake {
             return Err(ProjectContextStoreError::Stale);
         }
         data.status.enabled = enabled;
+        data.status.claude_talks = enabled && claude;
         for p in &mut data.projects {
             p.locked |= locked.contains(&p.id);
         }

@@ -3,6 +3,7 @@ export const PROJECT_METHODS = {
   status: "akra/project/status",
   configure: "akra/project/configure",
   setReading: "akra/project/reading",
+  setClaude: "akra/project/claude",
   list: "akra/project/list",
   find: "akra/project/find",
   lend: "akra/project/lend",
@@ -81,7 +82,12 @@ export interface Lend {
   readonly piece: ReadPiece;
   readonly at: number;
 }
-export interface ContextStatus { readonly enabled: boolean; readonly progress: ReadProgress }
+export interface ContextStatus {
+  readonly enabled: boolean;
+  readonly progress: ReadProgress;
+  /** 이 PC 의 Claude Code 대화를 읽어도 된다고 사람이 답했다. 없으면 그 대화를 읽을 줄 모르는 Gateway 이다. */
+  readonly claudeTalks?: boolean;
+}
 export const READ_STATES = ["reading", "stopped", "done"] as const;
 export type ReadState = (typeof READ_STATES)[number];
 /** 화면의 단계는 이 값으로 안다. 표는 D1 의 M1 계약, 단계마다의 본보기는 `progressByPhase` 이다. */
@@ -95,6 +101,8 @@ export interface ReadProgress {
 }
 /** 거짓이면 멈춘다. 참이면 읽지 않은 대화와 읽지 못한 대화만 읽는다. */
 export interface SetReadingParams { readonly reading: boolean }
+/** 읽는다고 적힌 글을 보고 사람이 답한 것이다. 켜기 전에도 답할 수 있다. 켠 뒤의 답은 Claude Code 에서만 쓴 프로젝트를 잠근 채로 더한다. */
+export interface SetClaudeParams { readonly read: boolean }
 /** `lockedProjects` 는 더할 잠금이다. 켜기는 잠금을 풀지 않는다. 목록에 없는 id 가 있으면 `project_context_stale` 이고 켜지 않는다. */
 export interface ConfigureParams { readonly enabled: boolean; readonly lockedProjects: readonly string[] }
 export interface ListContextResult { readonly projects: readonly ListedProject[]; readonly pieces: readonly ListedPiece[] }

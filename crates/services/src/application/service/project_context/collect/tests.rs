@@ -9,7 +9,7 @@ fn off_does_not_discover_until_list_and_never_reads_or_writes() {
     add_talk(&f, TalkProvider::Codex, "one", "/fixture/garden", 1);
     assert_eq!(s.step().unwrap(), CollectionStep::Waiting);
     assert_eq!(f.data.lock().unwrap().lists, 0);
-    let listed = s.list_projects(false).unwrap();
+    let listed = s.list_projects(asked(false)).unwrap();
     assert_eq!(listed[0].talks, 1);
     let d = f.data.lock().unwrap();
     assert!(d.reads.is_empty());
@@ -156,7 +156,7 @@ fn stopped_survives_enable_restart_and_new_talks_but_list_updates_total() {
     f.data.lock().unwrap().status.enabled = false;
     f.data.lock().unwrap().status.enabled = true;
     let restarted = collector(&f);
-    restarted.list_projects(true).unwrap();
+    restarted.list_projects(asked(true)).unwrap();
     assert_eq!(restarted.step().unwrap(), CollectionStep::Waiting);
     {
         let d = f.data.lock().unwrap();
@@ -219,7 +219,7 @@ fn forget_during_read_discards_late_page_and_survives_empty_index_restart() {
         d.found[0].project.id = "changed-id".into();
     }
     let restarted = collector(&f);
-    assert!(restarted.list_projects(true).unwrap().is_empty());
+    assert!(restarted.list_projects(asked(true)).unwrap().is_empty());
     finish(&restarted);
     assert_eq!(f.data.lock().unwrap().reads.len(), 1);
 }
@@ -227,6 +227,7 @@ fn forget_during_read_discards_late_page_and_survives_empty_index_restart() {
 #[test]
 fn forgotten_provider_qualified_keys_do_not_hide_another_provider() {
     let (s, f) = fixture(true);
+    f.data.lock().unwrap().status.claude_talks = true;
     for p in [TalkProvider::Codex, TalkProvider::Claude] {
         add_talk(&f, p, "same:opaque/id", "/fixture/garden", 1);
     }
@@ -239,7 +240,8 @@ fn forgotten_provider_qualified_keys_do_not_hide_another_provider() {
         s.source_ids(&project("garden", "/fixture/garden")).unwrap(),
         ["claude:same:opaque/id"]
     );
-    let list = s.list_projects(true).unwrap();
+    let status = f.data.lock().unwrap().status;
+    let list = s.list_projects(status).unwrap();
     assert_eq!(list[0].talks, 1);
     finish(&s);
     assert_eq!(f.data.lock().unwrap().reads[0].0, "claude:same:opaque/id");
@@ -261,7 +263,7 @@ fn ledger_id_name_aliases_and_lock_win_after_repository_id_appears() {
             workspace: "/fixture/garden".into(),
         }];
     }
-    let list = s.list_projects(true).unwrap();
+    let list = s.list_projects(asked(true)).unwrap();
     assert_eq!(list[0].project.id, "original");
     assert_eq!(list[0].project.name, "사람이 정한 이름");
     assert_eq!(list[0].project.aliases, ["별칭"]);
@@ -282,7 +284,7 @@ fn a_new_assignment_is_inserted_before_listing_and_a_racing_lock_is_preserved() 
         p.locked = true;
         fake.data.lock().unwrap().projects = vec![p];
     }));
-    assert!(s.list_projects(true).unwrap()[0].project.locked);
+    assert!(s.list_projects(asked(true)).unwrap()[0].project.locked);
     assert!(f.data.lock().unwrap().projects[0].locked);
     *f.on_add.lock().unwrap() = None;
     finish(&s);
@@ -311,7 +313,7 @@ fn assigned_talks_keep_their_project_but_are_included_as_repository_hints() {
         d.found[0].folders.push("/fixture/gone".into());
         d.pages.get_mut("codex:assigned").unwrap()[0].position = Some("original-position".into());
     }
-    let list = s.list_projects(true).unwrap();
+    let list = s.list_projects(asked(true)).unwrap();
     assert_eq!(list.len(), 2);
     assert_eq!(f.data.lock().unwrap().places_input.len(), 2);
     finish(&s);
@@ -349,7 +351,7 @@ fn rejected_project_is_omitted_without_blocking_valid_projects() {
         );
         d.reject.insert("bad".into());
     }
-    let list = s.list_projects(true).unwrap();
+    let list = s.list_projects(asked(true)).unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].project.id, "garden");
     finish(&s);
@@ -361,7 +363,7 @@ fn secret_shaped_metadata_is_omitted_even_in_off_preview() {
     let (s, f) = fixture(false);
     add_talk(&f, TalkProvider::Codex, "one", "/fixture/garden", 1);
     f.data.lock().unwrap().found[0].project.name = format!("ghp_{}", "a".repeat(36));
-    assert!(s.list_projects(false).unwrap().is_empty());
+    assert!(s.list_projects(asked(false)).unwrap().is_empty());
     assert_eq!(f.data.lock().unwrap().writes, 0);
 }
 
@@ -444,7 +446,7 @@ fn concurrent_steps_do_not_overlap_and_stop_does_not_wait_for_a_reader() {
     assert_eq!(s.step().unwrap(), CollectionStep::Waiting);
     // This would deadlock if the source read held the state/control lock.
     s.reading(ReadingChange::Set(false)).unwrap();
-    assert_eq!(s.list_projects(true).unwrap()[0].talks, 1);
+    assert_eq!(s.list_projects(asked(true)).unwrap()[0].talks, 1);
     release.wait();
     assert_eq!(handle.join().unwrap(), CollectionStep::Waiting);
     assert!(f.data.lock().unwrap().indexed.is_empty());
@@ -480,6 +482,7 @@ fn a_turn_finishing_during_an_older_page_is_not_lost() {
 #[test]
 fn a_new_talk_after_done_starts_reading_without_reopening_completed_talks() {
     let (s, f) = fixture(true);
+    f.data.lock().unwrap().status.claude_talks = true;
     add_talk(&f, TalkProvider::Codex, "one", "/fixture/garden", 1);
     finish(&s);
     add_talk(&f, TalkProvider::Claude, "new", "/fixture/garden", 2);
@@ -558,7 +561,7 @@ fn restart_does_not_retry_done_failures_until_reading_is_requested() {
     f.data.lock().unwrap().errors.insert("codex:bad".into());
     finish(&s);
     let restarted = collector(&f);
-    restarted.list_projects(true).unwrap();
+    restarted.list_projects(asked(true)).unwrap();
     assert_eq!(restarted.step().unwrap(), CollectionStep::Done);
     assert_eq!(f.data.lock().unwrap().reads.len(), 1);
     assert_eq!(f.data.lock().unwrap().status.progress.failed_talks, 1);
@@ -603,7 +606,7 @@ fn listing_a_new_talk_after_restart_does_not_retry_old_failures() {
     finish(&s);
     let restarted = collector(&f);
     add_talk(&f, TalkProvider::Codex, "new", "/fixture/garden", 3);
-    restarted.list_projects(true).unwrap();
+    restarted.list_projects(asked(true)).unwrap();
     finish(&restarted);
     let d = f.data.lock().unwrap();
     assert_eq!(
@@ -692,4 +695,5 @@ fn an_older_read_failure_cannot_suppress_a_new_turn_completion() {
     assert_eq!(d.status.progress.failed_talks, 0);
 }
 
+mod claude;
 mod lifecycle;

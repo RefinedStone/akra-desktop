@@ -91,6 +91,7 @@ impl ProjectContextPort for FakeProjectContext {
             return Err(ProjectContextError::Stale);
         }
         state.status.enabled = request.enabled;
+        state.status.claude_talks &= request.enabled;
         for ListedProject { project, .. } in &mut state.listed.projects {
             project.locked |= request.locked_projects.contains(&project.id);
         }
@@ -103,6 +104,11 @@ impl ProjectContextPort for FakeProjectContext {
         } else {
             ReadState::Stopped
         };
+        Ok(state.status)
+    }
+    fn set_claude(&self, read: bool) -> ContextResult<ContextStatus> {
+        let mut state = self.state.lock().unwrap();
+        state.status.claude_talks = read;
         Ok(state.status)
     }
     fn list(&self) -> ContextResult<ListResponse> {

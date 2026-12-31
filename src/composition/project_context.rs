@@ -1,5 +1,6 @@
-//! 프로젝트의 맥락을 조립한다 (plan 65-D1, #4590): 장부, 색인, Codex 의 말, 찾기, 모으기. Gateway 마다 하나이다.
-//! 켜기 전에는 `$AKRA_HOME/context/` 를 만들지 않고 대화의 본문을 읽지 않는다. Claude 의 말은 아직 없다 (#4585).
+//! 프로젝트의 맥락을 조립한다 (plan 65-D1, #4590): 장부, 색인, Codex 와 Claude 의 말, 찾기, 모으기. Gateway 마다 하나이다.
+//! 켜기 전에는 `$AKRA_HOME/context/` 를 만들지 않고 대화의 본문을 읽지 않는다. Claude Code 의 기록은 사람이 동의한
+//! 동안에만 연다 (#4585).
 //!
 //! 잠금은 찾기 (M7) 의 상태, 모으기 (M16) 의 상태, 색인, 장부의 순서로만 잡는다. 모으기, 원본의 확인, 사건은 찾기를
 //! 부르지 않는다. 끝난 일을 돌려받는 것 (M19) 은 모으는 스레드에서 하지만 모으기의 잠금 밖이다.
@@ -61,6 +62,7 @@ type Idle = Box<dyn Fn() -> bool + Send + Sync>;
 /// 장부를 열지 않으므로 장부가 손상되어도 Gateway 는 시작한다.
 pub(crate) fn build(
     upstream: Arc<dyn GatewayUpstreamPort>,
+    claude: Option<Arc<dyn TalkSourcePort>>,
     turns: Arc<TurnActivityRegistry>,
     work_context: Arc<dyn WorkContextPort>,
     versions: Vec<Arc<dyn ExternalResourceVersionPort>>,
@@ -70,6 +72,7 @@ pub(crate) fn build(
     let context = ProjectContext::new(
         &crate::configuration::akra_home_dir()?,
         Arc::new(AppServerThreadTranscript::new(upstream)),
+        claude,
         readiness.clone(),
         // app-server 가 다시 켜지는 동안 읽으면 남은 대화가 모두 "읽지 못한 대화" 가 된다.
         Box::new(move || {
@@ -135,6 +138,7 @@ impl ProjectContext {
     fn new(
         home: &Path,
         codex: Arc<dyn TalkSourcePort>,
+        claude: Option<Arc<dyn TalkSourcePort>>,
         readiness: watch::Receiver<GatewayUpstreamReadiness>,
         idle: Idle,
     ) -> Arc<Self> {
@@ -144,14 +148,19 @@ impl ProjectContext {
             store: store.clone(),
             opened: Mutex::new(None),
         });
+        let mut readers = vec![CollectionSource {
+            provider: TalkProvider::Codex,
+            reader: codex.clone(),
+        }];
+        readers.extend(claude.clone().map(|reader| CollectionSource {
+            provider: TalkProvider::Claude,
+            reader,
+        }));
         let collect = Arc::new(ProjectContextCollectService::new(
             store.clone(),
             index.clone(),
             Arc::new(ProjectPlacesAdapter),
-            vec![CollectionSource {
-                provider: TalkProvider::Codex,
-                reader: codex.clone(),
-            }],
+            readers,
             CollectionInputs {
                 idle,
                 now_ms: Box::new(now_ms),
@@ -181,6 +190,7 @@ impl ProjectContext {
                     index,
                     collect,
                     codex,
+                    claude,
                     said: OnceLock::new(),
                     outside: OnceLock::new(),
                 }),
@@ -258,7 +268,7 @@ impl ProjectContext {
                     }),
                     source_ids: Box::new(move |project| owned.source_ids(project)),
                     reading: Box::new(move |change| reading.reading(change)),
-                    list_projects: Box::new(move |enabled| listed.list_projects(enabled)),
+                    list_projects: Box::new(move |asked| listed.list_projects(asked)),
                 },
             )
         }))
@@ -314,6 +324,14 @@ impl ProjectContextPort for ProjectContext {
 
     fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus> {
         let answer = self.service()?.set_reading(reading);
+        self.then_announce(self.then_collect(Event::Changed, answer))
+    }
+
+    fn set_claude(&self, read: bool) -> ContextResult<ContextStatus> {
+        let service = self.service()?;
+        // 그만 읽을 때 읽던 쪽은 버린다.
+        let change = || service.set_claude(read);
+        let answer = self.collect.with_configuration_change(change);
         self.then_announce(self.then_collect(Event::Changed, answer))
     }
 
@@ -528,6 +546,7 @@ struct Sources {
     index: Arc<dyn TalkIndexPort>,
     collect: Arc<ProjectContextCollectService>,
     codex: Arc<dyn TalkSourcePort>,
+    claude: Option<Arc<dyn TalkSourcePort>>,
     said: OnceLock<Arc<dyn AkraWorkStorePort>>,
     outside: OnceLock<Outside>,
 }
@@ -664,17 +683,26 @@ impl Sources {
         })
     }
 
-    /// `codex:<대화>:<아이템>` 이다. 색인의 사본이 아니라 원본의 글을 준다.
+    /// `<codex 나 claude>:<대화>:<아이템>` 이다. 색인의 사본이 아니라 원본의 글을 준다.
     fn talk(&self, project_id: &str, source_ref: &str) -> Option<String> {
-        let (talk_id, item_id) = source_ref.strip_prefix("codex:")?.split_once(':')?;
-        let read = self.index.checkpoint(TalkProvider::Codex, talk_id).ok()?;
+        let (name, item) = source_ref.split_once(':')?;
+        let (provider, reader) = match name {
+            "codex" => (TalkProvider::Codex, &self.codex),
+            // 동의하지 않은 동안에는 원본을 확인하지도 않는다.
+            "claude" if self.store.status().ok()?.claude_talks => {
+                (TalkProvider::Claude, self.claude.as_ref()?)
+            }
+            _ => return None,
+        };
+        let (talk_id, item_id) = item.split_once(':')?;
+        let read = self.index.checkpoint(provider, talk_id).ok()?;
         let belongs = match read {
             Some(checkpoint) => checkpoint.project_id == project_id,
             // 색인을 지운 뒤에는 대화의 목록으로 확인한다.
             None => {
                 let project = self.store.project(project_id).ok()??;
                 let sources = self.collect.source_ids(&project).ok()?;
-                sources.contains(&format!("codex:{talk_id}"))
+                sources.contains(&format!("{name}:{talk_id}"))
             }
         };
         if !belongs {
@@ -682,7 +710,7 @@ impl Sources {
         }
         let mut position = None;
         loop {
-            let page = self.codex.talk_after(talk_id, position.as_deref()).ok()?;
+            let page = reader.talk_after(talk_id, position.as_deref()).ok()?;
             let item = page.fragments.into_iter().find(|it| it.item_id == item_id);
             if let Some(item) = item {
                 return Some(item.text);

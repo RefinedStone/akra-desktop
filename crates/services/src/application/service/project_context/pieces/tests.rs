@@ -209,6 +209,51 @@ fn configure_publishes_only_committed_locks_and_keeps_collection_progress() {
 }
 
 #[test]
+fn claude_talks_need_an_answer_each_time_context_is_turned_on() {
+    let (s, f) = service(Data {
+        discovered: vec![project("a", true)],
+        ..Default::default()
+    });
+    let configure = |enabled| {
+        s.configure(ConfigureRequest {
+            enabled,
+            locked_projects: vec![],
+        })
+        .unwrap()
+    };
+    let asked = || std::mem::take(&mut f.0.lock().unwrap().asked_claude);
+    s.list().unwrap();
+    // 켜기 전의 답은 목록에만 쓰고 장부에 적지 않는다.
+    assert!(s.set_claude(true).unwrap().claude_talks);
+    assert!(s.status().unwrap().claude_talks);
+    s.list().unwrap();
+    assert_eq!(asked(), [false, true]);
+    assert!(f.0.lock().unwrap().calls.is_empty());
+    assert!(configure(true).claude_talks);
+    assert!(f.0.lock().unwrap().status.claude_talks);
+    // 다른 창이 켜기를 한 번 더 보내도 답은 그대로이고, 끄면 없어진다.
+    assert!(configure(true).claude_talks);
+    assert!(!configure(false).claude_talks);
+    assert!(!configure(true).claude_talks);
+
+    // 켠 뒤의 답은 잠글 프로젝트를 목록에서 받아 넣는다.
+    f.0.lock().unwrap().discovered = vec![project("b", true)];
+    asked();
+    assert!(s.set_claude(true).unwrap().claude_talks);
+    assert_eq!(asked(), [true]);
+    let locked = |f: &Fake| f.0.lock().unwrap().projects.iter().all(|it| it.locked);
+    assert!(f.0.lock().unwrap().projects.len() == 2 && locked(&f));
+    // 그만 읽는 것은 목록을 묻지 않는다. 기록을 열지 않아야 한다.
+    assert!(!s.set_claude(false).unwrap().claude_talks);
+    assert!(asked().is_empty() && s.status().unwrap().enabled);
+
+    // 켜지 않고 그만둔 답은 남지 않는다.
+    configure(false);
+    s.set_claude(true).unwrap();
+    assert!(!configure(false).claude_talks);
+}
+
+#[test]
 fn locked_answers_do_not_reach_either_search_and_grants_are_not_saved() {
     let (s, f) = service(Data {
         projects: vec![project("a", false), project("b", true)],

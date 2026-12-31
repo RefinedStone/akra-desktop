@@ -193,6 +193,10 @@ pub struct Lend {
 pub struct ContextStatus {
     pub enabled: bool,
     pub progress: ReadProgress,
+    /// 이 PC 의 Claude Code 대화도 읽어도 된다고 사람이 답했다 (#4585). 맥락을 끄면 없어진다.
+    /// 예전 장부와 Gateway 에는 없다. 그때는 답하지 않은 것이다.
+    #[serde(default)]
+    pub claude_talks: bool,
 }
 
 /// 읽은 수로는 처음 켠 것과 사람이 멈춘 것을 구별할 수 없으므로 따로 남긴다.

@@ -10,14 +10,22 @@ use std::sync::Arc;
 pub(crate) use crate::adapter::outbound::claude_cli::PERMISSION_COMMAND;
 use crate::adapter::outbound::claude_cli::{ClaudeGatewayUpstream, ask_permission};
 use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPort;
+use crate::application::port::outbound::thread_transcript_port::TalkSourcePort;
 
 /// Gateway 의 host id 이다 (`/host/claude`). Desktop 의 `CLAUDE_HOST` 와 같아야 한다.
 const CLAUDE_HOST_ID: &str = "claude";
 const ENABLE_ENV: &str = "AKRA_CLAUDE_HOST";
 const SUGGESTIONS_ENV: &str = "AKRA_CLAUDE_PROMPT_SUGGESTIONS";
 
+pub(crate) struct ClaudeHost {
+    /// host 의 id 와 그 host 이다.
+    pub(crate) host: (String, Arc<dyn GatewayUpstreamPort>),
+    /// 프로젝트 맥락이 읽는 말이다. 사람이 동의하기 전에는 부르지 않는다 (#4585).
+    pub(crate) talks: Arc<dyn TalkSourcePort>,
+}
+
 /// 저장소를 열지 못하면 Gateway 는 이 host 없이 시작한다. Codex 대화는 계속 되어야 한다.
-pub(crate) fn build_host() -> Option<(String, Arc<dyn GatewayUpstreamPort>)> {
+pub(crate) fn build_host() -> Option<ClaudeHost> {
     let directory = crate::configuration::akra_home_dir()
         .ok()?
         .join("claude-host");
@@ -32,7 +40,10 @@ pub(crate) fn build_host() -> Option<(String, Arc<dyn GatewayUpstreamPort>)> {
     }
     let suggestions = enabled(SUGGESTIONS_ENV, "prompt-suggestions");
     match ClaudeGatewayUpstream::open(&directory, config, suggestions) {
-        Ok(host) => Some((CLAUDE_HOST_ID.to_string(), Arc::new(host))),
+        Ok(host) => Some(ClaudeHost {
+            talks: Arc::new(host.talks()),
+            host: (CLAUDE_HOST_ID.to_string(), Arc::new(host)),
+        }),
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "claude host is not available");
             None
