@@ -13,6 +13,8 @@ const CARD_CHARS: usize = 500;
 const EXCERPT_CHARS: usize = 400;
 /// 조각들에 없는 낱말이 맞은 낱말의 이만큼보다 드물면, 말투가 아니라 답하지 않은 다른 주제이다.
 const TOPIC: f64 = 0.5;
+/// 다시 찾을 때 열린 프로젝트의 말에서 따로 더하는 토막의 수이다. 이미 읽은 72개의 질문으로 골랐다 (#4567).
+const FROM_CURRENT: usize = 5;
 
 fn allowed<'a>(
     projects: &'a [Project],
@@ -109,6 +111,7 @@ fn select(
 }
 
 /// 다시 들을 때이다. 처음 답에 토막을 두 번 더한다: 프로젝트를 줄이지 않은 순위에서, 그리고 처음에 찾은 대화 안에서.
+/// 열린 프로젝트가 있으면 그 안의 순위에서 한 번 더 더한다. 앞의 것을 밀어내지 않게 글자 수를 따로 세고 맨 뒤에 둔다.
 /// 허용 목록은 `find` 와 같다. 이미 준 말은 건너뛰고, 글자 수를 넘기면 더 짧은 뒤의 토막도 되살리지 않는다 (#4664).
 /// 토막은 검색어로만 고른다. 조각은 처음에 준 것도 다시 준다: 첫 답이 그것으로 답했을 수 있고, 그 답은 버린다.
 pub(super) fn find_more(
@@ -182,8 +185,23 @@ pub(super) fn find_more(
         used <= rules::MAX_MORE_CHARS
     });
     let kept = fits.count().max(first);
-    response.omitted += (found.len() - kept) as u64;
-    found.truncate(kept);
+    let left = found.split_off(kept);
+    response.omitted += left.len() as u64;
+    let current = request.current_project.filter(|id| scope.contains(id));
+    if let Some(current) = current {
+        search.allowed_projects = vec![current];
+        search.talks = None;
+        search.limit = found.len() + FROM_CURRENT;
+        let hits = service.index.find(&search).map_err(storage)?;
+        let mut new: Vec<_> = hits.into_iter().map(|hit| hit.excerpt).collect();
+        new.retain(|it| !found.iter().any(|old| same(old, it)));
+        new.truncate(FROM_CURRENT);
+        hide(&mut new, &scope.locked_names);
+        let back = left.iter();
+        let back = back.filter(|it| new.iter().any(|new| same(it, new)));
+        response.omitted -= back.count() as u64;
+        found.append(&mut new);
+    }
     // 처음에 글자 수로 뺀 토막이 이번에 들어왔으면 뺀 것이 아니다.
     let back = found[first..].iter();
     let back = back.filter(|it| chosen.excerpts.iter().any(|old| same(old, it)));

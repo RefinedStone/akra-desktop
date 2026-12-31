@@ -1,7 +1,9 @@
 //! 맞는 기록이 관계없는 기록에 밀리는지 잰다 (#4566). 이름, 물음, 대화는 모두 지어냈다. 장부와 색인은 진짜이고 모델을
 //! 부르지 않는다.
 use super::*;
-use crate::domain::project_context::{IndexedTalk, Piece, TalkCheckpoint, TalkSpeaker};
+use crate::domain::project_context::{
+    IndexedTalk, Piece, TalkCheckpoint, TalkExcerpt, TalkSpeaker,
+};
 
 /// 마지막 것은 잠겨 있다.
 const PROJECTS: [&str; 4] = ["키캡 가게", "체험 예약", "묶음 발송", "비밀 상점"];
@@ -597,6 +599,46 @@ fn the_wider_search_stops_at_twelve_thousand_characters() {
     let more = records.service.find_more(find("영수증")).unwrap();
     assert_eq!((first.excerpts.len(), more.excerpts.len()), (10, 29));
     assert_eq!(more.omitted, first.omitted + 1);
+    // 열린 프로젝트의 다섯은 따로 센다. 방금 뺀 하나가 그 다섯에 들어오면 뺀 것이 아니다.
+    let open = FindRequest {
+        current_project: Some(PROJECTS[0].into()),
+        ..find("영수증")
+    };
+    let open = records.service.find_more(open).unwrap();
+    assert_eq!(open.excerpts[..29], more.excerpts);
+    let ids = open.excerpts.iter().map(|it| &it.item_id);
+    assert_eq!(ids.collect::<std::collections::BTreeSet<_>>().len(), 34);
+    assert_eq!((open.excerpts.len(), open.omitted), (34, first.omitted));
+}
+
+/// 열린 프로젝트의 말이 다른 두 프로젝트에 밀려도, 다시 찾을 때는 그 안의 순위에서 다섯을 더 준다 (#4567).
+#[test]
+fn the_wider_search_adds_five_excerpts_of_the_open_project() {
+    let mut talks: Vec<_> = (0..40)
+        .map(|at| (at % 2 * 2, vec![format!("영수증 {at}번")]))
+        .collect();
+    // 더 길어서 다른 말보다 뒤이다.
+    let own = |at| format!("영수증 {at}째는 {}처럼 종이로 준다", PROJECTS[LOCKED]);
+    talks.push((1, (0..8).map(own).collect()));
+    talks.push((LOCKED, vec!["영수증".into()]));
+    let records = Records::new(&talks, &[]);
+    let more = |current: Option<&str>| {
+        let request = FindRequest {
+            current_project: current.map(str::to_owned),
+            ..find("영수증")
+        };
+        records.service.find_more(request).unwrap()
+    };
+    let (closed, open) = (more(None), more(Some(PROJECTS[1])));
+    let of_open = |it: &TalkExcerpt| it.project_id == PROJECTS[1];
+    assert!(!closed.excerpts.iter().any(of_open));
+    let (before, added) = open.excerpts.split_at(closed.excerpts.len());
+    assert_eq!((before, added.len()), (&closed.excerpts[..], 5));
+    assert!(added.iter().all(of_open));
+    // 잠긴 프로젝트의 말은 오지 않고, 더한 토막에서도 그 이름을 가린다.
+    assert!(!added.iter().any(|it| it.text.contains(PROJECTS[LOCKED])));
+    // 맥락에 없는 폴더는 폴더가 없는 것과 같다.
+    assert_eq!(more(Some("모르는 프로젝트")), closed);
 }
 
 /// 조각이 자리를 차지해 처음에 뺀 토막은, 다시 들을 때 들어오면 뺀 수에서도 빠진다.

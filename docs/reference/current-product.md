@@ -1967,6 +1967,8 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   replaces the first one, also when the first one cited a record. The second call gets the kept pieces of the first call
   again, and excerpts that the other words find. A decision and a new work are not searched again.
   Only this second call gets up to 20 more excerpts and 16,000 characters. Each excerpt names its project.
+  When the folder of the question is a known project, the second call also gets up to 5 more excerpts of that project.
+  They come last, so they are the first to go when the input is too long.
   It gives matching pieces to the bots that build a work, records what each attempt read, and asks before it gives a
   piece of a locked project.
 - When a work is done, its decisions go into the project with the question, the answer, who decided, and the source.
