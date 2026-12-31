@@ -258,3 +258,27 @@ fn windows_case_long_paths_and_a_junction_to_one_checkout_are_one_choice() {
         fs::canonicalize(dst).unwrap()
     );
 }
+
+#[test]
+fn a_second_delivery_target_stops_before_the_github_call() {
+    let root = Folder::new();
+    let p = project(vec![root.repo("one")]);
+    root.git("one", &["remote", "add", "delivery", URL]);
+    root.git("one", &["config", "akra.githubPushRemote", "delivery"]);
+    root.git("one", &["remote", "set-url", "--push", "delivery", URL]);
+    root.git(
+        "one",
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "--add",
+            "delivery",
+            "https://github.com/sample/two.git",
+        ],
+    );
+    assert_eq!(
+        resolve_selected(&p, None, unexpected),
+        Err(Issue::NotGitHub)
+    );
+}

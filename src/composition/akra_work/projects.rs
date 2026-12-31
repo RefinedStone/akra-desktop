@@ -3,14 +3,16 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 
-use crate::adapter::outbound::github::{GithubReviewPollerAdapter, repository::GithubRepository};
+use crate::adapter::outbound::github::repository::GithubRepository;
 use crate::adapter::outbound::project_places::ProjectPlacesAdapter;
 use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_project_port::{
     AkraWorkProjectPort, RepositoryIssue as Issue,
 };
 use crate::application::port::outbound::github_automation_port::{
+    AKRA_GITHUB_PUSH_REMOTE_CONFIG_KEY, AKRA_GITHUB_PUSH_REMOTE_ENV_VAR,
     credential_redacted_canonical_github_push_url, parse_github_repository_identity,
+    resolve_github_push_remote_name_strict,
 };
 use crate::application::port::outbound::project_places_port::ProjectPlacesPort;
 use crate::domain::akra_work::{WorkRepository, speech::ProjectKey};
@@ -150,32 +152,65 @@ fn git_folder(root: &str, real: &Path) -> Result<String, Issue> {
 /// 읽는 origin, origin 의 모든 push URL, 배달용 push 대상이 하나임을 확인한다.
 /// 원격의 원문이나 git 의 진단에는 인증 정보가 있을 수 있어 밖으로 보내지 않는다.
 fn target(root: &Path) -> Result<String, Issue> {
-    let origin = remote(root, false)?;
-    let push = remote(root, true)?;
-    let delivery =
-        GithubReviewPollerAdapter::review_repository(root).map_err(|_| Issue::NotGitHub)?;
-    if !origin.eq_ignore_ascii_case(&push) || !origin.eq_ignore_ascii_case(&delivery) {
+    let origin = remote(root, "origin", false)?;
+    let push = remote(root, "origin", true)?;
+    let delivery = delivery_remote(root)?;
+    if !origin.eq_ignore_ascii_case(&push)
+        || (delivery != "origin" && !origin.eq_ignore_ascii_case(&remote(root, &delivery, true)?))
+    {
         return Err(Issue::Changed);
     }
     Ok(origin)
 }
 
-fn remote(root: &Path, push: bool) -> Result<String, Issue> {
-    // 긴 경로는 Windows 의 프로세스 시작 폴더가 될 수 없다.
-    let mut git = git_subprocess::command(["-c", "core.longpaths=true", "-C"]);
-    git.arg(root).args(["remote", "get-url"]);
-    if push {
-        git.arg("--push");
-    }
-    git.args(["--all", "--", "origin"])
+// Git for Windows 는 짧은 이름으로 실행해도 현재 폴더를 긴 이름으로 다시 풀어 버린다.
+// 작업 폴더를 바꾸지 않고, 검증한 원본의 git 디렉터리와 작업 폴더를 둘 다 고정한다.
+fn run_git(root: &Path, args: &[&str]) -> Result<std::process::Output, Issue> {
+    let mut git = git_subprocess::command(["-c", "core.longpaths=true", "--git-dir"]);
+    git.arg(root.join(".git"))
+        .arg("--work-tree")
+        .arg(root)
+        .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let read = subprocess::command_output_with_timeout(
+    subprocess::command_output_with_timeout(
         &mut git,
-        "git read origin",
+        "git read remote",
         subprocess::configured_subprocess_timeout(),
     )
-    .map_err(|_| Issue::NotGitHub)?;
+    .map_err(|_| Issue::NotGitHub)
+}
+
+fn delivery_remote(root: &Path) -> Result<String, Issue> {
+    if let Some(config) =
+        super::current_process_config_for_workspace(root).map_err(|_| Issue::BranchUnreadable)?
+    {
+        return Ok(config.config.github.push_remote.clone());
+    }
+    let read = run_git(
+        root,
+        &["config", "--get", AKRA_GITHUB_PUSH_REMOTE_CONFIG_KEY],
+    )?;
+    let configured = match read.status.code() {
+        Some(0) => Some(
+            std::str::from_utf8(&read.stdout)
+                .map_err(|_| Issue::NotGitHub)?
+                .trim(),
+        ),
+        Some(1) => None,
+        _ => return Err(Issue::NotGitHub),
+    };
+    let env = std::env::var(AKRA_GITHUB_PUSH_REMOTE_ENV_VAR).ok();
+    resolve_github_push_remote_name_strict(env.as_deref(), configured).map_err(|_| Issue::NotGitHub)
+}
+
+fn remote(root: &Path, name: &str, push: bool) -> Result<String, Issue> {
+    let mut args = vec!["remote", "get-url", "--all"];
+    if push {
+        args.push("--push");
+    }
+    args.extend(["--", name]);
+    let read = run_git(root, &args)?;
     let raw = std::str::from_utf8(&read.stdout).map_err(|_| Issue::NotGitHub)?;
     let url = raw.strip_suffix('\n').ok_or(Issue::NotGitHub)?;
     let url = url.strip_suffix('\r').unwrap_or(url);
