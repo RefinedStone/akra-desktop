@@ -852,6 +852,158 @@ mod many {
         assert!(r.works[0].work.repository.is_none());
     }
 
+    fn akra_reply(number: u64, text: &str) -> Said {
+        let mut answer = say(text);
+        answer.who = Speaker::Akra;
+        answer.answers = vec![number];
+        answer
+    }
+
+    #[tokio::test]
+    async fn failed_then_picked_and_reassigned_hides_the_failure_after_forget() {
+        let world = World::new();
+        let (port, _) = connect(&world, 3);
+        let db = ledger(&world);
+        let number = db.say(&say("검색을 고쳐 줘.")).unwrap();
+        let store = db.many().unwrap();
+        let mut part = SpeechPart {
+            id: PartId { number, order: 1 },
+            version: 1,
+            text: "검색을 고쳐 줘.".into(),
+            occurrence: 1,
+            project: None,
+            state: PartState::Asking,
+            work_id: None,
+            candidates: vec![PartCandidate {
+                project: key(3),
+                name: Some("예시3".into()),
+            }],
+        };
+        let failure = akra_reply(number, "예시3 · 로그인을 확인해 주세요.");
+        store
+            .commit(
+                &WorkBatch {
+                    parts: vec![part.clone()],
+                    said: vec![failure.clone()],
+                    ..Default::default()
+                },
+                Limits::default(),
+            )
+            .unwrap();
+        for i in [3, 1] {
+            part.version += 1;
+            let mut w = task(i);
+            w.id = part.id.work_id(part.version);
+            if i == 3 {
+                w.stage = WorkStage::Stopped;
+            }
+            part.work_id = Some(w.id.clone());
+            part.state = PartState::Assigned;
+            part.project = w.project_id.clone();
+            part.candidates.clear();
+            let mut choice = say(if i == 3 { "예시3" } else { "같은 이름" });
+            choice.project_id = Some(key(i).id);
+            choice.question_number = Some(number);
+            choice.work_id = part.work_id.clone();
+            let mut assigned = akra_reply(number, &format!("{}에 맡겼습니다.", choice.text));
+            assigned.work_id = part.work_id.clone();
+            store
+                .commit(
+                    &WorkBatch {
+                        parts: vec![part.clone()],
+                        works: vec![w],
+                        said: vec![choice, assigned],
+                        ..Default::default()
+                    },
+                    Limits::default(),
+                )
+                .unwrap();
+        }
+        assert_eq!(read(&world, number).await.said[0].text, failure.text);
+        let mut gone = port.state.lock().unwrap().listed.projects.remove(2);
+        let verify = |r: ReadResponse| {
+            assert!(!r.said[0].text.contains("예시3"));
+            assert_eq!(r.said[1].text, "예시3");
+            assert!(!r.said[2].text.contains("예시3"));
+            assert_eq!(r.said[4].text, "같은 이름에 맡겼습니다.");
+        };
+        verify(read(&world, number).await);
+        gone.project.generation += 1;
+        port.state.lock().unwrap().listed.projects.push(gone);
+        verify(read(&world, number).await);
+    }
+
+    #[tokio::test]
+    async fn forgetting_a_job_does_not_hide_a_later_record_answer_for_another_part() {
+        let world = World::new();
+        let (port, _) = connect(&world, 4);
+        let db = ledger(&world);
+        let text = "검색을 고쳐 줘. 얼마였어?";
+        let number = db.say(&say(text)).unwrap();
+        let first = SpeechPart {
+            id: PartId { number, order: 1 },
+            version: 1,
+            text: "검색을 고쳐 줘.".into(),
+            occurrence: 1,
+            project: Some(key(3)),
+            state: PartState::Assigned,
+            work_id: Some(task(3).id),
+            candidates: vec![],
+        };
+        let mut second = SpeechPart {
+            id: PartId { number, order: 2 },
+            version: 1,
+            text: "얼마였어?".into(),
+            occurrence: 1,
+            project: None,
+            state: PartState::Asking,
+            work_id: None,
+            candidates: vec![PartCandidate {
+                project: key(4),
+                name: Some("예시4".into()),
+            }],
+        };
+        let store = db.many().unwrap();
+        let initial = store
+            .commit(
+                &WorkBatch {
+                    works: vec![task(3)],
+                    parts: vec![first, second.clone()],
+                    said: vec![akra_reply(
+                        number,
+                        "예시3에 맡겼습니다. 어느 프로젝트의 기록을 볼까요?",
+                    )],
+                    ..Default::default()
+                },
+                Limits::default(),
+            )
+            .unwrap()
+            .numbers[0];
+        second.version += 1;
+        second.project = Some(key(4));
+        second.state = PartState::Answered;
+        second.candidates.clear();
+        let record = akra_reply(number, "예시4의 기록에서 확인하지 못했습니다.");
+        store
+            .commit(
+                &WorkBatch {
+                    parts: vec![second],
+                    said: vec![record.clone()],
+                    ..Default::default()
+                },
+                Limits::default(),
+            )
+            .unwrap();
+        port.state.lock().unwrap().listed.projects.remove(2);
+        let r = read(&world, 0).await;
+        assert_eq!(r.said[0].text, text);
+        assert!(!r.said[1].text.contains("예시3"));
+        assert_eq!(r.said[2].text, record.text);
+        assert_eq!(read(&world, initial).await.said[0].text, record.text);
+        port.state.lock().unwrap().listed.projects.remove(2);
+        assert!(!read(&world, initial).await.said[0].text.contains("예시4"));
+    }
+
     #[tokio::test]
     async fn mixed_acknowledgements_follow_their_original_speech_after_forget() {
         let world = World::new();
@@ -861,19 +1013,16 @@ mod many {
         first.goal = "예시3의 검색을 고쳐 줘.".into();
         let number = record(&db, vec![first, task(1)]);
         let separate = record(&db, vec![task(4)]);
-        let reply = |n, text| {
-            let mut line = say(text);
-            line.who = Speaker::Akra;
-            line.answers = vec![n];
-            line
-        };
         let acknowledgement = "예시3과 같은 이름에 맡겼습니다.";
         let unrelated = "예시4에 맡겼습니다.";
         db.many()
             .unwrap()
             .commit(
                 &WorkBatch {
-                    said: vec![reply(number, acknowledgement), reply(separate, unrelated)],
+                    said: vec![
+                        akra_reply(number, acknowledgement),
+                        akra_reply(separate, unrelated),
+                    ],
                     ..Default::default()
                 },
                 Limits::default(),

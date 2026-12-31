@@ -9,7 +9,7 @@ use crate::application::port::outbound::akra_work_store_port::WorkSnapshot;
 use crate::domain::akra_work::{
     Work,
     sheet::{FactRow, ListRow, SheetBody},
-    speech::{PartState, ProjectKey},
+    speech::{PartState, ProjectKey, SpeechPart},
 };
 use crate::domain::project_context::{
     Project, ProjectPlace,
@@ -426,7 +426,6 @@ impl AkraWorkHost {
                 tab.spoken = tab.spoken.max(s.number);
             }
         }
-        view.said.retain(|s| s.number > after);
         let mut response = self.response(view, listening);
         let now = (self.now)();
         let mut unverified = BTreeSet::new();
@@ -452,9 +451,14 @@ impl AkraWorkHost {
             }
             names.hide_work(&mut w.work);
         }
-        // 한꺼번에 맡긴 답은 work_id 없이 answers에 발화 번호만 있다.
-        // 잊은 이름을 다시 모으지 않고, 그 배정이 든 답만 가린다.
-        let mut stale_speech = BTreeSet::new();
+        // 커서 앞의 답도 봐야 같은 말에 뒤늦게 고른 기록 답과 첫 묶음 답을 구별한다.
+        let hidden = stale_replies(&response.said, &parts, &names, &unverified);
+        response.said.retain(|line| line.number > after);
+        for s in &mut response.said {
+            let stale = hidden.contains(&s.number)
+                || s.work_id.as_ref().is_some_and(|id| unverified.contains(id));
+            names.hide_said(s, stale, &mut response.delivery_proofs);
+        }
         for part in &mut parts {
             part.candidates.retain_mut(|candidate| {
                 candidate.name = names.display(&candidate.project);
@@ -462,24 +466,7 @@ impl AkraWorkHost {
             });
             if part.project.as_ref().is_some_and(|key| !names.present(key)) {
                 part.project = None;
-                stale_speech.insert(part.id.number);
             }
-            // 다시 맡기면 조각은 새 일을 가리키지만 최초 배정의 답도 남는다.
-            if part
-                .work_id
-                .as_ref()
-                .is_some_and(|id| unverified.contains(id))
-                || (part.version > 1 && unverified.contains(&part.id.work_id(1)))
-            {
-                stale_speech.insert(part.id.number);
-            }
-        }
-        for s in &mut response.said {
-            let stale = match &s.work_id {
-                Some(id) => unverified.contains(id),
-                None => s.answers.iter().any(|n| stale_speech.contains(n)),
-            };
-            names.hide_said(s, stale, &mut response.delivery_proofs);
         }
         let mut others = OtherProjects {
             count: names.projects.len(),
@@ -613,6 +600,67 @@ fn start_read(port: Arc<dyn ProjectContextPort>) -> std::sync::mpsc::Receiver<Ca
             });
     }
     receive
+}
+
+/// 여러 절을 함께 들은 첫 답과, 나중에 후보를 골라 받은 기록 답은 모두
+/// 원래 발화 번호만 가리킨다. 일 id가 있는 개별 답은 따로 검사한다.
+fn stale_replies(
+    said: &[Said],
+    parts: &[SpeechPart],
+    names: &Names<'_>,
+    unverified: &BTreeSet<String>,
+) -> BTreeSet<u64> {
+    let mut batch = BTreeSet::new();
+    let mut picks = BTreeSet::new();
+    let missing = |id: &String| unverified.contains(id);
+    for part in parts {
+        let gone = part.project.as_ref().is_some_and(|key| !names.present(key));
+        if part.version > 1 && part.state == PartState::Answered && part.work_id.is_none() {
+            if gone {
+                picks.insert(part.id.number);
+            }
+        } else if gone
+            || part.work_id.as_ref().is_some_and(missing)
+            || (part.version > 1 && missing(&part.id.work_id(1)))
+        {
+            batch.insert(part.id.number);
+        }
+    }
+    // 자동 배정에 실패한 뒤 단추로 맡기면 첫 일은 1판이 아니다. 조각의 현재
+    // 소속을 덮어써도 그때 고른 말에는 원래 발화 번호와 당시의 일이 남는다.
+    for line in said.iter().filter(|s| s.who == Speaker::Me) {
+        if let Some(number) = line.question_number
+            && line.work_id.as_ref().is_some_and(missing)
+        {
+            batch.insert(number);
+        }
+    }
+    if batch.is_empty() && picks.is_empty() {
+        return BTreeSet::new();
+    }
+    matching_replies(said, &batch, &picks)
+}
+
+fn matching_replies(said: &[Said], batch: &BTreeSet<u64>, picks: &BTreeSet<u64>) -> BTreeSet<u64> {
+    let mut seen = BTreeSet::new();
+    let mut hidden = BTreeSet::new();
+    for line in said
+        .iter()
+        .filter(|s| s.who == Speaker::Akra && s.work_id.is_none())
+    {
+        for number in &line.answers {
+            if seen.insert(*number) {
+                if batch.contains(number) {
+                    hidden.insert(line.number);
+                }
+            } else if picks.contains(number) && line.read_pieces.is_empty() {
+                // 출처가 있는 기록 답은 그 출처로 검사한다. 출처가 없으면
+                // 사라진 후보의 기록인지 구별할 수 없다.
+                hidden.insert(line.number);
+            }
+        }
+    }
+    hidden
 }
 
 /// 소속을 찾는 표와 보이지 않을 이름은 별개다. 옛 이름으로 소속을 추측하지 않는다.
