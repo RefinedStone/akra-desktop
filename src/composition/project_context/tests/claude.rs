@@ -43,7 +43,7 @@ impl Claude {
     }
 
     /// 물음 하나와 답 하나이다. 도구의 출력도 있다.
-    fn wrote(&self, session: &str, cwd: &str, answer: &str) {
+    pub(super) fn wrote(&self, session: &str, cwd: &str, answer: &str) {
         let line = |kind: &str, id: &str, parent: Option<&str>, content| {
             json!({
                 "type": kind, "uuid": id, "parentUuid": parent, "cwd": cwd, "entrypoint": "cli",

@@ -75,6 +75,10 @@ impl ProjectPlacesPort for ProjectPlacesAdapter {
             return None;
         }
         let (checkout, common_dir) = repository(&fs::canonicalize(folder).ok()?)?;
+        // worktree 의 git 폴더에는 없다. `commondir` 을 읽지 못했으면 본래 저장소를 모른다.
+        if !common_dir.join("objects").is_dir() {
+            return None;
+        }
         let identity = SqlitePlanningAuthorityAdapter::existing_repository_identity(&common_dir);
         let keys = identity.ok()?.into_iter();
         let keys = keys.chain([text(&main_folder(&common_dir))]);

@@ -28,6 +28,8 @@ pub struct CollectionSource {
 pub struct CollectionInputs {
     pub idle: Box<dyn Fn() -> bool + Send + Sync>,
     pub now_ms: Box<dyn Fn() -> i64 + Send + Sync>,
+    /// Called after a project was added that nobody saw before and that is locked from the start. It must not wait.
+    pub locked: Box<dyn Fn() + Send + Sync>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -784,6 +786,7 @@ impl ProjectContextCollectService {
                 .store
                 .add_projects(std::slice::from_ref(&entry.project))
             {
+                Ok(()) if entry.project.locked => (self.inputs.locked)(),
                 Ok(()) => {}
                 Err(ProjectContextStoreError::SecretInText | ProjectContextStoreError::Stale) => {
                     rejected.insert(entry.project.id.clone());
