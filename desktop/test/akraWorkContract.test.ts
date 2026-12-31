@@ -23,6 +23,8 @@ const refused = (type: string, value: unknown) => `// @ts-expect-error\n${typed(
 
 it("types every sample that the screen sends and reads", () => {
   expect(typeErrors([
+    typed("ReadResult", contract.manyProjects.read),
+    typed("AssignmentParams", contract.manyProjects.pick), typed("AssignmentParams", contract.manyProjects.correct),
     typed("Said", contract.projectContext.said), typed("Decision", contract.projectContext.decision),
     typed("SayParams", contract.projectContext.say), typed("Said", contract.projectContext.picked),
     typed("WorkView", { ...reads.deciding!.works[0], bots: contract.projectContext.bots, pastProjects: contract.projectContext.pastProjects }),
@@ -45,6 +47,9 @@ it("refuses a wrong scalar, a missing or unknown field, an unknown value and a p
   const { goal: _goal, ...noGoal } = work;
   expect(typeErrors([
     refused("SayResult", { number: "1" }),
+    refused("ProjectView", { ...contract.manyProjects.read.projects[0], reason: "unknown" }),
+    refused("SpeechPart", { ...contract.manyProjects.read.parts[0], state: "unknown" }),
+    refused("AssignPart", { ...contract.manyProjects.correct.assignment, previous: { workId: "w" } }),
     refused("SayParams", { ...contract.projectContext.say, projectId: null }),
     refused("SayParams", { ...contract.projectContext.say, questionNumber: "2" }),
     refused("WorkView", { ...reads.deciding!.works[0], pastProjects: Object.keys(contract.projectContext.pastProjects) }),

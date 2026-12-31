@@ -907,3 +907,12 @@ async fn first_live_state_can_observe_a_reply_without_a_working_frame_and_not_re
     assert!(world.throws().await.iter().all(|r| r.receipts.len() == 1));
     assert_eq!(world.dots.sends(), 5);
 }
+
+#[test]
+fn a_missing_multi_project_connection_cannot_grant_execution() {
+    let world = World::new();
+    let host = world.host();
+    assert!(host.many_projects().is_none());
+    assert!(host.connect_many_projects(true, None).is_err());
+    assert!(host.many_projects().is_none());
+}

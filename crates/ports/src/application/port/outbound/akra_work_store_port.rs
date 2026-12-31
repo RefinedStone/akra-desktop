@@ -1,10 +1,18 @@
 //! Akra 의 일을 적는 Gateway 의 사용자 장부와, 일을 맡기는 곳의 설정이다 (plan 65 §4.1, #4436).
+use crate::application::port::inbound::project_context_port::PutPieceRequest;
 use crate::domain::akra_work::attempt::{Attempt, Receipt};
 use crate::domain::akra_work::engine::EngineSettings;
+use crate::domain::akra_work::share::{Limits, Place};
+use crate::domain::akra_work::speech::SpeechPart;
 use crate::domain::akra_work::{Said, Work};
 
 /// 일, 시도, 영수증, 말의 장부이다 (#4439). 보내거나 부르기 전에 먼저 적는다.
 pub trait AkraWorkStorePort: Send + Sync {
+    /// V3 의 원자적 읽기와 쓰기. 각각의 save 로 대신하지 않는다.
+    fn many(&self) -> Option<&dyn ManyProjectStore> {
+        None
+    }
+
     /// 말 하나를 적고 장부가 붙인 번호를 돌려준다. `Said::number` 는 읽지 않는다.
     fn say(&self, said: &Said) -> Result<u64, AkraWorkStoreError>;
     /// 번호가 `after` 보다 큰 말을 순서대로 읽는다. 0 이면 처음부터이다.
@@ -28,6 +36,59 @@ pub trait AkraWorkStorePort: Send + Sync {
     ) -> Result<u64, AkraWorkStoreError>;
 }
 
+/// 같은 장부의 여러 프로젝트 기능이다. 하나라도 빠진 구현으로 시작하지 않는다.
+pub trait ManyProjectStore: Send + Sync {
+    /// 네 목록을 같은 시점에서 읽는다. 말만 after 로 거른다. 예전 말은 legacy_part 로 읽는다.
+    fn snapshot(&self, after: u64) -> StoreResult<WorkSnapshot>;
+
+    /// 각 조각의 (id, version) 이 중복 방지 키이다. 같은 거래를 다시 보내면 처음 결과를 돌려준다.
+    /// 앞선 판과 내용이 다르거나 일부만 겹치면 Stale. 저장한 판의 바로 다음 판만 받는다.
+    /// 한 거래 안에서 새로 여는 시도마다 자리를 다시 세고 상한을 확인한다.
+    /// 하나라도 거절하면 판과 답의 번호까지 모두 취소한다. 입력은 바꾸지 않는다.
+    fn commit(&self, batch: &WorkBatch, limits: Limits) -> StoreResult<CommitResult>;
+
+    /// 모델을 부르기 직전 이 묶음의 모든 원문 번호에 한 번씩 쓴다. 하나라도 네 번 썼으면
+    /// 아무것도 바꾸지 않고 false 이다. 다시 시작하거나 묶음이 달라져도 횟수를 잃지 않는다.
+    fn reserve_listen(&self, numbers: &[u64]) -> StoreResult<bool>;
+
+    /// 장부에 적힌 뒤에만 맥락에 옮긴다. 같은 조각의 재전송은 put_piece 에서 멱등이다.
+    fn pending_pieces(&self) -> StoreResult<Vec<PendingPiece>>;
+    fn finish_piece(&self, id: &str) -> StoreResult<()>;
+}
+
+pub type StoreResult<T> = Result<T, AkraWorkStoreError>;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkSnapshot {
+    pub said: Vec<Said>,
+    pub works: Vec<Work>,
+    pub attempts: Vec<Attempt>,
+    pub parts: Vec<SpeechPart>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingPiece {
+    pub id: String,
+    pub request: PutPieceRequest,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkBatch {
+    pub works: Vec<Work>,
+    pub attempts: Vec<Attempt>,
+    pub receipts: Vec<Receipt>,
+    pub parts: Vec<SpeechPart>,
+    pub said: Vec<Said>,
+    pub pieces: Vec<PendingPiece>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CommitResult {
+    /// 각각 요청과 같은 순서이다.
+    pub versions: Vec<u64>,
+    pub numbers: Vec<u64>,
+}
+
 /// 일과 함께 적을 것이다.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WorkChange<'a> {
@@ -42,6 +103,7 @@ pub struct WorkChange<'a> {
 pub enum AkraWorkStoreError {
     /// 읽은 뒤에 다른 쓰기가 있었다. 다시 읽고 정한다.
     Stale,
+    Full(Place),
     /// 닫힌 시도의 상태나 이은 PR 을 바꾸거나, 영수증을 적으려고 했다. 그만하라는 메시지와 늦게 온 후보는 더할 수 있다.
     AttemptClosed,
     /// 적을 글에 비밀로 보이는 것이 있다.
@@ -52,6 +114,7 @@ pub enum AkraWorkStoreError {
 impl std::fmt::Display for AkraWorkStoreError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Full(_) => formatter.write_str("akra_work_place_full"),
             Self::Stale => formatter.write_str("akra_work_stale"),
             Self::AttemptClosed => formatter.write_str("akra_work_attempt_closed"),
             Self::SecretInText => formatter.write_str("akra_work_secret_in_text"),
@@ -80,3 +143,6 @@ pub trait EngineModelCatalogPort: Send + Sync {
         choice: &crate::domain::akra_work::engine::ModelChoice,
     ) -> anyhow::Result<bool>;
 }
+
+#[cfg(test)]
+mod tests;

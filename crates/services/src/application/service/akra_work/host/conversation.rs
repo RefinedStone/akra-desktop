@@ -31,6 +31,9 @@ impl AkraWorkHost {
         self: &Arc<Self>,
         request: SayRequest,
     ) -> Result<SayResponse, AkraWorkRequestError> {
+        if request.assignment.is_some() {
+            return Err(invalid("akra_assignment_unavailable"));
+        }
         if request.text.trim().is_empty() {
             return Err(invalid("akra_speech_missing"));
         }
@@ -285,6 +288,10 @@ impl AkraWorkHost {
             })
             .collect();
         Ok(ReadResponse {
+            projects: None,
+            others: None,
+            lock_changes: None,
+            parts: None,
             answering: self.answering(),
             listening,
             old_codex: self.known_old_codex(),

@@ -9,6 +9,7 @@ mod search;
 use decisions::{Choice, change_decisions};
 pub(super) use decisions::{DELEGATED, change_decision, is_option, is_said, own_words};
 use records::{Late, Past, Question, Records};
+use repository::Guidance;
 pub use repository::RepositoryIssue;
 
 use std::collections::HashSet;

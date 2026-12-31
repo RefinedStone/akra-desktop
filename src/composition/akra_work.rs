@@ -163,6 +163,10 @@ fn open_host(
     if let Some(context) = context {
         let _ = host.connect_project_context(context);
     }
+    host.connect_many_projects(
+        work_directory(home).join("many-projects-enabled").is_file(),
+        None,
+    )?;
     Ok(host)
 }
 
