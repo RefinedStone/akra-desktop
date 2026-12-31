@@ -81,6 +81,8 @@ export interface ReadResult {
   readonly others?: { readonly count: number; readonly working: number };
   readonly lockChanges?: number;
   readonly parts?: readonly SpeechPart[];
+  /** 이번에 폴더를 가린 사람의 말 번호별 SHA-256 지문. UTF-8 JSON [text, 원래 workspace]를 쓴다. */
+  readonly deliveryProofs?: Readonly<Record<number, string>>;
   readonly said: readonly Said[];
   readonly works: readonly WorkView[];
   /** 이 Gateway 가 말을 듣고 답한다. 없으면 (옛 Gateway 도) 말을 적기만 한다. */
