@@ -84,6 +84,6 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 62 | [62. 커밋 그래프에서 내 브랜치의 자리부터 보이기](62-git-graph-branch-first.md) | 완료 | 2026-12-28 |
 | 63 | [63. 스킬 패널에서 찾고, 읽고, 대화에 넣기](63-skills-panel.md) | 완료 | 2026-12-28 |
 | 64 | [64. 저장 공간 패널에서 비울 것을 찾기](64-storage-panel.md) | 완료 | 2026-12-28 |
-| 65 | [65. 모든 프로젝트를 아우르는 Akra: 생각은 전문 봇이 하고 Akra 는 부른다](65-borrowed-context.md) | 구현 중 | 2026-12-30 |
+| 65 | [65. 모든 프로젝트를 아우르는 Akra: 생각은 전문 봇이 하고 Akra 는 부른다](65-borrowed-context.md) | 구현 중 | 2027-01-01 |
 | 65 | [65-D1. 맥락 저장소: 모으고, 찾고, 빌려주기](65-d1-context-store.md) | 제안 | 2026-12-29 |
 | 65 | [65-D2. dot 에게 던지고 확인하기](65-d2-throw-to-dots.md) | 제안 | 2026-12-29 |
