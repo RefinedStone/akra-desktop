@@ -803,8 +803,8 @@ Desktop or Gateway host sends it yet; that is #4449.
   takes a slot and again before the first turn. When one of them is locked or forgotten, or when the locks
   cannot be read, the attempt ends as `failed` with `project_locked` and nothing is sent; Akra then prepares a
   new attempt. Work that already started is not stopped.
-- `granted_projects` holds the locked projects that the user allowed for this one time. They can stay locked, but a
-  project that the user forgot after that also ends the attempt.
+- `granted_projects` holds the projects that can stay locked: the ones that the user allowed for this one time, and the
+  project of this repository when the task has its text. A project that the user forgot after that also ends the attempt.
 - The worker starts on a new `akra-agent/...` branch: at `start_commit_sha`, or at the tip of the integration
   branch. A start commit that cannot be used ends the attempt. It never falls back to another commit.
 - The delivery pushes the branch and opens a new pull request. It does not merge that pull request, also not
@@ -2004,6 +2004,11 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   A review also stops when a piece of a project that is now locked or forgotten was given and its record cannot be read:
   forgetting deletes the record, and the record is not read while the switch is off. Akra asks the person.
   Exception: a Codex attempt that got a piece of its own project does not stop for that project after it is forgotten.
+  The same check is made for what the reviewer wrote about that change before a bot gets it: the reason in the task that
+  fixes a pull request, and the task that repairs the merged result. The listening bot does not get the last line of
+  that review while one of those projects is locked or forgotten.
+- Locking or forgetting a project does not remove code that is already on a branch. Codex that continues from the last
+  commit of an earlier pull request reads that code.
 - `akra/project/changed` tells each local connection that the settings, the pieces, or the reading state changed. It
   does not say what changed: the client reads the status and the list again. While conversations are read, it comes at
   most once every five seconds. `lockChanges` counts how often a lock, a forgotten project, or the switch changed since

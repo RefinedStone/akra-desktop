@@ -341,3 +341,221 @@ fn a_lock_right_before_a_review_is_sent_stops_it_while_the_context_is_off() {
         assert!(world.questions()[0].contains(STOPPED));
     }
 }
+
+/// slot 을 기다리는 일의 할 일에 이 저장소의 프로젝트의 글이 있다. 잠겨도 시작하지만, 잊으면 시작하지 않는다 (#4740).
+#[test]
+fn work_that_waits_names_its_own_project_so_that_the_kernel_stops_it_once_forgotten() {
+    for locked in [false, true] {
+        let (world, context) = World::lends(Engine::Codex);
+        let (own, text) = {
+            let state = context.state.lock().unwrap();
+            let piece = &state.listed.pieces[0].piece;
+            (piece.project_id.clone(), piece.text.clone())
+        };
+        if locked {
+            // 이 저장소의 것은 잠겨 있어도 찾는다.
+            let mut state = context.state.lock().unwrap();
+            state.listed.projects[0].project.locked = true;
+        }
+        world.run();
+        assert!(world.sent_by(Engine::Codex)[0].contains(&text));
+        assert_eq!(world.kernel.seen.lock().unwrap()[0], [OTHER]);
+        assert_eq!(world.kernel.granted.lock().unwrap()[0], [own.as_str()]);
+        // 사람이 허락한 것은 아니다.
+        assert_eq!(
+            world.builder("c-1").granted_projects,
+            Some(Vec::<String>::new())
+        );
+        forget(&context, &own);
+        *world.kernel.work.lock().unwrap() = KernelWork::Failed(HandedWorkFailure::ProjectLocked);
+        world.step();
+        *world.kernel.work.lock().unwrap() = KernelWork::Running;
+        world.run();
+        let sent = world.sent_by(Engine::Codex);
+        assert_eq!(sent.len(), 2);
+        assert!(!sent[1].contains(&text), "{}", sent[1]);
+        assert!(world.kernel.granted.lock().unwrap()[1].is_empty());
+    }
+}
+
+/// 빌려준 글이 없으면 보내는 것도 앞과 같다.
+#[test]
+fn work_without_a_text_of_its_own_project_names_nothing() {
+    let (world, context) = World::lends(Engine::Codex);
+    context.state.lock().unwrap().found.pieces.clear();
+    world.run();
+    assert!(world.kernel.seen.lock().unwrap().concat().is_empty());
+    assert!(world.kernel.granted.lock().unwrap().concat().is_empty());
+}
+
+/// 닫는 두 가지이다. 어느 쪽이든 빌려준 글을 기록에서 읽을 수 없다.
+fn close(context: &FakeProjectContext, forgotten: bool) {
+    if forgotten {
+        forget(context, OTHER);
+    } else {
+        set_locked(context, OTHER, true);
+        set_enabled(context, false);
+    }
+}
+
+/// 검토한 봇이 걸린 까닭에 변경의 글을 옮겨 적었다. 고치라고 맡긴 Codex 가 slot 을 기다리는 사이에 닫으면, 다시 맡기지 않고
+/// 사람에게 묻는다. 열려 있으면 앞과 같이 받는다 (#4740).
+#[test]
+fn the_reason_that_quotes_a_lent_text_is_not_handed_over_after_it_was_closed() {
+    for forgotten in [false, true] {
+        let (world, context) = World::lends(Engine::Codex);
+        world.run();
+        // 고칠 때의 찾기는 그 조각을 주지 않는다. 그 글은 걸린 까닭에만 있다.
+        let mut state = context.state.lock().unwrap();
+        state.found.pieces.retain(|it| it.project_id != OTHER);
+        drop(state);
+        *world.bot.quote.lock().unwrap() = Some(TEXT);
+        world.bot.answers.lock().unwrap().push_back("fix");
+        world.codex_done("c-1", 40);
+        world.run();
+        assert_eq!(world.jobs().len(), 2);
+        assert!(world.sent_by(Engine::Codex)[1].contains(TEXT));
+        assert_eq!(world.kernel.seen.lock().unwrap()[1], [OTHER]);
+
+        close(&context, forgotten);
+        *world.kernel.work.lock().unwrap() = KernelWork::Failed(HandedWorkFailure::ProjectLocked);
+        assert_eq!(world.run(), Step::AskPerson, "{forgotten}");
+        assert_eq!(world.jobs().len(), 2);
+        let question = world.questions().remove(0);
+        assert!(question.contains("맡기지 않았으니"), "{question}");
+        assert!(!question.contains(TEXT) && !question.contains(OTHER));
+        if !forgotten {
+            // 껐어도 풀면 이어 간다.
+            set_locked(&context, OTHER, false);
+            world.step();
+            assert_eq!(world.jobs().len(), 3);
+        }
+    }
+}
+
+/// 고치라고 맡긴 것이 갔는지 모르는 사이에 닫았다. 자료 없이 맡긴 것도 다시 보내지 않는다.
+#[test]
+fn the_reason_that_quotes_a_lent_text_is_not_sent_again_after_it_was_closed() {
+    for closed in [None, Some(false), Some(true)] {
+        let (world, context) = World::lends(Engine::Codex);
+        world.run();
+        context.state.lock().unwrap().found.pieces.clear();
+        *world.bot.quote.lock().unwrap() = Some(TEXT);
+        world.bot.answers.lock().unwrap().push_back("fix");
+        world.codex_done("c-1", 40);
+        world.kernel.unknown.store(true, SeqCst);
+        while world.chunk("c-1").state != ChunkState::Fixing {
+            world.step();
+        }
+        assert_eq!(world.jobs().len(), 1);
+        if let Some(forgotten) = closed {
+            close(&context, forgotten);
+        }
+        world.clock.fetch_add(10 * MINUTE, SeqCst);
+        assert_eq!(world.run() == Step::AskPerson, closed.is_some());
+        assert_eq!(world.jobs().len(), 1 + usize::from(closed.is_none()));
+    }
+}
+
+/// dot 이 고치지 않아 Codex 가 이어받을 때도 같다. 잠그기만 했으면 기록의 글과 견주므로, 옮겨 적지 않은 까닭은 그대로 간다.
+#[test]
+fn codex_that_takes_over_from_a_dot_gets_the_reason_only_without_a_closed_text() {
+    let lock: fn(&FakeProjectContext) = |context| set_locked(context, OTHER, true);
+    let edited: fn(&FakeProjectContext) = |context| {
+        // 빌려준 뒤에 조각을 고쳤다. 기록에는 준 그대로 있다.
+        context.state.lock().unwrap().listed.pieces[1].piece.text = "다시 정했다".into();
+        set_locked(context, OTHER, true);
+    };
+    // dot 에게는 이 저장소의 조각도 주었다. 이 PC 의 Codex 는 잠긴 것도 볼 수 있다.
+    let own: fn(&FakeProjectContext) = |context| {
+        let id = context.state.lock().unwrap().listed.projects[0]
+            .project
+            .id
+            .clone();
+        set_locked(context, &id, true);
+        set_enabled(context, false);
+    };
+    for (change, quoted, asks) in [
+        ((|_| {}) as fn(&FakeProjectContext), true, false),
+        (|context| close(context, true), true, true),
+        (|context| close(context, false), true, true),
+        (lock, true, true),
+        (edited, true, true),
+        (lock, false, false),
+        (own, true, false),
+    ] {
+        let (world, context) = World::lends(Engine::Dot);
+        world.run();
+        *world.bot.quote.lock().unwrap() = quoted.then_some(TEXT);
+        world.bot.answers.lock().unwrap().push_back("fix");
+        world.dot_done("c-1", 40);
+        assert_eq!(world.run(), Step::Idle);
+        assert_eq!(world.said().len(), 2);
+        change(&context);
+        world.sees_nothing("c-1", ReceiptResult::Quiet, 3);
+        assert_eq!(world.run() == Step::AskPerson, asks);
+        assert_eq!(world.jobs().len(), usize::from(!asks));
+        for job in world.sent_by(Engine::Codex) {
+            assert!(
+                job.contains(
+                    world
+                        .bot
+                        .quote
+                        .lock()
+                        .unwrap()
+                        .unwrap_or("취소한 사람도 쓴다")
+                )
+            );
+        }
+    }
+}
+
+/// 합친 것을 고치는 조각의 할 일에도 옮겨 적은 글이 있다. 맡기기 앞에 닫으면 맡기지 않는다 (#4740).
+#[test]
+fn a_repair_that_quotes_a_lent_text_is_not_thrown_after_it_was_closed() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        for closed in [None, Some(false), Some(true)] {
+            let (world, context) = World::lends(engine);
+            world.run();
+            *world.bot.quote.lock().unwrap() = Some(TEXT);
+            world.bot.answers.lock().unwrap().extend(["pass", "fix"]);
+            world.done(engine, 40);
+            while world.work().chunks.len() == 1 {
+                world.step();
+            }
+            if let Some(forgotten) = closed {
+                close(&context, forgotten);
+            }
+            let step = world.run();
+            assert_eq!(step == Step::AskPerson, closed.is_some(), "{engine:?}");
+            let sent = world.sent_by(engine);
+            assert_eq!(sent.len(), 1 + usize::from(closed.is_none()));
+            assert!(sent.iter().skip(1).all(|it| it.contains(TEXT)));
+        }
+    }
+}
+
+/// 그 조각을 맡은 dot 의 말을 읽는 봇도 할 일을 받는다.
+#[test]
+fn the_bot_that_reads_the_dot_does_not_get_a_repair_that_quotes_a_closed_text() {
+    for closed in [None, Some(false), Some(true)] {
+        let (world, context) = World::lends(Engine::Dot);
+        world.run();
+        // 고치는 dot 에게는 그 조각을 주지 않는다. 그 글은 할 일에만 있다.
+        context.state.lock().unwrap().found.pieces.clear();
+        *world.bot.quote.lock().unwrap() = Some(TEXT);
+        world.bot.answers.lock().unwrap().extend(["pass", "fix"]);
+        world.dot_done("c-1", 40);
+        world.run();
+        let repair = world.work().chunks[1].id.clone();
+        assert!(world.said()[1].contains(TEXT));
+        if let Some(forgotten) = closed {
+            close(&context, forgotten);
+        }
+        world.dot_says("dot-1", "어디까지 고치나요?", Some("msg-2"));
+        world.sees_words(&repair, 1);
+        world.run();
+        let reads = json!(world.reads()).to_string();
+        assert_eq!(reads.contains(TEXT), closed.is_none(), "{reads}");
+    }
+}

@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::output_schema::output_schema;
-use super::unclean::{Locks, Projects, heard, may_show, said_again};
+use super::unclean::{Locks, Projects, heard, may_show, reviewed, said_again};
 use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
 use crate::application::port::outbound::akra_work_store_port::{
@@ -140,6 +140,9 @@ struct Card {
     /// 카드의 글을 쓴 봇이 본 프로젝트이다.
     #[serde(skip)]
     saw: Projects,
+    /// `receipt` 를 적은 봇이 검토한 변경에 그 글이 있을 수 있는 프로젝트이다. 듣는 봇의 답까지 가리지 않도록 따로 둔다.
+    #[serde(skip)]
+    reviewed: Projects,
 }
 
 #[derive(Serialize)]
@@ -183,7 +186,10 @@ impl Batch {
 
     /// 만들 때 보일 수 있던 것을 지금도 보일 수 있다. 카드에는 잠긴 것을 주지 않는다. 읽지 못하면 거짓이다.
     fn may_send(&self, port: Option<&dyn ProjectContextPort>) -> bool {
-        if self.saw().is_empty() {
+        let cards = self.cards.iter();
+        let cards = cards.flat_map(|card| card.saw.iter().chain(&card.reviewed));
+        let cards: Vec<_> = cards.cloned().collect();
+        if cards.is_empty() && self.saw().is_empty() {
             return true;
         }
         let locks = Locks::new(port);
@@ -192,12 +198,6 @@ impl Batch {
         };
         let now = self.records.as_ref().and_then(|it| it.now.as_ref());
         let records = self.records.iter().flat_map(Records::project_ids);
-        let cards: Vec<_> = self
-            .cards
-            .iter()
-            .flat_map(|card| &card.saw)
-            .cloned()
-            .collect();
         may_show(known, records.collect(), now) && may_send(known, &cards, &[])
     }
 
@@ -636,12 +636,18 @@ impl ListenService {
                 revision: work.revision,
                 hidden: hidden.cloned().collect(),
                 saw: unclean.shows().cloned().collect(),
+                reviewed: Projects::new(),
             };
             if !closed {
                 if let Some(latest) = self.ledger.receipts(&work.id)?.pop()
                     && !unclean.saw(&latest.attempt_id)
                 {
-                    card.receipt = cut(&latest.line, 60);
+                    // 검토한 봇은 변경의 글을 옮겨 적을 수 있다. 짧게 자른 줄은 견줄 수 없으므로 하나라도 닫혔으면 비운다 (#4740).
+                    let reviewed = reviewed(&attempts, &latest.attempt_id);
+                    if !locks.hides(&reviewed) {
+                        card.receipt = cut(&latest.line, 60);
+                        card.reviewed = reviewed;
+                    }
                 }
                 card.bot = attempts
                     .iter()

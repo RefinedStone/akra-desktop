@@ -17,7 +17,7 @@ use super::dot_throw::{
 use super::hand_over::{CODEX_LENT, HandOver, HandOverError, HandOverService};
 use super::look::next_deadline;
 use super::review::{ReviewOutcome, ReviewRequest, ReviewService};
-use super::unclean::{Locks, Origins, Projects, Unclean, may_hold, shown_by};
+use super::unclean::{self, Locks, Origins, Projects, Unclean, may_hold, shown_by};
 use crate::application::port::inbound::project_context_port::{
     LendResponse, ProjectContextError, ProjectContextPort,
 };
@@ -102,7 +102,7 @@ impl From<BorrowError> for Act {
                 Self::Ask("지켜야 할 결정이 잠긴 프로젝트의 것이라 맡기지 않았으니, 직접 하시거나 그 결정 없이 새로 말씀해 주세요.".into())
             }
             BorrowError::LockedText => {
-                Self::Ask("할 일에 잠긴 프로젝트의 글이 들어 있어 맡기지 않았으니, 그 프로젝트의 잠금을 풀거나 그 글을 빼고 다시 말씀해 주세요.".into())
+                Self::Ask("할 일에 잠긴 프로젝트의 글이 들어 있거나, 잠기거나 잊은 프로젝트의 글이 있는지 확인할 수 없어 맡기지 않았으니, 잠금을 풀거나 맥락을 켜거나 그 글을 빼고 다시 말씀해 주세요.".into())
             }
             BorrowError::Unavailable => {
                 Self::Ask("보낼 자료를 확인하거나 기록하지 못해 맡기지 않았습니다.".into())
@@ -152,11 +152,9 @@ impl ReviewContext {
         let mut granted = Vec::new();
         let mut seen = Origins::of(&now.work, &now.attempts).into_all();
         // 고치거나 넘긴 뒤에도 앞 시도의 코드가 남는다. 닫힌 시도까지 전부 본다.
-        for attempt in now.attempts.iter().filter(|a| a.role == Role::Build) {
-            builders.push(attempt.id.clone());
-            if never_sent(attempt) {
-                continue;
-            }
+        let builds = now.attempts.iter().filter(|a| a.role == Role::Build);
+        builders.extend(builds.map(|attempt| attempt.id.clone()));
+        for attempt in unclean::builders(&now.attempts) {
             seen.append(&mut may_hold(attempt));
             match &attempt.granted_projects {
                 Some(projects) => {
@@ -213,9 +211,9 @@ impl ReviewContext {
         );
         // 열려 있을 때 빌려준 것도, 지금 보일 수 없으면 기록에서 그 글을 읽을 수 있어야 한다 (#4732).
         let locks = Locks::new(port);
-        let sent = |it: &&Attempt| it.role == Role::Build && !never_sent(it);
-        for attempt in self.attempts.iter().filter(|_| of_change).filter(sent) {
-            anyhow::ensure!(!locks.lost(attempt, &lends)?, super::prompt::ProtectedInput);
+        for attempt in unclean::builders(&self.attempts).filter(|_| of_change) {
+            let lost = locks.lost(attempt, &lends, None)?;
+            anyhow::ensure!(!lost, super::prompt::ProtectedInput);
         }
         let Some(port) = port.filter(|_| enabled || !self.past.is_empty()) else {
             return Ok(None);
@@ -234,12 +232,6 @@ impl ReviewContext {
 fn was_lent(attempt: &Attempt) -> bool {
     let first = attempt.throw.as_ref().and_then(|it| it.messages.first());
     attempt.id.ends_with(CODEX_LENT) || first.is_some_and(|it| it.text.contains(DATA_HEADER))
-}
-
-/// 보내지 않은 것이 분명한 시도이다. 만든 코드가 없다.
-fn never_sent(attempt: &Attempt) -> bool {
-    let throw = attempt.throw.as_ref();
-    throw.is_some_and(|it| it.messages.iter().all(|message| message.not_sent))
 }
 
 /// 순환이 부르는 봇에게 보낼 글이 나온 프로젝트이다. 보내기 바로 앞에서 다시 본다 (#4704). 읽지 못했으면 오류이다: 부르는 쪽은

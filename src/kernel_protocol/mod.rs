@@ -1119,7 +1119,8 @@ pub enum KernelCommand {
         /// Projects that the writers of the task saw. The work does not start once one of them is locked.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         seen_projects: Vec<String>,
-        /// Locked projects that the person allowed for this work. It does not start once one of them is forgotten.
+        /// Projects that may be locked: the person allowed them for this work, or the project of this repository whose
+        /// text the task holds. The work does not start once one of them is forgotten.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         granted_projects: Vec<String>,
     },

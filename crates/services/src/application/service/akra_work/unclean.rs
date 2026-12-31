@@ -35,6 +35,8 @@ const HEARD: &str = "heard/";
 /// 봇에게 가지 않으므로 `Origins` 는 읽지 않는다.
 const LENT: &str = "/lent/project";
 const LENT_SAW: &str = "/lent/saw";
+/// 합친 것의 검토에서 걸린 것을 고치는 조각의 id 이다.
+pub(super) const REPAIR: &str = "/repair/";
 const HIDDEN: &str = "이미 만들고 있거나 합쳤습니다. 잠기거나 잊은 프로젝트의 답을 보고 쓴 글이라 보이지 않습니다. 이 조각이 지킬 결정에도 보이지 않는 것이 있을 수 있습니다.";
 
 pub(super) type Projects = BTreeSet<String>;
@@ -279,6 +281,34 @@ pub(super) fn may_hold(attempt: &Attempt) -> Projects {
     given_to(attempt).1
 }
 
+/// 변경을 만들었을 수 있는 시도이다. 고치거나 넘긴 뒤에도 앞 시도의 코드가 남으므로 닫힌 시도까지 모두 본다. 보내지 않은 것이
+/// 분명한 시도는 만든 코드가 없다.
+pub(super) fn builders(attempts: &[Attempt]) -> impl Iterator<Item = &Attempt> {
+    let never_sent = |it: &Attempt| {
+        let throw = it.throw.as_ref();
+        throw.is_some_and(|it| it.messages.iter().all(|message| message.not_sent))
+    };
+    let builds = attempts.iter().filter(|it| it.role == Role::Build);
+    builds.filter(move |it| !never_sent(it))
+}
+
+/// 이 시도가 검토한 변경에 글이 있을 수 있는 프로젝트이다. 변경을 검토하지 않았으면 없다.
+pub(super) fn reviewed(attempts: &[Attempt], id: &str) -> Projects {
+    let is_review = |it: &Attempt| it.id == id && it.role == Role::Review;
+    let builders = builders(attempts).filter(|_| attempts.iter().any(is_review));
+    builders.flat_map(may_hold).collect()
+}
+
+/// 합친 것의 검토에서 걸린 것을 고치는 조각이다.
+pub(super) fn is_repair(chunk: &Chunk) -> bool {
+    chunk.id.contains(REPAIR)
+}
+
+/// 검토하는 봇은 걸린 까닭에 변경의 글을 옮겨 적을 수 있다. 그것이 이 조각의 글에 있다 (#4740).
+pub(super) fn quotes_change(chunk: &Chunk) -> bool {
+    chunk.note.is_some() || is_repair(chunk)
+}
+
 /// dot 에게 붙여 보낸 자료의 프로젝트이다. 그 글을 쓴 봇이 본 것은 `marks` 가 적는다. 빌림의 기록은 잊으면 지워지므로 보낸 글에서 읽는다.
 fn lent(attempt: &Attempt) -> Projects {
     let messages = attempt.throw.iter().flat_map(|it| &it.messages);
@@ -445,14 +475,16 @@ impl<'a> Locks<'a> {
     }
 
     /// 만드는 봇에게 준 글 가운데 지금 보일 수 없는 것이 있는데, 그것을 `lends` 에서 읽을 수 없다. 맥락이 꺼졌거나, 잊어서 지웠다.
-    /// 그 글이 변경에 있는지 확인할 수 없다.
+    /// 그 글이 변경에 있는지 확인할 수 없다. `own` 은 잠겨 있어도 볼 수 있는 프로젝트이다.
     pub(super) fn lost(
         &self,
         attempt: &Attempt,
         lends: &[Lend],
+        own: Option<&String>,
     ) -> Result<bool, ProjectContextError> {
         let (pieces, given) = given_to(attempt);
-        let hidden = self.hidden(given)?;
+        let mut hidden = self.hidden(given)?;
+        hidden.retain(|it| !own.is_some_and(|own| is_project(it, own)));
         let kept = |id: &String| {
             let mut lends = lends.iter().filter(|it| it.attempt_id == attempt.id);
             lends.any(|it| {
