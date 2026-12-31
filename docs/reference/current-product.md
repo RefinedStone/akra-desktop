@@ -820,7 +820,8 @@ Desktop or Gateway host sends it yet; that is #4449.
   person wrote. The name of this repository, the branch name, the task ID, and the issue address stay. An open pull
   request keeps its title. When the locks cannot be read, no pull request opens: the delivery row shows the reason, and
   the kernel tries again with longer waits, at most eight times. Not hidden: a title that a bot wrote after it saw a
-  locked project and that does not say the name, the name of a forgotten project, and the commits and the code of Codex.
+  locked project and that does not say the name, the name of a forgotten project, and the commit messages and the code
+  that Codex writes.
 - Only the worker of this work reads the request, because the request can contain text from another project.
   Auto-follow in the main conversation uses the next task that is not handed work, also after an attempt that
   failed. The planning worker does not see this work in its prompt or in `akra planning-tool`. When the work
