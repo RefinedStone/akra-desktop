@@ -7,7 +7,6 @@ use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 
 use crate::application::port::inbound::project_context_port::*;
-use crate::kernel::core_effect_worker::try_spawn_worker_with_panic_fallback;
 
 pub(super) const PREFIX: &str = "akra/project/";
 
@@ -60,7 +59,9 @@ pub(super) async fn read_apart(
         let _ = answered.send(read());
     };
     // 스레드를 만들지 못했거나 읽다가 멈췄으면 보내는 쪽이 사라진다.
-    let _ = try_spawn_worker_with_panic_fallback(work, || {});
+    let _ = std::thread::Builder::new()
+        .name("akra-context-read".into())
+        .spawn(work);
     answer.await.ok()
 }
 
