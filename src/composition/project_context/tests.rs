@@ -262,8 +262,11 @@ impl World {
         assert!(status.enabled);
     }
 
-    /// 읽을 수 있는 것을 모두 읽었다. 바쁜 PC 에서는 오래 걸린다. 그래서 더 읽지 않은 지 오래일 때만 멈춘 것으로 본다.
+    /// 읽을 수 있는 것을 모두 읽었다. 바쁜 PC 에서는 오래 걸린다. 그래서 더 읽지 않은 지 오래일 때만 멈춘 것으로 본다. 같은
+    /// 것을 끝없이 다시 읽는 것은 읽은 수로 안다.
     pub(crate) fn collected(&self, talks: u64) {
+        let reads = || self.codex.reads.lock().unwrap().len();
+        let most = reads() + 1_000;
         let mut last = (0, ReadProgress::default());
         let mut since = Instant::now();
         loop {
@@ -271,11 +274,12 @@ impl World {
             if progress.state == ReadState::Done && progress.read_talks == talks {
                 return;
             }
-            let now = (self.codex.reads.lock().unwrap().len(), progress);
+            let now = (reads(), progress);
             if now != last {
                 (last, since) = (now, Instant::now());
             }
-            assert!(since.elapsed() < LONG, "not collected: {last:?}");
+            let is_reading = since.elapsed() < LONG && last.0 < most;
+            assert!(is_reading, "not collected: {last:?}");
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -704,6 +708,8 @@ async fn pages_that_are_read_together_are_announced_together() {
     let started = Instant::now();
     world.turn_on();
     world.collected(33);
+    // 켠 것, 간격마다 하나, 다 읽은 것이다.
+    let most = 3 + started.elapsed().as_secs() / READING_NOTICE_GAP.as_secs();
     // 다 읽은 것까지 받은 뒤에 센다. 그 뒤의 알림은 늘지 않는다.
     let is_last = |it: &ReadProgress| (it.state, it.read_talks) == (ReadState::Done, 33);
     until("the last notice", || {
@@ -713,8 +719,6 @@ async fn pages_that_are_read_together_are_announced_together() {
     listening.abort();
     assert!(world.codex.reads.lock().unwrap().len() > 90);
     let seen = seen.lock().unwrap();
-    // 켠 것, 간격마다 하나, 다 읽은 것이다.
-    let most = 3 + started.elapsed().as_secs() / READING_NOTICE_GAP.as_secs();
     assert!(seen.len() as u64 <= most, "{} > {most}", seen.len());
     let last = seen.last().unwrap();
     assert_eq!((last.state, last.read_talks), (ReadState::Done, 33));
