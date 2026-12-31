@@ -51,6 +51,24 @@ it("reads the list again after a notification, and turning it off removes the li
   g.source.dispose();
 });
 
+it("keeps the list after a failed read but says that a lock could have changed, until the next read", async () => {
+  const g = setup();
+  const changed = vi.fn();
+  g.source.subscribe(changed);
+  await g.source.refresh();
+  for (const method of [methods.status, methods.list]) {
+    const reply = g.replies[method]!;
+    g.replies[method] = () => { throw new Error("timeout"); };
+    await g.source.refresh();
+    await g.source.refresh();
+    expect(g.source.getSnapshot()).toEqual({ ...listed, stale: true });
+    g.replies[method] = reply;
+    await g.source.refresh();
+    expect(g.source.getSnapshot()).toBe(listed);
+  }
+  expect(changed).toHaveBeenCalledTimes(5);
+});
+
 it("keeps the written text when a save fails, and saves it with the generation of the new list", async () => {
   const g = setup();
   const key = pieceKey(piece);

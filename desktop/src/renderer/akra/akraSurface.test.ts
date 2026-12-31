@@ -125,8 +125,8 @@ describe("Akra sheet contract", () => {
   });
 
   it("falls back to escaped text without exposing unknown payload internals", () => {
-    const work = samples.feature!.works[0]!.work;
-    const render = (body: unknown) => renderToStaticMarkup(createElement(SheetBody, { body, work, context: null }));
+    const view = samples.feature!.works[0]!;
+    const render = (body: unknown) => renderToStaticMarkup(createElement(SheetBody, { body, view, context: null }));
     const html = render({ kind: "future", text: "<script>not executable</script>", engine: "secret-engine", receipt: "private" });
     expect(html).toContain("&lt;script&gt;");
     expect(html).not.toContain("<script>");
@@ -153,7 +153,7 @@ describe("Akra sheet contract", () => {
     const linked = { ...work.chunks[0]!, pull: { ...work.chunks[0]!.pull!, number: 123 } };
     const candidate = { ...work.chunks[1]!, pull: null, candidates: [{ pull: { ...linked.pull, number: 999 } }] };
     const body = { kind: "list", rows: [{ kind: "chunk", chunkId: linked.id }, { kind: "chunk", chunkId: candidate.id }] };
-    const render = (chunks: readonly Chunk[] = [linked, candidate]) => renderToStaticMarkup(createElement(SheetBody, { body, work: { ...work, chunks }, context: null }));
+    const render = (chunks: readonly Chunk[] = [linked, candidate]) => renderToStaticMarkup(createElement(SheetBody, { body, view: { work: { ...work, chunks }, dotRoom: null }, context: null }));
     const html = render();
     expect(html).toContain('<span class="akra-state">' + (language === "ko" ? "합침" : "Merged") + ' · PR #123</span>');
     expect(html).not.toMatch(/PR #999|PR #42|<a\b|href=|role="link"|tabindex=/);
@@ -420,21 +420,56 @@ describe("project context", () => {
     for (const secret of ["샘플 프로젝트", "fixture/booking", "샘플 파일의 현재 상태", "샘플은 로컬에", "sample.txt"]) expect(html).not.toContain(secret);
   });
 
-  it("shows a borrowed past answer only while its project is known to be unlocked", () => {
+  // 잠금, 잊음, 꺼짐과 아직 읽지 않음, 다시 읽지 못함이다.
+  const unknown = [project(true), { ...listed, projects: [] }, null, { ...project(false), stale: true as const }];
+
+  it("shows a decision only while each project that its writer saw is known to be unlocked", () => {
     const sample = samples.feature!.works[0]!.work;
-    const past = { ...sample.decisions[0]!, id: "d-past", ask: "어디에 두나요?", answer: "빌린 답", source: "빌린 출처", by: "past" as const, borrowed: { pieceId: "piece-1", projectId: "p-example" } };
-    const sheet = (context: ListContextResult | null, decision: Decision = past) => renderToStaticMarkup(createElement(SheetBody, {
-      body: { kind: "facts", rows: [{ kind: "decision", decisionId: past.id }] }, work: { ...sample, decisions: [decision] }, context,
+    // 봇이 답을 물음에 풀어 적었다.
+    const past = { ...sample.decisions[0]!, id: "d-past", ask: "내 컴퓨터에만 둘까요?", answer: "빌린 답", source: "빌린 출처", by: "past" as const };
+    const sheet = (context: ListContextResult | null, decision: Decision = past, projects: readonly string[] = ["p-example"]) => renderToStaticMarkup(createElement(SheetBody, {
+      body: { kind: "facts", rows: [{ kind: "decision", decisionId: past.id }] }, context,
+      view: { work: { ...sample, decisions: [decision] }, dotRoom: null, pastProjects: { [past.id]: projects } },
     }));
-    expect(sheet(project(false))).toMatch(/어디에 두나요\?.*빌린 답.*빌린 출처/);
-    // 잠금, 잊음, 꺼짐과 아직 읽지 않음이다.
-    for (const context of [project(true), { ...listed, projects: [] }, null]) {
-      expect(sheet(context)).toMatch(/어디에 두나요\?.*지금 보일 수 없는 지난 답입니다\./);
-      expect(sheet(context)).not.toMatch(/빌린 답|빌린 출처/);
-      // 사람이 고친 답은 빌린 글이 아니다.
-      expect(sheet(context, { ...past, by: "person", answer: "고친 답" })).toContain("고친 답");
+    expect(sheet(project(false))).toMatch(/내 컴퓨터에만 둘까요\?.*빌린 답.*빌린 출처/);
+    for (const context of unknown) {
+      expect(sheet(context)).toMatch(/가려진 물음.*지금 보일 수 없는 지난 답입니다\./);
+      expect(sheet(context)).not.toMatch(/내 컴퓨터|빌린/);
+      // 물음은 봇의 글이지만 사람이 한 답은 그대로 보인다.
+      const answered = sheet(context, { ...past, by: "person", answer: "고친 답" });
+      expect(answered).toMatch(/가려진 물음.*고친 답/);
+      expect(answered).not.toContain("내 컴퓨터");
+      // 보기 전에 물었다.
+      expect(sheet(context, past, [])).toContain("내 컴퓨터에만 둘까요?");
     }
     setLanguage("en");
     expect(sheet(null)).toContain("This past answer cannot be shown now.");
+  });
+
+  it("hides each part, chunk and question whose writer saw a project that cannot be shown", () => {
+    const sample = samples.feature!.works[0]!;
+    const copy = "내 컴퓨터에만 남긴다", chunk = { ...sample.work.chunks[0]!, title: copy, note: copy };
+    const bodies = {
+      text: { kind: "text", text: copy }, list: { kind: "list", rows: [{ kind: "chunk", chunkId: chunk.id }, { kind: "text", text: copy, mark: null, note: copy }] },
+      table: { kind: "table", columns: [copy], rows: [[copy]] },
+      facts: { kind: "facts", rows: [{ kind: "value", name: copy, value: copy, source: copy, mark: null }] }, future: { kind: "future", text: copy },
+      made: { kind: "list", rows: [{ kind: "chunk", chunkId: chunk.id }] }, before: { kind: "text", text: "보기 전에 쓴 글" },
+    };
+    const { pastProjects } = fixture.projectContext as { pastProjects: Record<string, string[]> };
+    const seen = Object.values(pastProjects)[0]!;
+    const decision = { ...sample.work.decisions[0]!, id: "d-open", ask: copy, answer: null, by: "person" as const };
+    const question = { id: "q-open", text: copy, decisionId: decision.id, options: [{ id: "o-1", label: copy }] };
+    const work = { ...sample.work, decisions: [decision], questions: [question], chunks: [chunk], sheet: Object.entries(bodies).map(([id, body]) => ({ id, title: id === "facts" || id === "made" ? null : copy + id, folded: false, body: body as never })) };
+    const projects = Object.fromEntries([...Object.keys(bodies).filter((id) => id !== "made" && id !== "before"), chunk.id, decision.id].map((id) => [id, seen]));
+    const html = (context: ListContextResult) => view({ ...samples.feature!, works: [{ ...sample, work, pastProjects: projects }] }, context);
+    expect(html(project(false)).split(copy).length - 1).toBeGreaterThan(15);
+    for (const context of unknown.filter((each) => each !== null)) {
+      // 보기 전에 쓴 부분의 이름만 남는다.
+      expect(html(context).split(copy)).toHaveLength(2);
+      expect(html(context)).toContain("보기 전에 쓴 글");
+      expect(html(context).split("지금 보일 수 없는 지난 답을 보고 쓴 글이라 가렸습니다.")).toHaveLength(7);
+      expect(html(context)).toContain("지금 보일 수 없는 지난 답을 보고 쓴 물음이라 가렸습니다.");
+      expect(html(context)).not.toContain("akra-pick-");
+    }
   });
 });

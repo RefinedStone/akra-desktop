@@ -25,7 +25,7 @@ it("types every sample that the screen sends and reads", () => {
   expect(typeErrors([
     typed("Said", contract.projectContext.said), typed("Decision", contract.projectContext.decision),
     typed("SayParams", contract.projectContext.say), typed("Said", contract.projectContext.picked),
-    typed("WorkView", { ...reads.deciding!.works[0], bots: contract.projectContext.bots }),
+    typed("WorkView", { ...reads.deciding!.works[0], bots: contract.projectContext.bots, pastProjects: contract.projectContext.pastProjects }),
     typed("SayParams", methods.say.params), typed("SayResult", methods.say.result),
     typed("StopParams", methods.stop.params), typed("StopResult", methods.stop.result),
     typed("AnswerParams", methods.answer.params), typed("SayResult", methods.answer.result),
@@ -46,6 +46,7 @@ it("refuses a wrong scalar, a missing or unknown field, an unknown value and a p
     refused("SayResult", { number: "1" }),
     refused("SayParams", { ...contract.projectContext.say, projectId: null }),
     refused("SayParams", { ...contract.projectContext.say, questionNumber: "2" }),
+    refused("WorkView", { ...reads.deciding!.works[0], pastProjects: Object.keys(contract.projectContext.pastProjects) }),
     refused("CalledBot", { ...contract.projectContext.bots[0], role: "unknown" }),
     refused("CalledBot", { ...contract.projectContext.bots[0], state: "unknown" }),
     refused("Work", noGoal),

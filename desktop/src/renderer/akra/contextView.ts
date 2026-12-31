@@ -1,5 +1,5 @@
 // 맥락 화면이 보이는 것을 정하는 순수 함수이다. 화면 모듈을 가져오지 않는다 (node 시험용).
-import type { Said, Work } from "../../shared/akraWork";
+import type { Said, Work, WorkView } from "../../shared/akraWork";
 import { locale, t, type Key } from "../../shared/i18n";
 import { PROJECT_DISABLED, TALK_PROVIDERS, type ListContextResult, type Piece, type Project, type TalkProvider } from "../../shared/projectContext";
 import { samePath } from "../git/gitGraph";
@@ -45,6 +45,18 @@ export function talkedProjects(said: readonly Said[]): string[] {
 export function projectOf(context: ListContextResult | null, projectId: string): Project | undefined {
   return context?.projects.find(({ project }) => project.id === projectId)?.project;
 }
+
+/** `stale` 은 다시 읽지 못한 앞의 목록이다. 그 뒤에 잠갔을 수 있다. */
+export interface ContextSnapshot extends ListContextResult { readonly stale?: true }
+
+/** 그 프로젝트가 지금 풀려 있다고 알지 못한다. 잠금, 잊음, 꺼짐, 아직 읽지 못함이다. */
+const mayBeLocked = (context: ContextSnapshot | null, projectId: string): boolean =>
+  !!context?.stale || projectOf(context, projectId)?.locked !== false;
+
+/** 한 장의 부분, 조각, 결정의 `id` 이다. 보일 수 없는 프로젝트를 본 봇이 썼는가. 답으로 채우지 않았어도 글에는 적었을 수 있고, 봇은
+ * 답을 풀어 쓰므로 글을 견주지 않는다. */
+export const hidesText = (context: ContextSnapshot | null, { pastProjects = {} }: WorkView, id: string): boolean =>
+  (pastProjects[id] ?? []).some((projectId) => mayBeLocked(context, projectId));
 
 /** 화면에 적을 프로젝트의 이름이다. 잠긴 프로젝트는 이름 대신 잠겼다고만 한다. 목록에 없으면 이름을 모른다. */
 export function projectName(project: Project | undefined): string | null {
