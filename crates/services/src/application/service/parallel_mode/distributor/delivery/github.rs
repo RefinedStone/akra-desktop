@@ -1,5 +1,6 @@
 use super::*;
 use crate::application::port::outbound::github_automation_port::GithubAutomationCapabilities;
+use crate::application::service::parallel_mode::pool::git_command_directory;
 use crate::domain::project_context::locked_names::LockedNames;
 use crate::domain::project_context::rules::project_at;
 
@@ -528,8 +529,10 @@ pub(super) fn distributor_ensure_pull_request(
     )? {
         return Ok(notice);
     }
-    let own_root = &resolution.context.canonical_repo_root;
-    let shown = without_locked_names(record, project_locks, own_root);
+    // 장부의 경로에는 Windows 의 앞부분 (`\\?\`) 이 없다.
+    let shown = git_command_directory(&resolution.context.canonical_repo_root)
+        .map_err(anyhow::Error::msg)
+        .and_then(|own_root| without_locked_names(record, project_locks, &own_root));
     let pull_request = match shown.and_then(|shown| {
         github_automation.ensure_pull_request_for_delivery_target(
             &repo_root,
@@ -971,7 +974,7 @@ fn pull_request_readiness_error(
 fn without_locked_names(
     record: &ParallelModeDistributorQueueRecord,
     project_locks: Option<&dyn ProjectContextStorePort>,
-    own_root: &Path,
+    own_root: &str,
 ) -> anyhow::Result<ParallelModeDistributorQueueRecord> {
     let mut shown = record.clone();
     let Some(locks) = project_locks else {
