@@ -23,7 +23,7 @@ pub struct FoundProject {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IdentityDoubt {
     /// 다른 사람이 바꿀 수 있다. Windows 에서 폴더를 복사하면 이렇게 된다. 식별자를 믿으면 이 프로젝트이다. 이것은 폴더를
-    /// 잠그거나 잊게 할 수 있지만, 경로의 잠금이나 잊기를 풀 수는 없다.
+    /// 잠그거나 잊게 할 수 있지만, 경로의 잠금이나 잊기를 풀 수는 없다. 어느 쪽에서 오든 잊은 것이 먼저, 그다음 잠긴 것이다.
     Shared(Project),
     /// 사용자의 것이 아니거나, 내용이 바르지 않거나, 읽지 못한다. 처음 보는 폴더이면 잠근 채로 더한다.
     Invalid,

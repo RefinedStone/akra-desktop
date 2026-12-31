@@ -784,7 +784,7 @@ fn a_shared_identity_can_lock_or_forget_a_folder_but_never_frees_it() {
         workspace: path.into(),
     };
     // 장부에 있는 프로젝트와 잠금, 잊은 것, 그때 `copy` 의 대화가 가는 곳과 그 잠금이다.
-    let cases: [(&[(&str, bool)], &str, Option<(&str, bool)>); 13] = [
+    let cases: [(&[(&str, bool)], &str, Option<(&str, bool)>); 14] = [
         (&[], "", Some(("garden", false))),
         (&[("garden", false)], "", Some(("garden", false))),
         (&[("garden", true)], "", Some(("garden", true))),
@@ -813,6 +813,7 @@ fn a_shared_identity_can_lock_or_forget_a_folder_but_never_frees_it() {
         (&[], "garden", None),
         (&[("copy", false)], "garden", None),
         (&[("garden", false)], "copy", None),
+        (&[("copy", true)], "garden", None),
         // 경로로는 모르지만 잊은 대화가 그 폴더에 있다.
         (&[("garden", false)], "codex:before", None),
     ];
@@ -876,11 +877,78 @@ fn a_shared_identity_can_lock_or_forget_a_folder_but_never_frees_it() {
             let case = format!("{saved:?} {forgotten} {has_garden}");
             assert_eq!(owner("copy"), expected, "{case}");
             assert_eq!(owner("left"), expected, "{case}");
-            // 잠긴 폴더는 식별자를 배운다. 다른 프로젝트가 그 식별자로 잠겨 있으면 배우지 않는다: 그 대화가 이리로 온다.
+            // 경로로만 알던 폴더는 식별자를 배운다. 본래 저장소가 따로 있으면 배우지 않는다: 그 대화가 이리로 온다.
             let copy = entries.iter().find(|it| it.project.id == "copy");
             let learns = copy.is_some_and(|it| !it.places.is_empty());
-            let is_free = !saved.contains(&("garden", true));
+            let is_free = !has_garden && saved.iter().all(|(id, _)| *id != "garden");
             assert_eq!(learns, copy.is_some() && is_free, "{case}");
+        }
+    }
+}
+
+/// 같은 저장소의 사본이 둘이고 본래 저장소는 없다. `first` 는 경로로만 안다.
+#[test]
+fn a_new_copy_follows_the_lock_of_another_copy_that_is_known_by_its_path() {
+    use crate::application::port::outbound::project_places_port::IdentityDoubt;
+    let cases: [(&[(&str, bool)], bool, Option<(&str, bool)>); 5] = [
+        (&[("first", true)], false, Some(("first", true))),
+        (&[("first", false)], false, Some(("garden", false))),
+        (&[], true, None),
+        // 이미 아는 폴더는 다른 사본의 잠금을 따르지 않는다. 자기 잠금이 있다.
+        (
+            &[("first", true), ("second", false)],
+            false,
+            Some(("second", false)),
+        ),
+        (&[("second", false)], true, Some(("second", false))),
+    ];
+    for (saved, forgets, expected) in cases {
+        for reversed in [false, true] {
+            let (s, f) = fixture(true);
+            {
+                let mut d = f.data.lock().unwrap();
+                let garden = d.found.remove(0);
+                for id in ["first", "second"] {
+                    let path = format!("/fixture/{id}");
+                    let claim = Project {
+                        places: vec![ProjectPlace::Repository {
+                            repository_id: "garden-identity".into(),
+                            workspace: path.clone(),
+                        }],
+                        ..garden.project.clone()
+                    };
+                    d.found.push(FoundProject {
+                        project: project(id, &path),
+                        folders: vec![path],
+                        doubt: Some(IdentityDoubt::Shared(claim)),
+                        ..garden.clone()
+                    });
+                }
+                if reversed {
+                    d.found.reverse();
+                }
+                for (id, locked) in saved {
+                    let project = project(id, &format!("/fixture/{id}"));
+                    d.projects.push(Project {
+                        locked: *locked,
+                        ..project
+                    });
+                }
+                if forgets {
+                    d.forgotten.push(ForgottenProject {
+                        project_id: "first".into(),
+                        generation: 1,
+                        source_ids: Vec::new(),
+                    });
+                }
+            }
+            for id in ["first", "second"] {
+                add_talk(&f, TalkProvider::Codex, id, &format!("/fixture/{id}"), 1);
+            }
+            let entries = s.inventory(Some(asked(true))).unwrap();
+            let second = entries.iter().find(|it| it.talk.id == "second");
+            let second = second.map(|it| (&*it.project.id, it.project.locked));
+            assert_eq!(second, expected, "{saved:?} {forgets} {reversed}");
         }
     }
 }

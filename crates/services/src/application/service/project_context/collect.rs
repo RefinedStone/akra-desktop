@@ -768,24 +768,38 @@ impl ProjectContextCollectService {
             let project = known(&saved, &it.project).unwrap_or(&it.project);
             (!gone).then(|| project.clone())
         };
-        // Other people can change a shared identity. So it can lock or forget a folder, but it never frees one.
+        // Other people can change a shared identity. So it can lock or forget a folder, but it never frees one. From the path or
+        // from the identity: a forgotten project comes first, then a locked one.
         let trusted = |it: &FoundProject| {
             let project = itself(it)?;
             let is_saved = saved.iter().any(|old| old.id == project.id);
             let claim = match &it.doubt {
-                Some(IdentityDoubt::Shared(claim)) if !project.locked => claim,
+                Some(IdentityDoubt::Shared(claim)) => claim,
                 Some(IdentityDoubt::Invalid) => {
                     let locked = project.locked || !is_saved;
                     return Some(Project { locked, ..project });
                 }
-                _ => return Some(project),
+                None => return Some(project),
             };
-            let claimed = match found.iter().find(|other| other.project.id == claim.id) {
-                Some(other) => itself(other)?,
-                None if is_marked(&claim.id) => return None,
-                None => known(&saved, claim).unwrap_or(claim).clone(),
-            };
-            let stays = is_saved && !claimed.locked;
+            if is_marked(&claim.id) {
+                return None;
+            }
+            let mut claimed = known(&saved, claim).unwrap_or(claim).clone();
+            for other in &found {
+                // Another copy may be known by its path only. It decides for a folder that nobody knows yet.
+                let is_same = match &other.doubt {
+                    None => other.project.id == claim.id,
+                    Some(IdentityDoubt::Shared(same)) => !is_saved && same.id == claim.id,
+                    Some(IdentityDoubt::Invalid) => false,
+                };
+                if is_same {
+                    let project = itself(other)?;
+                    if !claimed.locked && (project.locked || other.doubt.is_none()) {
+                        claimed = project;
+                    }
+                }
+            }
+            let stays = project.locked || is_saved && !claimed.locked;
             Some(if stays { project } else { claimed })
         };
         let own: Vec<_> = found.iter().map(|it| (it, trusted(it))).collect();
@@ -819,7 +833,8 @@ impl ProjectContextCollectService {
                 continue;
             }
             let here = here.filter(|_| owner.is_some_and(|owner| owner.id == project.id));
-            let places = here.map_or_else(Vec::new, |(it, _)| learned(&saved, &project, it));
+            let places =
+                here.map_or_else(Vec::new, |(it, _)| learned(&saved, &found, &project, it));
             let here = here.filter(|(it, _)| it.project.id == project.id);
             let unclear = here.is_some_and(|(it, _)| {
                 let candidates = it.candidates.as_ref();
@@ -999,14 +1014,20 @@ fn owner(
 }
 
 /// The identity of a repository that was known by its path only, or another path of a known identity. Another repository at a
-/// known path is not learned. A shared identity is not learned when it is the identity of another locked project: the talks of
-/// that one would come here, and then this lock alone would keep them.
-fn learned(saved: &[Project], project: &Project, it: &FoundProject) -> Vec<ProjectPlace> {
+/// known path is not learned. A shared identity that belongs to somebody else is not learned either: the talks of the original
+/// repository would follow the lock of its copy, and leave with it.
+fn learned(
+    saved: &[Project],
+    all: &[(&FoundProject, Option<Project>)],
+    project: &Project,
+    it: &FoundProject,
+) -> Vec<ProjectPlace> {
     let mut found = &it.project;
     if let Some(IdentityDoubt::Shared(claim)) = &it.doubt {
-        let has_it = |own: &ProjectPlace| claim.places.iter().any(|it| same_repository(own, it));
-        let mut others = saved.iter().filter(|old| old.id != project.id);
-        if others.any(|old| old.locked && old.places.iter().any(has_it)) {
+        let is_it = |own: &ProjectPlace| claim.places.iter().any(|it| same_repository(own, it));
+        let has_it = |project: &Project| project.places.iter().any(is_it);
+        let is_taken = saved.iter().any(has_it) || all.iter().any(|it| it.0.project.id == claim.id);
+        if is_taken && !has_it(project) {
             return Vec::new();
         }
         found = claim;
