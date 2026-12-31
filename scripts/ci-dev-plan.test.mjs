@@ -350,6 +350,16 @@ test('root module fallback selects nearest bounded test module and excludes igno
   const s=selectRootTests(selectionPlan,['smoke::a','application::service::changed::tests::one','application::service::changed::tests::ignored','other::test'],['application::service::changed::tests::ignored']);
   assert.deepEqual(s.names,['application::service::changed::tests::one','smoke::a']);
 });
+test('tests inside a changed file do not hide the ones in the tests folder beside it',()=>{
+  const module='adapter::inbound::gateway::project_context::',inside=module+'tests::a',beside='adapter::inbound::gateway::tests::project_context::b';
+  const other='adapter::inbound::gateway::tests::project_context_more::c',select=(names,limit=3)=>
+    selectRootTests({...selectionPlan,rootModules:[module],rootMaximumDirectTests:limit},['smoke::a',...names]);
+  assert.deepEqual(select([inside,beside,other]).names,[inside,beside,'smoke::a']);
+  assert.deepEqual(select([inside,other]).names,[inside,'smoke::a']);
+  // Without a test inside the file, the whole parent module still runs.
+  assert.deepEqual(select([beside,other]).names,[beside,other,'smoke::a']);
+  assert.deepEqual(select([inside,beside],1).deferred,[{module,reason:'module-exceeds-dev-budget',matchingTests:2}]);
+});
 test('wide root modules are wholly deferred rather than silently sampled',()=>{
   const names=['smoke::a',...['one','two','three','four'].map(n=>'application::service::changed::'+n)];
   const s=selectRootTests(selectionPlan,names);assert.deepEqual(s.names,['smoke::a']);assert.equal(s.deferred[0].reason,'module-exceeds-dev-budget');
