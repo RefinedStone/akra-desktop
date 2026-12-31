@@ -10,10 +10,13 @@ import { test } from "node:test";
 
 import WebSocket, { WebSocketServer } from "ws";
 
-import { assertThrowaway, relay, throwawayRoot } from "../e2e/fixtures/contextWorld.mjs";
+import { assertPrivate, assertThrowaway, privateBase, relay, throwawayRoot } from "../e2e/fixtures/contextWorld.mjs";
+
+// 아래의 두 검사는 프로그램을 띄우지 않으므로 어느 폴더에서나 돈다.
+const BASE = process.platform === "win32" ? process.env.ProgramData : "/tmp";
 
 test("the world opens only folders below its throwaway root, never the user's home", (t) => {
-  const root = throwawayRoot(), { HOME, USERPROFILE } = process.env;
+  const root = throwawayRoot(BASE), { HOME, USERPROFILE } = process.env;
   t.after(() => {
     for (const [name, value] of Object.entries({ HOME, USERPROFILE })) if (value === undefined) delete process.env[name]; else process.env[name] = value;
     rmSync(root, { recursive: true, force: true });
@@ -40,7 +43,7 @@ test("the world opens only folders below its throwaway root, never the user's ho
 });
 
 test("the request that opens the user's own extensions never reaches the Gateway", async (t) => {
-  const root = throwawayRoot(), at = (name) => process.platform === "win32" ? `\\\\.\\pipe\\${basename(root)}-${name}` : join(root, name);
+  const root = throwawayRoot(BASE), at = (name) => process.platform === "win32" ? `\\\\.\\pipe\\${basename(root)}-${name}` : join(root, name);
   const gateway = createServer().listen(at("gateway")), reached = [];
   new WebSocketServer({ server: gateway }).on("connection", (from) => from.on("message", (data) => {
     const { id, method } = JSON.parse(data);
@@ -60,4 +63,12 @@ test("the request that opens the user's own extensions never reaches the Gateway
 
   between.disconnect();
   await once(app, "close");
+});
+
+test("the world is only below folders that the Gateway trusts", { skip: process.platform === "win32" }, () => {
+  assertPrivate("/usr");
+  assert.throws(() => assertPrivate("/tmp"), /others can write to .*tmp/);
+  if (process.platform === "darwin") return assertPrivate(privateBase());
+  assert.throws(() => privateBase({}), /Set XDG_RUNTIME_DIR/);
+  assert.throws(() => privateBase({ XDG_RUNTIME_DIR: "/tmp" }), /others can write/);
 });
