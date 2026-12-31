@@ -214,7 +214,9 @@ impl AkraWorkHost {
     fn after_stop(self: &Arc<Self>, id: &str, closed: Vec<super::Attempt>) {
         self.throws.clear_choices(id);
         self.cycles.stop_work(id);
-        if self.throws.projects.get().is_some() { self.start_cycle(id); }
+        if self.throws.projects.get().is_some() {
+            self.start_cycle(id);
+        }
         // The ledger is final even when a remote stop cannot be delivered.
         // Never wait for a network round trip before acknowledging the stop.
         for attempt in closed

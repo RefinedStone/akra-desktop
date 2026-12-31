@@ -1079,6 +1079,41 @@ mod many {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn the_next_chunk_can_release_the_place_the_first_one_needs() {
+        let mut world = World::cycling(vec![project_work(1)]);
+        connect(&world);
+        let mut settings = world.settings.load();
+        settings.on = vec![Engine::Codex];
+        world.settings.save(&settings).unwrap();
+        cap(&world, 3, 1, 3);
+        world.start();
+        until(|| world.kernel.jobs.lock().unwrap().len() == 1).await;
+        world.stop().await;
+        let mut task = world.work_of("w-1");
+        task.chunks.insert(0, project_work(2).chunks.remove(0));
+        world
+            .ledger()
+            .save(&mut task, WorkChange::default())
+            .unwrap();
+        world.restart();
+        connect(&world);
+        cap(&world, 3, 1, 3);
+        world.host().start_observing();
+        until(|| world.host().waiting_for_place("w-1")).await;
+        // 세 번의 관찰 마감이 지나면 순환이 스스로 확인해야 한다.
+        minutes(55).await;
+        assert_eq!(world.kernel.jobs.lock().unwrap().len(), 1);
+        assert_eq!(world.work_of("w-1").budget.sends_left, 29);
+        world.pull(52);
+        *world.kernel.pull.lock().unwrap() = Some(pull_ref(52));
+        minutes(8).await;
+        let jobs = world.kernel.jobs.lock().unwrap().clone();
+        assert_eq!(jobs.len(), 2);
+        assert_ne!(jobs[0], jobs[1]);
+        assert!(world.work_of("w-1").chunks[1].pull.is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn dot_released_at_ten_seconds_waits_for_the_sixty_second_alarm() {
         let world = World::cycling(vec![project_work(1), project_work(2)]);
         connect(&world);
@@ -1100,6 +1135,67 @@ mod many {
             "{}",
             second.started_at - started
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dot_uses_one_free_place_after_the_gap_without_waiting_another_minute() {
+        let world = World::cycling(vec![project_work(1), project_work(2)]);
+        connect(&world);
+        cap(&world, 3, 2, 1);
+        world.start();
+        until(|| world.dots.sends() == 1).await;
+        let first = held(&world, Place::Dot).pop().unwrap();
+        let second = if first.work_id == "w-1" { "w-2" } else { "w-1" };
+        until(|| world.host().waiting_for_place(second)).await;
+        assert_eq!(world.work_of(second).budget.sends_left, 30);
+        let now = world.clock.load(Ordering::SeqCst);
+        assert!(now >= first.started_at + MINUTE);
+        // 중단을 보내면 그 말도 간격을 쓴다. 여기서는 첫 dot의 실제 완료로만 자리를 놓는다.
+        world.wait_for_watch().await;
+        let mut live = DotLiveState::connected("room-1");
+        live.working = true;
+        world.live(live.clone());
+        world.answer_with(43);
+        live.working = false;
+        live.finished_turn_started_at = Some(first.started_at);
+        world.live(live);
+        until(|| world.dots.sends() == 2).await;
+        let open = held(&world, Place::Dot);
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].work_id, second);
+        assert!(open[0].started_at - now < 10_000);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_merge_response_is_not_replayed_when_the_review_place_is_reused() {
+        let mut world = World::cycling(vec![project_work(1)]);
+        connect(&world);
+        cap(&world, 1, 2, 3);
+        *world.github.merge_outcome.lock().unwrap() = Some(GithubPullRequestMergeOutcome::Unknown);
+        world.start();
+        until(|| world.dots.sends() == 1).await;
+        world.answer_with(41);
+        until(|| world.merged().len() == 1).await;
+        world.stop().await;
+        let left = world.work_of("w-1").budget.sends_left;
+        world.restart();
+        connect(&world);
+        cap(&world, 1, 2, 3);
+        world.host().start_observing();
+        until(|| !world.questions().is_empty()).await;
+        assert_eq!(world.merged().len(), 1);
+        assert_eq!(world.reviews(), 1);
+        assert!(held(&world, Place::Codex).is_empty());
+        assert_eq!(world.work_of("w-1").budget.sends_left, left);
+        edit_pull(&world.github, 41, |pull| {
+            pull.state = GithubPrMergeState::Merged;
+            pull.merge_sha = Some(GithubCommitSha::new("e".repeat(40)));
+        });
+        world.say().await;
+        until(|| world.is_done("w-1")).await;
+        assert_eq!(world.merged().len(), 1);
+        assert!(held(&world, Place::Codex).is_empty());
+        assert!(held(&world, Place::Dot).is_empty());
     }
 
     #[tokio::test(start_paused = true)]

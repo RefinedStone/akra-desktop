@@ -318,13 +318,22 @@ impl CycleService<'_> {
             }
         };
         let mut soonest: Option<i64> = None;
+        let mut blocked = None;
         for chunk in &work.chunks {
             let act = if is_running(chunk.state) {
-                self.follow(now, chunk, cancel)?
-            } else if ready.contains(&chunk.id) {
-                self.throw(work, chunk)?
+                self.follow(now, chunk, cancel)
+            } else if blocked.is_none() && ready.contains(&chunk.id) {
+                self.throw(work, chunk)
             } else {
                 continue;
+            };
+            // 같은 일의 뒤 조각이 이미 이 자리를 쓰고 있을 수 있다. 그 끝은 계속 본다.
+            let act = match act {
+                Err(error) if admission::full(&error) => {
+                    blocked = Some(error);
+                    continue;
+                }
+                result => result?,
             };
             // 어느 조각의 물음인지 보인다.
             let act = match act {
@@ -340,6 +349,12 @@ impl CycleService<'_> {
                 Step::Again { at } => soonest = Some(soonest.map_or(at, |known| known.min(at))),
                 step => return Ok(step),
             }
+        }
+        if let Some(error) = blocked {
+            return Err(match soonest {
+                Some(at) => error.context(admission::RetryAt(at)),
+                None => error,
+            });
         }
         // 앞에서 멈춘 까닭 (예산, 설정) 이 없어졌으면 그 물음을 지운다.
         let rest = soonest.map_or(Act::Wait, Act::Again);

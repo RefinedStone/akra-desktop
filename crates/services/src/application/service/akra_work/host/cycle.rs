@@ -14,11 +14,12 @@ use super::observe::wait_for;
 use super::plan::StopOnDrop;
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotPort;
 use crate::application::port::outbound::akra_work_kernel_port::AkraWorkKernelPort;
-use crate::application::port::outbound::akra_work_store_port::AkraWorkStoreError;
 use crate::application::port::outbound::akra_work_store_port::EngineSettingsPort;
 use crate::application::service::akra_work::SpecialistService;
 use crate::application::service::akra_work::cycle::{
-    CycleService, Step, admission::Admission, close_rest, needs_step, tell_failure,
+    CycleService, Step,
+    admission::{self, Admission},
+    close_rest, needs_step, tell_failure,
 };
 use crate::application::service::akra_work::hand_over::HandOverService;
 use crate::application::service::akra_work::look::{LookWake, next_deadline};
@@ -169,8 +170,10 @@ impl AkraWorkHost {
                 && let Some(store) = self.store.many()
             {
                 let view = store.snapshot(0)?;
-                if self.planner.get().is_some() {
-                    self.cycles.admission.first_plans(&view, (self.now)());
+                if self.planner.get().is_some()
+                    && self.cycles.admission.first_plans(&view, (self.now)())
+                {
+                    self.changes.send_replace(());
                 }
                 return Ok((view.works, view.attempts));
             }
@@ -232,25 +235,30 @@ impl AkraWorkHost {
         } else {
             run()
         };
-        let blocked = matches!(&result, Err(e) if matches!(e.downcast_ref::<AkraWorkStoreError>(), Some(AkraWorkStoreError::Full(_))));
+        let blocked = result.as_ref().is_err_and(admission::full);
         let ready = queue.finish(self.store.as_ref(), id, blocked)?;
         self.cycles.wake_waiters(ready);
         if waited != blocked {
             self.changes.send_replace(());
         }
         if blocked {
+            let step = result
+                .as_ref()
+                .err()
+                .and_then(|error| error.downcast_ref::<admission::RetryAt>())
+                .map_or(Step::Idle, |retry| Step::Again { at: retry.0 });
             let work = self.store.work(id)?.context("akra_work_missing")?;
             let now = (self.now)();
             let warning = work.budget.until.saturating_sub(5 * MINUTE_MS);
             if now < warning {
-                return Ok((Step::Idle, Some(warning)));
+                return Ok((step, Some(warning)));
             }
             if work.budget.can_send(now)
                 && !matches!(work.stage, WorkStage::Done | WorkStage::Stopped)
             {
                 self.tell_wait(&work, warning, now)?;
             }
-            return Ok((Step::Idle, Some(work.budget.until)));
+            return Ok((step, Some(work.budget.until)));
         }
         result
     }
@@ -490,13 +498,7 @@ async fn run(host: Weak<AkraWorkHost>, work_id: String, mut woken: watch::Receiv
         moves = 0;
         owner.cycles.rest(&work_id, &woken, again.is_some());
         drop(owner);
-        let wait = [
-            again.map(|at| (at - now).max(MIN_WAIT_MS)),
-            // step 안에서 마감을 넘겼으면 한 번 더 읽는다. 이미 지난 마감으로 다시 깨우지는 않는다.
-            ends.filter(|at| *at > began)
-                .map(|at| at.saturating_sub(now).max(0)),
-        ];
-        let wait = wait.into_iter().flatten().min();
+        let wait = wake_after(began, now, again, ends);
         tokio::select! {
             changed = woken.changed() => {
                 if changed.is_err() { return; }
@@ -504,4 +506,27 @@ async fn run(host: Weak<AkraWorkHost>, work_id: String, mut woken: watch::Receiv
             () = wait_for(wait.map(|left| Duration::from_millis(left as u64))) => {}
         }
     }
+}
+
+fn wake_after(began: i64, now: i64, again: Option<i64>, ends: Option<i64>) -> Option<i64> {
+    [
+        again.map(|at| at.saturating_sub(now).max(MIN_WAIT_MS)),
+        // step 안에서 마감을 넘겼으면 한 번 더 읽는다. 이미 지난 마감으로 다시 깨우지는 않는다.
+        ends.filter(|at| *at > began)
+            .map(|at| at.saturating_sub(now).max(0)),
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+}
+
+#[test]
+fn a_deadline_crossed_inside_a_step_is_seen_once_before_the_next_observation() {
+    let end = 30 * MINUTE_MS;
+    let check = Some(45 * MINUTE_MS);
+    assert_eq!(wake_after(end - 1, end, check, Some(end)), Some(0));
+    assert_eq!(wake_after(end - 1, end + 1, None, Some(end)), Some(0));
+    assert_eq!(wake_after(end, end + 1, None, Some(end)), None);
+    assert_eq!(wake_after(end, end, check, Some(end)), Some(15 * MINUTE_MS));
+    assert_eq!(wake_after(0, 1, check, Some(end)), Some(end - 1));
 }
