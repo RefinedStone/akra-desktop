@@ -21,6 +21,8 @@ pub struct FakeContextState {
     pub now: i64,
     /// 이 이름의 읽기 (`status`, `lends`, `list`, `known`, `find`) 는 실패한다.
     pub fails: Option<&'static str>,
+    /// 이 이름의 읽기 (`known`, `find`) 바로 뒤에 한 번 바꾼다. 부르는 쪽은 바꾸기 전의 것으로 글을 준비한다.
+    pub after: Option<(&'static str, fn(&mut FakeContextState))>,
 }
 
 impl FakeContextState {
@@ -29,6 +31,12 @@ impl FakeContextState {
             return Err(ProjectContextError::Stale);
         }
         Ok(())
+    }
+
+    fn was_read(&mut self, name: &str) {
+        if let Some((_, change)) = self.after.take_if(|it| it.0 == name) {
+            change(self);
+        }
     }
 }
 
@@ -136,13 +144,12 @@ impl ProjectContextPort for FakeProjectContext {
         Ok(listed)
     }
     fn known(&self) -> ContextResult<Vec<Project>> {
-        let state = self.enabled()?;
+        let mut state = self.enabled()?;
         state.reads("known")?;
-        Ok((state.listed)
-            .projects
-            .iter()
-            .map(|it| it.project.clone())
-            .collect())
+        let known = state.listed.projects.iter();
+        let known = known.map(|it| it.project.clone()).collect();
+        state.was_read("known");
+        Ok(known)
     }
     fn locked_names(&self) -> ContextResult<LockedNames> {
         let state = self.state.lock().unwrap();
@@ -157,7 +164,9 @@ impl ProjectContextPort for FakeProjectContext {
         let mut state = self.enabled()?;
         state.reads("find")?;
         state.finds.push(request);
-        Ok(state.found.clone())
+        let found = state.found.clone();
+        state.was_read("find");
+        Ok(found)
     }
     fn lend(&self, request: LendRequest) -> ContextResult<LendResponse> {
         let mut state = self.enabled()?;

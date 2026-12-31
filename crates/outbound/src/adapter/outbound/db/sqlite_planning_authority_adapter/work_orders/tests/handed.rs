@@ -22,6 +22,7 @@ fn terms(base_branch: &str) -> HandedWorkTerms {
     HandedWorkTerms {
         base_branch: base_branch.into(),
         seen_projects: vec!["p-other".into()],
+        granted_projects: vec!["p-granted".into()],
         start_commit_sha: Some("a".repeat(40)),
     }
 }

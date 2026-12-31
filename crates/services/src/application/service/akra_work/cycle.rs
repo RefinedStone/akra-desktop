@@ -17,7 +17,7 @@ use super::dot_throw::{
 use super::hand_over::{CODEX_LENT, HandOver, HandOverError, HandOverService};
 use super::look::next_deadline;
 use super::review::{ReviewOutcome, ReviewRequest, ReviewService};
-use super::unclean::{Locks, Origins, Unclean};
+use super::unclean::{Locks, Origins, Projects, Unclean, shown_by};
 use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, WorkChange,
@@ -138,6 +138,8 @@ struct ReviewContext {
     granted: Vec<(String, Option<String>)>,
     /// 지난 답을 그대로 쓰는 결정이다.
     past: Vec<Decision>,
+    /// 이 일의 봇들과 만든 시도가 본, 이 실행을 시작할 때 열려 있던 프로젝트이다. 잠금을 읽지 못했으면 없다.
+    seen: Option<Projects>,
 }
 
 impl ReviewContext {
@@ -157,7 +159,15 @@ impl ReviewContext {
             }
         }
         let decisions = now.work.decisions.iter();
+        let mut seen = Origins::of(&now.work, &now.attempts).into_all();
+        // Codex 에게 빌려준 것은 시도가 아니라 맥락의 장부에 있다. 만든 코드에 그 글이 있을 수 있다.
+        let lends = port.as_ref().and_then(|port| port.lends(&builders).ok());
+        for lend in lends.into_iter().flat_map(|it| it.lends) {
+            seen.extend(shown_by(&lend.piece.project_id, &lend.piece.piece_id));
+        }
+        let locks = Locks::new(port.as_deref());
         Self {
+            seen: (seen.is_empty() || locks.projects().is_ok()).then(|| locks.open(seen)),
             work_id: now.work.id.clone(),
             port,
             attempts: now.attempts.clone(),
@@ -204,6 +214,15 @@ impl ReviewContext {
 fn was_lent(attempt: &Attempt) -> bool {
     let first = attempt.throw.as_ref().and_then(|it| it.messages.first());
     attempt.id.ends_with(CODEX_LENT) || first.is_some_and(|it| it.text.contains(DATA_HEADER))
+}
+
+/// 순환이 부르는 봇에게 보낼 글이 나온 프로젝트이다. 보내기 바로 앞에서 다시 본다 (#4704). 읽지 못했으면 오류이다: 부르는 쪽은
+/// 아무것도 적지 않고, 호스트가 쉬었다가 다시 부르며 사람에게 알린다.
+pub(super) fn seen() -> Result<(Projects, Option<Arc<dyn ProjectContextPort>>)> {
+    REVIEW_CONTEXT
+        .try_with(|ctx| Some((ctx.seen.clone()?, ctx.port.clone())))
+        .unwrap_or_else(|_| Some(Default::default()))
+        .context("akra_project_locks_unread")
 }
 
 /// 지금 보일 수 없는 답을 본 봇의 글이다. 검토에서 뺀다.
@@ -1030,7 +1049,7 @@ pub(super) fn close_rest(
 
 /// `step` 이 거듭 실패했다. 사람이 볼 수 있게 한 번 적는다. 다시 되면 `step` 이 지운다.
 pub(super) fn tell_failure(ledger: &dyn AkraWorkStorePort, work_id: &str) -> Result<()> {
-    let why = "GitHub 이나 일의 폴더를 읽지 못해 멈췄습니다. 로그인과 폴더를 확인하고 알려 주세요.";
+    let why = "GitHub, 일의 폴더, 프로젝트의 잠금 가운데 하나를 읽지 못해 멈췄습니다. 로그인과 폴더를 확인하고 알려 주세요.";
     set_question(ledger, work_id, WHOLE, Some(why.into()))?;
     Ok(())
 }

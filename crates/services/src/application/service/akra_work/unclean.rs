@@ -14,7 +14,9 @@ use crate::application::port::inbound::project_context_port::{
 use crate::domain::akra_work::attempt::{Attempt, AttemptState, Finding, Role};
 use crate::domain::akra_work::sheet::{FactRow, SheetBody, SheetPart};
 use crate::domain::akra_work::{Chunk, Decision, Question, Work};
-use crate::domain::project_context::rules::{is_open, is_project, seen_by_writer, short_id};
+use crate::domain::project_context::rules::{
+    is_open, is_project, may_send, seen_by_writer, short_id,
+};
 use crate::domain::project_context::{PieceRef, Project, ReadPiece};
 
 /// 앞의 봇이 쓴 글을 받지 않고 다시 시작한 기획의 옛 id 이다. 새 id 는 `f3/12` 처럼 짧다: 결정의 id 가 이것으로 시작하고, 듣는 봇의
@@ -180,6 +182,11 @@ impl Origins {
         texts.flat_map(|id| self.text(id)).collect()
     }
 
+    /// 이 일의 봇들이 본 프로젝트이다.
+    pub(super) fn into_all(self) -> Projects {
+        self.all
+    }
+
     /// 듣는 봇이 적은 답은 뺀다. 조각, 결정, 한 장의 부분은 id 가 쓴 시도의 id 로 시작한다.
     fn asked(&self, id: &str) -> Projects {
         let mut kinds = ["/chunk/", "/decision/", "/part/", PAST_SUMMARY].into_iter();
@@ -212,6 +219,7 @@ fn said_by(attempt_id: &str) -> &str {
 }
 
 /// 다시 시작한 것을 또 다시 시작할 수 있다. 마지막에 뺀 것만 맞다. 프로젝트의 id 를 모두 적은 옛 id 도 읽는다.
+/// shortcut: 적은 여덟 자가 두 프로젝트를 가리키면 둘 다 뺀 것으로 본다. 어느 것을 뺐는지 알아야 하면 긴 id 를 적는다.
 fn except(id: &str, mut seen: Projects) -> Projects {
     if let Some((_, without)) = id.rsplit_once(WITHOUT) {
         let named = |it: &String| (without.split([',', '/'])).any(|id| is_project(id, it));
@@ -343,10 +351,10 @@ pub(super) fn written(attempt: &Attempt) -> impl Iterator<Item = &Finding> {
     findings.filter(move |it| !it.id.starts_with(&past))
 }
 
-/// 한 번 부르는 동안 프로젝트를 한 번만 읽는다.
+/// 한 번 부르는 동안 프로젝트를 한 번만 읽는다. 읽지 못한 것도 그대로 남는다.
 pub(super) struct Locks<'a> {
     port: Option<&'a dyn ProjectContextPort>,
-    projects: OnceCell<Vec<Project>>,
+    projects: OnceCell<Result<Vec<Project>, ProjectContextError>>,
 }
 
 impl<'a> Locks<'a> {
@@ -362,18 +370,16 @@ impl<'a> Locks<'a> {
         let Some(port) = self.port else {
             return Ok(&[]);
         };
-        if let Some(projects) = self.projects.get() {
-            return Ok(projects);
-        }
-        let projects = match port.known() {
+        let read = || match port.known() {
             // 꺼져 있어도 잠금은 목록에서 알 수 있다.
             Err(ProjectContextError::Disabled) => {
                 let listed = port.list()?.projects.into_iter();
-                listed.map(|it| it.project).collect()
+                Ok(listed.map(|it| it.project).collect())
             }
-            known => known?,
+            known => known,
         };
-        Ok(self.projects.get_or_init(|| projects))
+        let projects = self.projects.get_or_init(read).as_ref();
+        projects.map(Vec::as_slice).map_err(Clone::clone)
     }
 
     /// 이 가운데 지금 잠겼거나, 잊혔거나, 알 수 없는 것이다. 본 것이 없으면 목록을 읽지 않는다.
@@ -385,11 +391,29 @@ impl<'a> Locks<'a> {
         Ok(seen)
     }
 
+    /// 이 가운데 지금 열려 있는 것이다. 준비할 때 읽어 두면, 보내기 앞에서 그 사이에 잠긴 것만 `hides` 로 가려낼 수 있다. 읽지
+    /// 못하면 모두이다: 보내기 앞에서도 읽지 못하면 보내지 않는다.
+    pub(super) fn open(&self, mut seen: Projects) -> Projects {
+        let hidden = self.hidden(seen.clone()).unwrap_or_default();
+        seen.retain(|it| !hidden.contains(it));
+        seen
+    }
+
     /// 이것을 본 봇의 글은 지금 보낼 수 없다. 읽지 못해도 그렇다. 글을 만든 뒤에 잠글 수 있으므로, 보내는 곳은 모두 보내기 바로
     /// 앞에서 새로 만든 `Locks` 로 이것을 다시 부른다 (#4704).
     pub(super) fn hides(&self, seen: &Projects) -> bool {
         let hidden = self.hidden(seen.clone());
         hidden.map_or(true, |hidden| !hidden.is_empty())
+    }
+
+    /// `rules::may_send` 이다. 아무것도 보지 않은 글이면 목록을 읽지 않는다.
+    pub(super) fn may_send(
+        &self,
+        seen: &[String],
+        granted: &[String],
+    ) -> Result<bool, ProjectContextError> {
+        let unseen = seen.is_empty() && granted.is_empty();
+        Ok(unseen || may_send(self.projects()?, seen, granted))
     }
 
     /// 맥락에서 아무것도 보지 않은 일이면 목록을 읽지 않는다. 읽지 못하면 오류이다: 풀린 척하지 않는다.
@@ -400,13 +424,30 @@ impl<'a> Locks<'a> {
     ) -> Result<Unclean, ProjectContextError> {
         let origins = Origins::of(work, attempts);
         let hidden = self.hidden(origins.all.clone())?;
-        Ok(Unclean { origins, hidden })
+        let known = match origins.all.is_empty() {
+            true => Vec::new(),
+            false => self.projects()?.to_vec(),
+        };
+        Ok(Unclean {
+            origins,
+            hidden,
+            known,
+        })
     }
 }
 
-fn elsewhere(seen: &Projects, project_id: &str) -> Projects {
-    let seen = seen.iter().filter(|it| !is_project(it, project_id));
-    seen.cloned().collect()
+/// 글을 쓴 봇이 본 표시는 줄인 id 일 수 있고, 여럿을 가리킬 수 있다. 지금 아는 긴 id 로 풀어야 하나를 허락하거나 빼도 다른 하나의
+/// 잠금을 본다. 모르는 표시는 그대로 남아 잠긴 것과 같다.
+pub(super) fn full_ids<'a>(
+    known: impl Iterator<Item = &'a Project> + Clone,
+    seen: Projects,
+) -> Projects {
+    let named = |mark: String| {
+        let ids = known.clone().map(|it| &it.id);
+        let ids: Vec<_> = ids.filter(|id| is_project(&mark, id)).cloned().collect();
+        if ids.is_empty() { vec![mark] } else { ids }
+    };
+    seen.into_iter().flat_map(named).collect()
 }
 
 /// 지금 보내면 안 되는 글이다.
@@ -415,9 +456,16 @@ pub(super) struct Unclean {
     origins: Origins,
     /// 이 일이 본 프로젝트 가운데 지금 잠겼거나, 잊혔거나, 알 수 없는 것이다.
     hidden: Projects,
+    known: Vec<Project>,
 }
 
 impl Unclean {
+    fn elsewhere(&self, seen: &Projects, project_id: &str) -> Projects {
+        let mut seen = full_ids(self.known.iter(), seen.clone());
+        seen.remove(project_id);
+        seen
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.hidden.is_empty()
     }
@@ -452,18 +500,18 @@ impl Unclean {
 
     /// 이 결정의 물음과 보기를 쓴 봇이 본, `project_id` 가 아닌 프로젝트이다. 지금 열려 있는 것도 있다.
     pub(super) fn asked_elsewhere(&self, decision_id: &str, project_id: &str) -> Projects {
-        elsewhere(&self.origins.asked(decision_id), project_id)
+        self.elsewhere(&self.origins.asked(decision_id), project_id)
     }
 
     /// 이 결정의 답을 적은 듣는 봇이 본, `project_id` 가 아닌 프로젝트이다. 지금 열려 있는 것도 있다.
     pub(super) fn heard_elsewhere(&self, decision_id: &str, project_id: &str) -> Projects {
         let heard = self.origins.heard.get(decision_id);
-        heard.map_or_else(Projects::new, |it| elsewhere(it, project_id))
+        heard.map_or_else(Projects::new, |it| self.elsewhere(it, project_id))
     }
 
     /// 이 일의 봇들이 본, `project_id` 가 아닌 프로젝트이다. 지금 열려 있는 것도 있다.
     pub(super) fn seen_elsewhere(&self, project_id: &str) -> Projects {
-        elsewhere(&self.origins.all, project_id)
+        self.elsewhere(&self.origins.all, project_id)
     }
 
     /// 이 시도가 쓴 글을 보내면 안 된다.
@@ -699,6 +747,31 @@ mod tests {
         old.findings.extend(marks(&old.id, &[piece]));
         let origins = Origins::of(&work(), [&old]);
         assert_eq!(origins.all, Projects::from(["p-b".into(), "p-c".into()]));
+    }
+
+    /// 줄인 표시가 이 프로젝트와 다른 프로젝트를 함께 가리키면, 돌려줄 조각에 다른 것을 남긴다.
+    #[test]
+    fn a_mark_of_two_projects_is_not_only_this_one() {
+        let project = |id: &str| Project {
+            id: id.into(),
+            name: id.into(),
+            aliases: Vec::new(),
+            places: Vec::new(),
+            locked: false,
+            generation: 1,
+        };
+        let seen = |known: &[&str]| {
+            let attempts = [attempt("plan-1", None, &["12345678"], &[])];
+            let unclean = Unclean {
+                origins: Origins::of(&work(), &attempts),
+                known: known.iter().map(|id| project(id)).collect(),
+                ..Unclean::default()
+            };
+            Vec::from_iter(unclean.seen_elsewhere("own-12345678"))
+        };
+        assert_eq!(seen(&["own-12345678"]), Vec::<String>::new());
+        let both = seen(&["own-12345678", "other-12345678"]);
+        assert_eq!(both, ["other-12345678"]);
     }
 
     #[test]

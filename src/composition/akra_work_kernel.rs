@@ -71,6 +71,7 @@ impl AkraWorkKernelPort for AkraWorkKernelAdapter {
             base_branch: request.repository.base_branch.clone(),
             start_commit_sha: request.start_commit_sha.map(str::to_owned),
             seen_projects: request.seen_projects.to_vec(),
+            granted_projects: request.granted_projects.to_vec(),
         };
         let sent = (self.connect)(&request.repository.workspace).and_then(|kernel| {
             let payload = serde_json::to_value(&command)?;

@@ -803,6 +803,8 @@ Desktop or Gateway host sends it yet; that is #4449.
   takes a slot and again before the first turn. When one of them is locked or forgotten, or when the locks
   cannot be read, the attempt ends as `failed` with `project_locked` and nothing is sent; Akra then prepares a
   new attempt. Work that already started is not stopped.
+- `granted_projects` holds the locked projects that the user allowed for this one time. They can stay locked, but a
+  project that the user forgot after that also ends the attempt.
 - The worker starts on a new `akra-agent/...` branch: at `start_commit_sha`, or at the tip of the integration
   branch. A start commit that cannot be used ends the attempt. It never falls back to another commit.
 - The delivery pushes the branch and opens a new pull request. It does not merge that pull request, also not

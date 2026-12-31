@@ -61,7 +61,7 @@ pub fn available_when_disabled(method: &str) -> bool {
     )
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectContextError {
     Disabled,
     Stale,

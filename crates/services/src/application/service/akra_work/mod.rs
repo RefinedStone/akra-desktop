@@ -35,7 +35,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
 use dot_throw::{as_given, corrected, reference};
-use unclean::{Unclean, shown_by};
+use unclean::{Locks, Projects, Unclean, shown_by};
 
 pub enum SpecialistInput<'a> {
     /// `unread` 는 탐색이 골랐지만 줄 수 없는 파일이다. `returned` 는 쪼개기나 검토가 이 기획을 돌려보낸 까닭이다.
@@ -115,14 +115,18 @@ impl SpecialistService<'_> {
         cancellation: &AtomicBool,
         timeout: Duration,
     ) -> Result<Receipt> {
-        self.run_without(request, &Unclean::default(), cancellation, timeout)
+        let (seen, context) = cycle::seen()?;
+        let (unclean, context) = (Unclean::default(), context.as_deref());
+        self.run_without(request, &unclean, &seen, context, cancellation, timeout)
     }
 
-    /// `unclean` 의 봇이 쓴 글은 요청에 넣지 않는다.
+    /// `unclean` 의 봇이 쓴 글은 요청에 넣지 않는다. `seen` 은 넣은 글을 쓴 봇이 본, 준비할 때 열려 있던 프로젝트이다.
     fn run_without(
         &self,
         request: SpecialistRequest<'_>,
         unclean: &Unclean,
+        seen: &Projects,
+        context: Option<&dyn ProjectContextPort>,
         cancellation: &AtomicBool,
         timeout: Duration,
     ) -> Result<Receipt> {
@@ -169,6 +173,16 @@ impl SpecialistService<'_> {
         )?;
         if let SpecialistInput::PlanWithContext { past, .. } = &input {
             past.revalidate()?;
+        }
+        // 준비하고 적는 사이에 잠갔을 수 있다. 부르지 않았으므로 되돌려 둔다: 부르는 쪽이 지금 보일 수 있는 것으로 다시 준비한다.
+        if Locks::new(context).hides(seen) {
+            attempt.state = AttemptState::Sending;
+            let change = WorkChange {
+                attempts: std::slice::from_ref(&attempt),
+                ..WorkChange::default()
+            };
+            self.ledger.save(&mut work, change)?;
+            anyhow::bail!("akra_project_locked");
         }
         let output = self.bot.read(
             AkraWorkBotRequest {

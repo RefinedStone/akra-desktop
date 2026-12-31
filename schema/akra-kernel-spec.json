@@ -1305,6 +1305,12 @@
             "pattern": "\\S",
             "type": "string"
           },
+          "granted_projects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "seen_projects": {
             "items": {
               "type": "string"
@@ -13818,6 +13824,12 @@
               "minLength": 1,
               "pattern": "\\S",
               "type": "string"
+            },
+            "granted_projects": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "seen_projects": {
               "items": {

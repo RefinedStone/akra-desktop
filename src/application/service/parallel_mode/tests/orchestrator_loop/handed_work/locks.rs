@@ -73,6 +73,39 @@ fn a_forgotten_project_is_the_same_as_a_locked_one() {
     assert_eq!(kernel.look(), failed(HandedWorkFailure::ProjectLocked));
 }
 
+/// 이번만 보내기로 허락한 프로젝트는 잠겨 있어도 시작한다. 잊은 것은 허락보다 뒤의 뜻이다.
+#[test]
+fn a_granted_project_may_be_locked_but_not_forgotten() {
+    for forgotten in [false, true] {
+        let (mut kernel, locks) = waiting("handed-granted", SEEN);
+        (kernel.seen, kernel.granted) = (Vec::new(), vec![OTHER.into()]);
+        kernel.hand_over("attempt-2", None).unwrap();
+        lock(&*locks);
+        if forgotten {
+            let generation = locks.project(OTHER).unwrap().unwrap().generation;
+            locks.forget(OTHER, generation, &[]).unwrap();
+        }
+        assert_eq!(sent(&kernel).is_some(), !forgotten);
+        let state = kernel.work().look(&kernel.workspace, "attempt-2").unwrap();
+        let refused = failed(HandedWorkFailure::ProjectLocked);
+        assert_eq!(state == refused, forgotten, "{state:?}");
+    }
+}
+
+/// 거절된 일이 빈 자리를 모두 차지해도, 그 뒤에서 기다리던 일은 다음 때를 기다리지 않는다.
+#[test]
+fn work_behind_the_refused_ones_starts_at_once() {
+    let (mut kernel, locks) = waiting("handed-behind", SEEN);
+    for attempt in ["attempt-2", "attempt-3"] {
+        kernel.hand_over(attempt, None).unwrap();
+    }
+    kernel.seen.clear();
+    kernel.hand_over("attempt-4", None).unwrap();
+    lock(&*locks);
+    assert!(sent(&kernel).is_some());
+    assert_eq!(kernel.look(), failed(HandedWorkFailure::ProjectLocked));
+}
+
 #[test]
 fn an_open_project_changes_nothing_that_is_sent() {
     let (kernel, _) = waiting("handed-open", SEEN);

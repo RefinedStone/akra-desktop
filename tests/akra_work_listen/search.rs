@@ -132,7 +132,13 @@ fn only_the_second_call_gets_more_records_and_they_name_their_project() {
     for asks in [false, true] {
         setup(|db, bot| {
             let past = knows(found(&[HERE], vec![], first.clone()));
-            past.state.lock().unwrap().more = Some(wide.clone());
+            {
+                let mut state = past.state.lock().unwrap();
+                state.more = Some(wide.clone());
+                let others = [("p-3", "찻집"), ("p-4", "우산 가게")];
+                let others = others.map(|(id, name)| project(id, name, "/work/other"));
+                state.listed.projects.extend(others);
+            }
             say(&db, QUESTION);
             let keep = kept("fact", "", "각인 10.", "t11", "");
             *bot.outputs.lock().unwrap() = vec![

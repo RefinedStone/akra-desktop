@@ -171,9 +171,10 @@ impl PlanService<'_> {
             input,
             models: &models,
         };
+        let seen = unclean.shows().cloned().collect();
         let Err(error) = self
             .specialist
-            .run_without(request, &unclean, cancel, TIMEOUT)
+            .run_without(request, &unclean, &seen, context, cancel, TIMEOUT)
         else {
             return Ok(Step::Moved);
         };

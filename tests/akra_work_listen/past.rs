@@ -5,7 +5,7 @@ use akra_outbound::adapter::outbound::db::sqlite_project_context_store::SqlitePr
 use akra_outbound::adapter::outbound::db::sqlite_talk_index::SqliteTalkIndex;
 use akra_ports::application::port::inbound::project_context_port::*;
 use akra_ports::application::port::outbound::talk_index_port::TalkIndexPort;
-use akra_ports::test_utils::project_context::FakeProjectContext;
+use akra_ports::test_utils::project_context::{FakeContextState, FakeProjectContext};
 use akra_services::application::service::akra_work::give_back::GiveBackService;
 use akra_services::application::service::project_context::pieces::{
     ContextInputs, ProjectContextService, Source,
@@ -1297,9 +1297,7 @@ fn a_project_locked_or_forgotten_just_before_the_search_gives_and_takes_nothing(
     };
     let forgot: Find = |past, request| {
         forget(past, KEYCAP);
-        let found = past.find(request);
-        forget(past, HERE);
-        found
+        past.find(request)
     };
     for (between, kept_pieces) in [(locked, 1), (forgot, 0)] {
         setup(|db, bot| {
@@ -1316,6 +1314,11 @@ fn a_project_locked_or_forgotten_just_before_the_search_gives_and_takes_nothing(
             say(&db, "결제 저장은 어떻게 하지?");
             let keep = kept("decision", "결제는", "결제는 바로 한다", "1", "");
             *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "talk", &[], "", keep)])];
+            if kept_pieces == 0 {
+                let past = past.clone();
+                let answering = Box::new(move || forget(past.as_ref(), HERE));
+                *bot.during.lock().unwrap() = Some(answering);
+            }
             hear_real(&db, &bot, Arc::new(Between(past.clone(), between))).unwrap();
 
             let records = bot.inputs.lock().unwrap()[0]["records"].clone();
@@ -1334,6 +1337,85 @@ fn a_project_locked_or_forgotten_just_before_the_search_gives_and_takes_nothing(
             std::fs::remove_dir_all(home).unwrap();
         });
     }
+}
+
+/// 기록을 찾은 뒤, 봇을 부르기 앞에 잠그거나 잊었다 (#4704). 그 기록을 빼고 다시 준비해 한 번만 부른다. 지금 프로젝트는 잠겨
+/// 있어도 보이지만 잊었으면 아니다. 바뀐 것이 상관없으면 보내는 글이 한 글자도 다르지 않다.
+#[test]
+fn a_project_locked_or_forgotten_after_the_search_is_left_out_before_the_bot_is_called() {
+    type Change = fn(&mut FakeContextState);
+    fn lock(state: &mut FakeContextState, id: &str) {
+        let mut projects = state.listed.projects.iter_mut();
+        let project = projects.find(|it| it.project.id == id).unwrap();
+        project.project.locked = true;
+    }
+    /// 제품의 찾기도 잊은 프로젝트의 글을 주지 않는다. 잠긴 것은 지금 프로젝트의 것만 준다.
+    fn leave_out(state: &mut FakeContextState, id: &str) {
+        state.found.excerpts.retain(|it| it.project_id != id);
+        state.found.candidates.retain(|it| it.project_id != id);
+    }
+    fn forget(state: &mut FakeContextState, id: &str) {
+        state.listed.projects.retain(|it| it.project.id != id);
+        leave_out(state, id);
+    }
+    const OWN: &str = "하루에 한 번";
+    let sent = |change: Option<Change>, answer: Value| {
+        let mut sent = String::new();
+        setup(|db, bot| {
+            let own = excerpt(HERE, "결제 저장은 하루에 한 번 한다");
+            let other = excerpt(KEYCAP, "결제 저장은 주문서가 먼저이다");
+            let past = knows(found(&[HERE, KEYCAP], vec![], vec![own, other]));
+            past.state.lock().unwrap().after = change.map(|change| ("find", change));
+            say(&db, "결제 저장은 어떻게 하지?");
+            *bot.outputs.lock().unwrap() = vec![json!([answer])];
+            hear(&db, &bot, past.clone()).unwrap();
+            assert!(past.state.lock().unwrap().after.is_none());
+            let requests = bot.requests.lock().unwrap();
+            assert_eq!(requests.len(), 1);
+            sent = requests[0].clone();
+        });
+        sent
+    };
+    let told = || told(&[1], "talk", &[], "", json!([]));
+    let plain = sent(None, told());
+    assert!(plain.contains(OWN) && plain.contains("주문서") && plain.contains("키캡"));
+    let same: [Change; 2] = [
+        |state| lock(state, HERE),
+        |state| {
+            let mut other = state.listed.projects[1].clone();
+            other.project.id = "p-other".into();
+            other.project.locked = true;
+            state.listed.projects.push(other);
+        },
+    ];
+    for change in same {
+        assert_eq!(sent(Some(change), told()), plain);
+    }
+    let without: [(Change, bool, bool); 3] = [
+        (
+            |state| {
+                lock(state, KEYCAP);
+                leave_out(state, KEYCAP);
+            },
+            true,
+            false,
+        ),
+        (|state| forget(state, KEYCAP), true, false),
+        (|state| forget(state, HERE), false, true),
+    ];
+    for (index, (change, own, other)) in without.into_iter().enumerate() {
+        let sent = sent(Some(change), told());
+        assert_eq!(sent.contains(OWN), own, "{index}: {sent}");
+        for word in ["주문서", "키캡"] {
+            assert_eq!(sent.contains(word), other, "{index}: {sent}");
+        }
+    }
+    // 읽지 못하게 되면 기록 없이 듣는다.
+    let unread = sent(
+        Some(|state| state.fails = Some("known")),
+        turn(&[1], "talk"),
+    );
+    assert!(!unread.contains("records"), "{unread}");
 }
 
 /// 새 폴더의 첫 말이다. 장부에 아직 없으면 지금 프로젝트가 없다. 위의 폴더나 찾은 프로젝트로 대신하지 않는다.

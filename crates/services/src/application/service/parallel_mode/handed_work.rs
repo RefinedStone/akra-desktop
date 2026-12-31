@@ -1,8 +1,8 @@
 //! 맡긴 일을 배정할 때, 받은 조건을 slot 요청에 싣는다 (plan 65 C5, #4450). 다른 작업의 요청은 그대로이다.
 use super::ParallelModeService;
-use crate::domain::handed_work::HandedWorkFailure;
+use crate::domain::handed_work::{HandedWorkFailure, HandedWorkTerms};
 use crate::domain::parallel_mode::ParallelModeSlotLeaseRequest;
-use crate::domain::project_context::rules::is_open;
+use crate::domain::project_context::rules::may_send;
 
 /// `pool::start_commit` 의 거절은 모두 이 말로 시작한다. slot 을 잡기 전이라 다른 것은 바뀌지 않았다.
 const START_COMMIT_REFUSED: &str = "start commit ";
@@ -34,7 +34,7 @@ impl ParallelModeService {
                 work.terms.base_branch
             ));
         }
-        self.refuse_locked_work(workspace, &request.task_id, &work.terms.seen_projects)?;
+        self.refuse_locked_work(workspace, &request.task_id, &work.terms)?;
         Ok(match work.terms.start_commit_sha {
             Some(start) => request.with_start_commit_sha(start),
             None => request,
@@ -50,9 +50,8 @@ impl ParallelModeService {
         let work = self
             .planning_authority
             .handed_work_for_task(workspace, task_id)?;
-        let seen = work.map(|work| work.terms.seen_projects);
-        self.refuse_locked_work(workspace, task_id, &seen.unwrap_or_default())
-            .map_err(anyhow::Error::msg)
+        let refused = work.map(|work| self.refuse_locked_work(workspace, task_id, &work.terms));
+        refused.unwrap_or(Ok(())).map_err(anyhow::Error::msg)
     }
 
     /// 할 일의 글이 나온 프로젝트가 잠겼으면 그 시도를 끝낸다. 맡긴 쪽이 새 시도로 다시 준비한다. 잠금을 읽지 못한 때도 같다:
@@ -61,16 +60,15 @@ impl ParallelModeService {
         &self,
         workspace: &str,
         task_id: &str,
-        seen: &[String],
+        terms: &HandedWorkTerms,
     ) -> Result<(), String> {
-        if seen.is_empty() {
+        let (seen, granted) = (&terms.seen_projects, &terms.granted_projects);
+        if seen.is_empty() && granted.is_empty() {
             return Ok(());
         }
         let known = self.project_context.as_ref().map(|store| store.projects());
         let reason = match known {
-            Some(Ok(known)) if seen.iter().all(|project| is_open(&known, project)) => {
-                return Ok(());
-            }
+            Some(Ok(known)) if may_send(&known, seen, granted) => return Ok(()),
             Some(Ok(_)) => "a project that its text came from is locked".to_owned(),
             Some(Err(error)) => format!("the project locks are unavailable: {error}"),
             None => "the project locks are unavailable".to_owned(),
@@ -98,6 +96,14 @@ impl ParallelModeService {
             Ok(()) => error,
             Err(store) => format!("{error} / {store}"),
         }
+    }
+
+    /// 끝난 시도는 배정할 후보에서 빠진다.
+    pub(super) fn handed_work_ended(&self, workspace: &str, task_id: &str) -> bool {
+        let work = self
+            .planning_authority
+            .handed_work_for_task(workspace, task_id);
+        work.is_ok_and(|work| work.is_some_and(|work| work.outcome.is_some()))
     }
 
     fn fail_handed_work(
