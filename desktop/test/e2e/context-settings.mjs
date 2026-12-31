@@ -497,6 +497,7 @@ try {
 
   // 어두운 테마와 좁은 창이다. 큰 글자에서도 넘치지 않는다.
   const narrow = async (language, words) => {
+    forgotten = [`C:\\Users\\someone\\Documents\\${"a-long-folder-name-".repeat(6)}\\keepsake`];
     await theme("dark");
     await at("context-begin").click();
     await at("context-lock-p-4").check();
@@ -514,6 +515,10 @@ try {
     await at("context-forget-p-4").click();
     await shot(`${language}-narrow-light-5-forget`);
     await answerConfirm(false);
+    await at("context-search").fill("keepsake");
+    assert.equal(await at("context-forgotten").locator(".context-name").evaluate((node) => node.firstChild.data), "keepsake");
+    await shot(`${language}-narrow-light-8-forgotten-folder`);
+    await at("context-search").fill("");
     await at("context-turn-off").click();
     await answerConfirm(true);
     await stateIs(words.off);
