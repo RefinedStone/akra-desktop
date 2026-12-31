@@ -103,6 +103,11 @@ fn a_removed_worktree_is_forgotten_with_any_of_its_repositories() {
         assert_eq!(world.row("gone"), None);
         world.collected(4);
         assert!(!world.stored(GONE));
+        // 잊은 저장소까지 지우면 주소로는 알 수 없다 (#4727).
+        world.remove("shop");
+        assert_eq!(world.row("gone"), None);
+        world.collected(4);
+        assert!(!world.stored(GONE));
     }
 }
 
