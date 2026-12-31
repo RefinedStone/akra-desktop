@@ -109,15 +109,16 @@ impl DotsPort for FakeDots {
         account: &str,
     ) -> Result<DotSendReceipt> {
         assert_eq!(account, ACCOUNT);
-        self.sends.lock().unwrap().push(request_id.to_owned());
         let on_send = *self.on_send.lock().unwrap();
-        if on_send == OnSend::LoseMessage {
-            bail!("the answer is lost");
-        }
         let created_at = DateTime::from_timestamp_millis(self.clock.load(Ordering::SeqCst))
             .unwrap()
             .to_rfc3339();
+        // 시험은 보낸 수를 보자마자 시계를 옮기고 방을 읽는다. 그래서 시계를 읽고 방을 잡은 뒤에 센다.
         let mut room = self.room.lock().unwrap();
+        self.sends.lock().unwrap().push(request_id.to_owned());
+        if on_send == OnSend::LoseMessage {
+            bail!("the answer is lost");
+        }
         let id = format!("msg-{}", room.len() + 1);
         room.push(DotMessage {
             id: id.clone(),
