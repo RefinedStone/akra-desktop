@@ -43,6 +43,11 @@ fn real_request_keeps_the_users_own_names_out() {
     let config = r#"
 notify = ["/usr/bin/touch", "NOTIFIED"]
 developer_instructions = "moonstone"
+[features]
+enable_fanout = true
+code_mode_only = true
+connectors = true
+memory_tool = true
 [agents.moonstone]
 description = "moonstone"
 [projects."/moonstone"]
@@ -114,6 +119,7 @@ fn quota_probe_reads_once_without_preparing_a_thread() {
                 "initialize",
                 "initialized",
                 "config/read",
+                "experimentalFeature/list",
                 "account/read",
                 "account/rateLimits/read"
             ]
@@ -305,7 +311,11 @@ async fn codex_thread_auth_gate_requires_chatgpt_subscription_before_send() {
     let health = ready.driver().health().await;
     assert_eq!(health.status.state, BackendState::Ready);
     assert!(health.status.reason.is_none());
-    assert!(ready.calls().contains("config/read\naccount/read\n"));
+    assert!(
+        ready
+            .calls()
+            .contains("config/read\nexperimentalFeature/list\naccount/read\n")
+    );
     assert!(!ready.calls().contains("account/login/start"));
     assert!(!ready.calls().contains("turn/start"));
 
@@ -314,6 +324,7 @@ async fn codex_thread_auth_gate_requires_chatgpt_subscription_before_send() {
         ("auth_missing", AUTH_UNAVAILABLE),
         ("auth_api_key", AUTH_UNAVAILABLE),
         ("auth_tools_enabled", CONFIG_INCOMPATIBLE),
+        ("feature_back_on", CONFIG_INCOMPATIBLE),
         ("skills_on", CONFIG_INCOMPATIBLE),
         ("wrong_endpoint", CONFIG_INCOMPATIBLE),
         ("pinned_api_endpoint", CONFIG_INCOMPATIBLE),
