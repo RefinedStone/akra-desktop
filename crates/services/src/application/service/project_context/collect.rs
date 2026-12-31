@@ -171,6 +171,25 @@ impl ProjectContextCollectService {
         Ok(listed)
     }
 
+    /// Called after a person asked something, never while the answer waits. It finds talks from outside this Gateway,
+    /// also while a turn runs. If the sources do not answer now, the next active step looks again.
+    pub fn look_again(&self) -> ContextResult<()> {
+        {
+            let mut state = self.state()?;
+            state.revision += 1;
+            state.refresh = true;
+        }
+        // Nobody consents here: this runs outside the lock of M7, so only the ledger tells if Claude may be listed.
+        let status = ContextStatus {
+            claude_talks: false,
+            ..self.store.status().map_err(storage)?
+        };
+        if status.enabled {
+            self.list_projects(status)?;
+        }
+        Ok(())
+    }
+
     /// Includes not-yet-indexed originals, using the same opaque provider-qualified keys as M3.
     pub fn source_ids(&self, project: &Project) -> ContextResult<Vec<String>> {
         let entries = self.inventory(None)?;

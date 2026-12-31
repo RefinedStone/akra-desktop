@@ -1900,8 +1900,8 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   written. Only the index can be deleted: stop the Gateway, delete the `talk-index.sqlite*` files, and the next
   start reads the conversations again.
 - Collection reads one page at a time in the background and only while no Codex turn that a client of this Gateway
-  watches is running. It continues when a turn ends, when the Codex server becomes ready, and after a request that
-  changes or lists projects; it does not poll. A Gateway stop does not wait for a read.
+  watches is running. It continues when a turn ends, when the Codex server becomes ready, after a request that
+  changes or lists projects, and after a question to Akra; it does not poll. A Gateway stop does not wait for a read.
 - Claude Code: `akra/project/claude { read }` records the answer of the user, and `claudeTalks` in the status shows it.
   A user who turned context on before this answer existed has not agreed. Without the answer, no file under
   `$CLAUDE_CONFIG_DIR/projects` (default `~/.claude/projects`) is opened for the context. Desktop asks only while
@@ -1920,6 +1920,10 @@ the Claude Code conversations of this computer after the user agrees to that. Co
 - Search: `akra project find --query <text> --json` or `akra/project/find`. A locked project is not searched
   unless it is the current project or the request grants it.
 - When it is on, Akra also uses the search to answer what the user says to it, and keeps decisions with their source.
+  The answer uses the projects that are in the ledger at that moment. It does not wait for the Codex server or for a list.
+  New conversations are looked for behind the answer, so the first question in a new folder can have no current project.
+  Akra then takes no other project as the current one, and says so if it could not keep a decision. A later question
+  knows the project.
   It gives matching pieces to the bots that build a work, records what each attempt read, and asks before it gives a
   piece of a locked project.
 - When a work is done, its decisions go into the project with the question, the answer, who decided, and the source.
@@ -1947,7 +1951,7 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   A conversation that the Codex server cannot page (`thread/items/list`) is counted as failed.
   Text that another app, or a turn after its last client left, adds to a conversation that was already read is
   collected when a client opens that conversation again or when the Gateway starts again. Claude Code does not tell the
-  Gateway about new text: it is collected at the next reading after a list, a Codex turn, or a start.
+  Gateway about new text: it is collected at the next reading after a list, a question to Akra, a Codex turn, or a start.
 
 ## Recovery and Limits
 

@@ -109,7 +109,7 @@ fn start_worker(work: impl FnOnce() + Send + 'static) {
 /// 읽는 동안 알리는 간격이다. 화면은 알림마다 목록을 다시 읽고, 목록은 대화를 모두 훑는다.
 const READING_NOTICE_GAP: Duration = Duration::from_secs(5);
 
-/// Codex 가 뜨는 동안 목록이 기다리는 시간이다. 듣기도 기록을 이만큼만 기다린다.
+/// Codex 가 뜨는 동안 목록과 켜기가 기다리는 시간이다.
 const CODEX_START_WAIT: Duration = Duration::from_secs(5);
 
 /// 턴이 끝났을 때 남은 일을 다시 돌려받는 간격이다. 남은 일이 있으면 목록을 읽고, 출처가 PR 이면 GitHub 에 묻는다.
@@ -121,6 +121,8 @@ enum Event {
     Changed,
     /// 목록에 새 대화가 있을 수 있다. 화면은 조각이 늘 때마다 목록을 읽으므로 돌려받기는 깨우지 않는다.
     Listed,
+    /// 사람이 물었고, 답은 장부에 적힌 프로젝트만 보았다. Gateway 밖에서 생긴 대화는 여기서 찾는다.
+    Asked,
     TurnFinished(String),
 }
 
@@ -278,8 +280,8 @@ impl ProjectContext {
         }))
     }
 
-    /// 다시 켜진 Gateway 는 Codex 가 뜨기 전에 듣기 시작하고, 대화의 목록은 Codex 가 준다. 찾기의 상태를 잡기 전에
-    /// 부른다: 잡고 기다리면 다른 요청이 모두 멈춘다.
+    /// 다시 켜진 Gateway 는 Codex 가 뜨기 전에 요청을 받고, 대화의 목록은 Codex 가 준다. 맥락의 상태를 잡기 전에
+    /// 부른다: 잡고 기다리면 잠그거나 잊는 요청이 멈춘다.
     fn wait_for_codex(&self) {
         let starting = GatewayUpstreamReadiness::Starting;
         let mut readiness = self.readiness.clone();
@@ -362,6 +364,11 @@ impl ProjectContextPort for ProjectContext {
         self.then_collect(Event::Listed, service.list())
     }
 
+    /// 장부만 읽으므로 Codex 를 기다리지 않는다.
+    fn known(&self) -> ContextResult<Vec<Project>> {
+        self.then_collect(Event::Asked, self.service()?.known())
+    }
+
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {
         self.service()?.find(request)
     }
@@ -430,11 +437,15 @@ fn collect_talks(
         if !more && first.is_none() {
             return;
         }
-        let mut gives = false;
+        let (mut gives, mut asked) = (false, false);
         for event in first.into_iter().chain(events.try_iter()) {
             gives |= match &event {
                 Event::Changed => true,
                 Event::Listed => false,
+                Event::Asked => {
+                    asked = true;
+                    false
+                }
                 Event::TurnFinished(_) => gave_at.is_none_or(|at| at.elapsed() >= GIVE_BACK_GAP),
             };
             if let Event::TurnFinished(id) = event
@@ -442,6 +453,9 @@ fn collect_talks(
             {
                 tracing::warn!(%error, "a finished turn is not collected");
             }
+        }
+        if asked && let Err(error) = collect.look_again() {
+            tracing::warn!(%error, "talks from outside are looked for after the next event");
         }
         if gives {
             give_back();

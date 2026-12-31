@@ -417,18 +417,27 @@ fn only_the_existence_of_a_locked_project_is_known() {
     });
 }
 
-/// 켜져 있지만 찾지 못한다. 오류의 글에는 잠긴 프로젝트의 이름이 있다.
-struct Broken(FakeProjectContext);
+type Find = fn(&dyn ProjectContextPort, FindRequest) -> ContextResult<FindResponse>;
 
-impl ProjectContextPort for Broken {
-    fn status(&self) -> ContextResult<ContextStatus> {
-        self.0.status()
+/// 듣기가 부르는 것만 넘기고 찾기는 바꾼다. 듣기는 프로젝트를 먼저 읽으므로 찾기의 앞에서 다른 일이 끼어들 수 있다.
+struct Between(Arc<dyn ProjectContextPort>, Find);
+
+impl ProjectContextPort for Between {
+    fn known(&self) -> ContextResult<Vec<Project>> {
+        self.0.known()
     }
+    fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {
+        (self.1)(self.0.as_ref(), request)
+    }
+    fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece> {
+        self.0.put_piece(request)
+    }
+    /// 원본을 모두 읽는다. 대화가 많으면 듣기가 기다리는 시간을 넘긴다.
     fn list(&self) -> ContextResult<ListResponse> {
-        self.0.list()
+        unreachable!()
     }
-    fn find(&self, _: FindRequest) -> ContextResult<FindResponse> {
-        Err(ProjectContextError::Storage("비밀 상점의 줄".into()))
+    fn status(&self) -> ContextResult<ContextStatus> {
+        unreachable!()
     }
     fn configure(&self, _: ConfigureRequest) -> ContextResult<ContextStatus> {
         unreachable!()
@@ -436,13 +445,13 @@ impl ProjectContextPort for Broken {
     fn set_reading(&self, _: bool) -> ContextResult<ContextStatus> {
         unreachable!()
     }
+    fn set_claude(&self, _: bool) -> ContextResult<ContextStatus> {
+        unreachable!()
+    }
     fn lend(&self, _: LendRequest) -> ContextResult<LendResponse> {
         unreachable!()
     }
     fn lends(&self, _: &[String]) -> ContextResult<LendResponse> {
-        unreachable!()
-    }
-    fn put_piece(&self, _: PutPieceRequest) -> ContextResult<Piece> {
         unreachable!()
     }
     fn edit_piece(&self, _: EditPieceRequest) -> ContextResult<Piece> {
@@ -475,8 +484,10 @@ fn a_broken_or_silent_port_is_answered_as_before_and_the_answer_says_so() {
         plain = bot.requests.lock().unwrap()[0].clone();
     });
     let silent = knows(FindResponse::default());
-    let broken = Arc::new(Broken(FakeProjectContext::default()));
-    broken.0.state.lock().unwrap().status.enabled = true;
+    // 오류의 글에는 잠긴 프로젝트의 이름이 있다.
+    let broken = Arc::new(Between(knows(FindResponse::default()), |_, _| {
+        Err(ProjectContextError::Storage("비밀 상점의 줄".into()))
+    }));
     // 장부가 이 시험이 끝날 때까지 답하지 않는다.
     let held = silent.state.lock().unwrap();
     for past in [silent.clone() as Arc<dyn ProjectContextPort>, broken] {
@@ -1089,7 +1100,11 @@ fn real(
         ContextStatus::default(),
         ContextInputs {
             now_ms: Box::new(|| SEEN),
-            source: Box::new(move |project, _, address| {
+            source: Box::new(move |project, kind, address| {
+                if kind == SourceKind::Said {
+                    let (text, version) = (None, None);
+                    return Ok(Some(Source { text, version }));
+                }
                 let talk = originals.iter().find(|(id, talk, _)| {
                     *id == project && address == format!("codex:{talk}:item")
                 });
@@ -1242,6 +1257,108 @@ fn a_button_does_not_open_a_project_that_was_locked_later() {
     });
 }
 
+/// 듣기가 프로젝트를 읽은 뒤에 잠그거나 잊었다. 찾기는 잠금을 장부에서 다시 읽으므로 그 글은 봇에게도 답에도 가지
+/// 않는다. 세대는 듣기가 읽은 것이므로, 답하는 동안 잊은 프로젝트에는 적지 못한다.
+#[test]
+fn a_project_locked_or_forgotten_just_before_the_search_gives_and_takes_nothing() {
+    fn forget(past: &dyn ProjectContextPort, project_id: &str) {
+        past.forget(ForgetRequest {
+            project_id: project_id.into(),
+            expected_generation: 4,
+        })
+        .unwrap();
+    }
+    let locked: Find = |past, request| {
+        past.lock(LockRequest {
+            project_id: KEYCAP.into(),
+            locked: true,
+            expected_generation: 4,
+        })?;
+        past.find(request)
+    };
+    let forgot: Find = |past, request| {
+        forget(past, KEYCAP);
+        let found = past.find(request);
+        forget(past, HERE);
+        found
+    };
+    for (between, kept_pieces) in [(locked, 1), (forgot, 0)] {
+        setup(|db, bot| {
+            let home = std::env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(format!("listen-between-{:x}", rand::random::<u64>()));
+            std::fs::create_dir(&home).unwrap();
+            let talks = [
+                (HERE, "talk-1", "결제 저장은 하루에 한 번 한다".to_owned()),
+                (KEYCAP, "talk-2", "결제 저장은 주문서가 먼저이다".to_owned()),
+            ];
+            let past = real(&home, projects, talks);
+            say(&db, "결제 저장은 어떻게 하지?");
+            let keep = kept("decision", "결제는", "결제는 바로 한다", "1", "");
+            *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "talk", &[], "", keep)])];
+            hear_real(&db, &bot, Arc::new(Between(past.clone(), between))).unwrap();
+
+            let records = bot.inputs.lock().unwrap()[0]["records"].clone();
+            let excerpts = records["excerpts"].as_array().unwrap();
+            assert_eq!(excerpts.len(), 1, "{records}");
+            let sent = bot.requests.lock().unwrap().join("\n");
+            assert!(sent.contains("하루에 한 번"));
+            let said = json!(db.said(0).unwrap()).to_string();
+            for hidden in ["주문서", "키캡"] {
+                assert!(!sent.contains(hidden) && !said.contains(hidden), "{hidden}");
+            }
+            assert_eq!(past.list().unwrap().pieces.len(), kept_pieces);
+            let refused = akra(&db).0[0].text.contains("적어 두지 못한 것");
+            assert_eq!(refused, kept_pieces == 0);
+            drop(past);
+            std::fs::remove_dir_all(home).unwrap();
+        });
+    }
+}
+
+/// 새 폴더의 첫 말이다. 장부에 아직 없으면 지금 프로젝트가 없다. 위의 폴더나 찾은 프로젝트로 대신하지 않는다.
+#[test]
+fn a_folder_that_is_not_in_the_ledger_yet_is_not_taken_for_another_project() {
+    setup(|db, bot| {
+        let home = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("listen-new-{:x}", rand::random::<u64>()));
+        std::fs::create_dir(&home).unwrap();
+        let talks = [
+            (KEYCAP, "talk-1", "결제 저장은 주문서가 먼저이다".to_owned()),
+            (SECRET, "talk-2", "비밀 결제는 새벽에 저장한다".to_owned()),
+        ];
+        let known = || {
+            let mut known = projects();
+            known[0] = project("p-parent", "작업 폴더", "/work");
+            known
+        };
+        let past = real(&home, known, talks);
+        say(&db, "결제 저장은 하루에 한 번 하자");
+        let keep = kept(
+            "decision",
+            "결제는",
+            "결제는 하루에 한 번 저장한다",
+            "1",
+            "",
+        );
+        *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "talk", &[], "", keep)])];
+        hear_real(&db, &bot, past.clone()).unwrap();
+
+        let given = bot.inputs.lock().unwrap()[0]["records"]["projects"].clone();
+        let given = given.as_array().unwrap();
+        assert!(given.iter().any(|it| it["name"] == "키캡"));
+        assert!(given.iter().all(|it| it["now"] == false), "{given:?}");
+        // 적을 곳을 모르면 다른 프로젝트에 적지 않고 알린다.
+        assert!(past.list().unwrap().pieces.is_empty());
+        assert!(akra(&db).0[0].text.contains("적어 두지 못한 것"));
+        drop(past);
+        std::fs::remove_dir_all(home).unwrap();
+    });
+}
+
 /// 설정의 화면이 목록을 읽는다. 대화가 많으면 몇 초가 걸린다. 그동안의 물음도 기록을 받는다.
 #[test]
 fn a_question_does_not_wait_for_a_list_that_is_being_read() {
@@ -1276,7 +1393,7 @@ fn a_question_does_not_wait_for_a_list_that_is_being_read() {
 
         say(&db, "결제 저장은 어떻게 하지?");
         *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "talk", &[], "", json!([]))])];
-        hear(&db, &bot, past).unwrap();
+        hear_real(&db, &bot, past).unwrap();
         assert!(!listing.is_finished());
         let sent = bot.requests.lock().unwrap().join("\n");
         assert!(sent.contains("하루에 한 번"), "{sent}");

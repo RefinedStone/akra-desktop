@@ -687,6 +687,9 @@ impl ProjectContextPort for Refusing {
             _ => self.fake.put_piece(request),
         }
     }
+    fn known(&self) -> ContextResult<Vec<Project>> {
+        self.fake.known()
+    }
     fn status(&self) -> ContextResult<ContextStatus> {
         self.fake.status()
     }

@@ -17,8 +17,8 @@ use crate::application::port::inbound::project_context_port::{
 };
 use crate::domain::akra_work::{Said, Speaker};
 use crate::domain::project_context::{
-    ListedProject, Piece, PieceAuthor, PieceKind, PieceStatus, ProjectCandidate, ProjectPlace,
-    ReadPiece, SourceKind, TalkExcerpt, TalkProvider,
+    Piece, PieceAuthor, PieceKind, PieceStatus, Project, ProjectCandidate, ProjectPlace, ReadPiece,
+    SourceKind, TalkExcerpt, TalkProvider,
 };
 
 /// 기록을 기다리는 시간이다. 넘으면 기록 없이 답한다.
@@ -308,7 +308,7 @@ struct GivenExcerpt {
 
 impl Records {
     fn new(
-        projects: &[ListedProject],
+        projects: &[Project],
         now: Option<String>,
         found: Vec<(Question, FindResponse)>,
     ) -> Self {
@@ -322,7 +322,7 @@ impl Records {
             now,
             generations: projects
                 .iter()
-                .map(|listed| (listed.project.id.clone(), listed.project.generation))
+                .map(|project| (project.id.clone(), project.generation))
                 .collect(),
         };
         let (mut pieces, mut excerpts) = (Vec::new(), Vec::new());
@@ -658,11 +658,9 @@ impl Reader {
         questions: Vec<Question>,
     ) -> Past {
         let records = self.call(port, wait, move |port| {
-            if !port.status()?.enabled {
-                return Err(ProjectContextError::Disabled);
-            }
-            // 세대를 먼저 읽는다: 찾는 동안 잊은 프로젝트에는 적지 못한다.
-            let projects = port.list()?.projects;
+            // 세대를 먼저 읽는다: 찾는 동안 잊은 프로젝트에는 적지 못한다. 잠금은 여기서 보지 않는다: `find` 가 부를
+            // 때마다 장부에서 새로 읽는다.
+            let projects = port.known()?;
             let now = project_of(&projects, &folders);
             let mut found = Vec::new();
             for question in questions {
@@ -742,7 +740,7 @@ pub(super) fn is_note(said: &Said) -> bool {
 
 /// 자리가 바로 그 폴더이고 그런 프로젝트가 하나뿐일 때만 지금 프로젝트이다. 지금 프로젝트는 잠겨 있어도 보이므로 상위
 /// 폴더로 짐작하거나 여럿 가운데 고르지 않는다.
-fn project_of(projects: &[ListedProject], folders: &[String]) -> Option<String> {
+fn project_of(projects: &[Project], folders: &[String]) -> Option<String> {
     let here = |place: &ProjectPlace| {
         let (ProjectPlace::Repository {
             workspace: path, ..
@@ -752,7 +750,7 @@ fn project_of(projects: &[ListedProject], folders: &[String]) -> Option<String> 
             .iter()
             .any(|folder| Path::new(folder) == Path::new(path))
     };
-    let mut projects = projects.iter().map(|listed| &listed.project);
+    let mut projects = projects.iter();
     let project = projects.find(|project| project.places.iter().any(here))?;
     let only = !projects.any(|project| project.places.iter().any(here));
     only.then(|| project.id.clone())

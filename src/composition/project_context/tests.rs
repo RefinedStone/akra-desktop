@@ -848,6 +848,53 @@ fn turning_on_waits_for_codex_to_start_and_turning_off_never_does() {
     assert!(!context.status().unwrap().enabled);
 }
 
+/// 물음이 부르는 것이다. 장부만 읽어 바로 답하고, 밖에서 생긴 대화는 그 뒤에 찾는다. 턴이 도는 동안에도 찾는다.
+#[test]
+fn a_question_does_not_wait_for_the_sources_and_new_talks_from_outside_are_found_after_it() {
+    let world = World::new();
+    world.turn_on();
+    world.collected(3);
+    let context = world.context();
+    let named = |name: &str| {
+        let known = context.known().unwrap();
+        known.into_iter().any(|it| it.name == name)
+    };
+    let found = |name: &str| {
+        let deadline = Instant::now() + LONG;
+        while !context
+            .sources
+            .store
+            .projects()
+            .unwrap()
+            .iter()
+            .any(|it| it.name == name)
+        {
+            assert!(Instant::now() < deadline, "{name}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let (listing, release) = hold(&world.codex.listing);
+    world.say("talk-tea", "sample-tea", &["녹차는 따뜻하게 우립니다"]);
+    let started = Instant::now();
+    assert!(!named("sample-tea"));
+    listing.recv_timeout(LONG).unwrap();
+    // 원본의 목록이 아직 답하지 않았다.
+    assert!(named("sample-booking") && !named("sample-tea"));
+    assert!(started.elapsed() < Duration::from_secs(1));
+    drop(release);
+    found("sample-tea");
+    world.collected(4);
+    assert_eq!(world.texts("녹차"), ["녹차는 따뜻하게 우립니다"]);
+
+    let watched = context.observe_turns(world.turns.clone());
+    let turn = watched.observe_connection();
+    turn.thread_snapshot("talk-seat", &world.folder("sample-booking"), Some(true));
+    world.say("talk-cake", "sample-cake", &["케이크는 화요일에 굽습니다"]);
+    assert!(!named("sample-cake"));
+    found("sample-cake");
+    assert!(world.texts("케이크").is_empty());
+}
+
 #[test]
 fn a_running_turn_holds_reading_until_it_ends_or_its_connection_does() {
     let world = World::new();
