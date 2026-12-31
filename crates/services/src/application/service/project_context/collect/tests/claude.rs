@@ -72,6 +72,25 @@ fn without_consent_the_records_are_not_even_listed() {
 }
 
 #[test]
+fn a_project_that_locks_itself_is_told_once_and_only_when_it_was_added() {
+    for (forgets, locks) in [(false, 1), (true, 0)] {
+        let (s, f) = two_projects(true);
+        consent(&f, true);
+        if forgets {
+            // 목록을 만드는 동안 사람이 잊었다. 넣지 않으므로 잠긴 것도 없다.
+            let fake = f.clone();
+            let forget: Hook = Arc::new(move || {
+                ProjectContextStorePort::forget(&*fake, "memo", 1, &[]).unwrap();
+            });
+            *f.on_add.lock().unwrap() = Some(forget);
+        }
+        listed(&s, status(&f)).unwrap();
+        finish(&s);
+        assert_eq!(f.data.lock().unwrap().locks, locks);
+    }
+}
+
+#[test]
 fn before_turning_on_the_claude_projects_can_be_chosen_without_reading_a_word() {
     let (s, f) = two_projects(false);
     let asked = ContextStatus {

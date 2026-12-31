@@ -8,7 +8,7 @@ use crate::application::port::outbound::thread_transcript_port::ThreadTextFragme
 use crate::domain::project_context::{ContextStatus, Lend, Piece, PieceRef};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
-type Hook = Arc<dyn Fn() + Send + Sync>;
+pub(super) type Hook = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Default)]
 pub(super) struct Data {
@@ -31,6 +31,8 @@ pub(super) struct Data {
     pub adds: Vec<String>,
     pub reject: BTreeSet<String>,
     pub index_reads: usize,
+    /// 스스로 잠겼다고 들은 수이다.
+    pub locks: usize,
 }
 
 #[derive(Default)]
@@ -340,6 +342,7 @@ pub(super) fn add_talk(
 pub(super) fn collector(fake: &Arc<Fake>) -> Arc<ProjectContextCollectService> {
     let idle = fake.clone();
     let clock = fake.clone();
+    let told = fake.clone();
     Arc::new(ProjectContextCollectService::new(
         fake.clone(),
         fake.clone(),
@@ -365,7 +368,7 @@ pub(super) fn collector(fake: &Arc<Fake>) -> Arc<ProjectContextCollectService> {
             now_ms: Box::new(move || {
                 1_800_000_000_000 + clock.passed.load(Ordering::SeqCst) * 1000
             }),
-            locked: Box::new(|| {}),
+            locked: Box::new(move || told.data.lock().unwrap().locks += 1),
         },
     ))
 }
