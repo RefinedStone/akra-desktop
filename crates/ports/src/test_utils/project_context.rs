@@ -22,8 +22,10 @@ pub struct FakeContextState {
     /// 이 이름의 읽기 (`status`, `lends`, `list`, `known`, `find`) 는 실패한다.
     pub fails: Option<&'static str>,
     /// 이 이름의 읽기 (`known`, `find`, `lends`) 바로 뒤에 한 번 바꾼다. 부르는 쪽은 바꾸기 전의 것으로 글을 준비한다.
-    pub after: Option<(&'static str, fn(&mut FakeContextState))>,
+    pub after: Option<(&'static str, FakeContextChange)>,
 }
+
+pub type FakeContextChange = fn(&mut FakeContextState);
 
 impl FakeContextState {
     fn reads(&self, name: &str) -> ContextResult<()> {

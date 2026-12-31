@@ -5,7 +5,9 @@ use akra_outbound::adapter::outbound::db::sqlite_project_context_store::SqlitePr
 use akra_outbound::adapter::outbound::db::sqlite_talk_index::SqliteTalkIndex;
 use akra_ports::application::port::inbound::project_context_port::*;
 use akra_ports::application::port::outbound::talk_index_port::TalkIndexPort;
-use akra_ports::test_utils::project_context::{FakeContextState, FakeProjectContext};
+use akra_ports::test_utils::project_context::{
+    FakeContextChange, FakeContextState, FakeProjectContext,
+};
 use akra_services::application::service::akra_work::give_back::GiveBackService;
 use akra_services::application::service::project_context::pieces::{
     ContextInputs, ProjectContextService, Source,
@@ -1426,7 +1428,7 @@ fn a_mark_that_also_names_the_current_project_does_not_hide_the_lock_of_the_othe
         let project = projects.find(|it| it.project.id == id).unwrap();
         project.project.locked = true;
     }
-    let changes: [(fn(&mut FakeContextState), bool); 2] = [
+    let changes: [(FakeContextChange, bool); 2] = [
         (|state| lock(state, "here-12345678"), true),
         (
             |state| {

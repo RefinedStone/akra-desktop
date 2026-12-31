@@ -355,12 +355,12 @@ fn a_repository_is_found_with_the_ids_of_its_project_before_and_after_it_has_an_
     let listed = || projects(&[&main]).remove(0);
     let before = listed();
     let found = ProjectPlacesAdapter.repository(&linked).unwrap();
-    assert_eq!(found.ids, [before.project.id.clone()]);
+    assert_eq!(found.ids, std::slice::from_ref(&before.project.id));
     assert_eq!([found.place], *before.project.places);
     assert!(before.old_ids.is_empty());
     identify(&main);
     let after = listed();
-    assert_eq!(after.old_ids, [before.project.id.clone()]);
+    assert_eq!(after.old_ids, std::slice::from_ref(&before.project.id));
     let found = ProjectPlacesAdapter.repository(&linked).unwrap();
     assert_eq!(found.ids, [after.project.id, before.project.id]);
     assert_eq!([&found.place], [&after.project.places[0]]);
