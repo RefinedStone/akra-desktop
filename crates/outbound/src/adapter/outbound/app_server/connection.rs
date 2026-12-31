@@ -990,6 +990,9 @@ fn app_server_command_with_environment(
                 // 사용자가 설치한 skill 의 이름과 폴더 경로가 모델로 간다.
                 "skills.include_instructions=false",
                 "-c",
+                // 사용자의 알림 프로그램이 턴마다 불려 보낸 글을 받는다. `features.hooks` 와 따로이다.
+                "notify=[]",
+                "-c",
                 "web_search=\"disabled\"",
                 "-c",
                 "model_provider=\"openai\"",

@@ -24,6 +24,7 @@ assert 'web_search="disabled"' in sys.argv
 assert 'model_provider="openai"' in sys.argv
 assert "skills.include_instructions=false" in sys.argv
 assert "features.multi_agent_v2=false" in sys.argv
+assert "notify=[]" in sys.argv
 assert 'chatgpt_base_url="https://chatgpt.com/backend-api/"' in sys.argv
 assert not any(arg.startswith("openai_base_url=") for arg in sys.argv)
 assert all(f"features.{feature}=false" in sys.argv for feature in features)
