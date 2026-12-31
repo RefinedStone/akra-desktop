@@ -40,6 +40,9 @@ fn isolated_root() -> Result<PathBuf> {
     ensure!(std::env::var("AKRA_DOTS_CLOUD").as_deref() == Ok("1"));
     ensure!(std::env::var("HTTPS_PROXY").as_deref() == Ok("http://127.0.0.1:9"));
     for key in [
+        "AKRA_CHATS_CODEX_HOME",
+        "AKRA_DESKTOP_GATEWAY",
+        "GH_CONFIG_DIR",
         "OPENAI_API_KEY",
         "CODEX_API_KEY",
         "GITHUB_TOKEN",
@@ -56,6 +59,15 @@ fn isolated_root() -> Result<PathBuf> {
             .canonicalize()?
             == root.join("bin")
     );
+    ensure!(
+        root.join(if cfg!(windows) {
+            "bin/gh.exe"
+        } else {
+            "bin/gh"
+        })
+        .is_file()
+    );
+    ensure!(root.join("home/api").is_file());
     let directory = root.join("effects");
     ensure!(
         directory.canonicalize()? == directory
@@ -86,6 +98,10 @@ async fn serve() -> Result<()> {
             .is_ok()
     );
     crate::adapter::inbound::gateway::run_with_args(vec![]).await
+}
+
+pub(in crate::composition) fn fixture_directory() -> Option<&'static Path> {
+    Some(&WORLD.get()?.directory)
 }
 
 pub(in crate::composition) fn dots() -> Option<Arc<dyn DotsPort>> {
@@ -148,6 +164,10 @@ impl WorldPorts {
             match fs::read(&response) {
                 Ok(bytes) => {
                     let answer: Value = serde_json::from_slice(&bytes)?;
+                    ensure!(
+                        answer.get("id") == Some(&Value::String(id.clone())),
+                        "wrong response for {id}"
+                    );
                     if let Some(error) = answer.get("error") {
                         bail!("{method}: {error}");
                     }
@@ -477,7 +497,8 @@ fn requests_wait_independently_and_a_restart_cannot_receive_an_earlier_response(
         assert_eq!(request["input"]["id"], request["method"]);
         fs::write(
             file(n, "part"),
-            json!({"result":request["method"]}).to_string(),
+            json!({"id":format!("{}-{n}",std::process::id()),"result":request["method"]})
+                .to_string(),
         )?;
         fs::rename(file(n, "part"), file(n, "response"))?;
     }
@@ -490,6 +511,33 @@ fn requests_wait_independently_and_a_restart_cannot_receive_an_earlier_response(
             .is_err()
     );
     assert!(!file(3, "request").try_exists()?);
+    let canceled = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| ports.wait("waiting", Value::Null, WAIT, &canceled));
+        while !file(3, "request").exists() && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        canceled.store(true, Ordering::Release);
+        assert!(
+            waiting
+                .join()
+                .unwrap()
+                .unwrap_err()
+                .to_string()
+                .contains("canceled")
+        );
+    });
+    assert!(file(3, "request").try_exists()?);
+    let late = json!({"id":format!("{}-3",std::process::id()),"result":"late"});
+    fs::write(file(3, "response"), late.to_string())?;
+    fs::write(file(4, "response"), late.to_string())?;
+    assert!(
+        ports
+            .call("later", Value::Null)
+            .unwrap_err()
+            .to_string()
+            .contains("wrong response")
+    );
     Ok(())
 }
 
@@ -503,5 +551,45 @@ fn a_dot_reply_keeps_its_target_and_a_sent_message_keeps_its_request_id() -> Res
     assert_eq!(rows[0].request_id.as_deref(), Some("req-1"));
     assert_eq!(rows[1].reply_to.as_deref(), Some("first"));
     assert_eq!(rows[1].sender_id, "dot-member");
+    Ok(())
+}
+
+#[test]
+fn the_fixture_process_rejects_a_separate_chat_home_before_startup() -> Result<()> {
+    let name = format!("akra-many-{:032x}", rand::random::<u128>());
+    let base = Home(crate::test_utils::platform_safe_temp_dir().join(name));
+    let root = base.0.join("akc.sample");
+    let mut child = std::process::Command::new(std::env::current_exe()?);
+    child.env_clear().current_dir(&root);
+    if let Some(os) = std::env::var_os("SystemRoot") {
+        child.env("SystemRoot", os);
+    }
+    for (key, folder) in [
+        ("AKRA_HOME", "akra"),
+        ("CODEX_HOME", "codex"),
+        ("HOME", "home"),
+        ("CLAUDE_CONFIG_DIR", "claude"),
+        ("TMPDIR", "tmp"),
+        ("TEMP", "tmp"),
+    ] {
+        fs::create_dir_all(root.join(folder))?;
+        child.env(key, root.join(folder));
+    }
+    let result = child
+        .args([
+            "--ignored",
+            "--exact",
+            "composition::akra_work::tests::many_gateway::serve",
+            "--nocapture",
+        ])
+        .env("AKRA_DOTS_CLOUD", "1")
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .env("AKRA_CHATS_CODEX_HOME", base.0.join("outside"))
+        .output()?;
+    assert!(!result.status.success());
+    let log = String::from_utf8_lossy(&result.stderr).to_string()
+        + &String::from_utf8_lossy(&result.stdout);
+    assert!(log.contains("unexpected AKRA_CHATS_CODEX_HOME"), "{log}");
+    assert!(!log.contains("akra-gateway listening"));
     Ok(())
 }
