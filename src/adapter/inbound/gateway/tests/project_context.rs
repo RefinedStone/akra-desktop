@@ -159,6 +159,8 @@ async fn disabled_lists_only_folders_and_refuses_all_other_work() {
             PROJECT_STATUS_METHOD | PROJECT_CONFIGURE_METHOD | PROJECT_CLAUDE_METHOD => {
                 assert_eq!(reply["result"], example["result"])
             }
+            // The user can delete the downloaded model while the context is off. No text is read with it then.
+            PROJECT_MODEL_METHOD => assert_eq!(reply["result"], example["result"]),
             PROJECT_LIST_METHOD => {
                 assert!(!example["result"]["pieces"].as_array().unwrap().is_empty());
                 assert_eq!(reply["result"]["projects"], example["result"]["projects"]);
@@ -167,14 +169,10 @@ async fn disabled_lists_only_folders_and_refuses_all_other_work() {
             _ => assert_eq!(reply["error"], CONTRACT["disabled"]["error"], "{key}"),
         }
     }
-    assert!(
-        probe
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .all(|(key, _)| matches!(*key, "status" | "configure" | "setClaude" | "list"))
-    );
+    assert!(probe.calls.lock().unwrap().iter().all(|(key, _)| matches!(
+        *key,
+        "status" | "configure" | "setClaude" | "list" | "model"
+    )));
 }
 
 #[tokio::test]
