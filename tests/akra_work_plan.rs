@@ -1330,7 +1330,10 @@ fn a_missing_question_becomes_a_past_decision_with_exact_snapshot_and_no_extra_c
     );
     assert_eq!(world.calls().len(), 1);
     assert!(work.questions.is_empty());
-    assert!(work.sheet.last().unwrap().folded);
+    let summary = work.sheet.last().unwrap();
+    assert!(summary.folded);
+    let summary = serde_json::to_string(summary).unwrap();
+    assert!(summary.contains(&decision.id) && !summary.contains("샘플은 로컬에 둔다."));
     let state = world.context.as_ref().unwrap().state.lock().unwrap();
     assert_eq!(state.lends.len(), 1);
     assert_eq!(state.lends[0].piece.source_version.as_deref(), Some("v1"));
@@ -1524,7 +1527,11 @@ fn locked_other_projects_do_not_reach_the_bot_but_a_local_locked_project_stays_l
         }
         world.step().unwrap();
         if current {
-            assert!(world.work().decisions[0].locked);
+            let work = world.work();
+            assert!(work.decisions[0].locked);
+            // 새로 답을 보이는 접힌 자리에도 잠긴 답은 없다.
+            let summary = serde_json::to_string(work.sheet.last().unwrap()).unwrap();
+            assert!(summary.contains("past-summary") && !summary.contains(&work.decisions[0].id));
             assert_eq!(world.calls().len(), 1);
         } else {
             assert_eq!(
