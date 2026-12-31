@@ -1948,7 +1948,8 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   knows the project.
   The first call gets at most 10 excerpts and 6,000 characters of input. When the first answer does not cover all that
   was asked, or asks which project is meant, the bot gives other words and Akra searches once more. The second answer
-  replaces the first one, also when the first one cited a record. A decision and a new work are not searched again.
+  replaces the first one, also when the first one cited a record. The second call gets the kept pieces of the first call
+  again, and excerpts that the other words find. A decision and a new work are not searched again.
   Only this second call gets up to 20 more excerpts and 16,000 characters. Each excerpt names its project.
   It gives matching pieces to the bots that build a work, records what each attempt read, and asks before it gives a
   piece of a locked project.

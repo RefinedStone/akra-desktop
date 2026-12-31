@@ -501,6 +501,69 @@ fn the_wider_search_reaches_other_projects_but_not_a_locked_one() {
     assert!(secret(&records.service.find_more(granted).unwrap()));
 }
 
+/// 처음에 준 조각은 검색어와 낱말이 하나도 겹치지 않아도 다시 준다. 검색어의 조각은 그 뒤에 붙는다. 처음의 조각이
+/// 있어도 없어도 토막은 같다.
+#[test]
+fn the_wider_search_gives_the_first_pieces_again() {
+    let kept = |project, ask: &str, text: &str| (project, ask.to_owned(), text.to_owned());
+    let pieces = [
+        kept(2, "배송비는 누가 내나", "묶음이면 배송비를 가게가 낸다"),
+        kept(1, "환불은 언제까지 하나", "환불은 사흘 전까지 한다"),
+        kept(1, "정원은 몇 명인가", "정원은 여덟 명이다"),
+    ];
+    let mut talks = vec![(2, vec!["배송비는 손님이 내게 하자".to_owned()])];
+    talks.extend((0..12).map(|at| (at % 2, vec![format!("환불 {at}번은 이레 안에 하자")])));
+    let request = FindRequest {
+        terms: vec!["환불".into()],
+        ..find("배송비가 뭐였지?")
+    };
+    let first = Records::new(&talks, &pieces);
+    let first = first.service.find(find(&request.query)).unwrap();
+    let more = |pieces: &[_]| {
+        let records = Records::new(&talks, pieces);
+        records.service.find_more(request.clone()).unwrap()
+    };
+    let (with, without) = (more(&pieces), more(&pieces[1..]));
+    let texts = |found: &FindResponse| -> Vec<_> {
+        let pieces = found.pieces.iter().map(|it| it.text.clone());
+        pieces.collect()
+    };
+    assert_eq!(texts(&first), [pieces[0].2.clone()]);
+    assert_eq!(texts(&with), [pieces[0].2.clone(), pieces[1].2.clone()]);
+    let named = |found: &FindResponse, project: usize| {
+        let mut names = found.candidates.iter().map(|it| it.name.as_str());
+        names.any(|it| it == PROJECTS[project])
+    };
+    // 조각의 프로젝트가 검색어의 후보에 없으면 뒤에 붙는다.
+    assert!(named(&with, 2) && !named(&without, 2));
+    assert_eq!(with.excerpts, without.excerpts);
+    assert_eq!((with.omitted, without.omitted), (0, 0));
+}
+
+/// 검색어로는 상한 밖에 있던 조각이 처음의 조각으로 들어오면, 뺀 수에서도 빠진다.
+#[test]
+fn a_piece_that_comes_back_is_no_longer_counted_as_left_out() {
+    let kept = |at: usize| {
+        let about = if at < 10 { "이레" } else { "배송비" };
+        let line = format!("환불 {at}번 {about}");
+        (1, line.clone(), line)
+    };
+    let said = ["배송비는 손님이 내게 하자", "환불은 이레 안에 하자"];
+    let talks = [(1, said.map(str::to_owned).to_vec())];
+    let records = Records::new(&talks, &(0..12).map(kept).collect::<Vec<_>>());
+    let request = FindRequest {
+        terms: ["환불", "이레"].map(str::to_owned).to_vec(),
+        ..find("배송비가 뭐였지?")
+    };
+    let first = records.service.find(find(&request.query)).unwrap();
+    let by_terms = records.service.find(request.clone()).unwrap();
+    let more = records.service.find_more(request).unwrap();
+    assert_eq!((first.pieces.len(), by_terms.pieces.len()), (2, 10));
+    assert_eq!(by_terms.omitted, 2);
+    assert_eq!((more.pieces.len(), more.omitted), (12, 0));
+    assert_eq!(more.pieces[..2], first.pieces);
+}
+
 /// 뜻 없이 긴 말이다. 토막은 400자이다.
 fn long_line(talk: usize, at: usize) -> String {
     format!("{talk}호 {at}째 영수증을 {}", "본다 ".repeat(150))
