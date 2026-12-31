@@ -208,9 +208,12 @@ impl AkraWorkHost {
         let Ok(names) = port.locked_names() else {
             tracing::warn!("the locked projects are not known; the sourced answers are left out");
             // 맥락의 장부가 상해도 다른 답은 읽을 수 있어야 한다.
-            for said in answers.filter(|it| !it.read_pieces.is_empty()) {
-                said.text = UNCHECKED.to_owned();
-                said.read_pieces.clear();
+            for said in answers {
+                said.project_candidates.clear();
+                if !said.read_pieces.is_empty() {
+                    said.text = UNCHECKED.to_owned();
+                    said.read_pieces.clear();
+                }
             }
             return;
         };
