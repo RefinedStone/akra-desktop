@@ -80,6 +80,45 @@ fn beginnings_left<'a>(home: &Home, talks: &'a [IndexedTalk]) -> BTreeSet<&'a st
         .collect()
 }
 
+/// Ten messages. The words of every project begin alike, so they are next to each other in the word list. The mark
+/// follows.
+fn invented(dice: &mut StdRng, project: &str, mark: &str, turn: usize) -> Vec<IndexedTalk> {
+    let mut letters = |count| -> String { (0..count).map(|_| dice.gen_range('b'..='p')).collect() };
+    let line = |at| {
+        let words: Vec<_> = (0..12).map(|_| letters(2) + mark + &letters(5)).collect();
+        let mut talk = talk(project, &format!("{turn}-{at}"), &words.join(" "));
+        talk.source_id = format!("source-{project}-{turn}");
+        talk
+    };
+    (0..10).map(line).collect()
+}
+
+/// Reads eighty messages, and some of them again after they became longer.
+fn read_project(index: &SqliteTalkIndex, dice: &mut StdRng, at: usize) -> Vec<IndexedTalk> {
+    let (name, mark) = (format!("orchard-{at}"), format!("x{at}"));
+    let mut read = Vec::new();
+    for turn in 0..8 {
+        for (name, mark) in [("harbor", "qq"), (&name, &mark)] {
+            let talks = invented(dice, name, mark, at * 10 + turn);
+            index.put(&talks, &checkpoint(&talks[0])).unwrap();
+            read.extend(talks.into_iter().filter(|it| it.project_id != "harbor"));
+        }
+    }
+    for talk in read.iter_mut().step_by(3) {
+        talk.text = format!("{0} {0}", talk.text);
+        put(index, talk);
+    }
+    read
+}
+
+fn forget_project(at: usize) -> ForgottenProject {
+    ForgottenProject {
+        project_id: format!("orchard-{at}"),
+        generation: 1,
+        source_ids: vec![],
+    }
+}
+
 /// SQLite can keep a part of a deleted text: the border between two pages of the word list, and the empty part of a
 /// page that was divided. Each step looks at a new state of the word list.
 #[test]
@@ -87,80 +126,33 @@ fn no_part_of_a_forgotten_word_stays_in_the_file() {
     let home = Home::new();
     let index = home.open();
     let mut dice = StdRng::seed_from_u64(7);
-    // The words of every project begin alike, so they are next to each other in the word list. The mark follows.
-    let mut talks = |project: &str, mark: &str, turn: usize| -> Vec<_> {
-        let letters = |dice: &mut StdRng, count| -> String {
-            (0..count).map(|_| dice.gen_range('b'..='p')).collect()
-        };
-        let mut word = || {
-            let begin = letters(&mut dice, 2);
-            begin + mark + &letters(&mut dice, 5)
-        };
-        let line = |at| {
-            let words: Vec<_> = (0..12).map(|_| word()).collect();
-            let mut talk = talk(project, &format!("{turn}-{at}"), &words.join(" "));
-            talk.source_id = format!("source-{project}-{turn}");
-            talk
-        };
-        (0..10).map(line).collect()
-    };
-    for project in 0..5 {
-        let (name, mark) = (format!("orchard-{project}"), format!("x{project}"));
-        let mut forgotten = Vec::new();
-        for turn in 0..8 {
-            for (name, mark) in [("harbor", "qq"), (&name, &mark)] {
-                let read = talks(name, mark, project * 10 + turn);
-                index.put(&read, &checkpoint(&read[0])).unwrap();
-                forgotten.extend(read.into_iter().filter(|it| it.project_id != "harbor"));
-            }
-        }
-        // These were read again after they became longer.
-        for talk in forgotten.iter_mut().step_by(3) {
-            talk.text = format!("{0} {0}", talk.text);
-            index
-                .put(std::slice::from_ref(talk), &checkpoint(talk))
-                .unwrap();
-        }
-        assert!(!beginnings_left(&home, &forgotten).is_empty());
-        let marker = ForgottenProject {
-            project_id: name,
-            generation: 1,
-            source_ids: vec![],
-        };
-        index.forget(&marker).unwrap();
-        let left = beginnings_left(&home, &forgotten);
-        assert!(left.is_empty(), "{project}: {left:?}");
+    for at in 0..5 {
+        let talks = read_project(&index, &mut dice, at);
+        assert!(!beginnings_left(&home, &talks).is_empty());
+        index.forget(&forget_project(at)).unwrap();
+        let left = beginnings_left(&home, &talks);
+        assert!(left.is_empty(), "{at}: {left:?}");
     }
 }
 
-/// The program can stop after the talks are gone and before the file is written again.
+/// The program can stop after the messages are gone and before the file is written again. The ledger then gives the
+/// same forget to the index when it opens.
 #[test]
-fn a_forget_that_stopped_is_finished_and_keeps_new_talks() {
+fn a_forget_that_stopped_is_finished_after_a_restart_and_keeps_new_messages() {
     let home = Home::new();
     let index = home.open();
-    put(&index, &talk("orchard", "old", "결제"));
-    let forgotten = ForgottenProject {
-        project_id: "orchard".into(),
-        generation: 1,
-        source_ids: vec![],
-    };
-    index.forget(&forgotten).unwrap();
-    let finished = |tx: &Transaction<'_>| -> Result<Option<u64>> {
-        let marker = "SELECT forgotten_generation FROM generations";
-        Ok(tx.query_row(marker, [], |row| row.get(0))?)
-    };
-    let stop = |tx: &Transaction<'_>| -> Result<()> {
-        tx.execute("UPDATE generations SET forgotten_generation=NULL", [])?;
-        Ok(())
-    };
-    index
-        .transact(TransactionBehavior::Immediate, stop)
-        .unwrap();
-    let mut fresh = talk("orchard", "fresh", "배송");
+    let talks = read_project(&index, &mut StdRng::seed_from_u64(7), 0);
+    assert!(index.delete_forgotten(&forget_project(0)).unwrap());
+    drop(index);
+    assert!(!beginnings_left(&home, &talks).is_empty());
+
+    let index = home.open();
+    let mut fresh = talk("orchard-0", "fresh", "배송");
     fresh.generation = 1;
     put(&index, &fresh);
-    index.forget(&forgotten).unwrap();
-    assert_eq!(find(&index, &["orchard"], "배송").len(), 1);
-    let read = index.transact(TransactionBehavior::Deferred, finished);
-    assert_eq!(read.unwrap(), Some(1));
+    index.forget(&forget_project(0)).unwrap();
+    let left = beginnings_left(&home, &talks);
+    assert!(left.is_empty(), "{left:?}");
+    assert_eq!(find(&index, &["orchard-0"], "배송").len(), 1);
+    assert!(!index.delete_forgotten(&forget_project(0)).unwrap());
 }
