@@ -124,6 +124,36 @@ it("asks for Claude Code conversations while choosing, reads the list again, and
   expect(g.sent(methods.setClaude)).toHaveLength(2);
 });
 
+it("does not turn on before the person can see the Claude Code projects", async () => {
+  const g = setup({ ...contract.methods.status.result });
+  await settle();
+  g.source.begin();
+  await settle();
+  g.source.pick(["a"], true);
+  // 새 목록이 늦다.
+  let done = () => {};
+  g.answer((method) => method === methods.list ? new Promise((resolve) => { done = () => resolve(undefined); }) : undefined);
+  await g.source.readClaude(true);
+  await settle();
+  await g.source.turnOn();
+  expect([g.view().projects, g.view().doing, g.sent(methods.configure)]).toEqual([null, null, []]);
+  // 새 목록을 읽지 못했다.
+  g.answer((method) => { if (method === methods.list) throw new JsonRpcError(-32603, "project storage error"); });
+  done();
+  await g.source.readClaude(false);
+  await g.source.readClaude(true);
+  await settle();
+  await g.source.turnOn();
+  expect([g.view().projects, g.view().unread, g.sent(methods.configure)]).toEqual([null, true, []]);
+  // 읽은 뒤에는 고른 것이 그대로이고 켤 수 있다.
+  g.answer(() => undefined);
+  g.server.projects = [...g.server.projects, project("claude-only")];
+  await g.source.refresh();
+  g.source.pick(["claude-only"], true);
+  await g.source.turnOn();
+  expect(g.sent(methods.configure)).toEqual([{ enabled: true, lockedProjects: ["a", "claude-only"] }]);
+});
+
 it("takes back an answer that was left without turning context on, before it reads the list", async () => {
   // 닫으면 거둔다.
   const g = setup({ ...contract.methods.status.result });
@@ -171,6 +201,7 @@ it("keeps the answer when the settings close while context turns on", async () =
   g.source.begin();
   await settle();
   await g.source.readClaude(true);
+  await settle();
   let done = () => {};
   g.answer((method) => method === methods.configure ? new Promise((resolve) => { done = () => resolve(undefined); }) : undefined);
   void g.source.turnOn();
