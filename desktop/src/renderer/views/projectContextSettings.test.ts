@@ -38,7 +38,7 @@ function setup(first: ContextStatus = { enabled: false, progress: progress("read
   });
   const source = openContextSettings(useContextLink.getState().link!);
   opened.push(source);
-  return { server, calls, source, unlink, view: () => source.getSnapshot()!, notify: () => notify(PROJECT_CHANGED),
+  return { server, calls, source, unlink, link: useContextLink.getState().link, view: () => source.getSnapshot()!, notify: () => notify(PROJECT_CHANGED),
     answer(next: typeof answer) { answer = next; }, sent: (method: string) => calls.filter((call) => call.method === method).map((call) => call.params) };
 }
 const settle = () => vi.advanceTimersByTimeAsync(0);
@@ -145,6 +145,17 @@ it("does not turn on before the person can see the Claude Code projects", async 
   await settle();
   await g.source.turnOn();
   expect([g.view().projects, g.view().unread, g.sent(methods.configure)]).toEqual([null, true, []]);
+  // 답이 Gateway 에 갔는지 모르고, 다시 읽지도 못했다.
+  const lost = setup({ ...contract.methods.status.result });
+  await settle();
+  lost.source.begin();
+  await settle();
+  lost.answer((method, params) => { if (method === methods.setClaude) lost.server.status = { ...lost.server.status, claudeTalks: params.read }; throw new Error("lost"); });
+  await lost.source.readClaude(true);
+  lost.answer(() => undefined);
+  await lost.source.turnOn();
+  expect([lost.server.status.claudeTalks, lost.sent(methods.configure)]).toEqual([true, []]);
+  useContextLink.setState({ link: g.link });
   // 읽은 뒤에는 고른 것이 그대로이고 켤 수 있다.
   g.answer(() => undefined);
   g.server.projects = [...g.server.projects, project("claude-only")];
