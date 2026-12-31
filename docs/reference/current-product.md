@@ -2012,12 +2012,10 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   `.git/akra-repository-id`, the same file that Akra writes when it opens a repository. Nothing is written for a project
   that Akra locked itself. Where the file cannot be written, and for a folder without Git, the lock is for that folder
   only. A copy of the whole folder is the same project. A new clone is another project.
-- On Windows a copied folder takes the permissions of its new place, so other users may be able to change that file. Such
-  a copy is in the locked or forgotten project of the file, but the file never frees a folder that is locked or
-  forgotten itself. When the folder and the file tell two projects, a forgotten one comes first, then a locked one, then
-  the project of the folder. When the file has another owner, is not valid, or cannot be read, a new folder is added as a
-  locked project, and the settings show the reason. This is for the context list only: Akra does not open a repository
-  with such a file.
+- On Windows a copied folder takes the permissions of its new place, so other users may be able to change that file. Akra
+  does not trust the file then, and also not when it has another owner or is not valid. Such a copy is not the same
+  project: a folder that Akra sees for the first time is added as a locked project, and the settings show the reason. The
+  user can unlock it. A copy of a forgotten repository does not appear.
 - Limits: a ledger or index that cannot be read is an error (`project storage error`), not "off" or an empty list;
   the Gateway and conversations continue. The list needs the Codex server, and so do turning context on and
   the Claude Code answer while it is on. Without it they are refused with `project_list_unavailable` and change nothing.

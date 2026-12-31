@@ -1022,7 +1022,6 @@ fn read_repository_incarnation_marker(common_dir: &Path) -> Result<Option<Reposi
 }
 
 /// 맥락의 목록이 본 식별자이다.
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ListedRepositoryIdentity {
     Missing,
     /// 사용자만 바꿀 수 있다.
