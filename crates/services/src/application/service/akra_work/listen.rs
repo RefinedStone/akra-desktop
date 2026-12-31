@@ -2,6 +2,7 @@
 //! listener. No lock on the ledger is held during a model call.
 mod card;
 mod decisions;
+pub mod many;
 mod records;
 mod repository;
 mod search;
@@ -266,7 +267,12 @@ impl ListenService {
             .filter(|s| s.who == Speaker::Akra)
             .flat_map(|s| s.answers.iter().copied())
             .collect();
-        said.retain(|s| s.who == Speaker::Me && !answered.contains(&s.number));
+        // 조각의 단추로 고른 말은 그 자리에서 이미 일과 함께 저장했다.
+        said.retain(|s| {
+            s.who == Speaker::Me
+                && !answered.contains(&s.number)
+                && !(s.project_id.is_some() && s.question_number.is_some() && s.work_id.is_some())
+        });
         said
     }
 
@@ -602,6 +608,53 @@ impl ListenService {
         Ok(works)
     }
 
+    fn work_card(&self, work: &Work, locks: &Locks<'_>, speech: &str) -> Result<Option<Card>> {
+        let closed = card::closed(work);
+        let attempts = self.ledger.attempts(Some(&work.id))?;
+        // 잠금을 읽지 못해도 사람의 말은 듣는다. 지난 답을 본 봇의 글은 모두 뺀다.
+        let unclean = (locks.unclean(work, &attempts))
+            .or_else(|_| Locks::new(None).unclean(work, &attempts))?;
+        let hidden = work.decisions.iter().map(|it| &it.id);
+        let hidden = hidden.filter(|id| unclean.hides(id));
+        let mut card = Card {
+            id: work.id.clone(),
+            closed: closed.then_some(work.stage),
+            goal: cut(&work.goal, 70),
+            bot: None,
+            receipt: String::new(),
+            decisions: vec![],
+            chunks: vec![],
+            omitted: 0,
+            revision: work.revision,
+            hidden: hidden.cloned().collect(),
+            saw: unclean.shows().cloned().collect(),
+            reviewed: Projects::new(),
+        };
+        if !closed {
+            if let Some(latest) = self.ledger.receipts(&work.id)?.pop()
+                && !unclean.saw(&latest.attempt_id)
+            {
+                // 검토한 봇은 변경의 글을 옮겨 적을 수 있다. 짧게 자른 줄은 견줄 수 없으므로 하나라도 닫혔으면 비운다 (#4740).
+                let reviewed = reviewed(&attempts, &latest.attempt_id);
+                if !locks.hides(&reviewed) {
+                    card.receipt = cut(&latest.line, 60);
+                    card.reviewed = reviewed;
+                }
+            }
+            card.bot = attempts
+                .iter()
+                .rev()
+                .find(|a| !a.state.is_closed() && a.state != AttemptState::Passed)
+                .map(|a| a.role);
+            let shown = work.decisions.iter().filter(|d| !d.locked);
+            let shown = shown.filter(|d| !card.hidden.contains(&d.id));
+            card.omitted = shown.count();
+        }
+        Ok(card
+            .fill(&unclean.for_listening(work), speech)?
+            .then_some(card))
+    }
+
     fn batch<'a>(
         &self,
         context: &ListenContext,
@@ -618,54 +671,13 @@ impl ListenService {
         let locks = Locks::new(context.past.as_deref());
         let mut cards = vec![];
         for work in &works {
-            let closed = card::closed(work);
-            let attempts = self.ledger.attempts(Some(&work.id))?;
-            // 잠금을 읽지 못해도 사람의 말은 듣는다. 지난 답을 본 봇의 글은 모두 뺀다.
-            let unclean = (locks.unclean(work, &attempts))
-                .or_else(|_| Locks::new(None).unclean(work, &attempts))?;
-            let hidden = work.decisions.iter().map(|it| &it.id);
-            let hidden = hidden.filter(|id| unclean.hides(id));
-            let mut card = Card {
-                id: work.id.clone(),
-                closed: closed.then_some(work.stage),
-                goal: cut(&work.goal, 70),
-                bot: None,
-                receipt: String::new(),
-                decisions: vec![],
-                chunks: vec![],
-                omitted: 0,
-                revision: work.revision,
-                hidden: hidden.cloned().collect(),
-                saw: unclean.shows().cloned().collect(),
-                reviewed: Projects::new(),
-            };
-            if !closed {
-                if let Some(latest) = self.ledger.receipts(&work.id)?.pop()
-                    && !unclean.saw(&latest.attempt_id)
-                {
-                    // 검토한 봇은 변경의 글을 옮겨 적을 수 있다. 짧게 자른 줄은 견줄 수 없으므로 하나라도 닫혔으면 비운다 (#4740).
-                    let reviewed = reviewed(&attempts, &latest.attempt_id);
-                    if !locks.hides(&reviewed) {
-                        card.receipt = cut(&latest.line, 60);
-                        card.reviewed = reviewed;
-                    }
-                }
-                card.bot = attempts
-                    .iter()
-                    .rev()
-                    .find(|a| !a.state.is_closed() && a.state != AttemptState::Passed)
-                    .map(|a| a.role);
-                let shown = work.decisions.iter().filter(|d| !d.locked);
-                let shown = shown.filter(|d| !card.hidden.contains(&d.id));
-                card.omitted = shown.count();
-            }
             let speech = pending
                 .clone()
                 .filter(|s| s.work_id.as_ref().is_none_or(|id| id == &work.id))
                 .flat_map(|s| s.text.chars().chain([' ']))
                 .take(MAX_INPUT)
                 .collect::<String>();
-            if card.fill(&unclean.for_listening(work), &speech)? {
+            if let Some(card) = self.work_card(work, &locks, &speech)? {
                 cards.push(card);
             }
         }

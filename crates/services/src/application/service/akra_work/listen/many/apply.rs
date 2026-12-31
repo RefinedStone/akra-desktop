@@ -1,0 +1,411 @@
+//! 한 조각에 담을 수 있는 원문은 자기 절과 확인한 공통 조건뿐이다.
+use super::*;
+use crate::application::port::inbound::project_context_port::PutPieceRequest;
+use crate::domain::project_context::{
+    Piece, PieceAuthor, PieceKind, SourceKind, rules::validate_piece,
+};
+
+pub(super) fn reply(answers: Vec<u64>, text: String, at: i64) -> Said {
+    Said {
+        number: 0,
+        who: Speaker::Akra,
+        text,
+        at,
+        work_id: None,
+        workspace: None,
+        answers,
+        read_pieces: vec![],
+        project_candidates: vec![],
+        project_id: None,
+        question_number: None,
+    }
+}
+
+pub(super) fn start(
+    env: &ManyContext<'_>,
+    part: &mut SpeechPart,
+    project: &Project,
+    goal: String,
+) -> Result<Work, RepositoryIssue> {
+    let owner = key(project);
+    let (name, repository) = env.projects.resolve(&owner, None)?;
+    let id = part.id.work_id(part.version);
+    part.state = PartState::Assigned;
+    part.project = Some(owner.clone());
+    part.work_id = Some(id.clone());
+    part.candidates.clear();
+    Ok(Work {
+        id,
+        version: 0,
+        project: name,
+        project_id: Some(owner),
+        repository: Some(repository),
+        goal,
+        check: None,
+        revision: 1,
+        stage: WorkStage::Deciding,
+        decisions: vec![],
+        chunks: vec![],
+        questions: vec![],
+        sheet: vec![],
+        budget: env.budget.clone(),
+    })
+}
+
+pub(super) fn goal<'a>(part: &SpeechPart, others: impl Iterator<Item = &'a SpeechPart>) -> String {
+    let shared = others.filter(|p| {
+        p.id.number == part.id.number
+            && p.id != part.id
+            && p.state == PartState::Answered
+            && clauses::shared(&p.text)
+    });
+    std::iter::once(part.text.as_str())
+        .chain(shared.map(|p| p.text.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 결정으로 보관할 때에도 모델이 줄이거나 바꾼 글, 다른 절의 글은 보관하지 않는다.
+fn reservation(project: &Project, part: &SpeechPart, at: i64) -> Option<PendingPiece> {
+    let id = format!(
+        "said-{}-{}/decision/{}",
+        part.id.number, part.id.order, part.version
+    );
+    let piece = Piece {
+        id: id.clone(),
+        project_id: project.id.clone(),
+        kind: PieceKind::Decision,
+        ask: Some(format!(
+            "사람이 한 말 (말 {}-{})",
+            part.id.number, part.id.order
+        )),
+        text: part.text.clone(),
+        source_kind: SourceKind::Said,
+        source_ref: part.id.number.to_string(),
+        source_version: None,
+        seen_at: at,
+        said_at: Some(at),
+        author: PieceAuthor::Person {},
+        covered_by: None,
+        pinned: false,
+    };
+    validate_piece(&piece).ok()?;
+    Some(PendingPiece {
+        id,
+        request: PutPieceRequest {
+            piece,
+            covers: None,
+            current_project: Some(project.id.clone()),
+            expected_generation: project.generation,
+        },
+    })
+}
+
+impl Hearing<'_> {
+    pub(super) fn unheard(&self, clauses: &[Clause]) -> WorkBatch {
+        WorkBatch {
+            parts: clauses.iter().map(|c| c.part.clone()).collect(),
+            said: vec![reply(
+                self.numbers.clone(),
+                "프로젝트 상태가 바뀌어 아직 듣지 못했습니다. 다시 말씀해 주세요.".into(),
+                self.env.now,
+            )],
+            ..Default::default()
+        }
+    }
+
+    fn ask(&self, part: &mut SpeechPart, clause: &Clause, input: &Input) -> String {
+        part.state = PartState::Asking;
+        part.candidates = self
+            .known
+            .iter()
+            .filter(|p| {
+                input.includes(&p.id) && (clause.named.is_empty() || clause.named.contains(&p.id))
+            })
+            .map(|p| PartCandidate {
+                project: key(p),
+                name: (!p.locked).then(|| p.name.clone()),
+            })
+            .collect();
+        if part.candidates.is_empty() {
+            "어느 프로젝트에 맡길까요? 프로젝트 이름을 함께 말씀해 주세요.".into()
+        } else {
+            "어느 프로젝트에 맡길까요?".into()
+        }
+    }
+
+    /// 모델의 선택만으로는 저장소를 열지 않는다. 모호한 이름에 앞선 프로젝트나 폴더를 대입하지 않는다.
+    fn target(&self, clause: &Clause, input: &Input, turn: &Turn) -> Option<&Project> {
+        let id = turn.project.as_str();
+        if !input.includes(id) {
+            return None;
+        }
+        let grounded = match clause.named.as_slice() {
+            [only] => only == id,
+            [] => {
+                let question = input
+                    .works
+                    .iter()
+                    .find(|w| w.card.id == turn.work_id && w.project == id);
+                let pointing = [
+                    "그거",
+                    "그 일",
+                    "그곳",
+                    "거기",
+                    "이어서",
+                    "방금",
+                    "그 프로젝트",
+                ]
+                .iter()
+                .any(|s| turn.text.contains(s));
+                let alone = self
+                    .snapshot
+                    .said
+                    .iter()
+                    .find(|s| s.number == turn.number)
+                    .is_some_and(|s| s.text.trim() == turn.text);
+                ((turn.action == Action::Decide || turn.action == Action::Reply)
+                    && question.is_some())
+                    || (pointing && input.previous.as_deref() == Some(id))
+                    || (alone && !pointing && clause.current.as_deref() == Some(id))
+            }
+            _ => false,
+        };
+        self.known.iter().find(|p| grounded && p.id == id)
+    }
+
+    pub(super) fn apply(
+        &self,
+        listener: &ListenService,
+        clauses: &[Clause],
+        replies: &[Heard],
+    ) -> Result<WorkBatch> {
+        let mut batch = WorkBatch::default();
+        let mut lines = Vec::new();
+        let mut spoken = reply(self.numbers.clone(), String::new(), self.env.now);
+        let heard = |part: &SpeechPart| {
+            replies
+                .iter()
+                .find_map(|h| h.turns.get(&part.id).map(|t| (t, &h.input)))
+        };
+        let mut reject = BTreeSet::new();
+        // 원문 전체에서 금지나 조건을 빼면 남은 부탁의 뜻이 달라질 수 있다.
+        for c in clauses {
+            let text = &c.part.text;
+            let Some((t, _)) = heard(&c.part) else {
+                if c.protected
+                    || clauses::negative(text)
+                    || clauses::shared(text)
+                    || clauses::quoted(text)
+                {
+                    reject.insert(c.part.id.number);
+                }
+                continue;
+            };
+            if (matches!(t.action, Action::Plan | Action::Decide)
+                && (clauses::negative(text) || clauses::quoted(text)))
+                || (clauses::shared(text) != (t.action == Action::Common))
+                || (t.action == Action::Common && (!c.named.is_empty() || clauses::quoted(text)))
+                || (t.action == Action::Plan && !t.work_id.is_empty())
+            {
+                reject.insert(t.number);
+            }
+        }
+        let conditions: Vec<_> = clauses
+            .iter()
+            .filter_map(|c| {
+                let (t, _) = heard(&c.part)?;
+                if t.action != Action::Common {
+                    return None;
+                }
+                let mut part = c.part.clone();
+                part.state = PartState::Answered;
+                Some(part)
+            })
+            .collect();
+        for shared in &conditions {
+            let (common, input) = heard(shared).unwrap();
+            let needed: BTreeSet<_> = clauses
+                .iter()
+                .filter_map(|c| heard(&c.part))
+                .filter(|(t, _)| {
+                    t.number == common.number
+                        && t.action == Action::Plan
+                        && input.includes(&t.project)
+                })
+                .map(|(t, _)| &t.project)
+                .collect();
+            if needed != common.applies_to.iter().collect() {
+                reject.insert(common.number);
+            }
+        }
+        for c in clauses {
+            let mut part = c.part.clone();
+            let number = part.id.number;
+            let message = match heard(&part).filter(|_| !reject.contains(&number)) {
+                None => "아직 듣지 못함. 이 부분을 따로 말씀해 주세요.".into(),
+                Some((turn, input)) => self.apply_one(
+                    listener,
+                    c,
+                    &mut part,
+                    turn,
+                    input,
+                    &conditions,
+                    &mut batch,
+                    &mut spoken,
+                )?,
+            };
+            lines.push(message);
+            batch.parts.push(part);
+        }
+        spoken.text = lines.join("\n");
+        batch.said.push(spoken);
+        Ok(batch)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_one(
+        &self,
+        listener: &ListenService,
+        clause: &Clause,
+        part: &mut SpeechPart,
+        turn: &Turn,
+        input: &Input,
+        conditions: &[SpeechPart],
+        batch: &mut WorkBatch,
+        spoken: &mut Said,
+    ) -> Result<String> {
+        let project = self.target(clause, input, turn);
+        let name = project.map(label).unwrap_or("프로젝트");
+        part.project = project.map(key);
+        if matches!(turn.action, Action::Ask | Action::Plan) && project.is_none() {
+            return Ok(self.ask(part, clause, input));
+        }
+        part.state = PartState::Answered;
+        let message = match turn.action {
+            Action::Plan => {
+                let project = project.unwrap();
+                let text = goal(part, conditions.iter());
+                match start(self.env, part, project, text) {
+                    Ok(work) => {
+                        batch.works.push(work);
+                        format!("{name}에 맡겼습니다. {}", cut(&part.text, 100))
+                    }
+                    Err(issue) => {
+                        self.ask(part, clause, input);
+                        format!("{name} · {}", issue.guidance())
+                    }
+                }
+            }
+            Action::Ask => self.ask(part, clause, input),
+            Action::Decide => {
+                let Some(p) = project else {
+                    return Ok("어느 일의 물음에 답하셨는지 말씀해 주세요.".into());
+                };
+                if self.decide(listener, p, turn, input, batch)? {
+                    part.work_id = Some(turn.work_id.clone());
+                    format!("{name}의 결정에 반영했습니다.")
+                } else {
+                    part.state = PartState::Unheard;
+                    "어느 물음의 답인지 확인하지 못했습니다. 물음에서 답해 주세요.".into()
+                }
+            }
+            Action::Reply => {
+                let mut evidence = vec![];
+                let cited = !turn.cites.is_empty()
+                    && turn.cites.iter().all(|id| {
+                        if let Some(record) = input
+                            .records
+                            .iter()
+                            .find(|r| r.id == *id && r.project == turn.project)
+                        {
+                            evidence.extend(record.piece.clone());
+                            true
+                        } else {
+                            input
+                                .works
+                                .iter()
+                                .any(|w| w.project == turn.project && w.card.id == *id)
+                        }
+                    });
+                if !cited || project.is_none() || turn.reply.trim().is_empty() {
+                    "기록에서 확인하지 못했습니다. 어느 프로젝트인지 말씀해 주세요.".into()
+                } else {
+                    spoken.read_pieces.extend(evidence);
+                    format!("{name} · {}", cut(&turn.reply, 500))
+                }
+            }
+            Action::Skip => "제외한 부분은 맡기지 않았습니다.".into(),
+            Action::Common => format!("함께 지킬 조건 · {}", part.text),
+            Action::Correct => "옮길 일을 골라 ‘고쳐 맡기기’에서 프로젝트를 선택해 주세요.".into(),
+            Action::Talk => {
+                if turn.reply.trim().is_empty() {
+                    "조금 더 말씀해 주세요.".into()
+                } else {
+                    cut(&turn.reply, 300)
+                }
+            }
+        };
+        if let Some(p) = project
+            && turn.keep == part.text
+            && part.state == PartState::Answered
+            && matches!(turn.action, Action::Decide | Action::Talk)
+            && !clauses::quoted(&part.text)
+            && let Some(piece) = reservation(p, part, self.env.now)
+        {
+            batch.pieces.push(piece);
+        }
+        Ok(message)
+    }
+
+    fn decide(
+        &self,
+        listener: &ListenService,
+        p: &Project,
+        turn: &Turn,
+        input: &Input,
+        batch: &mut WorkBatch,
+    ) -> Result<bool> {
+        let Some(info) = input
+            .works
+            .iter()
+            .find(|w| w.card.id == turn.work_id && w.project == p.id)
+        else {
+            return Ok(false);
+        };
+        let Some(before) = self.snapshot.works.iter().find(|w| {
+            w.id == turn.work_id
+                && w.project_id == Some(key(p))
+                && !card::closed(w)
+                && w.revision == info.card.revision
+        }) else {
+            return Ok(false);
+        };
+        let mut seen = HashSet::new();
+        if turn.answers.is_empty()
+            || batch.works.iter().any(|w| w.id == before.id)
+            || turn.answers.iter().any(|a| {
+                !seen.insert(&a.decision_id)
+                    || a.answer.trim().is_empty()
+                    || !turn.text.contains(a.answer.trim())
+                    || !info
+                        .card
+                        .decisions
+                        .iter()
+                        .any(|(id, _, _)| *id == a.decision_id)
+            })
+            || !decisions::complete(before, &info.card, &turn.text, &seen)
+        {
+            return Ok(false);
+        }
+        let mut choices = turn.answers.clone();
+        if decisions::as_said(before, &mut choices, &turn.text).is_none() {
+            return Ok(false);
+        }
+        let mut work = before.clone();
+        let changes = change_decisions(&mut work, &choices, listener.ledger.as_ref())?;
+        batch.attempts.extend(changes);
+        batch.works.push(work);
+        Ok(true)
+    }
+}

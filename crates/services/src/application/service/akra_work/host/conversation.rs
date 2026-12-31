@@ -31,9 +31,6 @@ impl AkraWorkHost {
         self: &Arc<Self>,
         request: SayRequest,
     ) -> Result<SayResponse, AkraWorkRequestError> {
-        if request.assignment.is_some() {
-            return Err(invalid("akra_assignment_unavailable"));
-        }
         if request.text.trim().is_empty() {
             return Err(invalid("akra_speech_missing"));
         }
@@ -50,6 +47,29 @@ impl AkraWorkHost {
             .is_some_and(|project| project.trim().is_empty())
         {
             return Err(invalid("akra_project_missing"));
+        }
+        if let Some(pick) = &request.assignment {
+            use crate::application::service::akra_work::listen::many::{ManyContext, assign};
+            let env = ManyContext {
+                projects: self
+                    .many_projects()
+                    .ok_or_else(|| invalid("akra_assignment_unavailable"))?
+                    .as_ref(),
+                context: self
+                    .project_context()
+                    .ok_or_else(|| invalid("akra_project_unavailable"))?
+                    .as_ref(),
+                budget: self.work_budget(),
+                now: (self.now)(),
+            };
+            let (saved, closed) =
+                assign(self.store.as_ref(), &env, &request).map_err(decision_error)?;
+            if let Some(prior) = &pick.previous {
+                self.after_stop(&prior.work_id, closed);
+            }
+            self.changes.send_replace(());
+            self.start_cycles();
+            return Ok(saved);
         }
         // Keep the exact text and scope. C7 uses both as durable evidence when
         // a committed request loses its response; normalization breaks that.
@@ -178,9 +198,14 @@ impl AkraWorkHost {
                 },
             )
             .map_err(store_error)?;
-        self.throws.clear_choices(&work.id);
-        self.cycles.stop_work(&work.id);
+        self.after_stop(&work.id, closed);
         self.changes.send_replace(());
+        Ok(response)
+    }
+
+    fn after_stop(self: &Arc<Self>, id: &str, closed: Vec<super::Attempt>) {
+        self.throws.clear_choices(id);
+        self.cycles.stop_work(id);
         // The ledger is final even when a remote stop cannot be delivered.
         // Never wait for a network round trip before acknowledging the stop.
         for attempt in closed
@@ -197,7 +222,6 @@ impl AkraWorkHost {
                 }
             });
         }
-        Ok(response)
     }
 
     /// Akra 의 말과 그 출처는 그때의 글이다. 그 뒤에 잠근 프로젝트의 이름을 가린다. 출처가 없는 말에도 이름이 있다: 찾은 기록의
