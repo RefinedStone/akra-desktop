@@ -158,18 +158,27 @@ fn a_bot_waits_for_a_newer_codex_only_when_there_are_global_instructions() {
         assert_eq!(old("0.178.0").as_deref(), Some("0.178.0"), "{name}");
         assert_eq!(old("0.179.0"), None, "{name}");
         fs::remove_file(home.join(name)).unwrap();
+        // 읽지 못하면 있다고 본다.
+        fs::create_dir(home.join(name)).unwrap();
+        assert!(old("0.178.0").is_some(), "{name}");
+        fs::remove_dir(home.join(name)).unwrap();
     }
 }
 
-/// 봇은 전역 지시 없이만 시작한다. 새 판이 적용했다고 답하지 않거나, 옛 판이 전역 지시를 읽었으면 보내지 않는다.
+/// 봇은 전역 지시 없이만 시작한다. 전역 지시가 있거나 있는지 모르는 때에만 격리하고, 없으면 요청에 아무것도 더하지 않는다.
+/// 없다고 본 뒤에 읽은 파일이 있거나, 새 판이 격리했다고 답하지 않으면 턴 전에 멈춘다.
 #[cfg(unix)]
 #[test]
 fn a_bot_starts_only_without_the_users_global_instructions() {
-    for (scenario, starts) in [
-        ("specialist_old", true),
-        ("specialist_global_instructions", false),
-        ("specialist_new", true),
-        ("specialist_new_ignored", false),
+    for (scenario, starts, isolated) in [
+        ("specialist_none", true, false),
+        ("specialist_instructions", true, true),
+        ("specialist_base_file", true, true),
+        ("specialist_untold", true, true),
+        ("specialist_unreadable", true, true),
+        ("specialist_new", true, true),
+        ("specialist_new_ignored", false, true),
+        ("specialist_global_instructions", false, false),
     ] {
         let fixture = Fixture::new(scenario);
         let request = AkraWorkBotRequest {
@@ -182,14 +191,21 @@ fn a_bot_starts_only_without_the_users_global_instructions() {
         let answer = read.read(request, &AtomicBool::new(false), Duration::from_secs(5));
         assert_eq!(answer.is_ok(), starts, "{scenario}");
         assert_eq!(fixture.calls().contains("turn/start"), starts, "{scenario}");
+        let sent = fs::read(fixture.0.root.join("thread.json")).unwrap();
+        let thread: Value = serde_json::from_slice(&sent).unwrap();
+        for added in ["baseInstructions", "isolatedDynamicTools", "dynamicTools"] {
+            assert_eq!(thread.get(added).is_some(), isolated, "{scenario} {added}");
+        }
         if let Err(error) = answer {
             assert!(error.to_string().contains("codex_global_instructions"));
             continue;
         }
-        let (thread, _) = fixture.specialist_params();
+        assert_eq!(thread["developerInstructions"], "지어낸 규칙");
+        if !isolated {
+            continue;
+        }
         let base = thread["baseInstructions"].as_str().unwrap();
         assert!(base.starts_with(BOT_BASE) && base.contains("\n\n오늘은 20"));
-        assert_eq!(thread["developerInstructions"], "지어낸 규칙");
         assert_eq!(thread["isolatedDynamicTools"], true);
         assert_eq!(thread["dynamicTools"], json!([]));
     }

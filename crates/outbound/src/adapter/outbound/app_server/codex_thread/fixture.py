@@ -23,6 +23,11 @@ if sys.argv[1:] == ["debug", "models"]:
         scenario, json.dumps({"models": models})))
     sys.exit(2 if scenario == "specialist_new_no_models" else 0)
 assert not any("cli_auth_credentials_store" in arg or "forced_login_method" in arg for arg in sys.argv)
+# 전역 지시가 있는 사람이다. 제품은 thread 를 시작하기 전에 본다.
+if scenario.startswith("specialist_new"):
+    (profile / "AGENTS.override.md").write_text("invented")
+if scenario == "specialist_unreadable":
+    (profile / "AGENTS.md").mkdir(exist_ok=True)
 features = ["shell_tool", "unified_exec", "code_mode", "view_image", "apps", "plugins", "hooks", "memories", "multi_agent", "multi_agent_v2",
             "enable_fanout", "code_mode_only", "connectors", "memory_tool"]
 mcp_off = "mcp_servers.user_server.enabled=false" in sys.argv
@@ -103,7 +108,14 @@ for line in sys.stdin:
         elif scenario == "unknown_effective_mcp":
             servers = {"managed_server": {"command": "x", "enabled": True}}
         plugins = {"user-plugin@market": {"enabled": True}} if scenario == "user_mcp" else {}
-        result = {"config": {"mcp_servers": servers, "plugins": plugins, "hooks": None,
+        told = {"instructions": None, "model_instructions_file": None}
+        if scenario == "specialist_instructions":
+            told["instructions"] = "invented"
+        elif scenario == "specialist_base_file":
+            told["model_instructions_file"] = "/invented/base.md"
+        elif scenario == "specialist_untold":
+            told = {}
+        result = {"config": {**told, "mcp_servers": servers, "plugins": plugins, "hooks": None,
                              "features": applied, "skills": {"include_instructions": scenario.endswith("skills_on")},
                              "web_search": "disabled", "model_provider": "openai",
                              "chatgpt_base_url": "https://chatgpt.com/backend-api/",
