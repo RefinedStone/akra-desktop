@@ -171,6 +171,28 @@ impl AkraWorkHost {
     /// 먼저 한 말의 폴더부터, 폴더마다 듣는다.
     fn hear(self: &Arc<Self>, listener: &Listener, cancel: &AtomicBool) -> Result<()> {
         ensure!(!self.look_at_codex(), "akra_codex_too_old");
+        if let Some(projects) = self.many_projects() {
+            while !cancel.load(Ordering::Acquire) && listener.allowed()? {
+                let env = crate::application::service::akra_work::listen::many::ManyContext {
+                    projects: projects.as_ref(),
+                    context: self
+                        .project_context()
+                        .ok_or_else(|| anyhow!("akra_project_unavailable"))?
+                        .as_ref(),
+                    budget: self.work_budget(),
+                    now: (self.now)(),
+                };
+                if !listener.service.hear_many(&env, cancel, TIMEOUT)? {
+                    break;
+                }
+                self.changes.send_replace(());
+                if self.replay_pieces().is_err() {
+                    tracing::warn!("reserved project pieces still pending");
+                }
+                self.start_cycles();
+            }
+            return Ok(());
+        }
         while !cancel.load(Ordering::Acquire) && listener.allowed()? {
             let Some(first) = listener.service.owed()?.into_iter().next() else {
                 break;

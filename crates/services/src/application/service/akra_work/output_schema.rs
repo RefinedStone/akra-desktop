@@ -108,6 +108,23 @@ mod tests {
     }
 
     #[test]
+    fn many_projects_copies_clauses_in_the_strict_schema() {
+        let schema = super::super::listen::many::schema();
+        assert_eq!(problem(&schema), None);
+        let fields = schema["$defs"]["Turn"]["required"].as_array().unwrap();
+        for field in [
+            "number",
+            "text",
+            "occurrence",
+            "project",
+            "action",
+            "appliesTo",
+        ] {
+            assert!(fields.contains(&json!(field)));
+        }
+    }
+
+    #[test]
     fn strict_accepts_what_the_listener_asks_with_and_without_the_past_records() {
         let schema = super::super::listen::answer_schema;
         let schemas = [

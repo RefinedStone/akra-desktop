@@ -1,0 +1,239 @@
+//! 모델은 번호를 세지 않는다. 말의 앞뒤, 같은 글이 나온 순서와 빠진 절은 코드가 지킨다.
+use super::*;
+use crate::domain::project_context::{
+    locked_names::LockedNames,
+    rules::{may_lend, project_at, rank},
+};
+
+#[derive(Debug, Clone)]
+pub(super) struct Clause {
+    pub part: SpeechPart,
+    pub named: Vec<String>,
+    pub current: Option<String>,
+    pub locked: Option<String>,
+    pub protected: bool,
+}
+
+const CONNECTORS: &[&str] = &["그리고 ", "그런데 ", "그다음 ", "또 ", "and ", "then "];
+
+/// 따옴표와 괄호 안의 구두점은 절의 끝이 아니다. 인용이 닫히지 않아도 안쪽을 따로 보내지 않는다.
+fn slices(text: &str) -> Vec<&str> {
+    let mut start = 0;
+    let mut result = vec![];
+    let mut expected = Vec::new();
+    let mut escaped = false;
+    let mut take = |end| {
+        let mut clause = text[start..end].trim();
+        start = end;
+        for prefix in CONNECTORS {
+            clause = clause.strip_prefix(prefix).unwrap_or(clause).trim_start();
+        }
+        if !clause.is_empty() && !matches!(clause, "그리고" | "또" | "and" | "then") {
+            result.push(clause);
+        }
+    };
+    for (i, c) in text.char_indices() {
+        let end = i + c.len_utf8();
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if c == '\\' {
+            escaped = true;
+            continue;
+        }
+        if expected.last() == Some(&c) {
+            expected.pop();
+            continue;
+        }
+        let close = match c {
+            '“' => Some('”'),
+            '‘' => Some('’'),
+            '「' => Some('」'),
+            '『' => Some('』'),
+            '(' => Some(')'),
+            '[' => Some(']'),
+            '"' | '`' => Some(c),
+            '\'' if !text[..i].ends_with(char::is_alphanumeric) => Some(c),
+            _ => None,
+        };
+        if let Some(close) = close {
+            expected.push(close);
+            continue;
+        }
+        if !expected.is_empty() {
+            continue;
+        }
+        let rest = &text[end..];
+        if matches!(c, '\n' | ';' | '。' | '！' | '？')
+            || (matches!(c, '.' | '!' | '?' | ',')
+                && (rest.is_empty() || rest.starts_with(char::is_whitespace)))
+            || (c.is_whitespace() && CONNECTORS.iter().any(|word| rest.starts_with(word)))
+        {
+            take(end);
+        }
+    }
+    take(text.len());
+    if result.is_empty() {
+        result.push(text);
+    }
+    result
+}
+
+pub(super) fn shared(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [
+        "둘 다",
+        "둘다",
+        "셋 다",
+        "셋다",
+        "넷 다",
+        "모두 ",
+        "모든 프로젝트",
+        "양쪽",
+        "공통",
+        "both ",
+        "for all ",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+}
+
+pub(super) fn negative(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [
+        "지 마",
+        "지마",
+        "하지 말",
+        "지 말",
+        "지말",
+        "하지 않",
+        "말고",
+        "금지",
+        "건드리지",
+        "빼 줘",
+        "빼줘",
+        "don't ",
+        "do not ",
+        "never ",
+        "must not ",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+}
+
+pub(super) fn quoted(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [
+        "라고 했",
+        "라고 하",
+        "라고 말",
+        "다고 했",
+        "라던데",
+        " said ",
+        " told ",
+        "인용",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+        || text.contains(['"', '\'', '“', '”', '‘', '’', '「', '『', '`'])
+}
+
+pub(super) fn split(said: &Said, known: &[Project]) -> Vec<Clause> {
+    let current =
+        project_at(known, &said.workspace.iter().collect::<Vec<_>>()).map(|p| p.id.clone());
+    let allowed = may_lend(known, None, &[]);
+    let hidden: Vec<_> = known
+        .iter()
+        .filter(|p| p.locked)
+        .map(|p| (&p.id, LockedNames::new([p], None, &[])))
+        .collect();
+    let named = |text: &str| {
+        rank(&allowed, text, &[])
+            .into_candidates()
+            .into_iter()
+            .map(|p| p.project_id)
+            .collect::<Vec<_>>()
+    };
+    let mut parts = vec![];
+    for slice in slices(&said.text) {
+        // "가에는 검색을 넣고 나에는 결제를 넣어 줘"처럼 쉼표 없이 이어진 독립된 절.
+        let mut pending = slice;
+        while let Some((i, _)) = pending.match_indices("고 ").find(|(i, _)| {
+            let (left, right) = pending.split_at(i + "고".len());
+            !negative(left)
+                && !quoted(pending)
+                && !named(left).is_empty()
+                && !named(right).is_empty()
+        }) {
+            let (left, right) = pending.split_at(i + "고".len());
+            parts.push(left.trim());
+            pending = right.trim_start();
+        }
+        parts.push(pending);
+    }
+    parts
+        .into_iter()
+        .enumerate()
+        .map(|(order, text)| {
+            let index = text.as_ptr() as usize - said.text.as_ptr() as usize;
+            let occurrence = said.text[..index].matches(text).count() + 1;
+            let mut ids = named(text);
+            let masked: Vec<_> = hidden
+                .iter()
+                .filter(|(_, mask)| mask.mask(text) != text)
+                .map(|(id, _)| (*id).clone())
+                .collect();
+            let protected = !masked.is_empty() && (!ids.is_empty() || masked.len() != 1);
+            let locked = if masked.is_empty() && ids.is_empty() {
+                current
+                    .as_ref()
+                    .filter(|id| hidden.iter().any(|(locked, _)| locked == id))
+                    .cloned()
+            } else {
+                masked.first().cloned()
+            };
+            ids.extend(masked);
+            let part = SpeechPart {
+                id: PartId {
+                    number: said.number,
+                    order: (order + 1) as u32,
+                },
+                version: 1,
+                text: text.into(),
+                occurrence: occurrence as u32,
+                project: None,
+                work_id: None,
+                state: PartState::Unheard,
+                candidates: vec![],
+            };
+            Clause {
+                part,
+                named: ids,
+                locked,
+                current: current.clone(),
+                protected,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quote_and_the_negative_inside_a_clause_cannot_be_promoted() {
+        assert_eq!(
+            slices("키캡은 ‘이것도. 지워 줘’라고 했다. 그리고 창은 고치지 마. 창은 고치지 마."),
+            [
+                "키캡은 ‘이것도. 지워 줘’라고 했다.",
+                "창은 고치지 마.",
+                "창은 고치지 마."
+            ]
+        );
+        assert!(negative("바꾸지 말아 줘."));
+        assert!(quoted("‘넣어 줘’라고 한다."));
+        assert!(shared("둘 다 합치지는 마."));
+    }
+}
