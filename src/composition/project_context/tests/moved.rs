@@ -223,7 +223,8 @@ fn a_forgotten_repository_does_not_come_back_with_its_identity() {
     }
 }
 
-/// 폴더를 복사하고 앞의 것을 지웠다 (#4723): 백업에서 되돌리거나 다른 드라이브로 옮긴 것과 같다.
+/// 폴더를 복사하고 앞의 것을 지웠다 (#4723): 백업에서 되돌리거나 다른 드라이브로 옮긴 것과 같다. 식별자를 믿을 수 없으므로 앞의
+/// 프로젝트에 넣지 않고 따로 잠근다.
 #[test]
 fn a_copy_of_a_locked_or_forgotten_repository_is_locked_or_forgotten() {
     for forgets in [false, true] {
@@ -243,8 +244,9 @@ fn a_copy_of_a_locked_or_forgotten_repository_is_locked_or_forgotten() {
         assert_eq!(world.new_folders(), [""; 0]);
         if !forgets {
             world.say("talk-copy", "shop-copy", &[NEW]);
-            assert_eq!(world.shops(), [("shop".into(), true, 2)]);
+            assert_eq!(world.row("shop-copy"), Some((true, true)));
         }
+        // 사본의 이름을 바꾸어도 같다.
         std::fs::rename(&copied, format!("{copied}-moved")).unwrap();
         world.say("talk-moved", "shop-copy-moved", &[NEW]);
         if forgets {
@@ -252,9 +254,14 @@ fn a_copy_of_a_locked_or_forgotten_repository_is_locked_or_forgotten() {
             world.collected(3);
             assert!(!world.stored(NEW));
         } else {
-            assert_eq!(world.shops(), [("shop".into(), true, 3)]);
+            assert_eq!(world.shops().len(), 3);
+            assert!(world.shops().iter().all(|(_, locked, _)| *locked));
             world.collected(6);
             world.lends_nothing_of_the_shop();
+            // 사람이 풀면 그대로 있다.
+            world.set_lock("shop-copy-moved", false);
+            assert_eq!(world.row("shop-copy-moved"), Some((false, true)));
+            assert_eq!(world.texts("간판"), [NEW]);
         }
     }
 }
@@ -288,82 +295,47 @@ fn another_identity_does_not_free_a_locked_or_forgotten_folder() {
     }
 }
 
-/// 식별자를 읽지 못해 경로로만 안 저장소이다. 뒤에 통째로 복사한 것처럼 된다.
-fn blocked(world: &World, name: &str) -> PathBuf {
-    let marker = Path::new(&world.repository(name)).join(".git/akra-repository-id");
-    std::fs::create_dir(&marker).unwrap();
-    marker
-}
-
-fn becomes_a_copy(marker: &Path, of: &str) {
-    std::fs::remove_dir(marker).unwrap();
-    identify(of);
-    let from = format!("{of}/.git/akra-repository-id");
-    copy(&from, marker.to_str().unwrap());
-}
-
-/// 본래 저장소의 대화가 없으면, 경로로만 잠근 사본도 식별자를 배운다. 그래서 이름을 바꾸어도 잠겨 있다.
+/// 저장소와 사본을 전에 따로 모았다. 한쪽의 말은 다른 쪽의 줄로 가지 않는다. 가면 그 줄의 잠금만 풀어도 나간다.
 #[test]
-fn a_copy_that_was_locked_by_its_path_stays_locked_in_another_folder() {
-    let world = World::new();
-    let original = world.repository("original");
-    let marker = blocked(&world, "shop");
-    world.say("talk-old", "shop", &[OLD]);
-    // 읽지 못하는 식별자이다. 켜기 전에도 잠긴 것으로 보이고 까닭이 있다.
-    let row = || {
-        let mut projects = world.context().list().unwrap().projects.into_iter();
-        let row = projects.find(|it| it.project.name == "shop").unwrap();
-        (row.project.locked, row.repository_unclear)
+fn a_repository_and_its_copy_that_were_listed_apart_keep_their_own_locks() {
+    let words = |name: &str| {
+        if name == "shop" {
+            "간판은"
+        } else {
+            "글꼴은"
+        }
     };
-    assert_eq!(row(), (true, true));
-    world.turn_on();
-    world.collected(4);
-    assert_eq!(row(), (true, true));
-    becomes_a_copy(&marker, &original);
-    assert_eq!(row(), (true, false));
-    assert!(world.knows("shop"));
-    world.moves(&world.folder("shop"));
-    assert_eq!(world.shops(), [("shop".into(), true, 2)]);
-}
-
-/// 저장소와 사본을 따로 모은 뒤이다. 저장소의 말은 사본의 잠금을 따르지 않는다. 따르면 사본의 잠금만 풀어도 나간다.
-#[test]
-fn the_original_keeps_its_own_lock_when_its_copy_was_listed_apart() {
-    for copy_is_first in [true, false] {
-        let world = World::new();
-        let shop = world.repository("shop");
-        let marker = blocked(&world, "shop-copy");
-        let mut talks = [("talk-copy", "shop-copy", FONT), ("talk-old", "shop", OLD)];
-        if copy_is_first {
-            talks.reverse();
+    for (first, other) in [("shop", "shop-copy"), ("shop-copy", "shop")] {
+        for reversed in [false, true] {
+            let world = World::new();
+            let folders = ["shop", "shop-copy"].map(|name| world.repository(name));
+            let say = |round: &str, talks: u64| {
+                let mut names = [first, other];
+                if reversed {
+                    names.reverse();
+                }
+                for name in names {
+                    let text = format!("{} {round} 합니다", words(name));
+                    world.say(&format!("{name}-{round}"), name, &[&text]);
+                }
+                let shops = world.shops();
+                assert_eq!(shops.iter().map(|it| it.2).collect::<Vec<_>>(), [talks; 2]);
+            };
+            say("나무로", 1);
+            world.turn_on();
+            world.collected(5);
+            identify(&folders[0]);
+            let marker = |folder: &str| format!("{folder}/.git/akra-repository-id");
+            copy(&marker(&folders[0]), &marker(&folders[1]));
+            world.lock(first);
+            say("돌로", 2);
+            world.collected(7);
+            world.lock(other);
+            say("유리로", 3);
+            world.collected(9);
+            world.set_lock(first, false);
+            assert_eq!(world.texts(words(first)).len(), 3, "{first} {reversed}");
+            assert_eq!(world.texts(words(other)), [""; 0], "{first} {reversed}");
         }
-        for (id, name, text) in talks {
-            world.say(id, name, &[text]);
-        }
-        world.turn_on();
-        world.collected(5);
-        becomes_a_copy(&marker, &shop);
-        let mut shops = world.shops();
-        shops.sort();
-        assert_eq!(
-            shops,
-            [("shop".into(), false, 1), ("shop-copy".into(), true, 1)]
-        );
-        assert!(world.knows("shop") && !world.knows("shop-copy"));
-
-        world.say("talk-new", "shop", &[NEW]);
-        world.collected(6);
-        world.lock("shop");
-        world.say("talk-later", "shop", &[NEW]);
-        world.collected(7);
-        let copied = world.project("shop-copy");
-        let unlock = LockRequest {
-            project_id: copied.id,
-            locked: false,
-            expected_generation: copied.generation,
-        };
-        world.context().lock(unlock).unwrap();
-        assert_eq!(world.texts("간판"), [""; 0]);
-        assert_eq!(world.texts("글꼴"), [FONT]);
     }
 }

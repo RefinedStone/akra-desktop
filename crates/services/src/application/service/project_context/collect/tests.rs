@@ -418,7 +418,7 @@ fn rejected_project_is_omitted_without_blocking_valid_projects() {
                 folders: vec!["/fixture/bad".into()],
                 old_ids: Vec::new(),
                 candidates: None,
-                doubt: None,
+                is_doubtful: false,
             },
         );
         d.reject.insert("bad".into());
@@ -657,7 +657,7 @@ fn clearing_one_project_keeps_other_projects_failed_counts() {
                 folders: vec!["/fixture/other".into()],
                 old_ids: Vec::new(),
                 candidates: None,
-                doubt: None,
+                is_doubtful: false,
             },
         );
         d.errors.insert("codex:bad".into());
@@ -774,181 +774,66 @@ fn an_older_read_failure_cannot_suppress_a_new_turn_completion() {
 mod claude;
 mod lifecycle;
 
-/// 다른 사람이 바꿀 수 있는 식별자이다 (#4723). 폴더 `copy` 의 식별자는 저장소 `garden` 의 것이라고 한다. 지운 worktree
-/// `left` 의 주소는 `copy` 와 같다.
+/// 잠근 저장소의 사본일 수 있는 폴더 `copy` 이다 (#4723). 식별자는 잊은 것만 알린다. 지운 worktree `left` 의 주소는 `copy` 와 같다.
 #[test]
-fn a_shared_identity_can_lock_or_forget_a_folder_but_never_frees_it() {
-    use crate::application::port::outbound::project_places_port::IdentityDoubt;
-    let repository = |path: &str| ProjectPlace::Repository {
-        repository_id: "garden-identity".into(),
-        workspace: path.into(),
-    };
-    // 장부에 있는 프로젝트와 잠금, 잊은 것, 그때 `copy` 의 대화가 가는 곳과 그 잠금이다.
-    let cases: [(&[(&str, bool)], &str, Option<(&str, bool)>); 14] = [
-        (&[], "", Some(("garden", false))),
-        (&[("garden", false)], "", Some(("garden", false))),
-        (&[("garden", true)], "", Some(("garden", true))),
-        (&[("copy", false)], "", Some(("copy", false))),
-        (&[("copy", true)], "", Some(("copy", true))),
-        (
-            &[("copy", false), ("garden", false)],
-            "",
-            Some(("copy", false)),
-        ),
-        (
-            &[("copy", false), ("garden", true)],
-            "",
-            Some(("garden", true)),
-        ),
-        (
-            &[("garden", false), ("copy", true)],
-            "",
-            Some(("copy", true)),
-        ),
-        (
-            &[("garden", true), ("copy", true)],
-            "",
-            Some(("copy", true)),
-        ),
-        (&[], "garden", None),
-        (&[("copy", false)], "garden", None),
-        (&[("garden", false)], "copy", None),
-        (&[("copy", true)], "garden", None),
-        // 경로로는 모르지만 잊은 대화가 그 폴더에 있다.
-        (&[("garden", false)], "codex:before", None),
+fn a_repository_with_a_doubtful_identity_is_locked_until_a_person_unlocks_it() {
+    // 장부에 있으면 그 잠금, 잊은 것, 두 폴더의 잠금이다.
+    let cases = [
+        (None, "", Some(true)),
+        (Some(false), "", Some(false)),
+        (Some(true), "", Some(true)),
+        (None, "copy", None),
+        (Some(false), "claimed", None),
+        (Some(true), "claimed", None),
+        // 잊은 대화가 그 폴더에 있다.
+        (None, "codex:before", None),
     ];
     for (saved, forgotten, expected) in cases {
-        for has_garden in [true, false] {
-            let (s, f) = fixture(true);
-            for (id, folder) in [("one", "copy"), ("before", "copy"), ("two", "left")] {
-                add_talk(
-                    &f,
-                    TalkProvider::Codex,
-                    id,
-                    &format!("/fixture/{folder}"),
-                    1,
-                );
-            }
-            {
-                let mut d = f.data.lock().unwrap();
-                d.found[0].project.places = vec![repository("/fixture/garden")];
-                let garden = d.found[0].clone();
-                let found = |id: &str| {
-                    let path = format!("/fixture/{id}");
-                    let (project, folders) = (project(id, &path), vec![path]);
-                    FoundProject {
-                        project,
-                        folders,
-                        ..garden.clone()
-                    }
-                };
-                let (mut copy, mut left) = (found("copy"), found("left"));
-                copy.doubt = Some(IdentityDoubt::Shared(Project {
-                    places: vec![repository("/fixture/copy")],
-                    ..garden.project.clone()
-                }));
-                left.candidates = Some(["copy".to_owned()].into());
-                for (id, locked) in saved {
-                    let known = if *id == "garden" { &garden } else { &copy };
-                    let project = known.project.clone();
-                    d.projects.push(Project {
-                        locked: *locked,
-                        ..project
-                    });
-                }
-                if !forgotten.is_empty() {
-                    d.forgotten.push(ForgottenProject {
-                        project_id: forgotten.into(),
-                        generation: 1,
-                        source_ids: vec![forgotten.into()],
-                    });
-                }
-                d.found.extend([copy, left]);
-                if !has_garden {
-                    d.found.remove(0);
-                }
-            }
-            let entries = s.inventory(Some(asked(true))).unwrap();
-            let owner = |folder: &str| {
-                let cwd = format!("/fixture/{folder}");
-                let entry = entries.iter().find(|it| it.talk.cwd == cwd)?;
-                Some((&*entry.project.id, entry.project.locked))
+        let (s, f) = fixture(true);
+        for (id, folder) in [("one", "copy"), ("before", "copy"), ("two", "left")] {
+            add_talk(
+                &f,
+                TalkProvider::Codex,
+                id,
+                &format!("/fixture/{folder}"),
+                1,
+            );
+        }
+        {
+            let mut d = f.data.lock().unwrap();
+            let found = |id: &str| FoundProject {
+                project: project(id, &format!("/fixture/{id}")),
+                folders: vec![format!("/fixture/{id}")],
+                ..d.found[0].clone()
             };
-            let case = format!("{saved:?} {forgotten} {has_garden}");
-            assert_eq!(owner("copy"), expected, "{case}");
-            assert_eq!(owner("left"), expected, "{case}");
-            // 경로로만 알던 폴더는 식별자를 배운다. 본래 저장소가 따로 있으면 배우지 않는다: 그 대화가 이리로 온다.
-            let copy = entries.iter().find(|it| it.project.id == "copy");
-            let learns = copy.is_some_and(|it| !it.places.is_empty());
-            let is_free = !has_garden && saved.iter().all(|(id, _)| *id != "garden");
-            assert_eq!(learns, copy.is_some() && is_free, "{case}");
+            let (mut copy, mut left) = (found("copy"), found("left"));
+            (copy.is_doubtful, copy.old_ids) = (true, vec!["claimed".into()]);
+            left.candidates = Some(["copy".to_owned()].into());
+            let known = |locked| Project {
+                locked,
+                ..copy.project.clone()
+            };
+            d.projects.extend(saved.map(known));
+            d.found = vec![left, copy];
+            d.forgotten.push(ForgottenProject {
+                project_id: forgotten.into(),
+                generation: 1,
+                source_ids: vec![forgotten.into()],
+            });
         }
-    }
-}
-
-/// 같은 저장소의 사본이 둘이고 본래 저장소는 없다. `first` 는 경로로만 안다.
-#[test]
-fn a_new_copy_follows_the_lock_of_another_copy_that_is_known_by_its_path() {
-    use crate::application::port::outbound::project_places_port::IdentityDoubt;
-    let cases: [(&[(&str, bool)], bool, Option<(&str, bool)>); 5] = [
-        (&[("first", true)], false, Some(("first", true))),
-        (&[("first", false)], false, Some(("garden", false))),
-        (&[], true, None),
-        // 이미 아는 폴더는 다른 사본의 잠금을 따르지 않는다. 자기 잠금이 있다.
-        (
-            &[("first", true), ("second", false)],
-            false,
-            Some(("second", false)),
-        ),
-        (&[("second", false)], true, Some(("second", false))),
-    ];
-    for (saved, forgets, expected) in cases {
-        for reversed in [false, true] {
-            let (s, f) = fixture(true);
-            {
-                let mut d = f.data.lock().unwrap();
-                let garden = d.found.remove(0);
-                for id in ["first", "second"] {
-                    let path = format!("/fixture/{id}");
-                    let claim = Project {
-                        places: vec![ProjectPlace::Repository {
-                            repository_id: "garden-identity".into(),
-                            workspace: path.clone(),
-                        }],
-                        ..garden.project.clone()
-                    };
-                    d.found.push(FoundProject {
-                        project: project(id, &path),
-                        folders: vec![path],
-                        doubt: Some(IdentityDoubt::Shared(claim)),
-                        ..garden.clone()
-                    });
-                }
-                if reversed {
-                    d.found.reverse();
-                }
-                for (id, locked) in saved {
-                    let project = project(id, &format!("/fixture/{id}"));
-                    d.projects.push(Project {
-                        locked: *locked,
-                        ..project
-                    });
-                }
-                if forgets {
-                    d.forgotten.push(ForgottenProject {
-                        project_id: "first".into(),
-                        generation: 1,
-                        source_ids: Vec::new(),
-                    });
-                }
-            }
-            for id in ["first", "second"] {
-                add_talk(&f, TalkProvider::Codex, id, &format!("/fixture/{id}"), 1);
-            }
-            let entries = s.inventory(Some(asked(true))).unwrap();
-            let second = entries.iter().find(|it| it.talk.id == "second");
-            let second = second.map(|it| (&*it.project.id, it.project.locked));
-            assert_eq!(second, expected, "{saved:?} {forgets} {reversed}");
-        }
+        let rows = s.list_projects(asked(true)).unwrap();
+        let rows = rows
+            .iter()
+            .map(|it| (&*it.project.id, it.project.locked, it.repository_unclear));
+        let expected = expected.map(|locked| ("copy", locked, true));
+        let kept = saved
+            .filter(|_| expected.is_none())
+            .map(|locked| ("copy", locked, false));
+        assert_eq!(
+            rows.collect::<Vec<_>>(),
+            Vec::from_iter(expected.or(kept)),
+            "{saved:?} {forgotten}"
+        );
+        assert!(s.inventory(None).unwrap().len() == if expected.is_some() { 3 } else { 0 });
     }
 }

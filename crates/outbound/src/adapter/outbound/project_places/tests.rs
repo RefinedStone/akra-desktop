@@ -298,15 +298,15 @@ fn a_copied_repository_keeps_both_paths_in_one_project() {
     let found = projects(&[&main, &copy]);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].project.places.len(), 2);
-    assert_eq!(found[0].doubt, None);
+    assert!(!found[0].is_doubtful);
 }
 
-/// Windows 의 복사는 그 자리의 권한을 물려받는다. 그 식별자는 목록에서만 쓰고, 장부는 그것으로 열지 않는다.
+/// Windows 의 복사는 그 자리의 권한을 물려받는다. 그 식별자로는 묶지 않고, 장부도 그것으로 열지 않는다.
 #[test]
 fn an_identity_that_others_can_change_or_that_is_not_valid_is_told_apart() {
     let fixture = Fixture::new();
     let main = fixture.repository("sample-app");
-    let repository_id = identify(&main);
+    identify(&main);
     let copy = fixture.repository("copy");
     let linked = fixture.worktree("copy", "linked");
     copy_as_windows_does(&marker(&main), &marker(&copy));
@@ -314,26 +314,23 @@ fn an_identity_that_others_can_change_or_that_is_not_valid_is_told_apart() {
 
     let found = projects(&[&main, &copy, &linked]);
     assert_eq!(found.len(), 2);
-    assert_eq!(found[0].doubt, None);
-    let by_path = &found[1].project;
-    assert_eq!(by_path.places, folder_at(&shown(&copy)));
+    assert!(!found[0].is_doubtful && found[1].is_doubtful);
+    assert_eq!(found[1].project.places, folder_at(&shown(&copy)));
     assert_eq!(found[1].folders, [&*copy, &linked]);
-    let claim = Project {
-        id: found[0].project.id.clone(),
-        places: vec![ProjectPlace::Repository {
-            repository_id,
-            workspace: shown(&copy),
-        }],
-        ..by_path.clone()
-    };
-    assert_eq!(found[1].doubt, Some(IdentityDoubt::Shared(claim)));
+    assert_eq!(found[1].old_ids, [found[0].project.id.clone()]);
     assert_eq!(ProjectPlacesAdapter.repository(&copy), None);
     assert_eq!(ProjectPlacesAdapter.identify(&copy), None);
     let open = SqlitePlanningAuthorityAdapter::resolve_authority_location_from_workspace;
     assert!(open(&copy).is_err());
     assert!(fixture.files() == files);
 
-    let doubt = || projects(&[&copy]).remove(0).doubt;
+    let by_path = found[1].project.id.clone();
+    let doubts = || {
+        let found = projects(&[&copy]).remove(0);
+        assert_eq!(found.project.id, by_path);
+        assert!(found.old_ids.is_empty());
+        found.is_doubtful
+    };
     let long = [fs::read(marker(&main)).unwrap(), vec![b'\n'; 300]].concat();
     for content in ["", "not an identity\n"]
         .map(Vec::from)
@@ -341,12 +338,12 @@ fn an_identity_that_others_can_change_or_that_is_not_valid_is_told_apart() {
         .chain([&long])
     {
         fs::write(marker(&copy), content).unwrap();
-        assert_eq!(doubt(), Some(IdentityDoubt::Invalid));
+        assert!(doubts());
     }
     fs::remove_file(marker(&copy)).unwrap();
-    assert_eq!(doubt(), None);
+    assert!(!doubts());
     fs::create_dir(marker(&copy)).unwrap();
-    assert_eq!(doubt(), Some(IdentityDoubt::Invalid));
+    assert!(doubts());
 }
 
 /// `id` 는 목록이 이 저장소에 주는 것이다.

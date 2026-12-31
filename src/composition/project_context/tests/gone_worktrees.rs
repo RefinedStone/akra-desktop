@@ -40,13 +40,13 @@ impl World {
         }
     }
 
-    fn row(&self, name: &str) -> Option<(bool, bool)> {
+    pub(super) fn row(&self, name: &str) -> Option<(bool, bool)> {
         let mut projects = self.context().list().unwrap().projects.into_iter();
         let row = projects.find(|it| it.project.name == name)?;
         Some((row.project.locked, row.repository_unclear))
     }
 
-    fn set_lock(&self, name: &str, locked: bool) {
+    pub(super) fn set_lock(&self, name: &str, locked: bool) {
         let project = self.project(name);
         let request = LockRequest {
             project_id: project.id,
