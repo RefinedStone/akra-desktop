@@ -325,7 +325,10 @@ impl ReviewService<'_> {
                 cancel,
                 timeout,
             ) {
-                Ok(receipt) => receipt,
+                Ok(receipt) => {
+                    super::cycle::admission::released(self.specialist.ledger)?;
+                    receipt
+                }
                 Err(error) => {
                     return self.failed_review(
                         &request,
