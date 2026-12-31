@@ -14,7 +14,7 @@ use crate::domain::akra_work::speech::{PartCandidate, PartId, PartState, Project
 use crate::domain::project_context::{Project, ReadPiece};
 use clauses::Clause;
 use input::Input;
-pub(in crate::application::service::akra_work) use pick::assign;
+pub use pick::assign;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct ManyContext<'a> {
@@ -197,6 +197,32 @@ impl ListenService {
         if pending.is_empty() {
             return Ok(false);
         }
+        // 물음의 단추는 answer가 이미 일에 반영했다. 보기를 새 부탁으로 해석하지 않는다.
+        if let Some(id) = pending[0].work_id.as_ref() {
+            let mut acknowledged = apply::reply(
+                vec![pending[0].number],
+                "선택하신 답을 확인했습니다.".into(),
+                env.now,
+            );
+            acknowledged.work_id = Some(id.clone());
+            let mut part =
+                crate::domain::akra_work::speech::legacy_part(&pending[0], Some(&acknowledged));
+            part.state = PartState::Answered;
+            part.project = snapshot
+                .works
+                .iter()
+                .find(|w| w.id == *id)
+                .and_then(|w| w.project_id.clone());
+            store.commit(
+                &WorkBatch {
+                    parts: vec![part],
+                    said: vec![acknowledged],
+                    ..Default::default()
+                },
+                Default::default(),
+            )?;
+            return Ok(true);
+        }
         let mut size = 0;
         pending.truncate(8);
         let locks = env.projects.lock_changes();
@@ -204,6 +230,9 @@ impl ListenService {
         let mut clauses = Vec::new();
         let mut numbers = Vec::new();
         for said in pending {
+            if said.work_id.is_some() {
+                break;
+            }
             size += said.text.chars().count();
             if !numbers.is_empty() && size > 2800 {
                 break;
@@ -221,6 +250,12 @@ impl ListenService {
             cancel,
             timeout,
         };
+        if size > MAX_INPUT || clauses.len() > 64 {
+            let mut batch = hearing.unheard(&clauses);
+            batch.said[0].text = "한 번에 듣기에는 말이 깁니다. 나눠서 말씀해 주세요.".into();
+            store.commit(&batch, Default::default())?;
+            return Ok(true);
+        }
         let mut calls = 0;
         let mut replies = Vec::new();
         let mut groups = vec![None];
@@ -247,7 +282,7 @@ impl ListenService {
         let mut batch = if env.current(locks) {
             hearing.apply(self, &clauses, &replies)?
         } else {
-            WorkBatch::default()
+            hearing.unheard(&clauses)
         };
         if !env.current(locks) {
             // 잊거나 잠근 뒤에는 그때 받은 답을 사용하거나 다음 회차에 원문을 자동으로 다시 보내지 않는다.

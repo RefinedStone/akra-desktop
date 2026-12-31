@@ -5,7 +5,7 @@ use crate::domain::akra_work::share::{Execution, stop_change};
 
 type Assigned = (SayResponse, Vec<Attempt>);
 
-pub(in crate::application::service::akra_work) fn assign(
+pub fn assign(
     ledger: &dyn AkraWorkStorePort,
     env: &ManyContext<'_>,
     request: &SayRequest,
@@ -24,6 +24,22 @@ pub(in crate::application::service::akra_work) fn assign(
     let next = pick.version.checked_add(1).context("akra_work_changed")?;
     let id = pick.part_id.work_id(next);
     let replay = |view: &WorkSnapshot| {
+        if pick.previous.is_none()
+            && view.parts.iter().any(|p| {
+                p.id == pick.part_id
+                    && p.version == next
+                    && p.state == PartState::Answered
+                    && p.project.as_ref() == Some(&pick.project)
+                    && p.work_id.is_none()
+            })
+        {
+            return Some((
+                SayResponse {
+                    number: pick.part_id.number,
+                },
+                vec![],
+            ));
+        }
         let answered = view.said.iter().find(|s| {
             s.who == Speaker::Me
                 && s.work_id.as_ref() == Some(&id)
@@ -36,10 +52,15 @@ pub(in crate::application::service::akra_work) fn assign(
             .works
             .iter()
             .find(|w| w.id == id && w.project_id.as_ref() == Some(&pick.project))?;
-        if let Some(stop) = &pick.previous {
-            view.works.iter().find(|w| {
-                w.id == stop.work_id && w.revision == stop.revision && w.stage == WorkStage::Stopped
-            })?;
+        let prior = pick.part_id.work_id(pick.version);
+        let previous = view.works.iter().find(|w| w.id == prior);
+        match (&pick.previous, previous) {
+            (None, None) => {}
+            (Some(stop), Some(w))
+                if w.id == stop.work_id
+                    && w.revision == stop.revision
+                    && w.stage == WorkStage::Stopped => {}
+            _ => return None,
         }
         Some((
             SayResponse {
@@ -84,7 +105,7 @@ pub(in crate::application::service::akra_work) fn assign(
             .clone();
         let before = old.project_id.as_ref().context("akra_project_changed")?;
         ensure!(
-            known.iter().any(|p| key(p) == *before),
+            known.iter().any(|p| key(p) == *before && !p.locked),
             "akra_project_changed"
         );
         // PR과 합쳐진 조각은 앞 일의 역사다. 새 저장소로 옮기지 않는다.
@@ -112,6 +133,48 @@ pub(in crate::application::service::akra_work) fn assign(
         );
     }
     part.version = next;
+    if !clauses::request(&part.text) {
+        ensure!(pick.previous.is_none(), "akra_work_changed");
+        // 기록을 묻던 절에는 원래 말 번호로 답한다. 새 기획이나 저장소 조회가 없다.
+        let mut spoken = apply::reply(vec![part.id.number], String::new(), env.now);
+        let found = env.context.find(
+            crate::application::port::inbound::project_context_port::FindRequest {
+                query: part.text.clone(),
+                terms: vec![],
+                current_project: Some(project.id.clone()),
+                granted_projects: vec![],
+            },
+        );
+        spoken.read_pieces = found
+            .into_iter()
+            .flat_map(|r| r.pieces)
+            .filter(|p| p.project_id == project.id)
+            .take(3)
+            .collect();
+        let lines = spoken
+            .read_pieces
+            .iter()
+            .map(|p| p.text.as_str())
+            .collect::<Vec<_>>();
+        spoken.text = if lines.is_empty() {
+            format!("{}의 기록에서 확인하지 못했습니다.", label(project))
+        } else {
+            format!("{} · {}", label(project), lines.join("\n"))
+        };
+        part.state = PartState::Answered;
+        part.project = Some(key(project));
+        part.candidates.clear();
+        batch.parts.push(part);
+        batch.said.push(spoken);
+        ensure!(env.current(locks), "akra_project_changed");
+        store.commit(&batch, Default::default())?;
+        return Ok((
+            SayResponse {
+                number: pick.part_id.number,
+            },
+            vec![],
+        ));
+    }
     let goal = apply::goal(&part, snapshot.parts.iter());
     let work = apply::start(env, &mut part, project, goal)?;
     let mut choice = apply::reply(vec![], request.text.clone(), env.now);

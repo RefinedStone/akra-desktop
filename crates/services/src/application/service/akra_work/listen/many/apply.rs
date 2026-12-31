@@ -116,6 +116,7 @@ impl Hearing<'_> {
 
     fn ask(&self, part: &mut SpeechPart, clause: &Clause, input: &Input) -> String {
         part.state = PartState::Asking;
+        part.project = None;
         part.candidates = self
             .known
             .iter()
@@ -128,7 +129,9 @@ impl Hearing<'_> {
             })
             .collect();
         if part.candidates.is_empty() {
-            "어느 프로젝트에 맡길까요? 프로젝트 이름을 함께 말씀해 주세요.".into()
+            "어느 프로젝트인가요? 프로젝트 이름을 함께 말씀해 주세요.".into()
+        } else if !clauses::request(&part.text) {
+            "어느 프로젝트의 기록을 볼까요?".into()
         } else {
             "어느 프로젝트에 맡길까요?".into()
         }
@@ -206,7 +209,7 @@ impl Hearing<'_> {
                 && (clauses::negative(text) || clauses::quoted(text)))
                 || (clauses::shared(text) != (t.action == Action::Common))
                 || (t.action == Action::Common && (!c.named.is_empty() || clauses::quoted(text)))
-                || (t.action == Action::Plan && !t.work_id.is_empty())
+                || (t.action == Action::Plan && (!t.work_id.is_empty() || !clauses::request(text)))
             {
                 reject.insert(t.number);
             }
@@ -300,6 +303,7 @@ impl Hearing<'_> {
             Action::Ask => self.ask(part, clause, input),
             Action::Decide => {
                 let Some(p) = project else {
+                    part.state = PartState::Unheard;
                     return Ok("어느 일의 물음에 답하셨는지 말씀해 주세요.".into());
                 };
                 if self.decide(listener, p, turn, input, batch)? {

@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
 use std::time::Duration;
 
+#[path = "akra_work_listen/many.rs"]
+mod many;
 #[path = "akra_work_listen/past.rs"]
 mod past;
 

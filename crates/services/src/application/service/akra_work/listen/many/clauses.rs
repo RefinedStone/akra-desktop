@@ -102,6 +102,8 @@ pub(super) fn shared(text: &str) -> bool {
 pub(super) fn negative(text: &str) -> bool {
     let lower = text.to_lowercase();
     [
+        "지는 마",
+        "지는 말",
         "지 마",
         "지마",
         "하지 말",
@@ -139,6 +141,76 @@ pub(super) fn quoted(text: &str) -> bool {
         || text.contains(['"', '\'', '“', '”', '‘', '’', '「', '『', '`'])
 }
 
+/// 질문과 인용은 후보를 골라도 실행할 일이 되지 않는다. 표지에 프로젝트 이름이
+/// 있는 것만으로는 부족하다. 불분명하면 새로 맡길 내용을 다시 묻는다.
+pub(super) fn request(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    !quoted(text)
+        && !negative(text)
+        && !shared(text)
+        && ![
+            "어디까지",
+            "됐어",
+            "진행 상황",
+            "어떻게 됐",
+            "정했",
+            "뭐였",
+            "what is",
+            "status of",
+        ]
+        .iter()
+        .any(|word| lower.contains(word))
+        && [
+            "해 줘",
+            "해줘",
+            "주세요",
+            "해 주",
+            "해주",
+            "해 봐",
+            "부탁",
+            "만들",
+            "만드",
+            "넣어",
+            "넣고",
+            "고쳐",
+            "고치",
+            "추가",
+            "바꿔",
+            "바꾸",
+            "수정",
+            "구현",
+            "옮겨",
+            "진행해",
+            "달아",
+            "붙여",
+            "지워",
+            "삭제",
+            "빼고",
+            "해결",
+            "정리해",
+            "개선",
+            "설계",
+            "연결해",
+            "적용",
+            "빼줘",
+            "띄워",
+            "보여줘",
+            "fix ",
+            "add ",
+            "create ",
+            "change ",
+            "update ",
+            "make ",
+            "build ",
+            "implement ",
+            "remove ",
+            "move ",
+            "please ",
+        ]
+        .iter()
+        .any(|word| lower.contains(word))
+}
+
 pub(super) fn split(said: &Said, known: &[Project]) -> Vec<Clause> {
     let current =
         project_at(known, &said.workspace.iter().collect::<Vec<_>>()).map(|p| p.id.clone());
@@ -155,16 +227,16 @@ pub(super) fn split(said: &Said, known: &[Project]) -> Vec<Clause> {
             .map(|p| p.project_id)
             .collect::<Vec<_>>()
     };
+    let mentioned = |text: &str| {
+        !named(text).is_empty() || hidden.iter().any(|(_, mask)| mask.mask(text) != text)
+    };
     let mut parts = vec![];
     for slice in slices(&said.text) {
         // "가에는 검색을 넣고 나에는 결제를 넣어 줘"처럼 쉼표 없이 이어진 독립된 절.
         let mut pending = slice;
         while let Some((i, _)) = pending.match_indices("고 ").find(|(i, _)| {
             let (left, right) = pending.split_at(i + "고".len());
-            !negative(left)
-                && !quoted(pending)
-                && !named(left).is_empty()
-                && !named(right).is_empty()
+            !negative(left) && !quoted(pending) && mentioned(left) && mentioned(right)
         }) {
             let (left, right) = pending.split_at(i + "고".len());
             parts.push(left.trim());
