@@ -233,7 +233,8 @@ impl Hearing<'_> {
                 || (clauses::shared(text) != (t.action == Action::Common))
                 || (t.action == Action::Common && (!c.named.is_empty() || clauses::quoted(text)))
                 || (t.action == Action::Skip && !clauses::negative(text) && !clauses::quoted(text))
-                || (t.action == Action::Plan && !self.valid_plan(&c.part, t, input))
+                || (t.action == Action::Decide && self.confirms_question(&c.part, t, input))
+                || (t.action == Action::Plan && !self.valid_plan(clauses, &c.part, t, input))
             {
                 reject.insert(t.number);
             }
