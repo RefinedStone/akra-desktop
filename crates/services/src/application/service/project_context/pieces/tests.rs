@@ -1096,26 +1096,113 @@ fn a_lock_waits_for_the_running_search_and_the_next_search_obeys_it() {
     assert!(after.excerpts.is_empty() && after.has_locked);
 }
 
-/// 화면은 상태를 보고 거둘 동의가 있는지 정한다. 도는 동의와 거두기를 기다려 그 답을 보인다.
+fn within_20_seconds(done: impl Fn() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !done() && std::time::Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    done()
+}
+
+/// 화면은 상태를 보고 거둘 동의가 있는지 정한다. 먼저 온 동의와 거두기가 목록이나 다른 요청의 뒤에서 기다리고 있어도
+/// 상태는 그 답을 보인다 (#4656).
 #[test]
-fn a_status_waits_for_a_running_answer() {
-    for read in [true, false] {
+fn a_status_shows_the_answer_that_came_before_it() {
+    let ahead: [&[&str]; 3] = [&[], &["list"], &["list", "lock"]];
+    for (read, ahead) in [true, false]
+        .map(|read| ahead.map(|it| (read, it)))
+        .concat()
+    {
         let mut data = enabled();
         data.status.claude_talks = !read;
         let (s, f) = service(data);
+        let s = &s;
+        let arrived = |count: usize| {
+            let count = count as u64;
+            let came = || s.order.numbers.lock().unwrap().next == count;
+            assert!(within_20_seconds(came));
+        };
         std::thread::scope(|threads| {
-            // 장부가 답하지 않는다. 답은 찾기의 상태를 쥔 채 그것을 기다린다.
+            // 장부와 원본이 답하지 않는다.
             let stuck = f.0.lock().unwrap();
-            let answer = threads.spawn(|| s.set_claude(read).unwrap().claude_talks);
-            let deadline = std::time::Instant::now() + Duration::from_secs(20);
-            while s.state.try_read().is_ok() {
-                assert!(std::time::Instant::now() < deadline);
-                std::thread::yield_now();
+            for (before, request) in ahead.iter().enumerate() {
+                threads.spawn(move || match *request {
+                    "list" => drop(s.list().unwrap()),
+                    _ => drop(s.lock(lock_a()).unwrap()),
+                });
+                arrived(before + 1);
             }
+            let answer = threads.spawn(|| s.set_claude(read).unwrap().claude_talks);
+            arrived(ahead.len() + 1);
             let status = threads.spawn(|| s.status().unwrap().claude_talks);
+            arrived(ahead.len() + 2);
             drop(stuck);
             assert_eq!(answer.join().unwrap(), read);
-            assert_eq!(status.join().unwrap(), read);
+            assert_eq!(status.join().unwrap(), read, "behind {ahead:?}");
         });
     }
+}
+
+fn lock_a() -> LockRequest {
+    LockRequest {
+        project_id: "a".into(),
+        locked: true,
+        expected_generation: 3,
+    }
+}
+
+/// 목록은 대화가 많으면 몇 초가 걸린다. 바꾸는 요청이 없으면 물음과 상태는 도는 목록을 기다리지 않는다.
+#[test]
+fn reads_do_not_wait_for_a_running_list() {
+    let (mut s, _) = service(enabled());
+    let ((started, begun), (release, wait)) = (channel(), channel::<()>());
+    let gate = Mutex::new(Some((started, wait)));
+    s.inputs.list_projects = Box::new(move |_| {
+        let first = gate.lock().unwrap().take();
+        if let Some((started, wait)) = first {
+            started.send(()).unwrap();
+            let _ = wait.recv();
+        }
+        Ok(Vec::new())
+    });
+    std::thread::scope(|scope| {
+        let listing = scope.spawn(|| s.list().unwrap());
+        begun.recv().unwrap();
+        let reads = scope.spawn(|| {
+            s.known().unwrap();
+            s.status().unwrap();
+            s.find(query("가을 정원")).unwrap();
+            s.lends(&[]).unwrap();
+            s.list().unwrap();
+        });
+        let answered = within_20_seconds(|| reads.is_finished());
+        assert!(!listing.is_finished());
+        drop(release);
+        assert!(answered);
+    });
+}
+
+/// 차례가 한 번이라도 넘어가지 않으면 그 뒤의 모든 요청이 멈춘다.
+#[test]
+fn a_panic_or_a_broken_lock_does_not_stop_the_requests_behind_it() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let (mut s, _) = service(enabled());
+    s.inputs.list_projects = Box::new(|_| panic!("목록이 패닉한다"));
+    let requests = std::thread::spawn(move || {
+        let in_turn = || {
+            let _turn = s.order.wait();
+            panic!("차례를 쥔 채 패닉한다")
+        };
+        assert!(catch_unwind(AssertUnwindSafe(in_turn)).is_err());
+        assert!(s.status().unwrap().enabled);
+        // 쓰기로 쥔 채 패닉한다. 그 뒤로 잠금은 오류를 준다.
+        assert!(catch_unwind(AssertUnwindSafe(|| s.set_claude(true))).is_err());
+        let broken = Err(ProjectContextError::Storage("project_context_state".into()));
+        for _ in 0..2 {
+            assert_eq!(s.status(), broken);
+            assert_eq!(s.set_claude(false), broken);
+        }
+    });
+    assert!(within_20_seconds(|| requests.is_finished()));
+    requests.join().unwrap();
 }

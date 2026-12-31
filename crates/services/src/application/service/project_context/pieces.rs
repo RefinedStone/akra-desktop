@@ -7,7 +7,7 @@ use crate::application::port::outbound::project_context_store_port::{
 };
 use crate::application::port::outbound::talk_index_port::TalkIndexPort;
 use crate::domain::project_context::{rules, *};
-use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// M16이 읽기를 멈춘 뒤에만 사본을 지운다. 지운 범위의 수는 M16에서 다시 센다.
 pub enum ReadingChange {
@@ -45,6 +45,43 @@ pub struct ProjectContextService {
     // 잠금과 잊기가 허용 목록 계산과 빌림 기록 사이에 끼어들지 않게 한다. 읽기끼리는 기다리지 않는다: 목록은 대화가
     // 많으면 몇 초가 걸린다.
     state: RwLock<ContextStatus>,
+    order: ArrivalOrder,
+}
+
+/// 상태의 잠금을 온 순서대로 얻게 한다. 표준 잠금은 기다리는 것들의 순서를 약속하지 않아서, 먼저 온 동의가 목록을
+/// 기다리는 동안 나중에 온 상태가 앞지를 수 있다. 얻은 뒤에는 곧바로 넘기므로 읽기끼리는 함께 간다.
+#[derive(Default)]
+struct ArrivalOrder {
+    numbers: Mutex<Numbers>,
+    passed: Condvar,
+}
+
+#[derive(Default)]
+struct Numbers {
+    next: u64,
+    now: u64,
+}
+
+/// 지금 차례이다. 잠금이 오류를 주거나 스레드가 패닉해도 넘긴다. 넘기지 못하면 맥락 전체가 멈춘다.
+struct CurrentTurn<'a>(&'a ArrivalOrder);
+
+impl ArrivalOrder {
+    fn wait(&self) -> CurrentTurn<'_> {
+        let mut numbers = self.numbers.lock().unwrap_or_else(PoisonError::into_inner);
+        let mine = numbers.next;
+        numbers.next += 1;
+        let waited = self.passed.wait_while(numbers, |it| it.now != mine);
+        drop(waited.unwrap_or_else(PoisonError::into_inner));
+        CurrentTurn(self)
+    }
+}
+
+impl Drop for CurrentTurn<'_> {
+    fn drop(&mut self) {
+        let numbers = self.0.numbers.lock();
+        numbers.unwrap_or_else(PoisonError::into_inner).now += 1;
+        self.0.passed.notify_all();
+    }
 }
 
 pub(super) fn storage(error: ProjectContextStoreError) -> ProjectContextError {
@@ -72,16 +109,19 @@ impl ProjectContextService {
             index,
             inputs,
             state: RwLock::new(initial),
+            order: ArrivalOrder::default(),
         }
     }
 
     fn state(&self) -> ContextResult<RwLockWriteGuard<'_, ContextStatus>> {
+        let _turn = self.order.wait();
         self.state
             .write()
             .map_err(|_| ProjectContextError::Storage("project_context_state".into()))
     }
 
     fn shared(&self) -> ContextResult<RwLockReadGuard<'_, ContextStatus>> {
+        let _turn = self.order.wait();
         self.state
             .read()
             .map_err(|_| ProjectContextError::Storage("project_context_state".into()))
