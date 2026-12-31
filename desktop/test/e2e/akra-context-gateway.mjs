@@ -19,7 +19,7 @@ const world = createWorld({ gateway: process.env.AKRA_GATEWAY_BIN, codex: proces
 
 const MANY = 500;
 const ENGRAVE = "각인은 염료 승화로 합니다. 레이저는 표면이 녹아 번졌습니다.", LASER = "각인은 레이저로만 합니다.";
-const REFUND = "체험 사흘 전까지 전액 환불로 정했습니다.";
+const REFUND = "체험 사흘 전까지 전액 환불로 정했습니다.", WEEK = "체험 이레 전까지 전액 환불합니다.";
 const LUNCH = "급식 알림은 하루 전에 한 번만 보내기로 했습니다.";
 const INSIDE = /봇|조각|토막|장부|색인|영수증|Codex|Claude|\bdot\b|thread|turn:|repo-/;
 
@@ -102,9 +102,14 @@ async function hearing() {
   const number = asked += 1, heard = await world.heard(number);
   return { heard, async reply(turn) {
     const count = (await lines()).length;
-    world.answer(number, [{ heard: heard.messages.map((each) => each.number), cites: [], action: "reply", workId: "", answers: [], ...(heard.records && { project: "", keep: [] }), ...turn }]);
+    world.answer(number, { turns: [{ heard: heard.messages.map((each) => each.number), cites: [], action: "reply", workId: "", answers: [], ...(heard.records && { project: "", keep: [] }), ...turn }] });
     await until(async () => (await lines()).slice(count).some((line) => line.startsWith(turn.reply)), `the answer “${turn.reply}”`);
   } };
+}
+/** 기획하거나 나누는 봇이 받은 것이다. 답은 대화에 적히지 않는다. */
+async function called() {
+  const number = asked += 1, { untrustedData: given } = await world.heard(number);
+  return { given, answer: (artifact) => world.answer(number, { result: "ready", line: "지어낸 답", artifact }) };
 }
 /** 지난 대화의 글로 답하고, 그 글을 결정으로 남긴다. */
 async function answerFrom({ heard, reply }, text, question, answer) {
@@ -368,14 +373,91 @@ try {
   await sixth.reply({ reply: "모릅니다.", action: "talk" });
   passed("a forgotten project is deleted and is not found again");
 
+  // 기획은 지난 결정으로 빈칸을 채운다. 부르는 동안 구조 보기에 무엇을 어디에서 빌렸는지 보인다.
+  await settings();
+  await project("체험 예약").getByRole("button", { name: /잠금 풀기/ }).click();
+  await project("체험 예약").getByRole("button", { name: /잠그기/ }).waitFor();
+  await closeSettings();
+  const guide = world.repository("안내문", "sample/guide");
+  await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, guide);
+  await at("akra-project").locator(".picker > button").click();
+  await at("akra-project").getByText("폴더 고르기…", { exact: true }).last().click();
+  await at("akra-project").getByText("안내문").first().waitFor();
+  await (await ask("체험 환불 규정을 안내문에 적어 줘")).reply({ reply: "기획을 시작합니다.", action: "plan" });
+  const planner = await called();
+  assert.equal(planner.given.pastComplete, true);
+  const [{ number, answers: [{ piece: lent, project: lender }] }, ...others] = planner.given.pastQuestions;
+  assert.deepEqual([lent.text, lender, others], [REFUND, "체험 예약", []]);
+  await at("akra-map-toggle").click();
+  await until(async () => (await at("akra-bot").allInnerTexts()).some((bot) => bot.includes(`체험 예약에서 빌림 환불 규정 — ${REFUND}`)), "the structure view shows what the plan borrowed");
+  // 안내문에는 지난 대화가 없어 목록에 없다. 풀려 있다고 알지 못하므로 이름을 적지 않는다.
+  assert.match(await at("akra-map").locator("[data-lent]").innerText(), /전액 환불로 정했습니다\.\s*알 수 없는 프로젝트 기획 봇이 빌림/);
+  await shot("23-lent");
+  await dark(true);
+  await shot("24-lent-dark");
+  await dark(false);
+  await at("akra-map-toggle").click();
+  planner.answer({
+    plan: { check: "안내문에 환불 규정이 있다", sheet: [{ title: "정한 것", text: `환불 — ${REFUND}`, folded: false }], decisions: [{ ask: "환불 규정", personAsk: "환불은 언제까지 되나요?", answer: REFUND, by: "past", source: lent.sourceRef, check: "안내문을 읽는다", options: [] }] },
+    coverage: [{ number, decision: "환불 규정", why: "", pieceId: lent.pieceId, projectId: lent.projectId }],
+  });
+  const splitter = await called();
+  const [filled] = splitter.given.decisions;
+  assert.deepEqual([filled.by, filled.answer, filled.source, filled.borrowed], ["past", REFUND, lent.sourceRef, { pieceId: lent.pieceId, projectId: lent.projectId }]);
+  const sheet = page.getByTestId(/^akra-part-/);
+  const summary = sheet.filter({ hasText: "지난 기획에서 확인한 물음" });
+  await summary.getByRole("button").click();
+  assert.match(await summary.innerText(), /채움 1개 · 고침 0개[^]*환불은 언제까지 되나요\?[^]*사흘/);
+  // 봇이 한 장에 옮겨 적은 답이다.
+  const copied = sheet.filter({ hasText: `환불 — ${REFUND}` });
+  await copied.getByText("정한 것").waitFor();
+  await shot("25-filled");
+  passed("a plan fills a gap with a past decision and shows where it came from");
+
+  // 빌린 뒤에 그 프로젝트를 잠그면 한 장에 답이 없다. 답을 본 봇이 쓴 물음도, 부품의 제목과 글도 가린다. 잠금을 풀면 다시 보인다.
+  const lockLender = async (now, next) => {
+    await settings();
+    await project("체험 예약").getByRole("button", { name: now }).click();
+    await project("체험 예약").getByRole("button", { name: next }).waitFor();
+    await closeSettings();
+  };
+  await lockLender(/잠그기/, /잠금 풀기/);
+  await summary.getByText("지금 보일 수 없는 지난 답입니다.").waitFor();
+  await summary.getByText("가려진 물음").waitFor();
+  await sheet.getByText("지금 보일 수 없는 지난 답을 보고 쓴 글이라 가렸습니다.").waitFor();
+  assert.doesNotMatch(await at("akra-sheet").innerText(), /사흘|체험 예약|정한 것|환불은 언제까지/);
+  await shot("26-locked-after");
+  await lockLender(/잠금 풀기/, /잠그기/);
+  await summary.getByText(REFUND).waitFor();
+  await copied.getByText("정한 것").waitFor();
+  passed("locking the project after the plan borrowed from it hides the answer on the sheet");
+
+  // 사람이 고친 답만 남는다: 다음 봇이 받는 글에도, 화면의 한 장에도 앞의 답이 없다. 앞의 답을 옮겨 적은 부품은 빠진다.
+  const change = await ask("환불은 이레 전까지로 바꾸자");
+  await change.reply({ reply: "이레 전까지로 고쳤습니다.", action: "decide", workId: change.heard.cards[0].id, answers: [{ decisionId: filled.id, answer: WEEK }] });
+  // 앞의 답으로 부른 나누기가 이제 끝난다. 버리고, 고친 답으로 다시 부른다.
+  splitter.answer({ chunks: [{ title: "안내문", task: REFUND, needs: [], after: [], keeps: [filled.id], expectedLines: 5, model: "", effort: "" }], unneeded: [] });
+  const corrected = await called();
+  assert.deepEqual(corrected.given.decisions.map((each) => [each.by, each.answer]), [["person", WEEK]]);
+  assert.doesNotMatch(JSON.stringify(corrected.given), /사흘/);
+  await summary.getByText(WEEK).waitFor();
+  assert.match(await summary.innerText(), /채움 0개 · 고침 1개/);
+  assert.doesNotMatch((await sheet.allInnerTexts()).join("\n"), /사흘/);
+  await shot("27-corrected");
+  // 나누기에 답하면 만드는 봇을 부른다. 답하지 않고 일을 멈춘다.
+  await at("akra-stop").click();
+  await at("akra-stop-confirm").click();
+  await at("akra-stop").waitFor({ state: "detached" });
+  passed("a corrected answer replaces the borrowed one on the screen and in what is sent");
+
   // 끄면 처음 화면이다. 저장한 것과 잠금은 남는다.
   await settings();
   await at("context-turn-off").click();
-  await shot("23-turn-off");
+  await shot("28-turn-off");
   await at("confirm").getByRole("button", { name: "맥락 끄기" }).click();
   await at("context-begin").waitFor();
   await dark(true);
-  await shot("24-turned-off-dark");
+  await shot("29-turned-off-dark");
   await dark(false);
   await closeSettings();
   await noContext();
@@ -383,27 +465,27 @@ try {
   assert.equal(last.heard.records, undefined);
   await last.reply({ reply: "모르겠습니다.", action: "talk" });
   assert.ok(world.stored(REFUND));
-  await shot("25-off-again");
+  await shot("30-off-again");
   passed("turning it off returns to the first screen and keeps what was saved");
 
   // 영어 화면이다.
   await quit();
   await launch("en");
   await settings();
-  await shot("26-en-off");
+  await shot("31-en-off");
   await at("context-begin").click();
   await at("context-all").waitFor();
-  await shot("27-en-choose");
+  await shot("32-en-choose");
   await at("context-turn-on").click();
   await at("context-reading").waitFor();
-  await shot("28-en-on");
+  await shot("33-en-on");
   assert.doesNotMatch((await at("context-settings").innerText()).replaceAll(/급식 알림|체험 예약|묶음 발송/g, ""), /[가-힣]/);
   await project("묶음 발송").getByRole("button", { name: /Forget/ }).click();
-  await shot("29-en-forget");
+  await shot("34-en-forget");
   await page.keyboard.press("Escape");
   await closeSettings();
   await at("akra-read").first().waitFor();
-  await shot("30-en-akra");
+  await shot("35-en-akra");
   passed("the same screens work in English");
 
   assert.deepEqual(errors, []);

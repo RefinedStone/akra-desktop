@@ -78,6 +78,10 @@ export function createWorld({ gateway, codex }) {
     writeFileSync(at("bin", "codex.cmd"), SHIM);
   }
   writeFileSync(at("bin", "real-codex"), realpathSync(codex));
+  // 가짜 `gh` 이다. Gateway 는 진짜 실행 파일만 믿으므로 Node 를 그 이름으로 둔다. `gh api …` 는 홈의 `api` 를 돌리고, 다른 명령은 실패한다.
+  copyFileSync(process.execPath, at("bin", WINDOWS ? "gh.exe" : "gh"));
+  writeFileSync(at("home", "api"), `const [, name] = /^repos\\/(sample\\/[a-z]+)$/.exec(process.argv[4]);
+process.stdout.write(JSON.stringify({ node_id: "R_fixture", full_name: name, default_branch: "main" }));\n`);
   // 진짜 Codex 는 기록만 읽는다. 로그인이 없고, 부르려고 해도 닿는 곳이 없다.
   writeFileSync(at("codex", "config.toml"), 'chatgpt_base_url = "http://127.0.0.1:9/"\nopenai_base_url = "http://127.0.0.1:9/v1"\ncheck_for_update_on_startup = false\n[analytics]\nenabled = false\n');
   // 이 셸의 값을 물려주지 않는다: 열쇠와 다른 홈이 함께 간다.
@@ -92,6 +96,8 @@ export function createWorld({ gateway, codex }) {
     ...(WINDOWS && { SystemRoot, ComSpec, PATHEXT: ".COM;.EXE;.BAT;.CMD" }),
     // Akra 와의 대화는 이것이 켜졌을 때만 있다. 로그인이 없으므로 dot 에는 닿지 않는다.
     AKRA_DOTS_CLOUD: "1",
+    // 지어낸 원격의 이름이 진짜 GitHub 에 닿지 않는다.
+    HTTPS_PROXY: "http://127.0.0.1:9",
   };
   for (const [name, folder] of Object.entries(homes)) {
     mkdirSync(folder, { recursive: true });
@@ -127,12 +133,13 @@ export function createWorld({ gateway, codex }) {
       writeFileSync(join(sessions, `rollout-${timestamp.slice(0, 19).replaceAll(":", "-")}-${id}.jsonl`), `${lines.join("\n")}\n`);
       return id;
     },
-    /** 저장소 하나이다. 원격이 없으므로 GitHub 에 묻지 않는다. */
-    repository(name) {
+    /** 저장소 하나이다. `remote` 가 없으면 GitHub 에 묻지 않고, 있으면 가짜 `gh` 가 답한다. */
+    repository(name, remote) {
       const folder = at("work", name);
       mkdirSync(folder);
       run(git, ["init", "--quiet"], folder);
       run(git, ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "fixture"], folder);
+      if (remote) run(git, ["remote", "add", "origin", `https://github.com/${remote}.git`], folder);
       return folder;
     },
     migrate() {
@@ -199,8 +206,8 @@ export function createWorld({ gateway, codex }) {
       }
       throw new Error(`the bot was not called ${number} times:\n${log.slice(-3000)}`);
     },
-    answer(number, turns) {
-      writeFileSync(at("bot", `${number}.part.json`), JSON.stringify({ turns }));
+    answer(number, reply) {
+      writeFileSync(at("bot", `${number}.part.json`), JSON.stringify(reply));
       renameSync(at("bot", `${number}.part.json`), at("bot", `${number}.out.json`));
     },
     /** 이 글이 맥락의 파일에 있는가. */
