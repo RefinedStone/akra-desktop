@@ -286,7 +286,7 @@ impl ProjectContextPort for ProjectContextService {
         if !state.enabled {
             return Ok(ListResponse {
                 projects,
-                pieces: Vec::new(),
+                ..ListResponse::default()
             });
         }
         let ids: Vec<_> = projects.iter().map(|p| p.project.id.clone()).collect();
@@ -300,7 +300,11 @@ impl ProjectContextPort for ProjectContextService {
                 });
             }
         }
-        Ok(ListResponse { projects, pieces })
+        Ok(ListResponse {
+            projects,
+            pieces,
+            ..ListResponse::default()
+        })
     }
 
     fn known(&self) -> ContextResult<Vec<Project>> {

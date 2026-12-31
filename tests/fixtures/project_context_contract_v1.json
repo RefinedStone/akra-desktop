@@ -132,6 +132,9 @@
             },
             "status": "needsReview"
           }
+        ],
+        "newFolders": [
+          "C:/fixture/new"
         ]
       }
     },

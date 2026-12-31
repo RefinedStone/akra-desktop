@@ -23,7 +23,7 @@ impl ExternalResourceVersionPort for Github {
     }
 }
 
-fn git(folder: &str, args: &[&str]) -> String {
+pub(super) fn git(folder: &str, args: &[&str]) -> String {
     let output = crate::test_utils::git_command()
         .args(["-C", folder, "-c", "core.hooksPath="])
         .args(["-c", "commit.gpgSign=false", "-c", "user.name=Akra Test"])

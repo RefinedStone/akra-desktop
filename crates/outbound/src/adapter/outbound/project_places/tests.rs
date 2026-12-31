@@ -273,6 +273,54 @@ fn a_copied_repository_keeps_both_paths_in_one_project() {
     assert_eq!(found[0].project.places.len(), 2);
 }
 
+/// `id` 는 목록이 이 저장소에 주는 것이다.
+#[test]
+fn a_repository_is_found_with_the_ids_of_its_project_before_and_after_it_has_an_identity() {
+    let fixture = Fixture::new();
+    let main = fixture.repository("sample-app");
+    let linked = fixture.worktree("sample-app", "linked");
+    let id = || projects(&[&main]).remove(0).project.id;
+    let before = id();
+    let found = ProjectPlacesAdapter.repository(&linked).unwrap();
+    assert_eq!(
+        (found.ids, found.place),
+        (vec![before.clone()], shown(&main))
+    );
+    identify(&main);
+    let found = ProjectPlacesAdapter.repository(&linked).unwrap();
+    assert_eq!(found.ids, [id(), before]);
+    assert_eq!(ProjectPlacesAdapter.repository(&main), Some(found));
+}
+
+#[test]
+fn a_folder_that_does_not_surely_start_a_repository_is_not_found() {
+    let fixture = Fixture::new();
+    let main = fixture.repository("sample-app");
+    let gone = format!("{main}-gone");
+    let inside = fixture.folder("sample-app/docs");
+    let broken = fixture.folder("broken");
+    fs::write(Path::new(&broken).join(".git"), "gitdir: ../nowhere").unwrap();
+    let unread = fixture.repository("unread");
+    identify(&unread);
+    for entry in fs::read_dir(Path::new(&unread).join(".git")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.file_name().unwrap().to_str().unwrap().contains("akra") && path.is_file() {
+            fs::write(path, "not an identity").unwrap();
+        }
+    }
+    // 뒤의 둘은 네트워크의 폴더이다. 묻지 않으므로 곧바로 답한다.
+    let network = [
+        "//fixture.invalid/share/app",
+        r"\\fixture.invalid\share\app",
+    ];
+    let folders = [&*gone, &inside, &broken, &unread, "sample-app", ""];
+    let started = std::time::Instant::now();
+    for folder in folders.iter().chain(&network) {
+        assert_eq!(ProjectPlacesAdapter.repository(folder), None, "{folder}");
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
 #[test]
 fn a_folder_outside_a_repository_is_its_own_project() {
     let fixture = Fixture::new();

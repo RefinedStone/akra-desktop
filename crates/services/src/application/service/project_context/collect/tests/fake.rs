@@ -2,7 +2,7 @@ use super::*;
 use crate::application::port::outbound::project_context_store_port::{
     ProjectGeneration, StoreResult,
 };
-use crate::application::port::outbound::project_places_port::FoundProject;
+use crate::application::port::outbound::project_places_port::{FoundProject, FoundRepository};
 use crate::application::port::outbound::talk_index_port::{TalkMatch, TalkSearch, TalkTerm};
 use crate::application::port::outbound::thread_transcript_port::ThreadTextFragment;
 use crate::domain::project_context::{ContextStatus, Lend, Piece, PieceRef};
@@ -102,6 +102,10 @@ impl ProjectPlacesPort for Fake {
         let mut d = self.data.lock().unwrap();
         d.places_input = talks.to_vec();
         d.found.clone()
+    }
+
+    fn repository(&self, _: &str) -> Option<FoundRepository> {
+        None
     }
 }
 

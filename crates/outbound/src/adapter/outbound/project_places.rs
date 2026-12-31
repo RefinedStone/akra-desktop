@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use super::db::SqlitePlanningAuthorityAdapter;
-use crate::application::port::outbound::project_places_port::{FoundProject, ProjectPlacesPort};
+use crate::application::port::outbound::project_places_port::{
+    FoundProject, FoundRepository, ProjectPlacesPort,
+};
 use crate::application::port::outbound::thread_transcript_port::Talk;
 use crate::domain::project_context::repository_address::RepositoryAddress;
 use crate::domain::project_context::{Project, ProjectPlace};
@@ -33,8 +35,7 @@ impl ProjectPlacesPort for ProjectPlacesAdapter {
             let joined = gone.then(|| only_repository(&folder.addresses, &repositories));
             let located = joined.flatten().unwrap_or(&folder.located);
             let place = located.place.clone();
-            // 잊은 프로젝트도 id 는 남는다. 그래서 경로를 그대로 쓰지 않는다.
-            let id = format!("project-{:x}", Sha256::digest(&located.key));
+            let id = project_id(&located.key);
             let index = found.iter().position(|(known, _)| known.project.id == id);
             let index = index.unwrap_or_else(|| {
                 let project = Project {
@@ -66,6 +67,50 @@ impl ProjectPlacesPort for ProjectPlacesAdapter {
             }
         }
         found.into_iter().map(|(found, _)| found).collect()
+    }
+
+    fn repository(&self, folder: &str) -> Option<FoundRepository> {
+        let folder = Path::new(folder);
+        if !folder.is_absolute() || is_remote(folder) {
+            return None;
+        }
+        let (checkout, common_dir) = repository(&fs::canonicalize(folder).ok()?)?;
+        let identity = SqlitePlanningAuthorityAdapter::existing_repository_identity(&common_dir);
+        let keys = identity.ok()?.into_iter();
+        let keys = keys.chain([text(&main_folder(&common_dir))]);
+        Some(FoundRepository {
+            ids: keys.map(|key| project_id(&key)).collect(),
+            place: text(&checkout),
+        })
+    }
+}
+
+/// 잊은 프로젝트도 id 는 남는다. 그래서 경로를 그대로 쓰지 않는다.
+fn project_id(key: &str) -> String {
+    format!("project-{:x}", Sha256::digest(key))
+}
+
+/// 끊긴 네트워크의 폴더는 오래 기다리게 한다. Windows 가 아니면 경로로 알 수 없다.
+fn is_remote(folder: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+        use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
+        let Some(Component::Prefix(prefix)) = folder.components().next() else {
+            return true;
+        };
+        let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+            return true;
+        };
+        let root = [letter, b':', b'\\', 0].map(u16::from);
+        // SAFETY: `root` 는 0 으로 끝나고 부르는 동안 남아 있다.
+        unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = folder;
+        false
     }
 }
 

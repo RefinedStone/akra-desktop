@@ -390,8 +390,8 @@ try {
   assert.deepEqual([lent.text, lender, others], [REFUND, "체험 예약", []]);
   await at("akra-map-toggle").click();
   await until(async () => (await at("akra-bot").allInnerTexts()).some((bot) => bot.includes(`체험 예약에서 빌림 환불 규정 — ${REFUND}`)), "the structure view shows what the plan borrowed");
-  // 안내문에는 지난 대화가 없어 목록에 없다. 풀려 있다고 알지 못하므로 이름을 적지 않는다.
-  assert.match(await at("akra-map").locator("[data-lent]").innerText(), /전액 환불로 정했습니다\.\s*알 수 없는 프로젝트 기획 봇이 빌림/);
+  // 안내문에는 지난 대화가 없어 목록에 없다. 잠근 적이 없는 새 저장소이므로 이름을 적는다.
+  assert.match(await at("akra-map").locator("[data-lent]").innerText(), /전액 환불로 정했습니다\.\s*sample\/guide 기획 봇이 빌림/);
   await shot("23-lent");
   await dark(true);
   await shot("24-lent-dark");
