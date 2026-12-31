@@ -11,6 +11,7 @@ use crate::application::port::outbound::thread_transcript_port::{
     Talk, TalkPage, ThreadTextFragment,
 };
 
+mod ranking;
 mod sources;
 
 const LONG: Duration = Duration::from_secs(20);
