@@ -101,6 +101,9 @@ impl ProjectContextPort for Wider {
         let terms = self.terms.get(&request.query).cloned().unwrap_or_default();
         self.past.find(FindRequest { terms, ..request })
     }
+    fn find_more(&self, request: FindRequest) -> ContextResult<FindResponse> {
+        self.past.find_more(request)
+    }
     fn status(&self) -> ContextResult<ContextStatus> {
         self.past.status()
     }

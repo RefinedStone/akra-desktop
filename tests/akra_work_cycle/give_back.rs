@@ -739,6 +739,9 @@ impl ProjectContextPort for Refusing {
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {
         self.fake.find(request)
     }
+    fn find_more(&self, request: FindRequest) -> ContextResult<FindResponse> {
+        self.fake.find_more(request)
+    }
     fn lend(&self, request: LendRequest) -> ContextResult<LendResponse> {
         self.fake.lend(request)
     }

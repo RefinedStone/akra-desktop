@@ -56,6 +56,7 @@ fn query(projects: &[&str], text: &str) -> TalkSearch {
     TalkSearch {
         allowed_projects: projects.iter().map(|value| (*value).into()).collect(),
         terms: vec![text.into()],
+        talks: None,
         limit: 10,
         excerpt_chars: 400,
     }
@@ -685,6 +686,7 @@ mod performance;
 mod before;
 mod cache;
 mod forgetting;
+mod talks;
 
 #[test]
 fn all_checkpoints_are_the_same_as_each_one() {

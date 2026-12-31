@@ -310,6 +310,11 @@ impl ProjectContextPort for ProjectContextService {
         find::find(self, request)
     }
 
+    fn find_more(&self, request: FindRequest) -> ContextResult<FindResponse> {
+        let _state = self.readable()?;
+        find::find_more(self, request)
+    }
+
     fn lend(&self, request: LendRequest) -> ContextResult<LendResponse> {
         let _state = self.enabled()?;
         find::lend(self, request)

@@ -292,6 +292,10 @@ impl TalkIndexPort for Fake {
             .hits
             .iter()
             .filter(|h| request.allowed_projects.contains(&h.excerpt.project_id))
+            .filter(|h| {
+                let talks = request.talks.as_ref();
+                talks.is_none_or(|it| it.iter().any(|it| it.source_id == h.excerpt.source_id))
+            })
             .take(request.limit)
             .cloned()
             .collect())

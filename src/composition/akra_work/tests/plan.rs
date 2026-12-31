@@ -1270,6 +1270,9 @@ mod fixture_context {
         fn find(&self, _: FindRequest) -> ContextResult<FindResponse> {
             Ok(self.state.lock().unwrap().found.clone())
         }
+        fn find_more(&self, _: FindRequest) -> ContextResult<FindResponse> {
+            unreachable!("only listening searches again")
+        }
         fn lend(&self, request: LendRequest) -> ContextResult<LendResponse> {
             assert!(request.granted_projects.is_empty());
             let mut state = self.state.lock().unwrap();

@@ -92,6 +92,11 @@ impl ProjectContextPort for Probe {
         unreachable!()
     }
 
+    /// 듣기만 부른다. Gateway 는 이것을 밖에 열지 않는다.
+    fn find_more(&self, _: FindRequest) -> ContextResult<FindResponse> {
+        unreachable!()
+    }
+
     fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus> {
         self.call("setReading", SetReadingRequest { reading })
     }

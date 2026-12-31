@@ -12,6 +12,8 @@ pub const MAX_PROJECTS: usize = 3;
 pub const MAX_PIECES: usize = 10;
 pub const MAX_EXCERPTS: usize = 10;
 pub const MAX_CONTEXT_CHARS: usize = 6_000;
+/// 다시 들을 때 처음의 토막과 더한 토막의 글을 합친 상한이다.
+pub const MAX_MORE_CHARS: usize = 12_000;
 pub const MAX_PIECE_CHARS: usize = 200;
 const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
 

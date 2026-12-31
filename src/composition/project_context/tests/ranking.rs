@@ -463,3 +463,73 @@ fn finding_in_five_hundred_talks_cost() {
         warm[52], warm[104]
     );
 }
+
+/// 다시 들을 때의 찾기이다 (#4664). 말에 이름이 나와 한 프로젝트로 줄인 것을 풀지만 잠금은 풀지 않는다.
+#[test]
+fn the_wider_search_reaches_other_projects_but_not_a_locked_one() {
+    let talks: Vec<_> = (0..12)
+        .map(|at| (at % 4, vec![format!("영수증 {at}번은 종이로 준다")]))
+        .collect();
+    let records = Records::new(&talks, &[]);
+    let request = find("키캡 가게 영수증");
+    let first = records.service.find(request.clone()).unwrap();
+    let more = records.service.find_more(request.clone()).unwrap();
+    let names = |found: &FindResponse| -> Vec<_> {
+        let names = found.candidates.iter().map(|it| it.name.clone());
+        names.collect()
+    };
+    assert_eq!(names(&first), [PROJECTS[0]]);
+    assert_eq!(first.excerpts.len(), 3);
+    assert_eq!(more.excerpts[..3], first.excerpts);
+    assert_eq!(more.excerpts.len(), 9);
+    // 더한 프로젝트는 처음의 후보 뒤에 붙고, 카드는 늘지 않는다.
+    assert_eq!(names(&more)[0], PROJECTS[0]);
+    assert_eq!(names(&more).len(), 3);
+    assert_eq!(more.cards, first.cards);
+    assert!(more.has_locked);
+    let secret = |found: &FindResponse| {
+        let mut projects = found.excerpts.iter().map(|it| it.project_id.as_str());
+        projects.any(|it| it == PROJECTS[LOCKED])
+    };
+    assert!(!secret(&more) && !names(&more).contains(&PROJECTS[LOCKED].to_owned()));
+
+    let granted = FindRequest {
+        granted_projects: vec![PROJECTS[LOCKED].into()],
+        ..request
+    };
+    assert!(secret(&records.service.find_more(granted).unwrap()));
+}
+
+/// 뜻 없이 긴 말이다. 토막은 400자이다.
+fn long_line(talk: usize, at: usize) -> String {
+    format!("{talk}호 {at}째 영수증을 {}", "본다 ".repeat(150))
+}
+
+/// 처음에 찾은 대화 안의 말은 다른 대화의 말에 밀려도 온다. 같은 말을 두 번 주지 않는다.
+#[test]
+fn the_wider_search_looks_inside_the_found_talks() {
+    let mut long = vec!["영수증".to_owned()];
+    long.extend((0..12).map(|at| long_line(0, at).repeat(2)));
+    let mut talks = vec![(0, long)];
+    talks.extend((1..=30).map(|talk| (2, vec![long_line(talk, 0)])));
+    let records = Records::new(&talks, &[]);
+    let first = records.service.find(find("영수증")).unwrap().excerpts;
+    let more = records.service.find_more(find("영수증")).unwrap().excerpts;
+    assert_eq!((first.len(), more.len()), (10, 30));
+    assert_eq!(first[0].text, "영수증");
+    assert_eq!(more[..10], first);
+    assert!(more[20..].iter().all(|it| it.source_id == "talk-0"));
+    let ids = more.iter().map(|it| (&it.source_id, &it.item_id));
+    assert_eq!(ids.collect::<std::collections::BTreeSet<_>>().len(), 30);
+}
+
+/// 400자 토막 서른 개는 12,030자이다. 하나를 빼고 뺀 수를 알린다.
+#[test]
+fn the_wider_search_stops_at_twelve_thousand_characters() {
+    let talk = (0..40).map(|at| long_line(0, at)).collect();
+    let records = Records::new(&[(0, talk)], &[]);
+    let first = records.service.find(find("영수증")).unwrap();
+    let more = records.service.find_more(find("영수증")).unwrap();
+    assert_eq!((first.excerpts.len(), more.excerpts.len()), (10, 29));
+    assert_eq!(more.omitted, first.omitted + 1);
+}

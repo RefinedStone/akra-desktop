@@ -11,7 +11,7 @@ use crate::application::port::outbound::project_context_store_port::{
     ProjectContextStoreError as StoreError, StoreResult,
 };
 use crate::application::port::outbound::talk_index_port::{
-    TalkIndexPort, TalkMatch, TalkSearch, TalkTerm,
+    TalkIndexPort, TalkKey, TalkMatch, TalkSearch, TalkTerm,
 };
 use crate::domain::issue_masking::IssueTextField;
 use crate::domain::issue_secret_spans::secret_spans;
@@ -68,6 +68,8 @@ struct ScopedCorpus {
     data_version: u64,
     /// The order is the semantic identity, so that equal scores have a stable order.
     documents: Vec<Document>,
+    /// The provider and the id of each talk.
+    sources: Vec<String>,
     /// Where a row of `talks` is in `documents`.
     places: HashMap<i64, usize>,
     /// The documents of one project are next to each other.
@@ -78,7 +80,7 @@ struct ScopedCorpus {
 
 struct Document {
     id: i64,
-    /// Documents of one talk have the same number.
+    /// Where the talk is in `sources`. Documents of one talk have the same number.
     talk: usize,
     /// When it was said, or else when it was read.
     at: i64,
@@ -291,9 +293,14 @@ impl TalkIndexPort for SqliteTalkIndex {
             0 => BTreeMap::new(),
             _ => shares(&request.terms),
         };
-        self.scoped(&request.allowed_projects, &shares, |tx, scope| {
-            search(tx, scope, request, &shares)
-        })
+        self.scoped(
+            &request.allowed_projects,
+            &shares,
+            |tx, scope| match &request.talks {
+                Some(talks) => search(tx, &scope.among(talks), request, &shares),
+                None => search(tx, scope, request, &shares),
+            },
+        )
     }
 
     fn source_ids(&self, project_id: &str) -> StoreResult<Vec<String>> {
@@ -537,6 +544,33 @@ impl ScopedCorpus {
 }
 
 impl Scope<'_> {
+    /// Only these talks of this scope. Nothing outside the scope comes in.
+    fn among(&self, talks: &[TalkKey]) -> Scope<'_> {
+        let keys = talks
+            .iter()
+            .map(|it| source_key(it.provider, &it.source_id));
+        let keys: BTreeSet<_> = keys.collect();
+        let mut scope = Scope {
+            corpus: self.corpus,
+            allowed: vec![false; self.allowed.len()],
+            documents: 0,
+            talks: 0,
+            tokens: 0,
+        };
+        let mut start = 0;
+        for talk in (self.corpus.documents).chunk_by(|one, next| one.talk == next.talk) {
+            let range = start..start + talk.len();
+            start = range.end;
+            if self.allowed[range.start] && keys.contains(&self.corpus.sources[talk[0].talk]) {
+                scope.allowed[range].fill(true);
+                scope.documents += talk.len();
+                scope.talks += 1;
+                scope.tokens += talk.iter().map(|it| it.tokens).sum::<u64>();
+            }
+        }
+        scope
+    }
+
     fn with(&self, term: &str) -> Vec<(usize, u32)> {
         let found = self.corpus.terms.get(term).into_iter().flatten().copied();
         found.filter(|(place, _)| self.allowed[*place]).collect()
@@ -579,13 +613,12 @@ fn scoped_corpus(
         allowed,
         data_version,
         documents: Vec::new(),
+        sources: Vec::new(),
         places: HashMap::new(),
         projects: Vec::new(),
         terms: BTreeMap::new(),
     };
     // One talk belongs to one project, so its documents are next to each other.
-    let mut talk = 0;
-    let mut last = String::new();
     while let Some(row) = rows.next()? {
         let place = corpus.documents.len();
         let (id, project, source): (i64, String, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
@@ -593,14 +626,13 @@ fn scoped_corpus(
             Some((same, range)) if *same == project => range.end += 1,
             _ => corpus.projects.push((project, place..place + 1)),
         }
-        if source != last {
-            talk += 1;
-            last = source;
+        if corpus.sources.last() != Some(&source) {
+            corpus.sources.push(source);
         }
         corpus.places.insert(id, place);
         corpus.documents.push(Document {
             id,
-            talk,
+            talk: corpus.sources.len() - 1,
             at: row.get(3)?,
             tokens: varint(row.get_ref(4)?.as_blob()?),
         });

@@ -13,6 +13,8 @@ pub struct FakeContextState {
     pub status: ContextStatus,
     pub listed: ListResponse,
     pub found: FindResponse,
+    /// 다시 찾은 답이다. 없으면 `found` 이다.
+    pub more: Option<FindResponse>,
     pub finds: Vec<FindRequest>,
     pub lends: Vec<Lend>,
     pub puts: Vec<PutPieceRequest>,
@@ -141,6 +143,10 @@ impl ProjectContextPort for FakeProjectContext {
             .iter()
             .map(|it| it.project.clone())
             .collect())
+    }
+    fn find_more(&self, request: FindRequest) -> ContextResult<FindResponse> {
+        let found = self.find(request)?;
+        Ok(self.state.lock().unwrap().more.clone().unwrap_or(found))
     }
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {
         let mut state = self.enabled()?;
