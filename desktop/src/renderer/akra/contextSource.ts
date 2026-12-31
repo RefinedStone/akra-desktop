@@ -2,7 +2,7 @@
 // `getSnapshot` 이 null 이고, 화면은 맥락이 없던 때와 같다. 아직 모르면 undefined 이다.
 import {
   PROJECT_CHANGED, PROJECT_METHODS as methods, type ContextStatus, type DeletePieceParams, type EditPieceParams,
-  type Lend, type LendResult, type LendsParams, type ListContextResult, type PinPieceParams,
+  type Lend, type LendResult, type LendsParams, type ListContextResult, type PinPieceParams, type ProjectChanged,
 } from "../../shared/projectContext";
 import { JsonRpcError, type JsonRpcClient } from "../rpc/jsonRpcClient";
 import type { KnownContext, TalkPlace } from "./contextView";
@@ -27,8 +27,9 @@ export interface ContextSource {
 export function connectContext(client: Pick<JsonRpcClient, "requestBounded" | "onNotification">, openTalk: ContextSource["openTalk"]): ContextSource & { dispose(): void } {
   let snapshot: KnownContext;
   let stopped = false, dirty = false;
-  /** 바뀌었다는 알림의 수이다. */
+  /** 이름을 가려야 할 수도 있는 알림의 수이다. */
   let changes = 0;
+  let lockChanges = 0;
   let reading: Promise<void> | undefined;
   let again: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
@@ -77,10 +78,15 @@ export function connectContext(client: Pick<JsonRpcClient, "requestBounded" | "o
     try { await request(method, params); } finally { await refresh(); }
   }
 
-  const unsubscribe = client.onNotification((method) => {
+  const unsubscribe = client.onNotification((method, params) => {
     if (method !== PROJECT_CHANGED) return;
-    changes += 1;
-    doubt();
+    // 모으기가 나아간 알림은 보이던 것을 그대로 두고 뒤에서 읽는다. 수를 말하지 않는 옛 Gateway 이면 무엇이 바뀌었는지 모른다.
+    const seen = (params as Partial<ProjectChanged> | undefined)?.lockChanges;
+    if (seen === undefined || seen !== lockChanges) {
+      lockChanges = seen ?? lockChanges;
+      changes += 1;
+      doubt();
+    }
     if (listeners.size > 0 || reading) void refresh();
   });
   return {

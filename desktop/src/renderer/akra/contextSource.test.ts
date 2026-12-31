@@ -16,12 +16,12 @@ function setup() {
     [methods.status]: () => ({ ...contract.status.result, enabled: true }), [methods.list]: () => listed,
     [methods.editPiece]: () => contract.editPiece.result, [methods.lends]: () => contract.lends.result,
   };
-  let notify = (_: string) => {};
+  let notify = (_method: string, _params: object) => {};
   const source = connectContext({
     requestBounded: async <T>(method: string, params: unknown) => { calls.push({ method, params }); return replies[method]!() as T; },
-    onNotification(listener) { notify = (method) => listener(method, {}); return () => { notify = () => {}; }; },
+    onNotification(listener) { notify = listener; return () => { notify = () => {}; }; },
   }, async () => true);
-  return { calls, replies, source, notify: (method: string) => notify(method), methods: () => calls.map((call) => call.method) };
+  return { calls, replies, source, notify: (method: string, params: object = {}) => notify(method, params), methods: () => calls.map((call) => call.method) };
 }
 
 it("asks nothing before the screen asks, and shows nothing while it is off or unsupported", async () => {
@@ -138,6 +138,33 @@ it("never shows the answer of a read that a change overtook, with the screen ope
     expect(g.source.getSnapshot()).toBe(locked);
     expect(seen).toEqual([...(open && before ? [unknown] : []), ...(open ? [locked] : [])]);
   }
+});
+
+it("keeps what it shows while conversations are read, and stops at once when a lock changes", async () => {
+  const g = setup();
+  const seen: unknown[] = [];
+  g.source.subscribe(() => seen.push(g.source.getSnapshot()));
+  await g.source.refresh();
+  const answers: ((answer: unknown) => void)[] = [];
+  g.replies[methods.list] = () => new Promise((done) => answers.push(done));
+  // 읽는 데 알림의 간격보다 오래 걸려도 새 목록은 나온다.
+  for (let notice = 0; notice < 10; notice += 1) {
+    g.notify(PROJECT_CHANGED, { lockChanges: 0 });
+    if (notice % 2) answers.at(-1)!({ ...listed });
+    await vi.waitFor(() => expect(answers).toHaveLength(1 + Math.floor((notice + 1) / 2)));
+  }
+  expect(seen).toEqual(Array.from({ length: 6 }, () => listed));
+  // 잠갔다. 잠그기 전에 시작한 읽기의 답이 늦게 온다. 그 뒤에 모으기의 알림이 와도 이름은 가려져 있다.
+  g.notify(PROJECT_CHANGED, { lockChanges: 1 });
+  g.notify(PROJECT_CHANGED, { lockChanges: 1 });
+  answers.at(-1)!(listed);
+  await vi.waitFor(() => expect(answers).toHaveLength(7));
+  expect(seen.slice(6)).toEqual([{ ...listed, stale: true }]);
+  const locked = { ...listed, projects: [] };
+  answers.at(-1)!(locked);
+  await vi.waitFor(() => expect(g.source.getSnapshot()).toBe(locked));
+  expect(seen).toHaveLength(8);
+  g.source.dispose();
 });
 
 it("does not take off for an answer when it was turned on while that was read", async () => {

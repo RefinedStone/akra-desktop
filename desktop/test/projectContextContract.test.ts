@@ -26,6 +26,7 @@ it("types the same request/response JSON as Rust and rejects unknown fields and 
     lines.push(typed(paramsType, sample.params), typed(resultType, sample.result));
     lines.push(bad(paramsType, { ...sample.params, unknown: null }), bad(resultType, { ...sample.result, unknown: null }));
   }
+  lines.push(typed("ProjectChanged", contract.changed.params), bad("ProjectChanged", {}));
   lines.push(typed("IndexedTalk", contract.indexedTalk), typed("TalkCheckpoint", contract.checkpoint));
   for (const progress of Object.values(contract.progressByPhase)) lines.push(typed("ReadProgress", progress));
   for (const author of contract.authors) lines.push(typed("PieceAuthor", author));
@@ -53,7 +54,7 @@ it("types the same request/response JSON as Rust and rejects unknown fields and 
 
 it("names every method, closed value and OFF response from the common fixture", () => {
   expect(Object.fromEntries(Object.entries(contract.methods).map(([name, value]) => [name, (value as { method: string }).method]))).toEqual(PROJECT_METHODS);
-  expect(contract.changed).toEqual({ method: PROJECT_CHANGED, params: {} });
+  expect(contract.changed.method).toBe(PROJECT_CHANGED);
   expect(contract.listUnavailable.error).toEqual({ code: -32000, message: PROJECT_LIST_UNAVAILABLE });
   expect(contract.values).toEqual({ pieceKind: PIECE_KINDS, pieceStatus: PIECE_STATUSES, sourceKind: SOURCE_KINDS, recipient: CONTEXT_RECIPIENTS, provider: TALK_PROVIDERS, speaker: TALK_SPEAKERS, readState: READ_STATES });
   expect(contract.methods.status.result).toEqual({ enabled: false, progress: { state: "reading", readTalks: 0, failedTalks: 0, totalTalks: 0 }, claudeTalks: false });

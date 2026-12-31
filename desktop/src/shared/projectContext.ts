@@ -26,6 +26,8 @@ export const MODEL_STATES = ["absent", "making", "ready", "broken"] as const;
 /** `making` 은 읽은 말을 뒤에서 정리하는 중이다. `made` 와 `total` 은 말의 수이다. */
 export interface ModelStatus { readonly state: (typeof MODEL_STATES)[number]; readonly made: number; readonly total: number }
 export const PROJECT_CHANGED = "akra/project/changed";
+/** `PROJECT_CHANGED` 의 params 이다. 이 접속이 시작된 뒤에 잠금, 잊기, 켜고 끄기가 바뀐 수이다. 옛 Gateway 에는 없다. */
+export interface ProjectChanged { readonly lockChanges: number }
 export const PROJECT_DISABLED = "project_context_disabled";
 /** 대화의 목록을 읽지 못해서 켜거나 동의를 받지 않았다. */
 export const PROJECT_LIST_UNAVAILABLE = "project_list_unavailable";

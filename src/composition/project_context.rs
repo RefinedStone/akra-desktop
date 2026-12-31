@@ -136,7 +136,8 @@ pub(crate) struct ProjectContext {
     /// 끄기를 받은 수이다. 켜기는 기다리는 동안 이것이 늘었으면 켜지 않는다.
     turned_off: AtomicU64,
     events: Sender<Event>,
-    changes: watch::Sender<()>,
+    /// 값은 잠금, 잊기, 켜고 끄기가 바뀐 수이다. 다른 것이 바뀌면 값을 그대로 두고 알린다.
+    changes: watch::Sender<u64>,
 }
 
 impl ProjectContext {
@@ -308,8 +309,17 @@ impl ProjectContext {
     /// 거절된 요청은 알리지 않는다. 저장하다가 실패한 요청은 일부를 이미 바꿨을 수 있으므로 알린다. 목록은 바꾸지 않으므로
     /// 알리지 않는다: 화면이 알림을 받고 목록을 읽는다.
     fn then_announce<T>(&self, answer: ContextResult<T>) -> ContextResult<T> {
+        self.announce(0, answer)
+    }
+
+    /// 보이던 프로젝트가 잠기거나 사라졌을 수 있다. 화면은 다시 읽을 때까지 앞의 목록을 믿지 않는다.
+    fn then_announce_locks<T>(&self, answer: ContextResult<T>) -> ContextResult<T> {
+        self.announce(1, answer)
+    }
+
+    fn announce<T>(&self, locks: u64, answer: ContextResult<T>) -> ContextResult<T> {
         if matches!(answer, Ok(_) | Err(ProjectContextError::Storage(_))) {
-            self.changes.send_replace(());
+            self.changes.send_modify(|changed| *changed += locks);
         }
         answer
     }
@@ -340,7 +350,7 @@ impl ProjectContextPort for ProjectContext {
             service.configure(request)
         };
         let answer = self.collect.with_configuration_change(change);
-        self.then_announce(self.then_collect(Event::Changed, answer))
+        self.then_collect(Event::Changed, self.then_announce_locks(answer))
     }
 
     fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus> {
@@ -354,7 +364,7 @@ impl ProjectContextPort for ProjectContext {
         // 그만두는 사람의 화면이 거둘 것을 보지 못한다. 그만 읽을 때 읽던 쪽은 버린다.
         let change = || service.set_claude(read);
         let answer = self.collect.with_configuration_change(change);
-        self.then_announce(self.then_collect(Event::Changed, answer))
+        self.then_collect(Event::Changed, self.then_announce_locks(answer))
     }
 
     /// 목록을 만들다가 찾은 새 대화도 읽는다.
@@ -406,22 +416,25 @@ impl ProjectContextPort for ProjectContext {
     }
 
     fn lock(&self, request: LockRequest) -> ContextResult<Project> {
-        self.then_announce(self.service()?.lock(request))
+        self.then_announce_locks(self.service()?.lock(request))
     }
 
     fn forget(&self, request: ForgetRequest) -> ContextResult<ForgottenProject> {
-        self.then_announce(self.service()?.forget(request))
+        self.then_announce_locks(self.service()?.forget(request))
     }
 
     fn clear_index(&self, request: ClearIndexRequest) -> ContextResult<ContextStatus> {
         self.then_announce(self.service()?.clear_index(request))
     }
 
-    fn changes(&self) -> BoxStream<'static, ()> {
-        Box::pin(stream::unfold(
-            self.changes.subscribe(),
-            |mut changes| async move { Some((changes.changed().await.ok()?, changes)) },
-        ))
+    fn changes(&self) -> BoxStream<'static, ProjectChanged> {
+        let changes = self.changes.subscribe();
+        let before = *changes.borrow();
+        Box::pin(stream::unfold(changes, move |mut changes| async move {
+            changes.changed().await.ok()?;
+            let lock_changes = *changes.borrow_and_update() - before;
+            Some((ProjectChanged { lock_changes }, changes))
+        }))
     }
 }
 
@@ -430,7 +443,7 @@ fn collect_talks(
     collect: &ProjectContextCollectService,
     events: &Receiver<Event>,
     progress: impl Fn() -> Option<ReadProgress>,
-    changes: &watch::Sender<()>,
+    changes: &watch::Sender<u64>,
     give_back: impl Fn(),
 ) {
     let mut more = false;
@@ -480,7 +493,7 @@ fn collect_talks(
         let now = progress();
         if now != announced {
             (announced, announced_at) = (now, Instant::now());
-            changes.send_replace(());
+            changes.send_modify(|_| {});
         }
     }
 }
