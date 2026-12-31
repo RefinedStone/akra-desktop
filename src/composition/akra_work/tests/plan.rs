@@ -21,6 +21,8 @@ struct Bot {
     small: bool,
     past_context: bool,
     private_question: bool,
+    // 실제 맥락 장부를 이은 시험은 주제에 맞는 물음과 할 일을 만든다.
+    context_topic: Option<(&'static str, &'static str)>,
     /// 기획을 부를 때마다 받은, 돌려보낸 까닭이다.
     returned: Mutex<Vec<Value>>,
     /// 기획을 답하지 않고 멈추라는 말을 기다린다.
@@ -83,6 +85,7 @@ impl AkraWorkBotPort for Bot {
                     "decisions":[{"ask":"저장 위치","personAsk":"어디에 저장할까요?","answer":"","by":"person","source":"","check":"","options":[answer["text"]]}]
                 },"coverage":[{"number":0,"decision":"저장 위치","why":"","pieceId":"","projectId":""}]}}).to_string());
             }
+            let (ask, _) = self.context_topic.unwrap_or(("저장 위치", "만든다"));
             let existing = data["decisions"].as_array().unwrap().first();
             let (decisions, link) = if let Some(existing) = existing {
                 (
@@ -91,9 +94,9 @@ impl AkraWorkBotPort for Bot {
                 )
             } else {
                 (
-                    json!([{"ask":"저장 위치", "personAsk":"샘플 저장 위치는?", "answer":answer["text"],
+                    json!([{"ask":ask, "personAsk":"샘플 저장 위치는?", "answer":answer["text"],
                     "by":"past", "source":answer["sourceRef"], "check":"샘플 저장 위치 확인", "options":[]}]),
-                    json!({"number":0, "decision":"저장 위치", "why":"", "pieceId":answer["pieceId"], "projectId":answer["projectId"]}),
+                    json!({"number":0, "decision":ask, "why":"", "pieceId":answer["pieceId"], "projectId":answer["projectId"]}),
                 )
             };
             json!({"result":"ready","line":"기획","artifact":{"plan":{"check":"샘플 저장 위치 확인","decisions":decisions,"sheet":[]}, "coverage":[link]}})
@@ -109,13 +112,14 @@ impl AkraWorkBotPort for Bot {
             };
             let (out, owed): (Vec<&Value>, Vec<&Value>) =
                 data["owed"].as_array().unwrap().iter().partition(left_out);
+            let task = self.context_topic.map_or("만든다", |(_, task)| task);
             let mut chunks: Vec<_> = owed
                 .iter()
                 .enumerate()
                 .map(|(at, id)| {
                     // 하나씩 차례로 한다.
                     let needs: Vec<_> = at.checked_sub(1).into_iter().collect();
-                    json!({"title": format!("{id} 만들기"), "task": "만든다", "needs": needs, "after": [],
+                    json!({"title": format!("{id} 만들기"), "task": task, "needs": needs, "after": [],
                         "keeps": [id], "expectedLines": 40, "model": "", "effort": ""})
                 })
                 .collect();
@@ -177,7 +181,11 @@ fn open(world: &World, bot: &Arc<Bot>) {
 }
 
 async fn say(world: &World, text: &str) {
-    let words = json!({"text": text, "workspace": FOLDER});
+    say_in_folder(world, text, FOLDER).await;
+}
+
+async fn say_in_folder(world: &World, text: &str, folder: &str) {
+    let words = json!({"text": text, "workspace": folder});
     ask::<Value>(world.host(), WORK_SAY_METHOD, words)
         .await
         .unwrap();
@@ -787,6 +795,254 @@ async fn a_person_edit_of_a_borrowed_answer_keeps_provenance_but_is_no_longer_pa
     );
     world.assert_nothing_went_out();
     world.stop().await;
+}
+
+/// 실제 전송 서비스에서 kernel 이 받은 글만 기록한다. 모델을 부르지 않는다.
+#[derive(Default)]
+struct CapturingKernel {
+    tasks: Mutex<Vec<String>>,
+}
+
+impl AkraWorkKernelPort for CapturingKernel {
+    fn hand_over(&self, request: AkraWorkHandOver<'_>) -> HandOverOutcome {
+        self.tasks.lock().unwrap().push(request.task.to_owned());
+        HandOverOutcome::Accepted
+    }
+
+    fn look(&self, _: &WorkRepository, _: &str) -> Result<KernelWork> {
+        Ok(KernelWork::NotKnown)
+    }
+}
+
+/// WORK_SAY 를 통해 빌린 결정을 채우고 사람의 말로 고친다. 만드는 순환은 아직 켜지지 않는다.
+async fn plan_then_correct(
+    world: &World,
+    bot: &Arc<Bot>,
+    folder: &str,
+    goal: &str,
+    previous: &str,
+    corrected: &str,
+) -> Work {
+    use crate::domain::akra_work::DecidedBy;
+    bot.will_hear(["plan", "", "", ""]);
+    open(world, bot);
+    say_in_folder(world, goal, folder).await;
+    soon(|| planned(world).is_some_and(|work| work.stage == WorkStage::Doing)).await;
+    let work = planned(world).unwrap();
+    let past = &work.decisions[0];
+    assert_eq!(past.by, DecidedBy::Past);
+    assert_eq!(past.answer.as_deref(), Some(previous));
+    let before = past.borrowed.clone();
+    assert!(before.is_some());
+    assert_eq!(bot.calls("plan"), 1);
+    bot.will_hear(["decide", &work.id, &past.id, corrected]);
+    say_in_folder(world, corrected, folder).await;
+    soon(|| {
+        planned(world).is_some_and(|work| {
+            work.stage == WorkStage::Doing
+                && work.decisions[0].by == DecidedBy::Person
+                && !world.host().has_pending_work()
+        })
+    })
+    .await;
+    let work = planned(world).unwrap();
+    assert_eq!(work.decisions[0].borrowed, before);
+    assert_eq!(work.decisions[0].answer.as_deref(), Some(corrected));
+    assert!(
+        work.chunks
+            .iter()
+            .any(|chunk| chunk.keeps.contains(&past.id))
+    );
+    world.assert_nothing_went_out();
+    work
+}
+
+/// 실제 DotThrowService 또는 HandOverService 가 보낸 전체 본문을 검사한다. 각 엔진은 독립 장부로 시험한다.
+fn send_corrected_plan(
+    world: &World,
+    context: Arc<dyn crate::application::port::inbound::project_context_port::ProjectContextPort>,
+    work: &Work,
+    engine: Engine,
+) -> String {
+    use crate::application::service::akra_work::hand_over::HandOverService;
+    let ledger = Arc::new(world.ledger());
+    let clock = world.clock.clone();
+    let sender = DotThrowService::new(
+        ledger.clone(),
+        world.settings.clone(),
+        world.dots.clone(),
+        Box::new(|| Some(ACCOUNT.into())),
+        Box::new(move || clock.load(Ordering::SeqCst)),
+    );
+    assert!(sender.connect_project_context(context).is_ok());
+    let chunk = work
+        .chunks
+        .iter()
+        .rev()
+        .find(|chunk| chunk.keeps.contains(&work.decisions[0].id))
+        .unwrap();
+    match engine {
+        Engine::Dot => {
+            sender
+                .throw(&work.id, &chunk.id, "corrected-person-probe")
+                .unwrap();
+            assert_eq!(world.dots.sends(), 1);
+            world.last_said().1
+        }
+        Engine::Codex => {
+            let kernel = CapturingKernel::default();
+            HandOverService {
+                ledger: ledger.as_ref(),
+                cancel: &AtomicBool::new(false),
+                settings: world.settings.as_ref(),
+                kernel: &kernel,
+                dots: &sender,
+            }
+            .start(&work.id, &chunk.id, world.clock.load(Ordering::SeqCst))
+            .unwrap();
+            assert_eq!(world.dots.sends(), 0);
+            let tasks = kernel.tasks.into_inner().unwrap();
+            assert_eq!(tasks.len(), 1);
+            tasks.into_iter().next().unwrap()
+        }
+        Engine::Claude | Engine::Tunnel => unreachable!("이 시험은 dot 과 Codex 만 쓴다"),
+    }
+}
+
+async fn corrected_fixture_plan_sent_to(engine: Engine, found_again: bool) {
+    use crate::domain::project_context::{PieceStatus, ReadPiece};
+    const PREVIOUS: &str = "샘플은 로컬에 둔다.";
+    const CORRECTED: &str = "샘플은 서버에 둔다.";
+    let mut world = World::cycling(vec![]);
+    world.cycle_on = false;
+    world.stop().await;
+    world.restart();
+    let context = Arc::new(PlanFixtureContext::from_fixture());
+    {
+        let mut state = context.state.lock().unwrap();
+        state.status.enabled = true;
+        state.listed.pieces.truncate(1);
+        let mut piece = ReadPiece::from(&state.listed.pieces[0].piece);
+        piece.status = PieceStatus::Current;
+        state.found.pieces = vec![piece];
+    }
+    connect_context(&mut world, context.clone());
+    let bot = Arc::new(Bot {
+        past_context: true,
+        context_topic: Some(("저장 위치", "샘플 저장 위치 화면을 만든다")),
+        ..Default::default()
+    });
+    let work = plan_then_correct(
+        &world,
+        &bot,
+        FOLDER,
+        "샘플 저장 화면을 만들어 주세요",
+        PREVIOUS,
+        CORRECTED,
+    )
+    .await;
+    world.stop().await;
+    if !found_again {
+        context.state.lock().unwrap().found.pieces.clear();
+    }
+    let sent = send_corrected_plan(&world, context, &world.work_of(&work.id), engine);
+    assert!(sent.contains(CORRECTED), "현재 답이 없음: {sent}");
+    assert!(!sent.contains(PREVIOUS), "고치기 전 답이 다시 나감: {sent}");
+}
+
+#[tokio::test]
+async fn corrected_m10_plan_dot_only_sends_the_person_answer_without_rediscovery() {
+    corrected_fixture_plan_sent_to(Engine::Dot, false).await;
+}
+
+#[tokio::test]
+async fn corrected_m10_plan_codex_only_sends_the_person_answer_without_rediscovery() {
+    corrected_fixture_plan_sent_to(Engine::Codex, false).await;
+}
+
+#[tokio::test]
+async fn corrected_m10_plan_dot_does_not_send_the_rediscovered_previous_answer() {
+    corrected_fixture_plan_sent_to(Engine::Dot, true).await;
+}
+
+#[tokio::test]
+async fn corrected_m10_plan_codex_does_not_send_the_rediscovered_previous_answer() {
+    corrected_fixture_plan_sent_to(Engine::Codex, true).await;
+}
+
+/// M18 조립 이후 실제 조각/색인 장부와 Work 장부를 함께 시험한다. 원본 대화와 봇은 지어낸 값이다.
+async fn corrected_real_context_plan_sent_to(engine: Engine) {
+    use crate::application::port::inbound::project_context_port::{
+        FindRequest, ProjectContextPort,
+    };
+    use crate::composition::project_context::tests::{World as ContextWorld, piece, talk_item};
+    use crate::domain::project_context::SourceKind;
+    const PREVIOUS: &str = "체험 사흘 전까지 전액 환불로 정했습니다";
+    const CORRECTED: &str = "체험 하루 전까지 절반을 환불합니다.";
+    const TASK: &str = "환불 규정 안내 화면을 만든다";
+    let source = ContextWorld::new();
+    source.turn_on();
+    source.collected(3);
+    let context = source.context();
+    let project = source.project("sample-booking");
+    let kept = context
+        .put_piece(piece(
+            &project,
+            SourceKind::Talk,
+            &talk_item("talk-refund", 1),
+            PREVIOUS,
+        ))
+        .unwrap();
+    let folder = source.folder("sample-booking");
+    let mut world = World::cycling(vec![]);
+    world.cycle_on = false;
+    world.stop().await;
+    world.context = Some(context.clone());
+    world.restart();
+    let bot = Arc::new(Bot {
+        past_context: true,
+        context_topic: Some(("환불 규정", TASK)),
+        ..Default::default()
+    });
+    let work = plan_then_correct(
+        &world,
+        &bot,
+        &folder,
+        "환불 규정 안내를 화면에 보여 주세요",
+        PREVIOUS,
+        CORRECTED,
+    )
+    .await;
+    world.stop().await;
+    assert_eq!(
+        work.decisions[0].borrowed.as_ref().unwrap().piece_id,
+        kept.id
+    );
+    let found = context
+        .find(FindRequest {
+            query: TASK.into(),
+            terms: Vec::new(),
+            current_project: Some(project.id),
+            granted_projects: Vec::new(),
+        })
+        .unwrap();
+    assert!(
+        found.pieces.iter().any(|piece| piece.piece_id == kept.id),
+        "만들기에서도 같은 조각이 찾기에 걸려야 한다: {found:?}"
+    );
+    let sent = send_corrected_plan(&world, context, &world.work_of(&work.id), engine);
+    assert!(sent.contains(CORRECTED), "현재 답이 없음: {sent}");
+    assert!(!sent.contains(PREVIOUS), "고치기 전 답이 다시 나감: {sent}");
+}
+
+#[tokio::test]
+async fn corrected_m10_plan_dot_with_the_real_context_store() {
+    corrected_real_context_plan_sent_to(Engine::Dot).await;
+}
+
+#[tokio::test]
+async fn corrected_m10_plan_codex_with_the_real_context_store() {
+    corrected_real_context_plan_sent_to(Engine::Codex).await;
 }
 
 /// Root 는 layer crate 를 직접 이름 짓지 않는다. 서비스 시험은 M1 가짜 port 를 쓰고, 이 입구 시험은
