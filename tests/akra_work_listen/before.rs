@@ -339,3 +339,88 @@ fn the_question_of_akra_is_sent_only_while_every_project_that_it_saw_is_open() {
         assert_eq!(db.works().unwrap()[0].goal, format!("{REQUEST}\n{YES}"));
     });
 }
+
+/// 봇이 보지 않은 프로젝트도 Akra 의 물음에 이름이 있을 수 있다. 화면처럼 이름만 가리고 물음은 준다. 사람의 말은 바꾸지 않는다.
+#[test]
+fn the_name_of_a_project_that_was_locked_after_the_question_is_hidden_in_it() {
+    let lock: FakeContextChange = |state| state.listed.projects[1].project.locked = true;
+    let own = || vec![excerpt(HERE, "후기는 글로 남긴다")];
+    for (late, finds) in [
+        (false, own()),
+        (true, own()),
+        (false, vec![]),
+        (true, vec![]),
+    ] {
+        setup(|db, bot| {
+            let past = knows(found(&[], vec![], vec![]));
+            if !finds.is_empty() {
+                past.state.lock().unwrap().found = found(&[HERE], vec![], finds);
+            }
+            let talk = Talk::new(&db, &bot, Some(past.clone()));
+            let next = || db.said(0).unwrap().last().map_or(1, |it| it.number + 1);
+            let plain = |heard: u64, action: &str| told(&[heard], action, &[], "", json!([]));
+            let asks = "키캡처럼 별점을 남기는 기능을 기획할까요?";
+            let request = "키캡처럼 해 주세요";
+            talk.say(request, says(plain(1, "talk"), asks));
+            let again = talk.say("다시 물어봐 주세요", says(plain(next(), "talk"), asks));
+            assert_eq!(again["before"]["akra"], asks);
+            if late {
+                past.state.lock().unwrap().after = Some(("find", lock));
+            } else {
+                lock(&mut past.state.lock().unwrap());
+            }
+            let sent = talk.say(YES, plain(next(), "talk"));
+            let hidden = asks.replace("키캡", "(잠긴 프로젝트)");
+            let before = json!({"asked": "다시 물어봐 주세요", "akra": hidden});
+            assert_eq!(sent["before"], before, "{late}");
+        });
+    }
+}
+
+/// 되물은 뒤의 두 말을 함께 듣고 따로 답했다. 둘 다 이어지면 목표에 모두 있다.
+#[test]
+fn words_that_go_on_in_the_same_call_are_all_in_the_goal() {
+    setup(|db, bot| {
+        let talk = Talk::new(&db, &bot, None);
+        talk.say(REQUEST, says(turn(&[1], "talk"), ASKS));
+        say(&db, "사진도 추가해 주세요");
+        say(&db, YES);
+        let turns = json!([goes_on(turn(&[3], "talk")), goes_on(turn(&[4], "plan"))]);
+        bot.outputs.lock().unwrap().push(turns);
+        talk.drain(&context(None));
+        assert_eq!(
+            talk.goals(),
+            [format!(
+                "{REQUEST}
+사진도 추가해 주세요
+{YES}"
+            )]
+        );
+    });
+}
+
+/// 단추로 고른 말을 처리하지 못했다. 다음 말은 그 단추가 묻던 처음의 부탁에 이어진다. 그 물음을 모르면 앞의 말이 없다.
+#[test]
+fn a_choice_that_was_not_handled_goes_on_from_what_the_button_asked() {
+    for known in [true, false] {
+        setup(|db, bot| {
+            let own = excerpt(HERE, "후기는 글로 남긴다");
+            let other = excerpt(KEYCAP, "후기는 사진으로 남긴다");
+            let past = knows(found(&[HERE, KEYCAP], vec![], vec![own, other]));
+            let talk = Talk::new(&db, &bot, Some(past.clone()));
+            talk.say(REQUEST, told(&[1], "ask", &[], "", json!([])));
+            let last = || db.said(0).unwrap().pop().unwrap();
+            let ask = last().number;
+            pick_of(&db, "말랭이 체험", HERE, Some(if known { ask } else { 1 }));
+            past.state.lock().unwrap().fails = Some("find");
+            talk.drain(&context(Some(past.clone())));
+            assert_eq!(last().answers, [ask + 1]);
+            past.state.lock().unwrap().fails = None;
+            say(&db, "다시 해 주세요");
+            let number = last().number;
+            let sent = talk.hear(told(&[number], "talk", &[], "", json!([])));
+            let before = known.then(|| json!({"asked": REQUEST}));
+            assert_eq!(sent.get("before"), before.as_ref(), "{sent}");
+        });
+    }
+}
