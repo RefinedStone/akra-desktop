@@ -967,7 +967,7 @@ fn same(a: &ReadPiece, b: &ReadPiece) -> bool {
 }
 
 /// 원본의 대화와 아이템이다. 색인의 열쇠와 같은 제공자 접두사를 쓴다.
-fn address(excerpt: &TalkExcerpt) -> String {
+pub(super) fn address(excerpt: &TalkExcerpt) -> String {
     let provider = match excerpt.provider {
         TalkProvider::Codex => "codex",
         TalkProvider::Claude => "claude",

@@ -68,7 +68,6 @@ impl AkraWorkHost {
                 self.after_stop(&prior.work_id, closed);
             }
             self.changes.send_replace(());
-            self.start_cycles();
             return Ok(saved);
         }
         // Keep the exact text and scope. C7 uses both as durable evidence when

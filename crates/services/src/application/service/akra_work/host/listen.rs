@@ -168,7 +168,7 @@ impl AkraWorkHost {
         self.changes.send_replace(());
     }
 
-    /// 먼저 한 말의 폴더부터, 폴더마다 듣는다.
+    /// 여러 프로젝트에서는 말 순서대로, 한 폴더 모드에서는 먼저 한 말의 폴더부터 듣는다.
     fn hear(self: &Arc<Self>, listener: &Listener, cancel: &AtomicBool) -> Result<()> {
         ensure!(!self.look_at_codex(), "akra_codex_too_old");
         if let Some(projects) = self.many_projects() {

@@ -162,6 +162,12 @@ pub(super) fn request(text: &str) -> bool {
         .any(|word| lower.contains(word))
         && [
             "해 줘",
+            "써 줘",
+            "써줘",
+            "작성해",
+            "그려 줘",
+            "손봐",
+            "손보",
             "해줘",
             "주세요",
             "해 주",
@@ -211,6 +217,67 @@ pub(super) fn request(text: &str) -> bool {
         .any(|word| lower.contains(word))
 }
 
+/// 알 수 없는 다른 이름을 말했을 때 열린 폴더를 쓰지 않는다.
+pub(super) fn local(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [
+        "여기",
+        "지금 연",
+        "열린 폴더",
+        "이 폴더",
+        "이 프로젝트",
+        "이 저장소",
+        "this repo",
+        "this project",
+        "here ",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+}
+
+pub(super) fn points(text: &str) -> bool {
+    [
+        "그거",
+        "그 일",
+        "그곳",
+        "거기",
+        "이어서",
+        "방금",
+        "그 프로젝트",
+        "그쪽",
+        "그걸",
+    ]
+    .iter()
+    .any(|s| text.contains(s))
+}
+
+pub(super) fn whole(said: &Said) -> Clause {
+    Clause {
+        part: crate::domain::akra_work::speech::legacy_part(said, None),
+        named: vec![],
+        current: None,
+        locked: None,
+        protected: true,
+    }
+}
+
+fn one_name(known: &[Project], ids: &[String], text: &str) -> bool {
+    let text = text.to_lowercase();
+    let mut candidates = known.iter().filter(|p| ids.contains(&p.id));
+    let names = |p: &Project| {
+        std::iter::once(&p.name)
+            .chain(&p.aliases)
+            .map(|name| name.trim().to_lowercase())
+            .filter(|name| !name.is_empty() && text.contains(name))
+            .collect::<BTreeSet<_>>()
+    };
+    let Some(first) = candidates.next() else {
+        return false;
+    };
+    let names_used = names(first);
+    !names_used.is_empty() && candidates.all(|p| names(p) == names_used)
+}
+
 pub(super) fn split(said: &Said, known: &[Project]) -> Vec<Clause> {
     let current =
         project_at(known, &said.workspace.iter().collect::<Vec<_>>()).map(|p| p.id.clone());
@@ -232,12 +299,18 @@ pub(super) fn split(said: &Said, known: &[Project]) -> Vec<Clause> {
     };
     let mut parts = vec![];
     for slice in slices(&said.text) {
+        if parts.len() >= 64 {
+            return vec![whole(said)];
+        }
         // "가에는 검색을 넣고 나에는 결제를 넣어 줘"처럼 쉼표 없이 이어진 독립된 절.
         let mut pending = slice;
         while let Some((i, _)) = pending.match_indices("고 ").find(|(i, _)| {
             let (left, right) = pending.split_at(i + "고".len());
             !negative(left) && !quoted(pending) && mentioned(left) && mentioned(right)
         }) {
+            if parts.len() >= 63 {
+                return vec![whole(said)];
+            }
             let (left, right) = pending.split_at(i + "고".len());
             parts.push(left.trim());
             pending = right.trim_start();
@@ -256,7 +329,9 @@ pub(super) fn split(said: &Said, known: &[Project]) -> Vec<Clause> {
                 .filter(|(_, mask)| mask.mask(text) != text)
                 .map(|(id, _)| (*id).clone())
                 .collect();
-            let protected = !masked.is_empty() && (!ids.is_empty() || masked.len() != 1);
+            // 이름이 같은 후보는 되묻는다. 다른 두 이름을 떼지 못하면 어느 쪽에도 보내지 않는다.
+            let protected = (!masked.is_empty() && (!ids.is_empty() || masked.len() != 1))
+                || (ids.len() > 1 && !one_name(known, &ids, text));
             let locked = if masked.is_empty() && ids.is_empty() {
                 current
                     .as_ref()
