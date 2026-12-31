@@ -1,8 +1,9 @@
 import { expect, it } from "vitest";
 
-import type { Said } from "../../shared/akraWork";
+import type { Said, Work } from "../../shared/akraWork";
+import type { ListContextResult, ProjectPlace } from "../../shared/projectContext";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
-import { canPick, charCount, contextFailure, dayOf, pieceAt, saidNumber, talkedProjects, talkPlace } from "./contextView";
+import { canPick, charCount, contextFailure, dayOf, pieceAt, projectOfWork, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
 
 const line = (number: number, extra: Partial<Said>): Said => ({ number, who: "akra", text: "", at: 0, workId: null, workspace: "/fixture", answers: [], ...extra });
 const offer = (...ids: string[]) => ids.map((projectId) => ({ projectId, name: projectId }));
@@ -31,6 +32,22 @@ it("follows the project of the latest line that has one", () => {
   expect(talkedProjects([line(1, { readPieces: [piece("a")] }), line(2, { readPieces: [piece("b"), piece("a")] }), line(3, {})])).toEqual(["b", "a"]);
   expect(talkedProjects([line(1, { readPieces: [piece("b")] }), line(2, { who: "me", projectId: "a" })])).toEqual(["a", "b"]);
   expect(talkedProjects([line(1, {})])).toEqual([]);
+});
+
+it("joins a work to the only project of its folder, and never by its name or repository id", () => {
+  const repository = (id: string, workspace: string): ProjectPlace => ({ kind: "repository", repositoryId: id, workspace });
+  const context = (...projects: [id: string, locked: boolean, ...places: ProjectPlace[]][]): ListContextResult => ({ pieces: [], projects: projects.map(([id, locked, ...places]) =>
+    ({ talks: 1, project: { id, name: "booking", aliases: [], places, locked, generation: 1 } })) });
+  const work = (workspace: string | null) => ({ project: "sample/booking", repository: workspace === null ? null : { id: "R_1", workspace, baseBranch: "main" } }) as Work;
+  const locked = context(["a", true, { kind: "folder", path: "/other" }, repository("mark-1", "C:\\work\\booking")], ["b", false, { kind: "folder", path: "/notes" }]);
+  expect(["C:/work/booking", "/notes", "C:/work/booking/.worktrees/one", "/booking", "", null].map((folder) => projectOfWork(locked, work(folder))?.id)).toEqual(["a", "b", undefined, undefined, undefined, undefined]);
+  // 이름과 id 가 같아도 폴더가 다르면 모른다. 한 폴더에 프로젝트가 둘이어도 모른다.
+  expect(projectOfWork(locked, { ...work("/elsewhere"), project: "booking", repository: { id: "mark-1", workspace: "/elsewhere", baseBranch: "main" } })).toBeUndefined();
+  const twice = context(["a", true, repository("mark-1", "/work")], ["b", false, { kind: "folder", path: "/work" }]);
+  expect(projectOfWork(twice, work("/work"))).toBeUndefined();
+
+  expect(["C:/work/booking", "/notes", "/elsewhere", null].map((folder) => workProjectName(locked, work(folder)))).toEqual(["잠긴 프로젝트", "sample/booking", "알 수 없는 프로젝트", "알 수 없는 프로젝트"]);
+  expect(workProjectName(null, work("C:/work/booking"))).toBe("sample/booking");
 });
 
 it("puts talks in the order they were held, and falls back to the day they were read", () => {

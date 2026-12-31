@@ -2,6 +2,7 @@
 import type { Said, Work } from "../../shared/akraWork";
 import { locale, t, type Key } from "../../shared/i18n";
 import { PROJECT_DISABLED, TALK_PROVIDERS, type ListContextResult, type Piece, type Project, type TalkProvider } from "../../shared/projectContext";
+import { samePath } from "../git/gitGraph";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 
 /** 원본인 지난 대화의 자리이다. 말의 이름에 턴이 없으면 `turnId` 가 null 이고 대화만 연다. */
@@ -50,15 +51,19 @@ export function projectName(project: Project | undefined): string | null {
   return project ? project.locked ? t("akra.context.locked") : project.name : null;
 }
 
-/** 그 일의 저장소를 가진 프로젝트이다. */
-export function projectOfWork(context: ListContextResult | null, { repository, project: name }: Work): Project | undefined {
-  const all = context?.projects.map(({ project }) => project) ?? [];
-  return all.find((project) => project.places.some((place) => place.kind === "repository" && place.repositoryId === repository?.id)) ?? all.find((project) => project.name === name);
+/** 그 일의 폴더가 자리인 프로젝트이다. 그런 프로젝트가 하나뿐일 때만이다 (`give_back.rs` 의 `project_of` 와 같은 규칙). 일의
+ * 저장소 id 와 이름은 GitHub 의 것이라 목록의 id, 이름과 견줄 수 없다. */
+export function projectOfWork(context: ListContextResult | null, { repository }: Work): Project | undefined {
+  if (!context || !repository?.workspace) return undefined;
+  const here = context.projects.filter(({ project }) => project.places.some((place) => samePath(place.kind === "repository" ? place.workspace : place.path, repository.workspace)));
+  return here.length === 1 ? here[0]!.project : undefined;
 }
 
-/** 일의 프로젝트 이름이다. 맥락을 켜지 않았으면 일에 적힌 이름 그대로이다. */
+/** 일의 프로젝트 이름이다. 맥락이 꺼져 있으면 일에 적힌 이름 그대로이고, 켜져 있으면 풀려 있다고 아는 때만 그 이름이다. */
 export function workProjectName(context: ListContextResult | null, work: Work): string {
-  return projectOfWork(context, work)?.locked ? t("akra.context.locked") : work.project;
+  if (!context) return work.project;
+  const project = projectOfWork(context, work);
+  return project ? project.locked ? t("akra.context.locked") : work.project : t("akra.context.unknownProject");
 }
 
 /** 앞뒤를 가리는 때이다. 말한 때를 모르면 읽은 때이다. */
