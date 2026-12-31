@@ -18,12 +18,15 @@ fn official_completion_failure_projection_and_repeat_detail_cover_empty_and_chan
     let current = projection_with_signature(Some(7));
     let mut different_id = sample_handoff();
     different_id.task_id = "other-task".to_string();
-    let head = current.queue_head();
-    assert!(repeated_queue_head_detail(Some(&different_id), &previous, &current, head).is_none());
+    let detail = |handoff| {
+        let (before, after) = (previous.queue_head(), current.queue_head());
+        repeated_queue_head_detail(Some(handoff), &previous, &current, before, after)
+    };
+    assert!(detail(&different_id).is_none());
 
     let mut changed_title = sample_handoff();
     changed_title.task_title = "Changed title".to_string();
-    assert!(repeated_queue_head_detail(Some(&changed_title), &previous, &current, head).is_none());
+    assert!(detail(&changed_title).is_none());
 }
 
 fn sample_queue_head() -> PriorityQueueTask {

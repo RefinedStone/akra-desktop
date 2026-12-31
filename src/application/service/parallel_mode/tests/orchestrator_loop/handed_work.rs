@@ -8,6 +8,7 @@ use crate::domain::handed_work::{
     HANDED_WORK_MARK, HandedWorkFailure, HandedWorkRequest, HandedWorkState, HandedWorkTerms,
 };
 use crate::domain::kernel_spec::ReasonCode;
+use crate::domain::planning::{TaskAcceptanceChannel, TaskAcceptanceCriterion};
 
 mod locks;
 mod slot;
@@ -313,6 +314,43 @@ fn finished_work_leaves_a_new_pull_request_open() {
         .clear_parallel_runtime_projections(&kernel.workspace, "handed work test")
         .unwrap();
     assert_eq!(kernel.look(), pull);
+    kernel.assert_never_runs_again();
+}
+
+/// 사람이 필수 기준을 더했으면 kernel 은 끝났다고 적지 않는다. 검사가 실패한 실행도 완료까지 오기 때문이다 (#4713).
+#[test]
+fn work_with_an_essential_criterion_is_not_called_done() {
+    let kernel = Kernel::new("handed-criterion");
+    let task_id = kernel.hand_over(ATTEMPT, None).unwrap();
+    let store = SqlitePlanningAuthorityAdapter::new();
+    let stored = store.load_task_authority_snapshot(&kernel.workspace);
+    let mut stored = stored.unwrap().unwrap();
+    for task in &mut stored.task_authority.tasks {
+        task.acceptance_revision += 1;
+        task.acceptance = vec![TaskAcceptanceCriterion {
+            id: "seen".into(),
+            scenario: "A person sees the button.".into(),
+            channel: TaskAcceptanceChannel::Screen,
+            essential: true,
+            verification_recipe: None,
+        }];
+    }
+    let commit = PlanningTaskAuthorityCommit {
+        observed_planning_revision: Some(stored.planning_revision),
+        task_authority: &stored.task_authority,
+        queue_projection: &stored.queue_projection,
+    };
+    store
+        .commit_task_authority_snapshot(&kernel.workspace, commit)
+        .unwrap();
+
+    let (launched, events) =
+        kernel.dispatch(Arc::new(CompletingParallelAgentWorkerPort::default()));
+    assert_eq!(launched, [task_id.clone()]);
+    finished(&events);
+
+    assert_eq!(kernel.runtime().distributor_queue_records.len(), 1);
+    assert!(!task_status(&kernel.workspace, &task_id).is_terminal());
     kernel.assert_never_runs_again();
 }
 
