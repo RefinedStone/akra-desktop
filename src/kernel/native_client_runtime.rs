@@ -3859,7 +3859,12 @@ pub(crate) mod tests {
     fn recording_runtime_with_spies(
         gate: TurnGate,
     ) -> (NativeClientRuntime, RecordedTurns, RecordedSteers) {
-        let planning = test_planning_services(Arc::new(FilesystemPlanningWorkspaceAdapter::new()));
+        // 제품처럼 저장소의 계획을 읽는다. Windows 는 폴더의 계획 파일을 바로 읽지 않는다.
+        let planning = test_planning_services(Arc::new(
+            FilesystemPlanningWorkspaceAdapter::with_repo_scoped_store(Arc::new(
+                crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter::new(),
+            )),
+        ));
         let parallel = test_parallel_mode_control_plane_composition(planning.clone());
         let parallel_turns = parallel.parallel_mode_turn_service();
         let port = Arc::new(RecordingTurnRuntimePort {
