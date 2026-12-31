@@ -89,6 +89,7 @@
       ],
       "externalInputs": [
         "assets/app-server/",
+        "assets/search-model.json",
         "schema/codex_app_server_protocol.server_request.schema.json",
         "schema/codex_app_server_protocol.v2.schemas.json"
       ]

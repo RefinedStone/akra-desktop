@@ -139,7 +139,6 @@ pub(crate) struct ProjectContext {
     collect: Arc<ProjectContextCollectService>,
     sources: Arc<Sources>,
     /// 검색 모델이다. 사람이 받지 않았으면 벡터를 내지 않는다.
-    embedder: Arc<dyn TextEmbedderPort>,
     meaning: Arc<TalkMeaningService>,
     /// Codex 의 상태이다. 대화의 목록은 Codex 가 준다.
     readiness: watch::Receiver<GatewayUpstreamReadiness>,
@@ -176,7 +175,7 @@ impl ProjectContext {
         let (quiet, ledger) = (idle.clone(), store.clone());
         let meaning = Arc::new(TalkMeaningService::new(
             index.clone(),
-            embedder.clone(),
+            embedder,
             Box::new(move || quiet()),
             Box::new(move || Ok(ledger.status()?.enabled)),
         ));
@@ -230,7 +229,6 @@ impl ProjectContext {
                     said: OnceLock::new(),
                     outside: OnceLock::new(),
                 }),
-                embedder,
                 meaning,
                 readiness,
                 turned_off: AtomicU64::new(0),
@@ -297,7 +295,7 @@ impl ProjectContext {
             let owned = self.collect.clone();
             let reading = self.collect.clone();
             let listed = self.collect.clone();
-            let embedder = self.embedder.clone();
+            let asking = self.meaning.clone();
             ProjectContextService::new(
                 sources.store.clone(),
                 sources.index.clone(),
@@ -309,7 +307,7 @@ impl ProjectContext {
                     }),
                     source_ids: Box::new(move |project| owned.source_ids(project)),
                     reading: Box::new(move |change| reading.reading(change)),
-                    meaning: Box::new(move |text| embedder.question(text)),
+                    meaning: Box::new(move |text| asking.question(text)),
                     list_projects: Box::new(move |asked| listed.list_projects(asked)),
                 },
             )
@@ -640,6 +638,10 @@ impl TalkVectorPort for TalkIndex {
 
     fn put_vectors(&self, talks: &[TalkVectors]) -> StoreResult<()> {
         self.if_exists(|index| index.put_vectors(talks))
+    }
+
+    fn keep_vectors_of(&self, mark: &str) -> StoreResult<()> {
+        self.if_exists(|index| index.keep_vectors_of(mark))
     }
 
     fn count_vectors(&self) -> StoreResult<(u64, u64)> {

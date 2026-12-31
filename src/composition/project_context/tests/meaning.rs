@@ -17,6 +17,10 @@ impl Model {
 }
 
 impl TextEmbedderPort for Model {
+    fn mark(&self) -> &str {
+        "made up"
+    }
+
     fn has_model(&self) -> bool {
         self.here.load(Ordering::SeqCst)
     }

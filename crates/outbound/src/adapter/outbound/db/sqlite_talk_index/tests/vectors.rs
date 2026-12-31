@@ -367,6 +367,34 @@ fn a_deleted_changed_or_forgotten_message_loses_its_vectors() {
     assert_eq!(count(&home), 0);
 }
 
+/// A question of the new model must not be compared with a vector of the old one, also after a restart.
+#[test]
+fn the_vectors_of_another_model_are_deleted_and_the_messages_stay() {
+    let home = Home::new();
+    let index = home.open();
+    index.keep_vectors_of("one").unwrap();
+    put(&index, &talk("harbor", "short", "배송은 배로 한다"));
+    fill(&index);
+    index.keep_vectors_of("one").unwrap();
+    assert_eq!(
+        items(&ask(&index, &["harbor"], "없는말", "택배")),
+        ["short"]
+    );
+    drop(index);
+    let index = home.open();
+    index.keep_vectors_of("one").unwrap();
+    assert_eq!(count(&home), 1);
+    index.keep_vectors_of("two").unwrap();
+    assert_eq!((index.count_vectors().unwrap(), count(&home)), ((0, 1), 0));
+    assert!(ask(&index, &["harbor"], "없는말", "택배").is_empty());
+    fill(&index);
+    index.keep_vectors_of("two").unwrap();
+    assert_eq!(
+        items(&ask(&index, &["harbor"], "없는말", "택배")),
+        ["short"]
+    );
+}
+
 #[test]
 fn the_vectors_are_counted_by_message_and_can_all_be_deleted() {
     let home = Home::new();

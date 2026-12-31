@@ -123,14 +123,15 @@ fn without_the_folder_there_is_no_vector_and_no_error() {
 fn a_file_that_is_missing_is_looked_at_again_and_a_wrong_file_only_after_a_release() {
     let home = home();
     let embedder = LocalTextEmbedder::new(&home.0);
-    let folder = home.0.join("search-model").join(COMMIT);
+    let folder = embedder.folder.clone();
+    let [_, tokenizer] = &embedder.files;
     std::fs::create_dir_all(&folder).unwrap();
     let error = |text: &str| format!("{:#}", embedder.question(text).unwrap_err());
-    assert!(error("환불").contains(TOKENIZER.name));
-    assert!(error("환불").contains(TOKENIZER.name));
+    assert!(error("환불").contains(&tokenizer.name));
+    assert!(error("환불").contains(&tokenizer.name));
     // The right size, and not the right bytes.
-    let file = std::fs::File::create(folder.join(TOKENIZER.name)).unwrap();
-    file.set_len(TOKENIZER.bytes).unwrap();
+    let file = std::fs::File::create(folder.join(&tokenizer.name)).unwrap();
+    file.set_len(tokenizer.bytes).unwrap();
     drop(file);
     assert_eq!(error("환불"), "tokenizer.json has wrong bytes");
     // The next question does not read the files.
