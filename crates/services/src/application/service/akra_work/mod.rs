@@ -28,8 +28,8 @@ use crate::domain::akra_work::attempt::{Attempt, AttemptState, Finding, PullRef,
 use crate::domain::akra_work::engine::{Engine, ModelChoice};
 use crate::domain::akra_work::{Work, WorkStage};
 use crate::domain::project_context::{
-    PieceKind, PieceStatus, Project, ProjectPlace, ReadPiece,
-    rules::{MAX_CONTEXT_CHARS, MAX_PIECES},
+    PieceKind, PieceStatus, Project, ReadPiece,
+    rules::{MAX_CONTEXT_CHARS, MAX_PIECES, project_at},
 };
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -318,19 +318,12 @@ impl<'a> PastContext<'a> {
             .collect();
         // WorkRepository.id는 GitHub id이고 프로젝트의 repository_id는 로컬 incarnation이다.
         // 같은 workspace에 정확히 하나만 대응할 때만 현재 프로젝트의 로컬 사용을 허용한다.
-        let current = work.repository.as_ref().and_then(|repository| {
-            let root = &repository.workspace;
-            let mut matches = projects.iter().filter(|project| {
-                project.places.iter().any(|place| match place {
-                    ProjectPlace::Repository { workspace, .. } => workspace == root,
-                    ProjectPlace::Folder { path } => path == root,
-                })
-            });
-            let project = matches.next()?;
+        let repository = work.repository.as_ref();
+        let current = repository
+            .and_then(|it| project_at(&projects, &[&it.workspace]))
             // 잠긴 프로젝트의 결정은 그 프로젝트의 기획에도 주지 않는다.
-            (!root.is_empty() && matches.next().is_none() && !project.locked)
-                .then(|| project.id.clone())
-        });
+            .filter(|project| !project.locked)
+            .map(|project| project.id.clone());
         let found = port.find(FindRequest {
             query: work.goal.clone(),
             terms: work

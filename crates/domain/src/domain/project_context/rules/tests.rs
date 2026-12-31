@@ -54,6 +54,31 @@ fn ids(ranked: &RankedProjects) -> Vec<&str> {
 }
 
 #[test]
+fn a_folder_has_a_project_only_when_exactly_one_project_is_at_it() {
+    let at = |id: &str, path: &str| Project {
+        places: vec![ProjectPlace::Folder { path: path.into() }],
+        ..project(id, true)
+    };
+    let found = |projects: &[Project], folders: &[&str]| {
+        project_at(projects, folders).map(|project| project.id.clone())
+    };
+    let one = [at("a", "/work/a"), at("b", "/work/b"), at("none", "")];
+    assert_eq!(found(&one, &["/work/a"]).as_deref(), Some("a"));
+    assert_eq!(found(&one, &["", "/work/b"]).as_deref(), Some("b"));
+    assert_eq!(found(&one, &["/work/a/docs"]), None);
+    assert_eq!(found(&one, &["/work"]), None);
+    assert_eq!(found(&one, &[""]), None);
+    assert_eq!(found(&one, &["/work/a", "/work/b"]), None);
+    let two = [at("a", "/work/a"), at("b", "/work/a")];
+    assert_eq!(found(&two, &["/work/a"]), None);
+    if cfg!(windows) {
+        let listed = [at("a", r"C:\work\a")];
+        assert_eq!(found(&listed, &["c:/work/a"]).as_deref(), Some("a"));
+        assert_eq!(found(&listed, &["D:/work/a"]), None);
+    }
+}
+
+#[test]
 fn grants_add_to_open_and_current_projects_for_one_request_only() {
     let all = [project("a", false), project("b", true), project("c", true)];
     let local = may_lend(&all, Some("b"), &[]);

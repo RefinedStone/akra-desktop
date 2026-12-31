@@ -16,8 +16,9 @@ use crate::domain::akra_work::attempt::{Attempt, AttemptState, Finding, Role};
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::{DecidedBy, Decision, Said, Speaker, Work, WorkStage};
 use crate::domain::git_graph::is_git_commit_id;
+use crate::domain::project_context::rules::project_at;
 use crate::domain::project_context::{
-    Lend, Piece, PieceAuthor, PieceKind, Project, ProjectPlace, ReadPiece, SourceKind,
+    Lend, Piece, PieceAuthor, PieceKind, Project, ReadPiece, SourceKind,
 };
 use crate::domain::work_context::{external_resource_recognizers, extract_external_resources};
 
@@ -351,17 +352,9 @@ pub(super) fn may_read(
         })
 }
 
-/// 자리가 바로 그 폴더이고 그런 프로젝트가 하나뿐일 때만이다. 듣기와 던지기의 규칙과 같다.
 pub(super) fn project_of<'a>(work: &Work, listed: &'a ListResponse) -> Option<&'a Project> {
     let root = &work.repository.as_ref()?.workspace;
-    let mut here = listed.projects.iter().map(|it| &it.project).filter(|it| {
-        it.places.iter().any(|place| match place {
-            ProjectPlace::Repository { workspace, .. } => workspace == root,
-            ProjectPlace::Folder { path } => path == root,
-        })
-    });
-    let project = here.next()?;
-    (!root.is_empty() && here.next().is_none()).then_some(project)
+    project_at(listed.projects.iter().map(|it| &it.project), &[root])
 }
 
 /// 사람의 답을 정한 말을 찾는다. 장부는 둘을 잇지 않는다. 답이 바뀔 때마다 기획의 버전이 오르고, 같은 거래에 말이 남는다.

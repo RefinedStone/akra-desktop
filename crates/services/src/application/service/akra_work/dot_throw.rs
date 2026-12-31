@@ -29,7 +29,8 @@ use crate::domain::akra_work::{
 };
 use crate::domain::issue_masking::IssueTextField;
 use crate::domain::issue_secret_spans::secret_spans;
-use crate::domain::project_context::{Lend, PieceRef, ProjectPlace, ReadPiece};
+use crate::domain::project_context::rules::project_at;
+use crate::domain::project_context::{Lend, PieceRef, ReadPiece};
 
 /// 결과를 기다리는 던지기의 상한이다. 세는 것은 `takes_place` 가 정한다.
 pub const MAX_OPEN_THROWS: usize = 3;
@@ -288,14 +289,8 @@ impl Materials {
 fn current_project(work: &Work, listed: &ListResponse) -> Option<String> {
     // WorkRepository.id 는 GitHub 의 id 이다. 로컬 저장소 식별자와 같다고 보지 않는다.
     let root = &work.repository.as_ref()?.workspace;
-    let mut projects = listed.projects.iter().filter(|entry| {
-        entry.project.places.iter().any(|place| match place {
-            ProjectPlace::Repository { workspace, .. } => workspace == root,
-            ProjectPlace::Folder { path } => path == root,
-        })
-    });
-    let project = projects.next()?;
-    (!root.is_empty() && projects.next().is_none()).then(|| project.project.id.clone())
+    let projects = listed.projects.iter().map(|it| &it.project);
+    project_at(projects, &[root]).map(|project| project.id.clone())
 }
 
 impl DotThrowService {

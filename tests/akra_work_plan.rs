@@ -1789,8 +1789,9 @@ fn current_project_uses_a_unique_workspace_not_the_remote_repository_id() {
             let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
             let project = &mut state.listed.projects[0].project;
             project.places = vec![if mode == 3 {
+                // Windows 에서 목록의 폴더는 `\` 로, 일의 폴더는 `/` 로 적혀 있다.
                 ProjectPlace::Folder {
-                    path: "/sample".into(),
+                    path: if cfg!(windows) { r"\sample" } else { "/sample" }.into(),
                 }
             } else {
                 ProjectPlace::Repository {
