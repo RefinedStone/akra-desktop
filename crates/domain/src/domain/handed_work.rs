@@ -24,6 +24,9 @@ pub struct HandedWorkTerms {
     /// 할 일의 글을 쓴 봇이 본 프로젝트이다. 기다리는 사이에 하나라도 잠기면 시작하지 않는다 (#4704).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seen_projects: Vec<String>,
+    /// 사람이 이번만 보내기로 허락한 잠긴 프로젝트이다. 기다리는 사이에 하나라도 잊으면 시작하지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted_projects: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,6 +172,7 @@ mod tests {
                 base_branch: "dev".into(),
                 start_commit_sha: None,
                 seen_projects: Vec::new(),
+                granted_projects: Vec::new(),
             },
             outcome,
             started,

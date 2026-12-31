@@ -24,7 +24,7 @@ use akra_ports::application::port::outbound::github_pr_validation_port::{
     GithubPrMergeState, GithubPrValidationError,
 };
 use akra_ports::application::port::outbound::github_pull_request_port::*;
-use akra_ports::test_utils::project_context::FakeProjectContext;
+use akra_ports::test_utils::project_context::{FakeContextState, FakeProjectContext};
 use akra_services::application::service::akra_work::SpecialistService;
 use akra_services::application::service::akra_work::cycle::{CycleService, Step};
 use akra_services::application::service::akra_work::dot_throw::{DotThrowService, FollowUp};
@@ -69,8 +69,15 @@ struct Crash {
     /// 읽기를 부르기 바로 앞에 다른 곳이 같은 일을 적는다.
     raced: AtomicBool,
     race_build: AtomicBool,
-    /// 만드는 봇의 시도를 적은 바로 뒤에 잠근다. 보낼 글은 이미 만들었다.
-    locks: Mutex<Option<Arc<FakeProjectContext>>>,
+    between: Mutex<Option<Between>>,
+}
+
+/// `role` 의 시도를 `skip` 번 적고, 그다음에 적은 바로 뒤에 맥락을 바꾼다. 보낼 글은 이미 만들었다.
+struct Between {
+    role: Role,
+    skip: usize,
+    context: Arc<FakeProjectContext>,
+    change: fn(&mut FakeContextState),
 }
 
 impl Crash {
@@ -125,11 +132,18 @@ impl AkraWorkStorePort for Ledger {
             self.db.save(&mut other, WorkChange::default())?;
         }
         self.crash.around(|| self.db.save(work, change))?;
-        if change.attempts.iter().any(|a| a.role == Role::Build)
-            && let Some(context) = self.crash.locks.lock().unwrap().take()
-        {
-            let mut state = context.state.lock().unwrap();
-            state.listed.projects[0].project.locked = true;
+        let written = |role| {
+            let mut attempts = change.attempts.iter();
+            attempts
+                .any(|a| a.role == role && (role == Role::Build || a.state == AttemptState::Thrown))
+        };
+        let now = |it: &mut Between| {
+            let (written, last) = (written(it.role), it.skip == 0);
+            it.skip -= usize::from(written && !last);
+            written && last
+        };
+        if let Some(it) = self.crash.between.lock().unwrap().take_if(now) {
+            (it.change)(&mut it.context.state.lock().unwrap());
         }
         Ok(())
     }
@@ -228,6 +242,8 @@ struct Kernel {
     jobs: Mutex<Vec<(String, String, Option<String>)>>,
     /// `jobs` 와 같은 차례이다. 할 일의 글을 쓴 봇이 본 프로젝트이다.
     seen: Mutex<Vec<Vec<String>>>,
+    /// 그 가운데 사람이 이번에 허락한 것이다.
+    granted: Mutex<Vec<Vec<String>>>,
     work: Mutex<KernelWork>,
     /// 다음 한 번은 받지 못하고, 부른 쪽은 그것을 모른다.
     unknown: AtomicBool,
@@ -250,6 +266,10 @@ impl AkraWorkKernelPort for Kernel {
                 .lock()
                 .unwrap()
                 .push(request.seen_projects.to_vec());
+            self.granted
+                .lock()
+                .unwrap()
+                .push(request.granted_projects.to_vec());
         });
         HandOverOutcome::Accepted
     }
@@ -509,6 +529,7 @@ impl World {
                 crash: crash.clone(),
                 jobs: Mutex::default(),
                 seen: Mutex::default(),
+                granted: Mutex::default(),
                 work: Mutex::new(KernelWork::Running),
                 unknown: AtomicBool::new(false),
             },

@@ -130,6 +130,8 @@ impl CycleService<'_> {
         said: &[String],
         cancel: &AtomicBool,
     ) -> Result<Act> {
+        // 잠금을 읽지 못하는 동안에는 적어 둔 시도를 실패로 닫지 않는다.
+        super::seen()?;
         let request = SpecialistRequest {
             work_id: &now.work.id,
             attempt_id: &read.id,

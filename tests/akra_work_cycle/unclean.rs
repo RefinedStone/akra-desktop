@@ -88,6 +88,64 @@ impl World {
         }
         (world, context)
     }
+
+    fn between(
+        &self,
+        role: Role,
+        skip: usize,
+        context: &Arc<FakeProjectContext>,
+        change: fn(&mut FakeContextState),
+    ) {
+        *self.crash.between.lock().unwrap() = Some(Between {
+            role,
+            skip,
+            context: context.clone(),
+            change,
+        });
+    }
+
+    /// 만든 PR 을 합치고 일을 끝낼 때까지, 만들지 않는 봇이 받은 글이다: dot 의 물음 읽기, PR 검토, 합친 것의 검토, dot 의 답
+    /// 읽기이다. 부르지 않았으면 비어 있다.
+    fn read_and_reviewed(
+        copy: &str,
+        role: Role,
+        skip: usize,
+        change: fn(&mut FakeContextState),
+    ) -> Vec<String> {
+        let (world, context) = Self::planned(Engine::Dot, COPIES[3].0, copy);
+        *world.bot.facts.lock().unwrap() = json!([]);
+        context.state.lock().unwrap().listed.projects[0]
+            .project
+            .places = vec![ProjectPlace::Folder {
+            path: world.work().repository.unwrap().workspace,
+        }];
+        world.run();
+        world.between(role, skip, &context, change);
+        world.dot_says("dot-1", &format!("{copy} (src/write.rs:7)"), Some("msg-1"));
+        world.sees_words(CHUNK, 1);
+        world.run();
+        world.dot_done(CHUNK, 40);
+        assert_eq!(world.run(), Step::Idle);
+        assert_eq!(world.work().stage, WorkStage::Done);
+        assert_eq!(world.merges(), [40]);
+        assert!(world.crash.between.lock().unwrap().is_none());
+        let mut sent = vec![world.reads().iter().map(|it| it.to_string()).collect()];
+        sent.extend(world.bot.asked.lock().unwrap().iter().cloned());
+        sent.push(world.bot.extracted.lock().unwrap().concat());
+        sent
+    }
+}
+
+/// 만들지 않는 봇이 글을 받는 차례이다.
+const READERS: [(Role, usize); 4] = [
+    (Role::Read, 0),
+    (Role::Review, 0),
+    (Role::Review, 1),
+    (Role::Read, 1),
+];
+
+fn lock(state: &mut FakeContextState) {
+    state.listed.projects[0].project.locked = true;
 }
 
 fn hide(context: &FakeProjectContext, forgotten: bool) {
@@ -351,6 +409,10 @@ async fn a_task_written_with_a_locked_answer_is_sent_only_after_the_choice() {
             let sent = world.sent_by(engine);
             assert_eq!(sent.len(), usize::from(allow), "{engine:?}");
             assert!(sent.iter().all(|it| it.contains(secret)));
+            // 기다리는 사이에 잊을 수 있으므로 kernel 도 허락한 것을 안다.
+            let granted = world.kernel.granted.lock().unwrap().concat();
+            let known = allow && engine == Engine::Codex;
+            assert_eq!(granted, ["p-example"][..usize::from(known)]);
         }
     }
 }
@@ -430,13 +492,102 @@ fn a_lock_between_the_writing_and_the_sending_keeps_the_task_from_both_builders(
             let (answer, copy, secret) = COPIES[3];
             let (world, context) = World::planned(engine, answer, copy);
             context.state.lock().unwrap().status.enabled = enabled;
-            *world.ledger.crash.locks.lock().unwrap() = Some(context.clone());
+            world.between(Role::Build, 0, &context, lock);
             assert_eq!(world.run(), Step::AskPerson, "{name}");
             assert!(world.sent_by(engine).is_empty(), "{name}");
             let question = world.questions().remove(0);
             assert!(question.contains("잠긴 프로젝트의 글이"), "{question}");
             assert!(!question.contains(secret), "{question}");
         }
+    }
+}
+
+/// 읽고 검토하는 봇도 같다. 다시 준비해, 지금 보일 수 있는 것만 받는다 (#4704).
+#[test]
+fn a_lock_between_the_writing_and_the_sending_keeps_the_text_from_every_reader() {
+    let (_, copy, secret) = COPIES[3];
+    for (at, (role, skip)) in READERS.into_iter().enumerate() {
+        let sent = World::read_and_reviewed(copy, role, skip, lock);
+        // 합친 것을 검토한 뒤에 잠갔으면, 그 글을 빼고 한 번 더 검토한다.
+        assert_eq!(sent.len(), 4 + usize::from(at == 3));
+        for (index, sent) in sent.iter().enumerate() {
+            assert_eq!(sent.contains(secret), index < at, "{at} {index}: {sent}");
+        }
+    }
+}
+
+/// 보내기 앞에서 다시 읽은 잠금이 이 일과 상관없으면 보내는 글은 한 글자도 다르지 않다.
+#[test]
+fn a_lock_of_another_project_changes_nothing_that_the_readers_get() {
+    let other = |state: &mut FakeContextState| {
+        let mut other = state.listed.projects[0].clone();
+        other.project.id = "p-other".into();
+        other.project.locked = true;
+        other.project.places = Vec::new();
+        state.listed.projects.push(other);
+    };
+    let copy = COPIES[3].1;
+    let plain = World::read_and_reviewed(copy, Role::Build, 0, |_| ());
+    for (role, skip) in READERS {
+        assert_eq!(World::read_and_reviewed(copy, role, skip, other), plain);
+    }
+}
+
+/// 보내기 앞에서 잠금을 읽지 못하면 보내지 않고, 다시 읽을 때까지 되풀이해 준비하지도 않는다.
+#[test]
+fn locks_that_cannot_be_read_before_the_sending_stop_the_step_until_they_can() {
+    for (role, skip) in &READERS[..2] {
+        let (answer, copy, secret) = COPIES[3];
+        let (world, context) = World::planned(Engine::Dot, answer, copy);
+        world.run();
+        world.between(*role, *skip, &context, |state| state.fails = Some("known"));
+        world.dot_says("dot-1", copy, Some("msg-1"));
+        world.sees_words(CHUNK, 1);
+        if *role == Role::Review {
+            world.run();
+            world.dot_done(CHUNK, 40);
+        }
+        let read = world.reads().len();
+        // 거절된 차례의 다음은 오류이다. 호스트가 쉬었다가 다시 부르고 사람에게 알린다.
+        let steps: Vec<_> = (0..12).map(|_| world.step_of("w-1", false).ok()).collect();
+        let stopped = steps.iter().position(Option::is_none).expect("it stops");
+        assert!(steps[stopped..].iter().all(Option::is_none), "{steps:?}");
+        assert_eq!((world.reads().len(), world.asked()), (read, 0));
+        let left = world.work().budget.sends_left;
+        world.step_of("w-1", false).unwrap_err();
+        assert_eq!(world.work().budget.sends_left, left);
+
+        context.state.lock().unwrap().fails = None;
+        world.run();
+        let asked = world.bot.asked.lock().unwrap().concat();
+        let sent = format!("{:?}{asked}", world.reads());
+        assert!(sent.contains(secret), "{sent}");
+    }
+}
+
+/// 이번 한 번 허락한 뒤에 잊었다. 잊은 것은 허락보다 뒤의 뜻이므로 더 보내지 않는다.
+#[tokio::test]
+async fn a_project_that_was_granted_and_then_forgotten_is_not_sent_again() {
+    let (answer, copy, _) = COPIES[3];
+    let (mut world, context) = World::planned(Engine::Dot, answer, copy);
+    world.edit(|work| work.chunks[0].keeps.push(PAST.into()));
+    hide(&context, false);
+    let host = world.connect(context.clone());
+    world.run();
+    world.choose(&host, true).await;
+    world.run();
+    world.sees_nothing(CHUNK, ReceiptResult::Quiet, 1);
+    let builder = world.builder(CHUNK).id;
+    let throws = world.connected.clone().unwrap();
+    for (key, forgotten) in [("k-1", false), ("k-2", true)] {
+        if forgotten {
+            hide(&context, true);
+        }
+        world.clock.fetch_add(10 * MINUTE, SeqCst);
+        let say = FollowUp::Fix { key, seen: copy };
+        let told = throws.follow_up("w-1", &builder, say);
+        assert_eq!(told.is_err(), forgotten, "{told:?}");
+        assert_eq!(world.said().len(), 2);
     }
 }
 
@@ -451,7 +602,7 @@ fn a_lock_between_the_writing_and_the_sending_keeps_the_next_words_from_the_dot(
         world.clock.fetch_add(10 * MINUTE, SeqCst);
         let builder = world.builder(CHUNK).id;
         if locked {
-            *world.ledger.crash.locks.lock().unwrap() = Some(context.clone());
+            world.between(Role::Build, 0, &context, lock);
         }
         let throws = world.connected.clone().unwrap();
         let say = FollowUp::Fix {
@@ -571,6 +722,9 @@ fn work_that_waited_until_the_lock_is_prepared_again_without_the_text() {
     assert_eq!(sent.len(), 2);
     assert!(!sent[1].contains(lent), "{}", sent[1]);
     assert_eq!(world.kernel.seen.lock().unwrap()[1], Vec::<String>::new());
+    let told = world.ledger.said(0).unwrap();
+    let told = told.iter().filter(|it| it.text.contains("다시 맡깁니다"));
+    assert_eq!(told.count(), 1);
     let second = world.builder("c-1");
     assert_ne!(second.id, first.id);
     let states = world.attempts();

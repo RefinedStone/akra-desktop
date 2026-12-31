@@ -80,6 +80,7 @@ pub(crate) fn sample_commands() -> Vec<KernelCommand> {
             base_branch: "dev".into(),
             start_commit_sha: Some("a".repeat(40)),
             seen_projects: vec!["p-other".into()],
+            granted_projects: vec!["p-granted".into()],
         },
         KernelCommand::UpdateTask {
             task_id: "task-1".to_string(),

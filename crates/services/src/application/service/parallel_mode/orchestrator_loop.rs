@@ -449,6 +449,7 @@ pub fn dispatch_parallel_queue_pool(
 
     let mut launched_titles = Vec::new();
     let mut blocked_details = Vec::new();
+    let mut refused_for_good = false;
     let agent_profiles = match service.load_dispatch_agent_profiles(workspace_directory) {
         Ok(config) => config,
         Err(error) => {
@@ -583,11 +584,20 @@ pub fn dispatch_parallel_queue_pool(
                 let error =
                     service.settle_refused_start_commit(workspace_directory, task_id, error);
                 blocked_details.push(format!("{task_id}: {error}"));
+                refused_for_good |= service.handed_work_ended(workspace_directory, task_id);
             }
         }
     }
     let launched_count = launched_titles.len();
     if launched_count == 0 {
+        // Refused work leaves the queue but not this wake. A blocked dispatch does not wake again by itself, so the
+        // work behind it takes the free slots now. Each round ends at least one attempt.
+        if refused_for_good {
+            let next = dispatch_parallel_queue_pool(service, context);
+            if !next.launched_task_ids.is_empty() {
+                return next;
+            }
+        }
         outcome.blocked_reason = Some(format!(
             "worker launch blocked / {}",
             blocked_details.join(" | ")

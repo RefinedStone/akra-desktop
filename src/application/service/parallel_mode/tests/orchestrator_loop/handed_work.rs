@@ -21,6 +21,7 @@ struct Kernel {
     github: FakeGithubAutomationPort,
     /// 맡긴 일의 글을 쓴 봇이 본 프로젝트와, 그 잠금의 장부이다.
     seen: Vec<String>,
+    granted: Vec<String>,
     locks: Option<Arc<dyn ProjectContextStorePort>>,
 }
 
@@ -36,6 +37,7 @@ impl Kernel {
             // 이 저장소는 승인 없이 합치는 배달도 허락한다. 그래도 맡긴 일의 PR 은 열린 채로 남아야 한다.
             github: FakeGithubAutomationPort::ready(),
             seen: Vec::new(),
+            granted: Vec::new(),
             locks: None,
         }
     }
@@ -56,6 +58,7 @@ impl Kernel {
                     base_branch: POOL_BASELINE_BRANCH.into(),
                     start_commit_sha: start.map(Into::into),
                     seen_projects: self.seen.clone(),
+                    granted_projects: self.granted.clone(),
                 },
             },
         )

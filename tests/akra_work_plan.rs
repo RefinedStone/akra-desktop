@@ -13,7 +13,7 @@ use akra_ports::application::port::inbound::project_context_port::ProjectContext
 use akra_ports::application::port::outbound::akra_work_bot_port::*;
 use akra_ports::application::port::outbound::akra_work_code_port::*;
 use akra_ports::application::port::outbound::akra_work_store_port::*;
-use akra_ports::test_utils::project_context::FakeProjectContext;
+use akra_ports::test_utils::project_context::{FakeContextState, FakeProjectContext};
 use akra_services::application::service::akra_work::SpecialistService;
 use akra_services::application::service::akra_work::cycle::Step;
 use akra_services::application::service::akra_work::listen::{ListenContext, ListenService};
@@ -2064,6 +2064,70 @@ fn no_bot_gets_what_was_written_with_an_answer_that_is_hidden_now() {
             let told = said.iter().filter(|it| it.text.contains("다시 기획합니다"));
             assert_eq!(told.count(), 1, "{name}");
         }
+    }
+}
+
+/// 글을 준비하고 시도를 적은 뒤에 잠갔다 (#4704). 기획, 쪼개기, 나눈 것의 검토 모두 그 글을 보내지 않고, 뺀 것으로 다시 한다.
+/// 상관없는 프로젝트를 잠갔으면 보내는 글이 한 글자도 다르지 않다.
+#[test]
+fn a_lock_between_the_writing_and_the_sending_keeps_the_text_from_every_planning_call() {
+    const UNSEEN: &str = "내 컴퓨터";
+    fn change(world: &World, role: Role, change: Option<fn(&mut FakeContextState)>) {
+        say_plan(&world.db, &mut world.work(), "plan-2");
+        let mut reserved = world.db.attempts(Some("said-1")).unwrap().pop().unwrap();
+        reserved.role = role;
+        let saved = WorkChange {
+            attempts: &[reserved],
+            ..WorkChange::default()
+        };
+        world.db.save(&mut world.work(), saved).unwrap();
+        let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+        state.found = Default::default();
+        state.after = change.map(|change| ("known", change));
+    }
+    let lock: fn(&mut FakeContextState) = |state| state.listed.projects[0].project.locked = true;
+    let other: fn(&mut FakeContextState) = |state| {
+        let mut other = state.listed.projects[0].clone();
+        other.project.id = "p-other".into();
+        other.project.places.clear();
+        other.project.locked = true;
+        state.listed.projects.push(other);
+    };
+    for role in [Plan, Split, Review] {
+        let sent = |then| {
+            let world = divided_with_copies("샘플은 로컬에 둔다.", "내 컴퓨터에만 남긴다", "저장");
+            change(&world, role, then);
+            // 답은 보지 않는다. 부르기만 하면 된다.
+            world.then(Value::Null);
+            for _ in 0..4 {
+                if world.calls().len() == 3 {
+                    break;
+                }
+                world.step().unwrap();
+            }
+            let mut sent = world.outbound.lock().unwrap()[2].clone();
+            // 조각의 id 는 끝이 난수이다.
+            for (index, chunk) in world.work().chunks.iter().enumerate() {
+                sent = sent.replace(&chunk.id, &format!("chunk-{index}"));
+            }
+            assert!(
+                world
+                    .context
+                    .as_ref()
+                    .unwrap()
+                    .state
+                    .lock()
+                    .unwrap()
+                    .after
+                    .is_none()
+            );
+            sent
+        };
+        let plain = sent(None);
+        assert!(plain.contains(UNSEEN), "{role:?}: {plain}");
+        assert_eq!(sent(Some(other)), plain, "{role:?}");
+        let later = sent(Some(lock));
+        assert!(!later.contains(UNSEEN), "{role:?}: {later}");
     }
 }
 

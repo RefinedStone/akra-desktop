@@ -12,7 +12,7 @@ use crate::domain::akra_work::attempt::{
     Attempt, AttemptState, LinkedBy, LinkedPull, MessageKind, PullRef, Receipt, ReceiptResult, Role,
 };
 use crate::domain::akra_work::engine::Engine;
-use crate::domain::akra_work::{Chunk, ChunkState, Work, WorkRepository, WorkStage};
+use crate::domain::akra_work::{Chunk, ChunkState, Said, Speaker, Work, WorkRepository, WorkStage};
 use crate::domain::handed_work::HandedWorkFailure;
 
 const SAVE_TRIES: usize = 8;
@@ -99,6 +99,22 @@ enum Seen<'a> {
     Accepted,
     Pull(&'a PullRef),
     Failed(&'a str),
+}
+
+fn withdrawn(work_id: &str, at: i64) -> Said {
+    Said {
+        number: 0,
+        who: Speaker::Akra,
+        text: "맡긴 일이 차례를 기다리는 사이에, 그 글이 나온 프로젝트가 잠겼거나 잊혔거나 잠금을 확인하지 못했습니다. Codex 는 시작하지 않았습니다. 지금 보일 수 있는 글만으로 다시 맡깁니다.".into(),
+        at,
+        work_id: Some(work_id.into()),
+        workspace: None,
+        answers: Vec::new(),
+        read_pieces: Vec::new(),
+        project_candidates: Vec::new(),
+        project_id: None,
+        question_number: None,
+    }
 }
 
 /// 새 Codex 시도를 만드는 까닭이다.
@@ -231,6 +247,8 @@ impl HandOverService<'_> {
                 }
                 Why::Withdrawn(_) => chunk.state = before,
             }
+            // 일을 맡긴 사람은 왜 다시 시작했는지 화면에서 본다.
+            let said = matches!(why, Why::Withdrawn(_)).then(|| withdrawn(work_id, now));
             // 보낼 것을 만들 수 없으면 적지 않는다.
             current.repository()?;
             let with_lend = format!(
@@ -253,6 +271,7 @@ impl HandOverService<'_> {
             let task = current.task(&materials)?;
             let change = WorkChange {
                 attempts: &changed,
+                said: said.as_ref(),
                 ..WorkChange::default()
             };
             match self.ledger.save(&mut current.work, change) {
@@ -372,7 +391,8 @@ impl HandOverService<'_> {
             title: &chunk.title,
             task,
             start_commit_sha: current.start_commit(),
-            seen_projects: &materials.seen_projects(),
+            seen_projects: &materials.seen,
+            granted_projects: &materials.granted,
         });
         match outcome {
             HandOverOutcome::Accepted => {

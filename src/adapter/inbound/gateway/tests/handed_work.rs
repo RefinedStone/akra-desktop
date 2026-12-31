@@ -117,6 +117,7 @@ async fn one_attempt_stays_one_task_through_lost_replies_and_restarts() {
                 task: "Write the button that saves the list as CSV.",
                 start_commit_sha: None,
                 seen_projects: &["p-other".into()],
+                granted_projects: &[],
             })
         };
         assert_eq!(

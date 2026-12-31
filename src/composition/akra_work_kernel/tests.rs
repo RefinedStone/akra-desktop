@@ -76,6 +76,7 @@ fn hand_over(kernel: &FakeKernel, start_commit_sha: Option<&str>) -> HandOverOut
         task: "Write the button.",
         start_commit_sha,
         seen_projects: &["p-other".into()],
+        granted_projects: &["p-granted".into()],
     })
 }
 
@@ -105,7 +106,8 @@ fn one_chunk_goes_out_as_one_command_each_time_it_is_sent() {
 
     let command = json!({
         "type":"hand_over_work","attempt_id":ATTEMPT,"title":"Add the button",
-        "task":"Write the button.","base_branch":"dev","seen_projects":["p-other"]
+        "task":"Write the button.","base_branch":"dev","seen_projects":["p-other"],
+        "granted_projects":["p-granted"]
     });
     let mut with_start = command.clone();
     with_start["start_commit_sha"] = json!(sha);
@@ -261,6 +263,7 @@ fn stopping_while_connecting_sends_no_command() {
         task: "This command cannot go out",
         start_commit_sha: None,
         seen_projects: &[],
+        granted_projects: &[],
     });
     assert!(matches!(result, HandOverOutcome::Unknown { .. }));
     assert!(kernel.sent.lock().unwrap().is_empty());

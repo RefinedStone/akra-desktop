@@ -115,6 +115,13 @@ pub fn is_open<'a>(known: impl IntoIterator<Item = &'a Project>, seen: &str) -> 
     named.peek().is_some() && named.all(|it| !it.locked)
 }
 
+/// 글이 나온 프로젝트가 모두 열려 있다. 이번만 보내기로 허락한 것 (`granted`, 긴 id) 은 잠겨 있어도 되지만 목록에는 있어야 한다:
+/// 잊은 것은 허락보다 뒤의 뜻이다.
+pub fn may_send(known: &[Project], seen: &[String], granted: &[String]) -> bool {
+    let listed = |id: &String| known.iter().any(|it| it.id == *id);
+    seen.iter().all(|it| is_open(known, it)) && granted.iter().all(listed)
+}
+
 /// 자리가 바로 그 폴더이고 그런 프로젝트가 하나뿐일 때만 그 폴더의 프로젝트이다. 지금 프로젝트는 잠겨 있어도 보이므로 상위
 /// 폴더로 짐작하거나 여럿 가운데 고르지 않는다. 글자로 견주지 않는다: Windows 에서 git 은 `C:/a` 를, 목록은 `C:\a` 를 준다.
 pub fn project_at<'a>(
