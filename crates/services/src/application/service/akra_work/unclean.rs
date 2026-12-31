@@ -14,7 +14,7 @@ use crate::application::port::inbound::project_context_port::{
 use crate::domain::akra_work::attempt::{Attempt, AttemptState, Finding, Role};
 use crate::domain::akra_work::sheet::{FactRow, SheetBody, SheetPart};
 use crate::domain::akra_work::{Chunk, Decision, Question, Work};
-use crate::domain::project_context::rules::{is_project, seen_by_writer, short_id};
+use crate::domain::project_context::rules::{is_open, is_project, seen_by_writer, short_id};
 use crate::domain::project_context::{PieceRef, Project, ReadPiece};
 
 /// 앞의 봇이 쓴 글을 받지 않고 다시 시작한 기획의 옛 id 이다. 새 id 는 `f3/12` 처럼 짧다: 결정의 id 가 이것으로 시작하고, 듣는 봇의
@@ -172,6 +172,12 @@ impl Origins {
         let mut seen = self.asked(id);
         seen.extend(self.heard.get(id).into_iter().flatten().cloned());
         seen
+    }
+
+    /// 조각의 글이나 지킬 결정을 쓴 봇이 본 프로젝트이다.
+    pub(super) fn of_chunk(&self, chunk: &Chunk) -> Projects {
+        let texts = chunk.keeps.iter().chain([&chunk.id]);
+        texts.flat_map(|id| self.text(id)).collect()
     }
 
     /// 듣는 봇이 적은 답은 뺀다. 조각, 결정, 한 장의 부분은 id 가 쓴 시도의 id 로 시작한다.
@@ -370,10 +376,20 @@ impl<'a> Locks<'a> {
         Ok(self.projects.get_or_init(|| projects))
     }
 
-    /// 이것을 본 봇의 글은 지금 보낼 수 없다. 읽지 못해도 그렇다.
+    /// 이 가운데 지금 잠겼거나, 잊혔거나, 알 수 없는 것이다. 본 것이 없으면 목록을 읽지 않는다.
+    pub(super) fn hidden(&self, mut seen: Projects) -> Result<Projects, ProjectContextError> {
+        if !seen.is_empty() {
+            let known = self.projects()?;
+            seen.retain(|id| !is_open(known, id));
+        }
+        Ok(seen)
+    }
+
+    /// 이것을 본 봇의 글은 지금 보낼 수 없다. 읽지 못해도 그렇다. 글을 만든 뒤에 잠글 수 있으므로, 보내는 곳은 모두 보내기 바로
+    /// 앞에서 새로 만든 `Locks` 로 이것을 다시 부른다 (#4704).
     pub(super) fn hides(&self, seen: &Projects) -> bool {
-        !seen.is_empty()
-            && (self.projects()).map_or(true, |known| seen.iter().any(|id| !is_open(known, id)))
+        let hidden = self.hidden(seen.clone());
+        hidden.map_or(true, |hidden| !hidden.is_empty())
     }
 
     /// 맥락에서 아무것도 보지 않은 일이면 목록을 읽지 않는다. 읽지 못하면 오류이다: 풀린 척하지 않는다.
@@ -383,11 +399,7 @@ impl<'a> Locks<'a> {
         attempts: &[Attempt],
     ) -> Result<Unclean, ProjectContextError> {
         let origins = Origins::of(work, attempts);
-        let mut hidden = origins.all.clone();
-        if !hidden.is_empty() {
-            let known = self.projects()?;
-            hidden.retain(|id| !is_open(known, id));
-        }
+        let hidden = self.hidden(origins.all.clone())?;
         Ok(Unclean { origins, hidden })
     }
 }
@@ -395,15 +407,6 @@ impl<'a> Locks<'a> {
 fn elsewhere(seen: &Projects, project_id: &str) -> Projects {
     let seen = seen.iter().filter(|it| !is_project(it, project_id));
     seen.cloned().collect()
-}
-
-/// 모르는 프로젝트이면 거짓이다. 줄인 id 가 둘을 가리키면 둘 다 풀려 있어야 한다.
-pub(super) fn is_open<'a>(known: impl IntoIterator<Item = &'a Project>, seen: &str) -> bool {
-    let mut named = known
-        .into_iter()
-        .filter(|it| is_project(seen, &it.id))
-        .peekable();
-    named.peek().is_some() && named.all(|it| !it.locked)
 }
 
 /// 지금 보내면 안 되는 글이다.
@@ -483,12 +486,6 @@ impl Unclean {
         let mut seen = self.origins.text(id);
         seen.retain(|it| self.hidden.contains(it));
         seen
-    }
-
-    /// 이 조각의 글이나 지킬 결정을 쓴 봇이 본, 지금 보일 수 없는 프로젝트이다.
-    pub(super) fn sources(&self, chunk: &Chunk) -> Projects {
-        let texts = chunk.keeps.iter().chain([&chunk.id]);
-        texts.flat_map(|id| self.hidden_from(id)).collect()
     }
 
     /// 기획하고 나누고 검토하는 봇에게 보일 일이다. 조각은 있다는 것만 알리고 결정은 뺀다. 가려진 물음의 답은 사람의 것이어도

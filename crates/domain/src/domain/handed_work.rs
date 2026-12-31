@@ -21,6 +21,9 @@ pub struct HandedWorkTerms {
     /// 이어서 만들 커밋이다. 없으면 통합 브랜치의 끝에서 시작한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_commit_sha: Option<String>,
+    /// 할 일의 글을 쓴 봇이 본 프로젝트이다. 기다리는 사이에 하나라도 잠기면 시작하지 않는다 (#4704).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seen_projects: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +52,9 @@ pub enum HandedWorkFailure {
     StartCommitUnavailable,
     /// The integration branch of the repository changed before the work started.
     BaseBranchChanged,
+    /// A project that the text of the work came from was locked or forgotten before the work started, or its lock
+    /// could not be read.
+    ProjectLocked,
     /// The worker did not start.
     StartupFailed,
     /// The worker or the completion of its result failed.
@@ -162,10 +168,20 @@ mod tests {
             terms: HandedWorkTerms {
                 base_branch: "dev".into(),
                 start_commit_sha: None,
+                seen_projects: Vec::new(),
             },
             outcome,
             started,
         }
+    }
+
+    /// 본 프로젝트를 적기 전의 장부도 읽고, 본 것이 없으면 전과 같은 글을 적는다 (#4704).
+    #[test]
+    fn terms_without_the_seen_projects_are_the_old_terms() {
+        let old = r#"{"base_branch":"dev"}"#;
+        let terms: HandedWorkTerms = serde_json::from_str(old).unwrap();
+        assert_eq!(terms, work(None, false).terms);
+        assert_eq!(serde_json::to_string(&terms).unwrap(), old);
     }
 
     fn records(work: &HandedWork) -> HandedWorkRecords<'_> {

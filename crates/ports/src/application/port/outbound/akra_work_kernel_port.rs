@@ -19,6 +19,8 @@ pub struct AkraWorkHandOver<'a> {
     pub task: &'a str,
     /// 이어서 만들 커밋의 전체 SHA 이다. 없으면 통합 브랜치의 끝에서 시작한다.
     pub start_commit_sha: Option<&'a str>,
+    /// `task` 의 글을 쓴 봇이 본 프로젝트이다. 슬롯을 기다리는 사이에 하나라도 잠기면 kernel 이 시작하지 않는다.
+    pub seen_projects: &'a [String],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -381,7 +381,7 @@ impl World {
     }
 
     fn look(&self, chunk: &str) -> Result<HandOver, HandOverError> {
-        self.with(|service| service.look("w-1", chunk))
+        self.with(|service| service.look("w-1", chunk, NOW))
     }
 
     /// 순환이 마지막으로 적은 커밋을 검토했다.

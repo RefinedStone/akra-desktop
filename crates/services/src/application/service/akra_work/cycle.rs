@@ -380,7 +380,7 @@ impl CycleService<'_> {
             if let Some(barred) = self.barred(None)? {
                 return Ok(barred);
             }
-            return match self.codex.look(&now.work.id, &chunk.id) {
+            return match self.codex.look(&now.work.id, &chunk.id, (self.now)()) {
                 Ok(HandOver::Going(seen)) if seen.linked.is_none() => {
                     Ok(self.wait_for_look(builder))
                 }
@@ -972,6 +972,8 @@ impl Built<'_> {
                         && attempt.engine == Engine::Codex
                         && attempt.chunk_id == self.builder.chunk_id
                         && attempt.revision == self.builder.revision
+                        // 시작하기 전에 거둔 시도는 고친 것이 아니다.
+                        && (attempt.state != AttemptState::Moved || attempt.linked.is_some())
                 });
                 codex.count().saturating_sub(1)
             }

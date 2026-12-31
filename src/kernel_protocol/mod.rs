@@ -1116,6 +1116,9 @@ pub enum KernelCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(length(min = 1), regex(pattern = NON_BLANK))]
         start_commit_sha: Option<String>,
+        /// Projects that the writers of the task saw. The work does not start once one of them is locked.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        seen_projects: Vec<String>,
     },
     /// 사용자의 작업 고치기이다. 작업의 필드 전체를 바꾼다. 보낸 쪽이 읽은 revision 이 필수이다.
     UpdateTask {
@@ -1680,6 +1683,7 @@ impl KernelCommand {
                 task: work.task,
                 base_branch: work.terms.base_branch,
                 start_commit_sha: work.terms.start_commit_sha,
+                seen_projects: work.terms.seen_projects,
             },
             StoredCommand::UpdateTask {
                 task_id,
@@ -2120,6 +2124,7 @@ impl KernelCommand {
                 task,
                 base_branch,
                 start_commit_sha,
+                seen_projects,
             } => StoredCommand::HandOverWork {
                 work: HandedWorkRequest {
                     attempt_id: valid_attempt_id(&attempt_id)?.to_owned(),
@@ -2128,6 +2133,7 @@ impl KernelCommand {
                     terms: HandedWorkTerms {
                         base_branch: non_blank("base_branch", base_branch)?,
                         start_commit_sha: valid_start_commit(start_commit_sha)?,
+                        seen_projects,
                     },
                 },
             },

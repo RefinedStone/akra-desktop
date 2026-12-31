@@ -106,6 +106,15 @@ pub fn is_project(seen: &str, project_id: &str) -> bool {
     seen == project_id || seen == short_id(project_id)
 }
 
+/// 모르는 프로젝트이면 거짓이다. 줄인 id 가 둘을 가리키면 둘 다 풀려 있어야 한다.
+pub fn is_open<'a>(known: impl IntoIterator<Item = &'a Project>, seen: &str) -> bool {
+    let mut named = known
+        .into_iter()
+        .filter(|it| is_project(seen, &it.id))
+        .peekable();
+    named.peek().is_some() && named.all(|it| !it.locked)
+}
+
 /// 자리가 바로 그 폴더이고 그런 프로젝트가 하나뿐일 때만 그 폴더의 프로젝트이다. 지금 프로젝트는 잠겨 있어도 보이므로 상위
 /// 폴더로 짐작하거나 여럿 가운데 고르지 않는다. 글자로 견주지 않는다: Windows 에서 git 은 `C:/a` 를, 목록은 `C:\a` 를 준다.
 pub fn project_at<'a>(

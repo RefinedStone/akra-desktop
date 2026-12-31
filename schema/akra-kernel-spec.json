@@ -1305,6 +1305,12 @@
             "pattern": "\\S",
             "type": "string"
           },
+          "seen_projects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "start_commit_sha": {
             "minLength": 1,
             "pattern": "\\S",
@@ -9306,6 +9312,10 @@
           "type": "string"
         },
         {
+          "const": "project_locked",
+          "type": "string"
+        },
+        {
           "const": "startup_failed",
           "type": "string"
         },
@@ -13808,6 +13818,12 @@
               "minLength": 1,
               "pattern": "\\S",
               "type": "string"
+            },
+            "seen_projects": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "start_commit_sha": {
               "minLength": 1,

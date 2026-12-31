@@ -101,6 +101,15 @@ enum Seen<'a> {
     Failed(&'a str),
 }
 
+/// 새 Codex 시도를 만드는 까닭이다.
+#[derive(Clone, Copy)]
+enum Why<'a> {
+    Move,
+    Fix(Fix<'a>),
+    /// 기다리는 사이에 잠겨 kernel 이 시작하지 않은 시도이다. 지금 보일 수 있는 것으로 다시 준비한다.
+    Withdrawn(&'a str),
+}
+
 /// 고치게 할 것이다.
 #[derive(Clone, Copy)]
 struct Fix<'a> {
@@ -126,7 +135,7 @@ impl HandOverService<'_> {
         chunk_id: &str,
         now: i64,
     ) -> Result<HandOver, HandOverError> {
-        let started = self.start_codex(work_id, chunk_id, None, now);
+        let started = self.start_codex(work_id, chunk_id, Why::Move, now);
         self.stop_dot(work_id, chunk_id);
         started
     }
@@ -148,22 +157,24 @@ impl HandOverService<'_> {
             pull: reviewed,
             seen,
         };
-        let started = self.start_codex(work_id, chunk_id, Some(fix), now);
+        let started = self.start_codex(work_id, chunk_id, Why::Fix(fix), now);
         self.stop_dot(work_id, chunk_id);
         started
     }
 
     /// 넘긴 조각의 끝을 kernel 에서 읽어 적는다. PR 을 잇기만 한다: CI 를 보지 않으므로 `Done` 영수증은 쓰지 않는다.
-    /// kernel 이 모르는 시도는 장부를 다시 읽고 같은 id 로 다시 보낸다.
-    pub fn look(&self, work_id: &str, chunk_id: &str) -> Result<HandOver, HandOverError> {
-        let looked = self.look_at_kernel(work_id, chunk_id, true);
+    /// kernel 이 모르는 시도는 장부를 다시 읽고 같은 id 로 다시 보낸다. 기다리는 사이에 잠겨 시작하지 않은 시도는 새 시도로
+    /// 다시 준비한다.
+    pub fn look(&self, work_id: &str, chunk_id: &str, now: i64) -> Result<HandOver, HandOverError> {
+        let looked = self.look_at_kernel(work_id, chunk_id, Some(now));
         self.stop_dot(work_id, chunk_id);
         looked
     }
 
-    /// `look` 과 같지만 밖으로 아무것도 보내지 않는다. kernel 이 모르는 시도는 `Unknown` 이다.
+    /// `look` 과 같지만 밖으로 아무것도 보내지 않는다. kernel 이 모르는 시도는 `Unknown` 이다. 다시 준비할 시도는 아직 가는 것으로
+    /// 답한다: 본 뒤에 순환이 `look` 을 부른다.
     pub(super) fn observe(&self, work_id: &str, chunk_id: &str) -> Result<HandOver, HandOverError> {
-        self.look_at_kernel(work_id, chunk_id, false)
+        self.look_at_kernel(work_id, chunk_id, None)
     }
 
     /// kernel 을 읽는 동안 사람이 일을 멈추거나 조각이 다른 시도로 갔을 수 있다. 그러면 보내지 않는다.
@@ -191,14 +202,15 @@ impl HandOverService<'_> {
         &self,
         work_id: &str,
         chunk_id: &str,
-        fix: Option<Fix<'_>>,
+        why: Why<'_>,
         now: i64,
     ) -> Result<HandOver, HandOverError> {
         for _ in 0..SAVE_TRIES {
             let mut current = self.current(work_id, chunk_id)?;
-            let started = match fix {
-                None => current.handed()?,
-                Some(fix) => current.fixing(fix.attempt_id, fix.pull)?,
+            let started = match why {
+                Why::Move => current.handed()?,
+                Why::Fix(fix) => current.fixing(fix.attempt_id, fix.pull)?,
+                Why::Withdrawn(id) => current.handed()?.filter(|it| it.id != id),
             };
             if let Some(handed) = started {
                 return match handed.state {
@@ -208,11 +220,16 @@ impl HandOverService<'_> {
                 };
             }
             self.check_codex_on()?;
+            let before = current.chunk().state;
             let (mut attempt, mut changed) = current.reserve(now)?;
-            if let Some(fix) = fix {
-                let chunk = current.chunk_mut();
-                chunk.state = ChunkState::Fixing;
-                chunk.note = Some(fix.seen.to_owned());
+            let chunk = current.chunk_mut();
+            match why {
+                Why::Move => {}
+                Why::Fix(fix) => {
+                    chunk.state = ChunkState::Fixing;
+                    chunk.note = Some(fix.seen.to_owned());
+                }
+                Why::Withdrawn(_) => chunk.state = before,
             }
             // 보낼 것을 만들 수 없으면 적지 않는다.
             current.repository()?;
@@ -251,7 +268,7 @@ impl HandOverService<'_> {
         &self,
         work_id: &str,
         chunk_id: &str,
-        sends: bool,
+        sends_at: Option<i64>,
     ) -> Result<HandOver, HandOverError> {
         let current = self.current(work_id, chunk_id)?;
         let handed = current.handed()?.ok_or(HandOverError::OtherAttempt)?;
@@ -268,13 +285,19 @@ impl HandOverService<'_> {
             .map_err(HandOverError::Kernel)?;
         match seen {
             // 앞의 요청이 아직 가는 중일 수 있다. 실패로 닫지 않는다.
-            KernelWork::NotKnown if sends => self.send_again(work_id, chunk_id, &handed.id),
+            KernelWork::NotKnown if sends_at.is_some() => {
+                self.send_again(work_id, chunk_id, &handed.id)
+            }
             KernelWork::NotKnown => Ok(HandOver::Unknown {
                 detail: "the kernel does not know the attempt".into(),
             }),
             KernelWork::Waiting | KernelWork::Running => {
                 Ok(HandOver::Going(Box::new(handed.clone())))
             }
+            KernelWork::Failed(HandedWorkFailure::ProjectLocked) => match sends_at {
+                Some(now) => self.start_codex(work_id, chunk_id, Why::Withdrawn(&handed.id), now),
+                None => Ok(HandOver::Going(Box::new(handed.clone()))),
+            },
             KernelWork::Pull(pull) => self.record(work_id, chunk_id, handed, Seen::Pull(&pull)),
             KernelWork::Failed(failure) => {
                 let line = Seen::Failed(failure_line(failure));
@@ -285,15 +308,11 @@ impl HandOverService<'_> {
 
     fn send(&self, current: &Current, attempt: &Attempt) -> Result<HandOver, HandOverError> {
         if !attempt.id.ends_with(CODEX_LENT) {
-            // 맡긴 것을 모르는 사이에 잠갔을 수 있다.
-            let sources = self
+            // 맡긴 것을 모르는 사이에 잠갔을 수 있다. 보내기 앞의 `verify` 가 본다.
+            let materials = self
                 .dots
-                .sources(&current.work, current.chunk(), true)
+                .unlent(&current.work, current.chunk(), true)
                 .map_err(HandOverError::Context)?;
-            if !sources.is_empty() {
-                return Err(HandOverError::Context(BorrowError::LockedText));
-            }
-            let materials = Materials::default();
             let task = current.task(&materials)?;
             return self.send_task(current, attempt, &task, &materials);
         }
@@ -353,6 +372,7 @@ impl HandOverService<'_> {
             title: &chunk.title,
             task,
             start_commit_sha: current.start_commit(),
+            seen_projects: &materials.seen_projects(),
         });
         match outcome {
             HandOverOutcome::Accepted => {
@@ -610,12 +630,13 @@ impl Current {
         Ok((attempt, changed))
     }
 
-    /// 앞의 시도에 이은 PR 의 끝이다. 후보는 남의 코드일 수 있으므로 쓰지 않는다. 닫힌 시도의 이은 PR 은 바뀌지 않으므로
-    /// 다시 보내도 같다.
+    /// 앞의 시도에 이은 PR 의 끝이다. 시작하기 전에 거둔 시도에는 PR 이 없으므로 그 앞의 것을 본다. 후보는 남의 코드일 수 있으므로
+    /// 쓰지 않는다. 닫힌 시도의 이은 PR 은 바뀌지 않으므로 다시 보내도 같다.
     fn start_commit(&self) -> Option<&str> {
         let id = self.chunk().attempt_id.as_deref()?;
-        let previous = self.find(prior_id(id).unwrap_or(id))?;
-        let linked = previous.linked.as_ref()?;
+        let before = Some(prior_id(id).unwrap_or(id));
+        let mut before = std::iter::successors(before, |id| prior_id(id));
+        let linked = before.find_map(|id| self.find(id)?.linked.as_ref())?;
         Some(&linked.pull.head_sha)
     }
 
@@ -677,6 +698,8 @@ fn failure_line(failure: HandedWorkFailure) -> &'static str {
         Failure::BaseBranchChanged => {
             "Codex 가 시작하지 못했습니다: 저장소의 통합 브랜치가 바뀌었습니다"
         }
+        // 다시 준비하므로 영수증으로 남지 않는다.
+        Failure::ProjectLocked => "할 일의 글이 나온 프로젝트가 잠겨 Codex 가 시작하지 않았습니다",
         Failure::StartupFailed => "Codex 가 시작하지 못했습니다",
         Failure::RunFailed => "Codex 의 실행이 실패했습니다",
         Failure::RunInterrupted => "Codex 를 돌리던 Akra 가 멈췄습니다",

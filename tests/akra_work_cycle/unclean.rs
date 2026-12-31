@@ -1,5 +1,6 @@
 //! 지난 답을 본 기획이 쓴 글은, 그 답의 프로젝트를 잠그거나 잊은 뒤에 만들고 검토하는 봇에게 가지 않는다 (#4569).
 use super::*;
+use akra_domain::domain::project_context::rules;
 
 const CHUNK: &str = "plan-1/chunk/0";
 const PAST: &str = "plan-1/decision/0";
@@ -418,4 +419,199 @@ fn a_dot_is_not_told_more_after_the_lock_except_to_stop() {
             assert!(!later.contains(secret), "{later}");
         }
     }
+}
+
+/// 보낼 글을 만들어 시도를 적은 뒤에 잠갔다 (#4704). 빌린 자료가 없어도 할 일은 그 프로젝트를 본 봇의 글이다.
+#[test]
+fn a_lock_between_the_writing_and_the_sending_keeps_the_task_from_both_builders() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        for enabled in [true, false] {
+            let name = format!("{engine:?} {enabled}");
+            let (answer, copy, secret) = COPIES[3];
+            let (world, context) = World::planned(engine, answer, copy);
+            context.state.lock().unwrap().status.enabled = enabled;
+            *world.ledger.crash.locks.lock().unwrap() = Some(context.clone());
+            assert_eq!(world.run(), Step::AskPerson, "{name}");
+            assert!(world.sent_by(engine).is_empty(), "{name}");
+            let question = world.questions().remove(0);
+            assert!(question.contains("잠긴 프로젝트의 글이"), "{question}");
+            assert!(!question.contains(secret), "{question}");
+        }
+    }
+}
+
+/// 첫 말 뒤에 dot 에게 이어 말하는 때도 같다.
+#[test]
+fn a_lock_between_the_writing_and_the_sending_keeps_the_next_words_from_the_dot() {
+    for locked in [false, true] {
+        let (answer, copy, secret) = COPIES[3];
+        let (world, context) = World::planned(Engine::Dot, answer, copy);
+        world.run();
+        world.sees_nothing(CHUNK, ReceiptResult::Quiet, 1);
+        world.clock.fetch_add(10 * MINUTE, SeqCst);
+        let builder = world.builder(CHUNK).id;
+        if locked {
+            *world.ledger.crash.locks.lock().unwrap() = Some(context.clone());
+        }
+        let throws = world.connected.clone().unwrap();
+        let say = FollowUp::Fix {
+            key: "k",
+            seen: copy,
+        };
+        assert_eq!(throws.follow_up("w-1", &builder, say).is_err(), locked);
+        let said = world.said();
+        assert_eq!(said.len(), 1 + usize::from(!locked));
+        assert!(said.last().unwrap().contains(secret));
+    }
+}
+
+/// 이번 한 번 허락한 프로젝트는 줄인 id 의 표시로도 알아본다 (#4705). 허락은 긴 id 로 적는다.
+#[tokio::test]
+async fn a_project_that_was_granted_once_is_known_by_its_short_mark_too() {
+    let (answer, copy, secret) = COPIES[3];
+    let (mut world, context) = World::planned(Engine::Dot, answer, copy);
+    {
+        // 기획은 다른 프로젝트의 조각을 보았고, 그 조각을 쓴 봇이 이 프로젝트를 보았다.
+        let mut state = context.state.lock().unwrap();
+        let mut other = state.listed.projects[0].clone();
+        (other.project.id, other.project.places) = ("p-other".into(), Vec::new());
+        state.listed.projects.push(other);
+        state.found.pieces = vec![ReadPiece::from(&state.listed.pieces[0].piece)];
+    }
+    let marked = PieceRef {
+        project_id: "p-other".into(),
+        piece_id: format!("piece-9/saw/{}", rules::short_id("p-example")),
+    };
+    let mut work = world.work();
+    work.decisions.retain(|it| it.id != PAST);
+    let change = WorkChange {
+        attempts: &[planner(&work, "plan-1", Some(&marked))],
+        ..WorkChange::default()
+    };
+    world.ledger.db.save(&mut work, change).unwrap();
+    hide(&context, false);
+    let host = world.connect(context.clone());
+    assert_eq!(world.run(), Step::AskPerson);
+    assert!(world.said().is_empty());
+    world.choose(&host, true).await;
+    world.run();
+    let builder = world.builder(CHUNK);
+    assert_eq!(builder.granted_projects.unwrap(), ["p-example"]);
+    world.sees_nothing(CHUNK, ReceiptResult::Quiet, 1);
+    world.clock.fetch_add(10 * MINUTE, SeqCst);
+    let say = FollowUp::Fix {
+        key: "k",
+        seen: copy,
+    };
+    let throws = world.connected.clone().unwrap();
+    throws.follow_up("w-1", &builder.id, say).unwrap();
+    let said = world.said();
+    assert_eq!(said.len(), 2);
+    assert!(said.iter().all(|it| it.contains(secret)));
+}
+
+/// 맡긴 일이 slot 을 기다리는 사이에 잠가 kernel 이 시작하지 않았다. 그 자료를 빼고 새 시도로 다시 맡긴다.
+#[test]
+fn work_that_waited_until_the_lock_is_prepared_again_without_the_text() {
+    let mut world = World::one();
+    world.build_with(Engine::Codex);
+    let (context, _) = world.context(false);
+    let lent = "키캡처럼 하루 전에 알린다";
+    let set = |locked: bool| {
+        let mut state = context.state.lock().unwrap();
+        state.listed.projects[0].project.locked = locked;
+        state.listed.pieces[0].piece.text = lent.into();
+        let piece = ReadPiece::from(&state.listed.pieces[0].piece);
+        // 제품의 찾기는 잠긴 프로젝트의 조각을 주지 않는다.
+        state.found.pieces = (!locked).then_some(piece).into_iter().collect();
+    };
+    set(false);
+    world.run();
+    assert!(world.sent_by(Engine::Codex)[0].contains(lent));
+    assert_eq!(world.kernel.seen.lock().unwrap()[0], ["p-example"]);
+    let first = world.builder("c-1");
+
+    set(true);
+    let refused = KernelWork::Failed(HandedWorkFailure::ProjectLocked);
+    *world.kernel.work.lock().unwrap() = refused.clone();
+    // 잠금을 읽지 못하는 동안에는 한 번 묻고 기다린다. 시도와 예산을 쓰지 않는다.
+    context.state.lock().unwrap().fails = Some("list");
+    let before = (world.attempts(), world.work().budget);
+    assert_eq!(world.run(), Step::AskPerson);
+    // 이미 물었다.
+    assert_eq!(world.run(), Step::Idle);
+    assert_eq!(world.questions().len(), 1);
+    assert_eq!((world.attempts(), world.work().budget), before);
+    context.state.lock().unwrap().fails = None;
+
+    world.step();
+    *world.kernel.work.lock().unwrap() = KernelWork::Running;
+    world.run();
+    let sent = world.sent_by(Engine::Codex);
+    assert_eq!(sent.len(), 2);
+    assert!(!sent[1].contains(lent), "{}", sent[1]);
+    assert_eq!(world.kernel.seen.lock().unwrap()[1], Vec::<String>::new());
+    let second = world.builder("c-1");
+    assert_ne!(second.id, first.id);
+    let states = world.attempts();
+    let state = |id: &str| states.iter().find(|it| it.id == id).unwrap().state;
+    assert_eq!(state(&first.id), AttemptState::Moved);
+    assert!(world.questions().is_empty());
+    // 거둔 시도는 고친 횟수가 아니다. 두 번까지 고치게 한다.
+    for number in [40, 41] {
+        world.bot.answers.lock().unwrap().push_back("fix");
+        world.codex_done("c-1", number);
+        assert_ne!(world.run(), Step::AskPerson, "{:?}", world.questions());
+    }
+    world.codex_done("c-1", 42);
+    world.run();
+    assert_eq!(world.merges(), [42]);
+}
+
+/// 고치게 한 일을 거두어도 앞의 PR 의 끝에서, 걸린 까닭과 함께 다시 시작한다.
+#[test]
+fn a_fix_that_was_not_started_begins_again_at_the_same_commit() {
+    let mut world = World::one();
+    world.build_with(Engine::Codex);
+    let (context, _) = world.context(false);
+    context.state.lock().unwrap().found.pieces.clear();
+    world.run();
+    world.bot.answers.lock().unwrap().push_back("fix");
+    world.codex_done("c-1", 40);
+    world.run();
+    let refused = KernelWork::Failed(HandedWorkFailure::ProjectLocked);
+    *world.kernel.work.lock().unwrap() = refused;
+    world.step();
+    *world.kernel.work.lock().unwrap() = KernelWork::Running;
+    world.run();
+    let jobs = world.kernel.jobs.lock().unwrap();
+    assert_eq!(jobs.len(), 3);
+    assert_eq!(jobs[1].2, Some(head(40, 0)));
+    assert_eq!((&jobs[1].1, &jobs[1].2), (&jobs[2].1, &jobs[2].2));
+    assert_eq!(world.chunk("c-1").state, ChunkState::Fixing);
+}
+
+/// 할 일의 글이 잠긴 프로젝트에서 나왔으면 사람에게 묻고, 풀면 새 시도로 이어 간다.
+#[test]
+fn work_whose_own_text_was_locked_while_it_waited_asks_and_goes_on_after_unlocking() {
+    let (answer, copy, secret) = COPIES[3];
+    let (world, context) = World::planned(Engine::Codex, answer, copy);
+    world.run();
+    assert_eq!(world.kernel.seen.lock().unwrap()[0], ["p-example"]);
+    hide(&context, false);
+    let refused = KernelWork::Failed(HandedWorkFailure::ProjectLocked);
+    *world.kernel.work.lock().unwrap() = refused;
+    assert_eq!(world.run(), Step::AskPerson);
+    assert!(world.questions()[0].contains("잠긴 프로젝트의 글이"));
+    assert_eq!(world.jobs().len(), 1);
+    context.state.lock().unwrap().listed.projects[0]
+        .project
+        .locked = false;
+    world.step();
+    *world.kernel.work.lock().unwrap() = KernelWork::Running;
+    world.run();
+    let sent = world.sent_by(Engine::Codex);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1]);
+    assert!(sent[1].contains(secret));
 }

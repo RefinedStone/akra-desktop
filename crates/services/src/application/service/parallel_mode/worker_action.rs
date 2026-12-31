@@ -34,6 +34,8 @@ impl ParallelAgentWorkerStartAuthorization for WorkerStartAuthorization {
         } else {
             self.turn
                 .validate_claimed_worker_launch(&self.workspace, &self.lease)?;
+            self.turn
+                .validate_handed_work_start(&self.workspace, &self.lease.task_id)?;
         }
         if !self
             .turn

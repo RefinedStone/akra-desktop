@@ -575,6 +575,10 @@ fn the_words_of_a_dot_that_saw_locked_material_are_never_read() {
             let mut state = context.state.lock().unwrap();
             let mut piece = fixture.listed.pieces.remove(0);
             piece.piece.project_id = "p-locked".into();
+            // 보낼 때는 열려 있었고 아래에서 잠근다.
+            let mut project = state.listed.projects[0].clone();
+            (project.project.id, project.project.places) = ("p-locked".into(), Vec::new());
+            state.listed.projects.push(project);
             state.found.pieces = vec![ReadPiece::from(&piece.piece)];
             state.listed.pieces.push(piece);
         }
@@ -586,6 +590,9 @@ fn the_words_of_a_dot_that_saw_locked_material_are_never_read() {
             ..WorkChange::default()
         };
         world.ledger.db.save(&mut world.work(), change).unwrap();
+        for listed in &mut context.state.lock().unwrap().listed.projects {
+            listed.project.locked |= listed.project.id == "p-locked";
+        }
         context.state.lock().unwrap().lends = vec![Lend {
             work_id: "w-1".into(),
             attempt_id: world.builder("c-1").id,
