@@ -133,7 +133,7 @@ fn a_folder_that_is_left_out_because_it_was_forgotten_is_told() {
     world.turn_on();
     world.collected(4);
     world.lock("sample-booking");
-    assert_eq!(told(), [Path::new(""); 0]);
+    assert!(told().is_empty());
 
     world.forget("sample-shop");
     assert_eq!(told(), [Path::new(&shop)]);

@@ -799,7 +799,8 @@ Desktop or Gateway host sends it yet; that is #4449.
   `base_branch_mismatch` and nothing is stored. The command needs a running kernel; without one it is
   rejected with `kernel_unreachable`.
 - The work starts without another approval, but only while parallel mode is on and a slot is free.
-- `seen_projects` holds the projects that the writers of the task saw. The kernel reads their locks before it
+- `seen_projects` holds the projects that the writers of the task saw, and the projects whose name or folder is in the
+  text of a lent piece: the next attempt then hides a locked name. The kernel reads their locks before it
   takes a slot and again before the first turn. When one of them is locked or forgotten, or when the locks
   cannot be read, the attempt ends as `failed` with `project_locked` and nothing is sent; Akra then prepares a
   new attempt. Work that already started is not stopped.
