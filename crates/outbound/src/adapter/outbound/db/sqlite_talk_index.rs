@@ -165,9 +165,9 @@ impl SqliteTalkIndex {
         run().map_err(|error: anyhow::Error| error.downcast().unwrap_or_else(StoreError::Storage))
     }
 
-    /// Reads the corpus of the final allow-list. A narrower list, which one question asks for next, uses the same
-    /// corpus. Without a project or a term there is nothing to read, and the terms of an earlier question do not stay
-    /// in memory.
+    /// Reads the corpus of the final allow-list. One question then asks for the found projects only, and the same corpus
+    /// answers it. Another question with a narrower list, as after a lock, reads its own corpus. Without a project or a
+    /// term there is nothing to read, and the terms of an earlier question do not stay in memory.
     fn scoped<T: Default>(
         &self,
         allowed_projects: &[String],
@@ -188,7 +188,10 @@ impl SqliteTalkIndex {
             let data_version = tx.pragma_query_value(None, "data_version", |row| row.get(0))?;
             let mut corpus = corpus()?;
             if !corpus.as_ref().is_some_and(|cached| {
-                allowed.is_subset(&cached.allowed) && cached.data_version == data_version
+                let same_question = || cached.terms.keys().eq(shares.keys());
+                cached.data_version == data_version
+                    && (cached.allowed == allowed
+                        || allowed.is_subset(&cached.allowed) && same_question())
             }) {
                 corpus.take();
                 *corpus = Some(scoped_corpus(tx, allowed.clone(), data_version)?);

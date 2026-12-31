@@ -74,18 +74,13 @@ fn a_question_to_forty_thousand_lines_cost() {
     );
     let allowed: Vec<_> = (0..FOLDERS).filter(|at| *at != 7).map(folder).collect();
     let questions = &questions(FOLDERS)[..24];
-    let report = |label: &str, mut times: Vec<Duration>| {
-        times.sort_unstable();
-        let (median, slowest) = (times[times.len() / 2], times[times.len() - 1]);
-        println!("{label}: median {median:?}, slowest {slowest:?}");
-    };
 
-    let now = |terms: &Vec<String>| {
-        let weigh = || drop(index.weigh(&allowed, terms).unwrap());
-        ask(&allowed, weigh, |scope, limit| {
+    let now = |allowed: &[String], terms: &[String]| {
+        let weigh = || drop(index.weigh(allowed, terms).unwrap());
+        ask(allowed, weigh, |scope, limit| {
             let request = TalkSearch {
                 allowed_projects: scope.to_vec(),
-                terms: terms.clone(),
+                terms: terms.to_vec(),
                 limit,
                 excerpt_chars: 400,
             };
@@ -93,34 +88,51 @@ fn a_question_to_forty_thousand_lines_cost() {
             found.map(|it| it.excerpt.project_id).collect()
         })
     };
-    report("now", questions.iter().map(now).collect());
-    let after_a_write = |terms| {
-        let line = &records[0][..1];
-        index.put(line, &checkpoint(&line[0])).unwrap();
-        now(terms)
-    };
-    report(
-        "now, each after a write",
-        questions.iter().map(after_a_write).collect(),
-    );
-
     // One index was kept. The narrower scope took the place of the whole one, so each question read both again.
     let read = |scope: &[String]| {
         let read = |tx: &Transaction<'_>| Before::read(tx, scope);
         index.transact(TransactionBehavior::Deferred, read).unwrap()
     };
-    let before = |terms: &Vec<String>| {
+    let before = |allowed: &[String], terms: &[String]| {
         let started = Instant::now();
-        let whole = read(&allowed);
+        let whole = read(allowed);
         let reading = started.elapsed();
         let weigh = || drop(whole.weigh(terms).unwrap());
         reading
-            + ask(&allowed, weigh, |scope, limit| {
+            + ask(allowed, weigh, |scope, limit| {
                 let narrow = (scope.len() < allowed.len()).then(|| read(scope));
                 let index = narrow.as_ref().unwrap_or(&whole);
                 let found = index.find(terms, limit).unwrap().into_iter();
                 found.map(|(address, _)| address.0.clone()).collect()
             })
     };
-    report("before", questions.iter().map(before).collect());
+    let report = |label: &str, mut times: Vec<Duration>| {
+        times.sort_unstable();
+        let (median, slowest) = (times[times.len() / 2], times[times.len() - 1]);
+        println!("{label}: median {median:?}, slowest {slowest:?}");
+    };
+    // Most of the words are locked here, but the terms in the file are still those of every project.
+    let one = [records[0][0].project_id.clone()];
+    let lines = records
+        .iter()
+        .flatten()
+        .filter(|it| it.project_id == one[0]);
+    println!("one project has {} lines", lines.count());
+    // Both ways take turns, so that a busy computer slows both.
+    for (label, allowed) in [("all but one", &allowed[..]), ("one project", &one)] {
+        let (mut old, mut warm, mut written) = (Vec::new(), Vec::new(), Vec::new());
+        now(allowed, &questions[23]);
+        for terms in questions {
+            old.push(before(allowed, terms));
+            warm.push(now(allowed, terms));
+        }
+        for terms in questions {
+            let line = &records[0][..1];
+            index.put(line, &checkpoint(&line[0])).unwrap();
+            written.push(now(allowed, terms));
+        }
+        report(&format!("{label}: before"), old);
+        report(&format!("{label}: now"), warm);
+        report(&format!("{label}: now, each after a write"), written);
+    }
 }

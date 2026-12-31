@@ -69,11 +69,11 @@ pub(super) fn folder(at: usize) -> String {
 /// Talks of the same folder share words and names, and a few folders have most of the talks.
 pub(super) fn records(talks: usize, lines: usize, folders: usize) -> Vec<Vec<IndexedTalk>> {
     let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
-    let talks = (0..talks)
-        .map(|at| (at, dice.low(folders)))
-        .collect::<Vec<_>>();
-    let share = lines / talks.len();
-    let talks = talks.into_iter().map(|(at, project)| {
+    let projects: Vec<_> = (0..talks).map(|_| dice.low(folders)).collect();
+    let share = lines / talks;
+    let talks = (0..talks).map(|at| {
+        // Two talks of one project, one of each provider, have the same id.
+        let (pair, project) = (at / 2, projects[at / 2]);
         let word = |dice: &mut Dice| match dice.below(10) {
             0..=4 => COMMON[dice.low(COMMON.len())].to_owned(),
             5 | 6 => invented(project * 40 + dice.low(40)),
@@ -90,7 +90,8 @@ pub(super) fn records(talks: usize, lines: usize, folders: usize) -> Vec<Vec<Ind
             };
             let text: Vec<_> = (0..words).map(|_| word(&mut dice)).collect();
             let mut talk = talk(&folder(project), &format!("{line:05}"), &text.join(" "));
-            talk.source_id = format!("talk-{at:05}");
+            talk.source_id = format!("talk-{pair:05}");
+            talk.provider = [TalkProvider::Codex, TalkProvider::Claude][at % 2];
             // Some words have the same time, and some have none.
             talk.said_at = (line % 7 != 0).then_some((at * 1_000 + line / 3) as i64);
             talk
@@ -120,7 +121,7 @@ pub(super) fn questions(folders: usize) -> Vec<Vec<String>> {
     questions.into_iter().map(words).collect()
 }
 
-/// Project, talk and item.
+/// Project, provider with talk, and item.
 pub(super) type Address = (String, String, String);
 
 struct Said {
@@ -143,7 +144,7 @@ impl Before {
             r#"BEGIN; CREATE VIRTUAL TABLE scoped_fts USING fts5(tokens, tokenize="unicode61 tokenchars '_'" );"#,
         )?;
         let mut select = tx.prepare(
-            "SELECT talk_fts.tokens,talks.project_id,talks.source_id,talks.item_id,COALESCE(talks.said_at,talks.seen_at)
+            "SELECT talk_fts.tokens,talks.project_id,talks.provider || ':' || talks.source_id,talks.item_id,COALESCE(talks.said_at,talks.seen_at)
              FROM talks JOIN talk_fts ON talk_fts.rowid=talks.id
              WHERE talks.project_id IN (SELECT value FROM json_each(?1))
              ORDER BY talks.project_id,talks.provider,talks.source_id,talks.item_id",
@@ -227,38 +228,46 @@ fn same(one: f64, other: f64) -> bool {
     (one - other).abs() <= other.abs() * 1e-12
 }
 
-fn assert_same_as_before(index: &SqliteTalkIndex, allowed: &[String], questions: &[Vec<String>]) {
-    let before = index
-        .transact(TransactionBehavior::Deferred, |tx| {
-            Before::read(tx, allowed)
-        })
-        .unwrap();
+/// Each question asks for the scopes in order, so a narrower scope uses what the wider one read.
+fn assert_same_as_before(index: &SqliteTalkIndex, scopes: &[&[String]], questions: &[Vec<String>]) {
+    let read = |scope: &&[String]| {
+        let read = |tx: &Transaction<'_>| Before::read(tx, scope);
+        index.transact(TransactionBehavior::Deferred, read).unwrap()
+    };
+    let before: Vec<_> = scopes.iter().map(read).collect();
     for terms in questions {
-        let weighed = index.weigh(allowed, terms).unwrap();
-        let expected = before.weigh(terms).unwrap();
-        // Without any term, or any document, there is no weight at all.
-        if !weighed.is_empty() {
-            assert_eq!(weighed.len(), expected.len(), "{terms:?}");
+        for (allowed, before) in std::iter::zip(scopes, &before) {
+            let weighed = index.weigh(allowed, terms).unwrap();
+            // A question without any token has no answer, not even an empty place for each term.
+            let expected = match shares(terms).is_empty() {
+                true => Vec::new(),
+                false => before.weigh(terms).unwrap(),
+            };
+            let texts = |words: &[Vec<TalkTerm>]| -> Vec<Vec<_>> {
+                let term = |it: &TalkTerm| (it.text.clone(), it.in_talks);
+                let words = words.iter();
+                words.map(|it| it.iter().map(term).collect()).collect()
+            };
+            assert_eq!(texts(&weighed), texts(&expected));
             for (one, other) in std::iter::zip(weighed.concat(), expected.concat()) {
-                assert_eq!((&one.text, one.in_talks), (&other.text, other.in_talks));
                 assert!(same(one.weight, other.weight), "{one:?} {other:?}");
             }
-        }
-        for limit in [10, 5_000] {
-            let request = TalkSearch {
-                allowed_projects: allowed.to_vec(),
-                terms: terms.clone(),
-                limit,
-                excerpt_chars: 400,
-            };
-            let found = index.find(&request).unwrap();
-            let expected = before.find(terms, limit).unwrap();
-            assert_eq!(found.len(), expected.len(), "{terms:?}");
-            for (one, (address, score)) in std::iter::zip(found, expected) {
-                let it = one.excerpt;
-                let found = (it.project_id, it.source_id, it.item_id);
-                assert_eq!(&found, address, "{terms:?}");
-                assert!(same(one.score, score), "{terms:?} {} {score}", one.score);
+            for limit in [10, 5_000] {
+                let request = TalkSearch {
+                    allowed_projects: allowed.to_vec(),
+                    terms: terms.clone(),
+                    limit,
+                    excerpt_chars: 400,
+                };
+                let found = index.find(&request).unwrap();
+                let expected = before.find(terms, limit).unwrap();
+                assert_eq!(found.len(), expected.len(), "{terms:?}");
+                for (one, (address, score)) in std::iter::zip(found, expected) {
+                    let it = one.excerpt;
+                    let talk = source_key(it.provider, &it.source_id);
+                    assert_eq!(&(it.project_id, talk, it.item_id), address, "{terms:?}");
+                    assert!(same(one.score, score), "{terms:?} {} {score}", one.score);
+                }
             }
         }
     }
@@ -276,10 +285,8 @@ fn every_scope_finds_and_weighs_the_same_as_before() {
     let questions = questions(FOLDERS);
     let all: Vec<_> = (0..FOLDERS).map(folder).collect();
     let open: Vec<_> = all.iter().filter(|it| **it != folder(1)).cloned().collect();
-    // A narrower scope uses what the wider one read. It must not count the words outside.
-    for scope in [&all[..], &open, &all[..2], &all[..1], &all[1..4]] {
-        assert_same_as_before(&index, scope, &questions);
-    }
+    let scopes = [&all[..], &open, &all[..2], &all[..1], &all[1..4]];
+    assert_same_as_before(&index, &scopes, &questions);
 
     // Words that changed, went away, or are longer than FTS5 keeps leave nothing in the numbers.
     let kept = records.iter().find(|it| it[0].project_id == folder(0));
@@ -297,7 +304,5 @@ fn every_scope_finds_and_weighs_the_same_as_before() {
     index.forget(&forgotten).unwrap();
     let mut questions = questions;
     questions.push(vec!["a".repeat(LONGEST_TERM + 9)]);
-    for scope in [&open[..], &all[..1]] {
-        assert_same_as_before(&index, scope, &questions);
-    }
+    assert_same_as_before(&index, &[&open, &all[..1]], &questions);
 }
