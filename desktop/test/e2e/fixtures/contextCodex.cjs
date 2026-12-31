@@ -15,14 +15,17 @@ if (!args.includes("features.shell_tool=false")) {
   return void import(pathToFileURL(codex));
 }
 
-const features = Object.fromEntries(["shell_tool", "unified_exec", "code_mode", "view_image", "apps", "plugins", "hooks", "memories"].map((name) => [name, false]));
+// 진짜 Codex 처럼 Gateway 가 끈 것만 꺼져 있다고 답한다.
+const off = (group) => Object.fromEntries(args.flatMap((arg) => { const [, name] = arg.match(`^${group}\\.(\\w+)=false$`) ?? []; return name ? [[name, false]] : []; }));
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const ANSWERS = {
   initialize: () => ({ userAgent: "codex-fixture", platformFamily: "unix", platformOs: "macos" }),
   "account/read": () => ({ account: { type: "chatgpt", email: "fixture@example.invalid", planType: "plus" } }),
-  "config/read": () => ({ config: { mcp_servers: {}, plugins: {}, hooks: null, features, web_search: "disabled", model_provider: "openai", chatgpt_base_url: "https://chatgpt.com/backend-api/", openai_base_url: null } }),
+  "config/read": () => ({ config: { mcp_servers: {}, plugins: {}, hooks: null, features: off("features"), skills: off("skills"), web_search: "disabled", model_provider: "openai", chatgpt_base_url: "https://chatgpt.com/backend-api/", openai_base_url: null } }),
   "thread/start": ({ cwd }) => ({ thread: { id: "bot", path: null }, cwd, modelProvider: "openai", approvalPolicy: "never", sandbox: { type: "readOnly", networkAccess: false }, instructionSources: [] }),
   "mcpServerStatus/list": () => ({ data: [], nextCursor: null }),
+  "experimentalFeature/list": () => ({ data: Object.keys(off("features")).map((name) => ({ name, enabled: false })), nextCursor: null }),
+  "skills/list": ({ cwds: [cwd] }) => ({ data: [{ cwd, skills: [], errors: [] }] }),
   "turn/start": () => ({ turn: { id: "turn", items: [], status: "inProgress" } }),
   "turn/interrupt": () => ({}),
 };
