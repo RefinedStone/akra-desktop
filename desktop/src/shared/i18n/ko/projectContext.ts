@@ -72,6 +72,7 @@ export const projectContext = {
   "projectContext.failed.projectChanged": "그 사이 프로젝트의 설정이 바뀌어서 바꾸지 않았습니다. 새 목록을 확인하고 다시 해 주세요.",
   "projectContext.failed.notLocked": "다른 창에서 맥락을 먼저 켰습니다. 고른 프로젝트는 아직 잠그지 않았습니다. 아래에서 잠가 주세요.",
   "projectContext.failed.off": "맥락이 꺼져 있어서 바꾸지 않았습니다.",
+  "projectContext.failed.noList": "대화 목록을 읽지 못해서 바꾸지 않았습니다. 잠시 뒤에 다시 해 주세요.",
   "projectContext.failed.turnOn": "맥락을 켜지 못했습니다. 아직 꺼져 있습니다. 고른 프로젝트는 그대로입니다.",
   "projectContext.failed.unknown": "요청이 끝났는지 확인하지 못했습니다. 지금 상태를 확인하고, 바뀌지 않았으면 다시 해 주세요.",
 } as const;

@@ -1,6 +1,8 @@
 //! M16. Event-driven, bounded collection; M18 owns wakeups, idleness and shutdown.
 use super::pieces::{ReadingChange, storage};
-use crate::application::port::inbound::project_context_port::{ContextResult, ProjectContextError};
+use crate::application::port::inbound::project_context_port::{
+    ContextResult, PROJECT_LIST_UNAVAILABLE_CODE, ProjectContextError,
+};
 use crate::application::port::outbound::project_context_store_port::{
     ProjectContextStoreError, ProjectContextStorePort,
 };
@@ -645,7 +647,10 @@ impl ProjectContextCollectService {
                 Ok(listed) => listed,
                 // Codex 의 대화는 그대로 읽는다. 동의할 때는 보일 목록이 없으므로 거절한다.
                 Err(_) if claude && !consenting => continue,
-                Err(_) => return Err(ProjectContextError::Storage("collection_sources".into())),
+                Err(_) => {
+                    let reason = PROJECT_LIST_UNAVAILABLE_CODE.into();
+                    return Err(ProjectContextError::Refused(reason));
+                }
             };
             for talk in listed {
                 if seen.insert(source_key(reader.provider, &talk.id)) {

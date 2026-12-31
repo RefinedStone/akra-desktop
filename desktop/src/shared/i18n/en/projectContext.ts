@@ -73,6 +73,7 @@ export const projectContext = {
   "projectContext.failed.projectChanged": "The project settings changed in the meantime, so nothing was changed. Check the new list and try again.",
   "projectContext.failed.notLocked": "Another window turned context on first. The projects you chose are not locked yet. Lock them below.",
   "projectContext.failed.off": "Nothing changed because context is off.",
+  "projectContext.failed.noList": "Could not read the list of conversations, so nothing was changed. Try again in a moment.",
   "projectContext.failed.turnOn": "Could not turn on context. It is still off. The projects you chose are unchanged.",
   "projectContext.failed.unknown": "Could not confirm that the request finished. Check the current state, and try again if it did not change.",
 } as const;

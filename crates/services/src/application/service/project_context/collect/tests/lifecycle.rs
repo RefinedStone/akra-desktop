@@ -72,6 +72,27 @@ fn metadata_discovery_that_crosses_shutdown_does_not_publish_projects() {
     assert_eq!(d.writes, 0);
 }
 
+/// 접속이 끝난 목록은 Gateway 가 끝나는 동안에도 돌거나 시작한다. 그때 장부에 아무것도 적지 않는다.
+#[test]
+fn a_list_that_crosses_or_follows_shutdown_writes_nothing() {
+    let (s, f) = fixture(true);
+    add_talk(&f, TalkProvider::Codex, "one", "/fixture/garden", 1);
+    let weak = Arc::downgrade(&s);
+    let fake = f.clone();
+    *f.on_list.lock().unwrap() = Some(Arc::new(move || {
+        *fake.on_list.lock().unwrap() = None;
+        weak.upgrade().unwrap().shutdown().unwrap();
+    }));
+    let asked = f.data.lock().unwrap().status;
+    assert_eq!(
+        s.list_projects(asked).unwrap_err(),
+        ProjectContextError::Stale
+    );
+    assert_eq!(s.list_projects(asked).unwrap().len(), 1);
+    let d = f.data.lock().unwrap();
+    assert_eq!((d.listed.len(), d.adds.len(), d.writes), (2, 0, 0));
+}
+
 #[test]
 fn metadata_discovery_that_crosses_off_does_not_publish_projects() {
     let (s, f) = fixture(true);

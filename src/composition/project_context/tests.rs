@@ -227,6 +227,21 @@ impl World {
         self.context.clone().unwrap()
     }
 
+    /// Codex 가 뜨기를 기다리기 시작한 요청이다.
+    fn waiting<T: Send + 'static>(
+        &self,
+        ask: impl FnOnce(&ProjectContext) -> ContextResult<T> + Send + 'static,
+    ) -> std::thread::JoinHandle<ContextResult<T>> {
+        let context = self.context();
+        let asking = std::thread::spawn(move || ask(&context));
+        let deadline = Instant::now() + LONG;
+        while !self.codex.a_list_waits() {
+            assert!(Instant::now() < deadline && !asking.is_finished());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        asking
+    }
+
     pub(crate) fn turn_on(&self) {
         let status = self.context().configure(configure(true)).unwrap();
         assert!(status.enabled);
@@ -344,6 +359,11 @@ pub(crate) fn piece(
         covers: None,
         expected_generation: project.generation,
     }
+}
+
+fn list_unavailable<T: std::fmt::Debug>(answer: ContextResult<T>) {
+    let refused = ProjectContextError::Refused(PROJECT_LIST_UNAVAILABLE_CODE.into());
+    assert_eq!(answer.unwrap_err(), refused);
 }
 
 fn storage_error<T: std::fmt::Debug>(answer: ContextResult<T>) {
@@ -748,17 +768,7 @@ fn a_list_waits_for_codex_to_start_and_no_other_request_waits_for_the_list() {
     world.restart_before_codex();
     let context = world.context();
     let readiness = &world.codex.readiness;
-    let waiting_list = || {
-        let context = context.clone();
-        let listing = std::thread::spawn(move || context.list());
-        let deadline = Instant::now() + LONG;
-        while !world.codex.a_list_waits() {
-            assert!(Instant::now() < deadline && !listing.is_finished());
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        listing
-    };
-    let listing = waiting_list();
+    let listing = world.waiting(|context| context.list());
     let started = Instant::now();
     assert!(context.status().unwrap().enabled);
     assert_eq!(context.find(find("좌석")).unwrap().excerpts.len(), 1);
@@ -779,14 +789,48 @@ fn a_list_waits_for_codex_to_start_and_no_other_request_waits_for_the_list() {
 
     // 뜨지 못하면 기다리던 목록이 바로 끝나고, 그 뒤의 목록은 기다리지 않는다.
     readiness.send_replace(GatewayUpstreamReadiness::Starting);
-    let listing = waiting_list();
+    let listing = world.waiting(|context| context.list());
     let started = Instant::now();
     readiness.send_replace(GatewayUpstreamReadiness::Unavailable);
-    storage_error(listing.join().unwrap());
+    list_unavailable(listing.join().unwrap());
     assert!(started.elapsed() < Duration::from_secs(1));
     let started = Instant::now();
-    storage_error(context.list());
+    list_unavailable(context.list());
     assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+/// 켜기와 켠 뒤의 동의도 목록을 읽는다. 끄기와 거두기는 읽지 않으므로 Codex 가 없어도 곧바로 된다.
+#[test]
+fn turning_on_waits_for_codex_to_start_and_turning_off_never_does() {
+    let mut world = World::new();
+    world.restart_before_codex();
+    let context = world.context();
+    let readiness = &world.codex.readiness;
+    let turning = world.waiting(|context| context.configure(configure(true)));
+    assert!(!context.status().unwrap().enabled);
+    readiness.send_replace(GatewayUpstreamReadiness::Ready);
+    assert!(turning.join().unwrap().unwrap().enabled);
+
+    readiness.send_replace(GatewayUpstreamReadiness::Starting);
+    let consent = world.waiting(|context| context.set_claude(true));
+    readiness.send_replace(GatewayUpstreamReadiness::Ready);
+    assert!(consent.join().unwrap().unwrap().claude_talks);
+
+    readiness.send_replace(GatewayUpstreamReadiness::Starting);
+    let started = Instant::now();
+    assert!(!context.set_claude(false).unwrap().claude_talks);
+    assert!(!context.configure(configure(false)).unwrap().enabled);
+    assert!(context.set_claude(true).unwrap().claude_talks);
+    assert!(started.elapsed() < Duration::from_secs(1));
+
+    // 뜨지 못하면 기다리던 켜기가 곧바로 거절되고 꺼진 채로 있다. 그 뒤에는 기다리지 않는다.
+    let turning = world.waiting(|context| context.configure(configure(true)));
+    let started = Instant::now();
+    readiness.send_replace(GatewayUpstreamReadiness::Unavailable);
+    list_unavailable(turning.join().unwrap());
+    list_unavailable(context.configure(configure(true)));
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(!context.status().unwrap().enabled);
 }
 
 #[test]
@@ -837,7 +881,7 @@ fn a_failing_source_is_not_retried_until_something_happens() {
     watched.turn_running("talk-seat", false);
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(world.codex.lists.load(Ordering::SeqCst), lists + 1);
-    storage_error(world.context().list());
+    list_unavailable(world.context().list());
     assert!(world.context().status().unwrap().enabled);
     world.codex.down.store(false, Ordering::SeqCst);
     watched.turn_running("talk-refund", false);

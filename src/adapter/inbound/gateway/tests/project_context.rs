@@ -205,6 +205,10 @@ async fn rejects_invalid_params_and_preserves_contract_errors() {
             CONTRACT["stale"]["error"].clone(),
         ),
         (
+            ProjectContextError::Refused(PROJECT_LIST_UNAVAILABLE_CODE.into()),
+            CONTRACT["listUnavailable"]["error"].clone(),
+        ),
+        (
             ProjectContextError::Storage("private-error-text".into()),
             json!({"code":-32603,"message":"project storage error"}),
         ),
