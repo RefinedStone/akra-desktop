@@ -604,3 +604,96 @@ fn the_windows_of_a_message_overlap_and_the_last_one_ends_with_it() {
     assert_eq!(starts(600), [0, 200]);
     assert_eq!(starts(1_100), [0, 200, 400, 600, 700]);
 }
+
+#[test]
+fn a_piece_is_shown_only_when_every_project_that_its_writer_saw_can_be_shown() {
+    let id = |of: &str| format!("project-{}", of.repeat(64));
+    let [here, open, locked] = ["a", "b", "c"].map(id);
+    let projects = [
+        project(&here, false),
+        project(&open, false),
+        project(&locked, true),
+    ];
+    let mark = |seen: &[&String]| mark_seen("x/1", &here, seen.iter().map(|it| it.as_str()));
+    let shown = |piece_id: &str, granted: &[String]| {
+        may_lend(&projects, Some(&here), granted).shows(&here, piece_id)
+    };
+    // 조각의 프로젝트만 보았으면 id 는 한 글자도 바뀌지 않는다.
+    assert_eq!([mark(&[]), mark(&[&here])], ["x/1", "x/1"]);
+    assert_eq!(mark(&[&locked, &here, &open]), "x/1/saw/bbbbbbbb,cccccccc");
+    assert!(shown("x/1", &[]) && shown(&mark(&[&open]), &[]));
+    let both = mark(&[&open, &locked]);
+    assert!(!shown(&both, &[]) && shown(&both, std::slice::from_ref(&locked)));
+    // 잊었거나 깨진 표시는 가린다.
+    for id in [&*mark(&[&id("d")]), "x/1/saw/", "x/1/saw/bbbbbbbb,"] {
+        assert!(!shown(id, &[]), "{id}");
+    }
+    // 줄인 id 가 잠긴 것도 가리키면 가린다.
+    let twin = [
+        project(&here, false),
+        project(&open, false),
+        project("bbbbbbbb", true),
+    ];
+    assert!(!may_lend(&twin, Some(&here), &[]).shows(&here, &mark(&[&open])));
+    // 아무리 많이 보았어도 모두 열려 있으면 보인다. 다시 적어도 같고, 떼면 처음의 id 이다.
+    let mut many: Vec<_> = (0..300)
+        .map(|n| project(&format!("many-{n:03}"), false))
+        .collect();
+    let seen = mark_seen("x/1", "y", many.iter().map(|it| it.id.as_str()));
+    assert_eq!(mark_seen(&seen, "y", seen_by_writer(&seen)), seen);
+    assert_eq!([unmarked(&seen), unmarked("x/1")], ["x/1", "x/1"]);
+    assert!(may_lend(&many, None, &[]).shows("many-000", &seen));
+    many[299].locked = true;
+    assert!(!may_lend(&many, None, &[]).shows("many-000", &seen));
+}
+
+#[test]
+fn a_repeated_text_keeps_every_project_that_was_seen_and_the_words_of_the_person_stay_open() {
+    let made = |id: &str, said: bool| Piece {
+        id: id.into(),
+        source_kind: if said {
+            SourceKind::Said
+        } else {
+            SourceKind::Commit
+        },
+        author: if said {
+            PieceAuthor::Person {}
+        } else {
+            PieceAuthor::Bot {
+                work_id: "w".into(),
+            }
+        },
+        ..piece("a", "같은 글")
+    };
+    for (current, proposed, after) in [
+        (("1", true), ("2/saw/b", false), None),
+        (("1", true), ("2/saw/b", true), None),
+        (("1", false), ("2", false), None),
+        (("1/saw/b", false), ("2", false), None),
+        (("1/saw/b,c", true), ("2/saw/c", true), None),
+        (("1", false), ("2/saw/b", false), Some("2/saw/b")),
+        (("1/saw/b", true), ("2/saw/c", true), Some("2/saw/b,c")),
+        // 사람이 자기 말로 다시 했다.
+        (("1/saw/b", false), ("2", true), Some("2")),
+    ] {
+        let current = Piece {
+            pinned: true,
+            ..made(current.0, current.1)
+        };
+        let marked = seen_together(&current, &made(proposed.0, proposed.1));
+        assert_eq!(marked.as_ref().map(|it| it.id.as_str()), after);
+        assert!(marked.is_none_or(|it| it.pinned && same_piece(&it, &current)));
+    }
+    // 대화의 인용과 사람이 고친 글도 B 를 보기 전부터 여기에 있었다.
+    let quote = Piece {
+        source_kind: SourceKind::Talk,
+        ..made("1", false)
+    };
+    let edited = Piece {
+        author: PieceAuthor::Person {},
+        ..made("1", false)
+    };
+    for current in [quote, edited] {
+        assert_eq!(seen_together(&current, &made("2/saw/b", false)), None);
+    }
+}

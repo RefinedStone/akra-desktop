@@ -11,6 +11,7 @@ use akra_services::application::service::project_context::pieces::{
     ContextInputs, ProjectContextService, Source,
 };
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 mod search;
@@ -133,6 +134,16 @@ fn hear_within(
         || 2,
         || (),
     )
+}
+
+/// 끝난 기획이다. `seen` 은 본 조각이다.
+fn planner(id: &str, seen: Value) -> Attempt {
+    let mut plan = fixture()["ledger"]["attempts"][1].clone();
+    plan["id"] = json!(id);
+    plan["chunkId"] = json!(null);
+    plan["throw"] = json!(null);
+    plan["findings"] = seen;
+    serde_json::from_value(plan).unwrap()
 }
 
 /// 기록을 함께 받은 봇의 답이다.
@@ -1579,6 +1590,239 @@ fn an_answer_that_a_bot_took_from_another_project_goes_back_only_after_the_perso
     }
 }
 
+/// 다른 프로젝트를 본 봇이 쓴 물음과 보기는 그 프로젝트와 함께 가려지고, 잠금을 풀면 다시 보인다. 사람이 자기 말로 정한 것은 무엇의
+/// 답인지와 함께 늘 보인다 (#4682). 실제 장부와 찾기이다.
+#[test]
+fn a_question_written_after_seeing_another_project_is_hidden_with_that_project() {
+    for forget in [false, true] {
+        let bot = Arc::<Bot>::default();
+        let home = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("listen-asked-{:x}", rand::random::<u64>()));
+        std::fs::create_dir(&home).unwrap();
+        let talks = [(KEYCAP, "talk-1", "키캡 알림은 하루 전에 보낸다".to_owned())];
+        let past = real(&home, projects, talks);
+        let db = Arc::new(SqliteAkraWorkStore::open(&home.join("ledger")).unwrap());
+        let mut w = asking(2);
+        w.goal = "할인 알림을 넣어 줘".into();
+        w.decisions.retain(|it| it.id.starts_with("choice-"));
+        let asks = ["키캡처럼 하루 전에 알리나", "키캡 문구를 쓰나"];
+        for (at, ask) in asks.into_iter().enumerate() {
+            let id = format!("plan-0/decision/{at}");
+            w.questions[at].decision_id = Some(id.clone());
+            w.questions[at].text = ask.into();
+            (w.decisions[at].id, w.decisions[at].ask) = (id, ask.into());
+        }
+        w.questions[1].options[0].label = "키캡 문구 그대로".into();
+        let seen = json!([{"projectId": KEYCAP, "pieceId": "piece-1"}]).to_string();
+        let seen = json!([{"id": "plan-0/past/0", "text": "", "source": seen}]);
+        let change = WorkChange {
+            attempts: &[planner("plan-0", seen)],
+            ..WorkChange::default()
+        };
+        db.save(&mut w, change).unwrap();
+
+        say(&db, "이틀 전에 알려 줘");
+        let mut turn = told(&[1], "decide", &[], "", json!([]));
+        turn["workId"] = json!(w.id);
+        turn["answers"] =
+            json!([{"decisionId": w.decisions[0].id, "answer": "키캡과 달리 이틀 전에 알린다"}]);
+        *bot.outputs.lock().unwrap() = vec![json!([turn])];
+        hear_real(&db, &bot, past.clone()).unwrap();
+        // 단추는 보기의 글을 그대로 말한다.
+        let mut done = db.work(&w.id).unwrap().unwrap();
+        done.revision += 1;
+        done.stage = WorkStage::Done;
+        let picked = &mut done.decisions[1];
+        (picked.answer, picked.revision) = (Some("키캡 문구 그대로".into()), w.revision + 2);
+        let mut said = db.said(0).unwrap().remove(0);
+        (said.text, said.work_id) = ("키캡 문구 그대로".into(), Some(w.id.clone()));
+        db.save_and_say(&mut done, &[], &said).unwrap();
+
+        let service = GiveBackService {
+            ledger: db.as_ref(),
+            context: past.as_ref(),
+            now: SEEN,
+        };
+        service.give(&service.waiting().unwrap()).unwrap();
+        let find = || found_here(&past, "할인 알림은 며칠 전에 보내나", "할인 알림 키캡 문구");
+        let own = "일 \"할인 알림을 넣어 줘\" 의 답 (말 1)";
+        let own = (Some(own.to_owned()), "이틀 전에 알려 줘".to_owned());
+        let picked = (Some(asks[1].to_owned()), "키캡 문구 그대로".to_owned());
+        let both = BTreeSet::from([own.clone(), picked]);
+        assert_eq!(texts(&find()), both);
+        hide_keycap(&past, forget);
+        let found = find();
+        assert_eq!(texts(&found), BTreeSet::from([own]));
+        assert!(!json!(found).to_string().contains("키캡"), "{found:?}");
+        // 사람은 설정의 목록에서 보고 지울 수 있다.
+        assert_eq!(past.list().unwrap().pieces.len(), 2);
+        if !forget {
+            lock_keycap(&past, false);
+            assert_eq!(texts(&find()), both);
+        }
+        drop((past, db));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+fn lock_keycap(past: &ProjectContextService, locked: bool) {
+    let request = LockRequest {
+        project_id: KEYCAP.into(),
+        locked,
+        expected_generation: 4,
+    };
+    past.lock(request).unwrap();
+}
+
+fn hide_keycap(past: &ProjectContextService, forget: bool) {
+    if !forget {
+        return lock_keycap(past, true);
+    }
+    let request = ForgetRequest {
+        project_id: KEYCAP.into(),
+        expected_generation: 4,
+    };
+    past.forget(request).unwrap();
+}
+
+fn found_here(past: &ProjectContextService, query: &str, terms: &str) -> FindResponse {
+    past.find(FindRequest {
+        query: query.into(),
+        terms: terms.split(' ').map(str::to_owned).collect(),
+        current_project: Some(HERE.into()),
+        granted_projects: vec![],
+    })
+    .unwrap()
+}
+
+fn texts(found: &FindResponse) -> BTreeSet<(Option<String>, String)> {
+    let pieces = found.pieces.iter();
+    pieces.map(|it| (it.ask.clone(), it.text.clone())).collect()
+}
+
+/// 다른 프로젝트의 기록을 받은 듣는 봇이 이 프로젝트에 남긴 글도 그 프로젝트와 함께 가려진다 (#4686). 사람이 자기 말로 정했거나, 봇이
+/// 이 프로젝트의 기록만 보았으면 늘 보인다. 실제 장부와 찾기이다.
+#[test]
+fn what_a_bot_keeps_after_seeing_another_project_is_hidden_with_that_project() {
+    const DYE: &str = "각인은 염료 승화로 한다";
+    for (saw_keycap, forget) in [(true, false), (true, true), (false, false)] {
+        let bot = Arc::<Bot>::default();
+        let home = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("listen-kept-{:x}", rand::random::<u64>()));
+        std::fs::create_dir(&home).unwrap();
+        let of = if saw_keycap { KEYCAP } else { HERE };
+        let past = real(&home, projects, [(of, "talk-1", format!("앞의 {DYE}"))]);
+        let db = Arc::new(SqliteAkraWorkStore::open(&home.join("ledger")).unwrap());
+        let speech = if saw_keycap {
+            "키캡 각인처럼 해 줘"
+        } else {
+            "각인은 전처럼 해 줘"
+        };
+        say(&db, speech);
+        let decided = "상자는 종이로 하자";
+        say(&db, decided);
+        let mut keep = kept("decision", "각인 방식은", DYE, "1", "");
+        let more = [
+            kept("fact", "", "각인에는 염료를 쓴다", "1", ""),
+            kept("decision", "각인 상자는", "종이 상자", "2", ""),
+        ];
+        for it in more {
+            keep.as_array_mut().unwrap().push(it[0].clone());
+        }
+        *bot.outputs.lock().unwrap() = vec![json!([told(&[1, 2], "talk", &[], "", keep)])];
+        hear_real(&db, &bot, past.clone()).unwrap();
+        // 봇은 그 기록을 받았다.
+        assert!(bot.requests.lock().unwrap()[0].contains(DYE));
+
+        let find = || texts(&found_here(&past, "각인은 어떻게 하나", "각인 상자"));
+        // 사람이 자기 말로 정했다. 봇이 다른 프로젝트를 보았으면 물음과 다듬은 답 대신 그 말을 적는다.
+        let own = if saw_keycap {
+            ("사람이 한 말 (말 2)", decided)
+        } else {
+            ("각인 상자는", "종이 상자")
+        };
+        let own = (Some(own.0.to_owned()), own.1.to_owned());
+        let all = BTreeSet::from([
+            (Some("각인 방식은".to_owned()), DYE.to_owned()),
+            (None, "각인에는 염료를 쓴다".to_owned()),
+            own.clone(),
+        ]);
+        assert_eq!(find(), all);
+        hide_keycap(&past, forget);
+        let left = if saw_keycap {
+            BTreeSet::from([own])
+        } else {
+            all.clone()
+        };
+        assert_eq!(find(), left);
+        let pieces = past.list().unwrap().pieces;
+        assert_eq!(pieces.len(), 3);
+        let marked = pieces.iter().filter(|it| it.piece.id.contains('/'));
+        assert_eq!(marked.count(), if saw_keycap { 2 } else { 0 });
+        if !forget {
+            lock_keycap(&past, false);
+            assert_eq!(find(), all);
+        }
+        drop((past, db));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+/// 사람의 말 하나가 앞의 결정 둘을 바꾸었다. 두 조각의 글은 같지만 저마다 앞의 것을 덮는다.
+#[test]
+fn one_speech_replaces_each_decision_that_it_changes() {
+    setup(|db, bot| {
+        let old = [("piece-1", "상자는 비닐"), ("piece-2", "각인은 염료")];
+        let mut old = old.map(|(id, text)| piece(id, HERE, text)).to_vec();
+        old.push(piece("piece-3", KEYCAP, "키캡은 황동이다"));
+        let past = knows(found(&[HERE, KEYCAP], old, vec![]));
+        let speech = "상자는 종이로 하고 각인은 레이저로 하자";
+        say(&db, speech);
+        let mut keep = kept("decision", "상자는", "종이 상자", "1", "k1");
+        let engrave = kept("decision", "각인은", "레이저 각인", "1", "k2");
+        keep.as_array_mut().unwrap().push(engrave[0].clone());
+        *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "talk", &[], "", keep)])];
+        hear(&db, &bot, past.clone()).unwrap();
+        let state = past.state.lock().unwrap();
+        let puts = state.puts.iter();
+        let puts = puts.map(|it| (it.covers.as_deref(), it.piece.ask.as_deref()));
+        assert_eq!(
+            puts.collect::<Vec<_>>(),
+            [
+                (Some("piece-1"), Some("사람이 한 말 (말 1)")),
+                (Some("piece-2"), Some("사람이 한 말 (말 1-2)")),
+            ]
+        );
+        for put in &state.puts {
+            assert_eq!(put.piece.text, speech);
+            assert!(!put.piece.id.contains('/'));
+        }
+    });
+}
+
+/// 이 프로젝트의 조각만 받았어도 그 글을 쓴 봇이 다른 프로젝트를 보았으면 표시가 이어진다.
+#[test]
+fn the_mark_of_a_piece_goes_on_to_what_the_next_bot_keeps() {
+    for (read, mark) in [("piece-1", ""), ("piece-1/saw/p-keycap", "/saw/p-keycap")] {
+        setup(|db, bot| {
+            let given = piece(read, HERE, "각인은 염료 승화로 한다");
+            let past = knows(found(&[HERE], vec![given], vec![]));
+            let speech = "각인은 전처럼 해 줘";
+            say(&db, speech);
+            let keep = kept("decision", "각인 방식은", speech, "1", "");
+            *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "talk", &[], "", keep)])];
+            hear(&db, &bot, past.clone()).unwrap();
+            let state = past.state.lock().unwrap();
+            let id = &state.puts[0].piece.id;
+            assert_eq!(&id["piece-".len() + 32..], mark);
+        });
+    }
+}
+
 /// 지금 프로젝트는 잠겨 있어도 듣는 봇이 본다. 그 봇의 글은 적자마자 가려져 같은 물음을 되풀이하게 하므로 보기나 사람의 말을
 /// 적는다. 무엇을 정했는지 모르는 말이면 하나도 적지 않고 되묻는다.
 #[test]
@@ -1666,14 +1910,6 @@ fn a_hidden_question_does_not_block_the_answers_to_the_others() {
                 w.questions.pop();
                 w.decisions.last_mut().unwrap().answer = Some("위".into());
             }
-            let planner = |id: &str, seen: Value| -> Attempt {
-                let mut plan = fixture()["ledger"]["attempts"][1].clone();
-                plan["id"] = json!(id);
-                plan["chunkId"] = json!(null);
-                plan["throw"] = json!(null);
-                plan["findings"] = seen;
-                serde_json::from_value(plan).unwrap()
-            };
             let source = json!([{"projectId": SECRET, "pieceId": "piece-1"}]).to_string();
             let seen = json!([{"id": "plan-1/past/0", "text": "", "source": source}]);
             let change = WorkChange {

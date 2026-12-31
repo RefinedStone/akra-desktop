@@ -3322,6 +3322,74 @@ async fn a_choice_given_while_sending_again_still_stops_the_review() {
     }
 }
 
+/// 이 프로젝트의 조각이지만 다른 프로젝트를 본 봇이 썼다. 보냈는지 모르는 동안 그 프로젝트를 잠갔으면 빼고 보낸다. 받은 뒤에 잠갔으면
+/// 그 글이 든 변경은 멈춘다.
+#[test]
+fn material_whose_writer_saw_a_project_that_is_locked_later_is_not_sent_or_merged() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        for received in [false, true] {
+            let mut world = World::one();
+            world.build_with(engine);
+            let (context, _) = world.context(true);
+            let text = "키캡처럼 하루 전에 알린다";
+            let lock_other = |locked| {
+                let mut state = context.state.lock().unwrap();
+                state.listed.projects.truncate(1);
+                state.listed.projects[0].project.locked = false;
+                let mut other = state.listed.projects[0].clone();
+                (other.project.id, other.project.places) = ("p-other".into(), vec![]);
+                other.project.locked = locked;
+                state.listed.projects.push(other);
+            };
+            lock_other(false);
+            {
+                let mut state = context.state.lock().unwrap();
+                let piece = &mut state.listed.pieces[1].piece;
+                (piece.id, piece.text) = ("piece-state/saw/p-other".into(), text.into());
+                let pieces = state.listed.pieces.iter();
+                state.found.pieces = pieces.map(|it| ReadPiece::from(&it.piece)).collect();
+            }
+            if engine == Engine::Dot && !received {
+                // 빌림을 적은 뒤 시도를 적지 못했다.
+                let request = LendRequest {
+                    work_id: "w-1".into(),
+                    attempt_id: "c-1/1/dot".into(),
+                    current_project: None,
+                    recipient: ContextRecipient::Dot,
+                    pieces: vec![PieceRef {
+                        project_id: "p-example".into(),
+                        piece_id: "piece-state/saw/p-other".into(),
+                    }],
+                    granted_projects: vec![],
+                };
+                context.lend(request).unwrap();
+            } else {
+                world.kernel.unknown.store(!received, SeqCst);
+                world.step();
+            }
+            let lent = context.state.lock().unwrap().lends.clone();
+            assert!(lent.iter().any(|it| it.piece.text == text));
+            assert_eq!(world.sent_by(engine).len(), usize::from(received));
+            lock_other(true);
+            world.run();
+            let sent = world.sent_by(engine);
+            assert_eq!(sent.len(), 1, "{engine:?} {received}");
+            assert_eq!(sent[0].contains(text), received);
+            assert!(!sent[0].contains("/saw/"));
+            world.done(engine, 40);
+            world.github.edit(40, |read| {
+                let file = &mut read.changed_files.as_mut().unwrap()[0];
+                file.patch = Some(format!("@@ -1 +1 @@\n-old\n+{text}"));
+            });
+            world.run();
+            assert!(world.merges().is_empty());
+            for asked in world.bot.asked.lock().unwrap().iter() {
+                assert!(!asked.contains(text), "{asked}");
+            }
+        }
+    }
+}
+
 /// 표시가 없던 때의 장부이다. 허락해서 보냈는지 모르므로, 기록을 확인할 수 없으면 멈춘다.
 #[test]
 fn a_lend_of_an_older_ledger_that_cannot_be_checked_stops_the_review() {

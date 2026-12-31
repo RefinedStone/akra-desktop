@@ -6,8 +6,8 @@ use anyhow::Result;
 
 use super::cycle::{self, Now};
 use super::dot_throw::{DATA_HEADER, contains_text, past_piece, protected_text};
-use super::listen::DELEGATED;
-use super::unclean::{Locks, Unclean};
+use super::listen::{DELEGATED, own_words};
+use super::unclean::{Locks, Projects, Unclean};
 use crate::application::port::inbound::project_context_port::{
     ListResponse, ProjectContextError, ProjectContextPort, PutPieceRequest,
 };
@@ -16,7 +16,7 @@ use crate::domain::akra_work::attempt::{Attempt, AttemptState, Finding, Role};
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::{DecidedBy, Decision, Said, Speaker, Work, WorkStage};
 use crate::domain::git_graph::is_git_commit_id;
-use crate::domain::project_context::rules::project_at;
+use crate::domain::project_context::rules::{is_project, mark_seen, project_at};
 use crate::domain::project_context::{
     Lend, Piece, PieceAuthor, PieceKind, Project, ReadPiece, SourceKind,
 };
@@ -24,6 +24,9 @@ use crate::domain::work_context::{external_resource_recognizers, extract_externa
 
 /// 열 수 없는 출처를 기다리는 시간이다. 합친 커밋은 사람이 받아 온 뒤에야 이 컴퓨터에 있다.
 const WAIT_MS: i64 = 7 * 24 * 60 * 60_000;
+
+/// 물음 대신 적는, 일을 시킨 말의 길이이다.
+const MAX_GOAL_CHARS: usize = 60;
 
 /// 이 일의 dot 이 한 말에서 사실을 뽑은 시도이다. 일마다 하나이다.
 pub(super) fn read_id(work_id: &str) -> String {
@@ -50,6 +53,8 @@ pub struct GiveBackService<'a> {
 struct Found {
     piece: Piece,
     sources: Vec<(SourceKind, String)>,
+    /// 이 글을 쓴 봇이 본 다른 프로젝트이다.
+    seen: Projects,
 }
 
 impl GiveBackService<'_> {
@@ -95,7 +100,13 @@ impl GiveBackService<'_> {
         };
         let unclean = Locks::new(Some(self.context)).unclean(&now.work, &now.attempts)?;
         let mut found = self.decisions(&now, project, said, &unclean);
-        found.extend(self.facts(&now, project)?);
+        found.extend(self.facts(&now, project, &unclean)?);
+        // 잊은 프로젝트를 본 글은 다시 보일 때가 없다. 새로 적지 않는다.
+        let known = self.context.known()?;
+        found.retain(|it| {
+            let mut seen = it.seen.iter();
+            seen.all(|seen| known.iter().any(|project| is_project(seen, &project.id)))
+        });
         let partly = now.attempt(&partly_id(work_id));
         let before = partly.map_or(&[][..], |it| &it.findings);
         let mut handled = before.to_vec();
@@ -142,8 +153,11 @@ impl GiveBackService<'_> {
 
     /// 열리는 출처가 없으면 거짓이다. 앞 조각을 덮으라고 하지 않는다: 서로 다르면 사람이 정한다 (D1 §6).
     fn put(&self, found: Found, generation: u64) -> Result<bool> {
+        let seen = found.seen.iter().map(String::as_str);
+        let id = mark_seen(&found.piece.id, &found.piece.project_id, seen);
         for (source_kind, source_ref) in found.sources {
             let piece = Piece {
+                id: id.clone(),
                 source_kind,
                 source_ref,
                 ..found.piece.clone()
@@ -163,8 +177,11 @@ impl GiveBackService<'_> {
         Ok(false)
     }
 
-    /// 마지막 답만 있다. 빌린 답 그대로인 것, 듣는 봇이 다른 프로젝트를 보고 적은 것, 잠긴 프로젝트에서 온 것, 봇에게 맡긴 것은 이
-    /// 일에서 정한 것이 아니다. 잠긴 답의 글이 섞였으면 사람이 고른 답이어도 옮기지 않는다.
+    /// 마지막 답만 있다. 빌린 답 그대로인 것과 봇에게 맡긴 것은 이 일에서 정한 것이 아니다. 잠긴 답의 글이 섞였으면 사람이 고른
+    /// 답이어도 옮기지 않는다.
+    ///
+    /// 다른 프로젝트를 본 봇의 글은 그 프로젝트와 함께 가려진다. 사람이 자기 말로 정한 것은 가려지면 안 되므로, 그때는 물음 대신
+    /// 일을 시킨 말을, 답 대신 사람이 한 말을 적는다. 그것만으로 무엇을 정했는지 모르면 봇의 글을 적는다.
     fn decisions(
         &self,
         now: &Now,
@@ -175,25 +192,31 @@ impl GiveBackService<'_> {
         let work = &now.work;
         let spoken = Spoken::new(now, said);
         let own = work.decisions.iter().filter(|it| {
-            // 잠기거나 잊은 다른 프로젝트의 답을 본 봇이 물음을 썼으면 이 프로젝트의 기록이 되지 않는다.
-            let mut others = unclean.hidden_from(&it.id).into_iter();
-            !it.locked
-                && past_piece(it).is_none()
-                // 그 글은 원래의 기록에 있다. 여기에 적으면 나중에 그 프로젝트를 잠가도 남는다.
-                && !unclean.heard_elsewhere(&it.id, &project.id)
-                && it.answer.as_deref() != Some(DELEGATED)
-                && others.all(|id| id == project.id)
+            !it.locked && past_piece(it).is_none() && it.answer.as_deref() != Some(DELEGATED)
         });
         let found = own.filter_map(|decision| {
-            let answer = decision.answer.as_ref()?;
-            if protected_text(&format!("{}\n{answer}", decision.ask), &work.decisions) {
-                return None;
-            }
+            let (mut ask, mut answer) = (decision.ask.clone(), decision.answer.as_deref()?);
+            let asked = unclean.asked_elsewhere(&decision.id, &project.id);
+            let mut seen = unclean.heard_elsewhere(&decision.id, &project.id);
+            seen.extend(asked.iter().cloned());
             let (author, sources, seen_at, said_at) = match decision.by {
                 // 어느 조각을 빌렸는지 모른다.
                 DecidedBy::Past => return None,
                 DecidedBy::Person => {
                     let said = spoken.of(decision)?;
+                    // 단추로 고른 말은 물은 봇이 쓴 보기이다.
+                    let own =
+                        Some(&said.text).filter(|_| !seen.is_empty() && said.work_id.is_none());
+                    if let Some(own) = own.and_then(|it| own_words(&ask, answer, it)) {
+                        answer = own;
+                        seen.clear();
+                        if !asked.is_empty() {
+                            // 물음이 같은 두 답은 서로 다른 답으로 읽히므로 말의 번호로 가른다.
+                            let goal = work.goal.split_whitespace().collect::<Vec<_>>().join(" ");
+                            let goal: String = goal.chars().take(MAX_GOAL_CHARS).collect();
+                            ask = format!("일 \"{goal}\" 의 답 (말 {})", said.number);
+                        }
+                    }
                     let source = (SourceKind::Said, said.number.to_string());
                     (PieceAuthor::Person {}, vec![source], said.at, Some(said.at))
                 }
@@ -204,21 +227,29 @@ impl GiveBackService<'_> {
                     (bot(work), files.collect(), self.now, None)
                 }
             };
+            if protected_text(&format!("{ask}\n{answer}"), &work.decisions) {
+                return None;
+            }
             let piece = Piece {
                 kind: PieceKind::Decision,
-                ask: Some(decision.ask.clone()),
+                ask: Some(ask),
                 seen_at,
                 said_at,
                 author,
                 ..blank(work, project, &decision.id, answer)
             };
-            Some(Found { piece, sources })
+            Some(Found {
+                piece,
+                sources,
+                seen,
+            })
         });
         found.collect()
     }
 
-    /// 뽑은 봇의 말이다. 만든 봇이 빌려 간 글을 되돌려준 것은 새 사실이 아니다.
-    fn facts(&self, now: &Now, project: &Project) -> Result<Vec<Found>> {
+    /// 뽑은 봇의 말이다. 만든 봇이 빌려 간 글을 되돌려준 것은 새 사실이 아니다. dot 이 할 일의 글을 되풀이할 수 있고 출처는 열리는지만
+    /// 보므로, 이 일의 봇들이 본 프로젝트를 모두 적는다.
+    fn facts(&self, now: &Now, project: &Project, unclean: &Unclean) -> Result<Vec<Found>> {
         let work = &now.work;
         let read = now.attempts.iter().find(|it| {
             it.id == read_id(&work.id)
@@ -240,6 +271,7 @@ impl GiveBackService<'_> {
         let found = findings.iter().filter(new).filter_map(|it| {
             Some(Found {
                 sources: vec![source_of(&it.source, merged)?],
+                seen: unclean.seen_elsewhere(&project.id),
                 piece: Piece {
                     kind: PieceKind::Fact,
                     seen_at: self.now,

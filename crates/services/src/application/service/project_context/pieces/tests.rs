@@ -1240,3 +1240,70 @@ fn the_meaning_is_the_one_of_the_words_that_were_said() {
     assert_eq!(found(Some(vec![])), (letters.clone(), None));
     assert_eq!(found(Some(vec![1.0])), (letters, Some(vec![1.0])));
 }
+
+/// 같은 글을 다시 적을 때도 새 글을 쓴 봇이 본 프로젝트를 잃지 않는다. 앞의 조각이 사람의 말이면 그대로 보인다.
+#[test]
+fn the_same_text_from_a_bot_that_saw_another_project_is_hidden_with_that_project() {
+    let person = || Piece {
+        source_kind: SourceKind::Said,
+        author: PieceAuthor::Person {},
+        ..piece("a", "1", "노란 꽃")
+    };
+    let fact = |id: &str, text: &str| Piece {
+        source_kind: SourceKind::Commit,
+        ..piece("a", id, text)
+    };
+    let marked = || fact("2/saw/b", "노란 꽃");
+    for (first, second, kept, hidden) in [
+        (fact("1", "노란 꽃"), marked(), "2/saw/b", true),
+        (fact("2", "노란 꽃"), marked(), "2/saw/b", true),
+        (person(), marked(), "1", false),
+        (marked(), person(), "1", false),
+    ] {
+        let (s, f) = service(Data {
+            projects: vec![project("a", false), project("b", false)],
+            ..enabled()
+        });
+        s.put_piece(put(first)).unwrap();
+        assert_eq!(s.put_piece(put(second.clone())).unwrap().id, kept);
+        // 다시 보내도 같다.
+        assert_eq!(s.put_piece(put(second)).unwrap().id, kept);
+        let pieces = f.0.lock().unwrap().pieces.clone();
+        let current: Vec<_> = pieces.iter().filter(|it| it.covered_by.is_none()).collect();
+        assert_eq!(current.len(), 1, "{pieces:?}");
+        let request = |attempt: &str| LendRequest {
+            attempt_id: attempt.into(),
+            pieces: vec![reference("a", kept)],
+            ..loan()
+        };
+        let shown = |attempt: &str| {
+            let found = s.find(query("노란 꽃")).unwrap();
+            let lent = s.lend(request(attempt)).unwrap().lends;
+            assert_eq!(found.pieces.len(), lent.len());
+            // 다른 프로젝트를 본 봇의 글은 카드에 섞지 않는다.
+            let card = found.cards.iter().any(|it| it.text.contains("노란 꽃"));
+            assert_eq!(card, !hidden);
+            !lent.is_empty()
+        };
+        assert!(shown("열림"));
+        f.0.lock().unwrap().projects[1].locked = true;
+        assert_eq!(shown("잠김"), !hidden);
+        f.0.lock().unwrap().projects.pop();
+        assert_eq!(shown("잊음"), !hidden);
+    }
+    // 이미 쓰는 id 를 덮지 않는다.
+    let (s, _) = service(enabled());
+    s.put_piece(put(fact("1", "노란 꽃"))).unwrap();
+    s.put_piece(put(fact("2/saw/b", "파란 꽃"))).unwrap();
+    let used = Err(refused("piece_id_in_use"));
+    assert_eq!(s.put_piece(put(marked())), used);
+    // 옛 판이 표시 없이 적은 것을 사람이 고쳤다. 표시를 붙인 앞의 글이 돌아와 나란히 남지 않는다.
+    let edit = EditPieceRequest {
+        piece: reference("a", "1"),
+        ask: None,
+        text: "하얀 꽃".into(),
+        expected_generation: 3,
+    };
+    s.edit_piece(edit).unwrap();
+    assert_eq!(s.put_piece(put(fact("1/saw/b", "노란 꽃"))), used);
+}

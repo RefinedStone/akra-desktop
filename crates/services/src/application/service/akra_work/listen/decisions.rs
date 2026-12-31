@@ -8,6 +8,7 @@ use crate::application::port::outbound::akra_work_store_port::{
 use crate::domain::akra_work::attempt::Attempt;
 use crate::domain::akra_work::sheet::SheetBody;
 use crate::domain::akra_work::{DecidedBy, Decision, Question, Said, Work};
+use crate::domain::project_context::rules::MAX_PIECE_CHARS;
 use anyhow::{Context, Result};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -18,7 +19,7 @@ pub(in super::super) const DELEGATED: &str =
     "기존 설정과 권한, 예산 한도를 지키며 만드는 봇이 정합니다.";
 
 /// 다른 글을 가리키는 말이다.
-const POINTERS: [&str; 9] = [
+const POINTERS: [&str; 10] = [
     "지난",
     "저번",
     "그때",
@@ -26,9 +27,39 @@ const POINTERS: [&str; 9] = [
     "그거",
     "그것",
     "그대로",
+    "그렇게",
     "처럼",
     "똑같",
 ];
+/// 물음 없이는 무엇을 정했는지 알 수 없는 말이다. 어미가 달라도 같도록 앞만 견준다. 한 글자의 말은 `words` 가 뺀다.
+const YES: [&str; 24] = [
+    "좋",
+    "그래",
+    "그렇",
+    "그러",
+    "맞아",
+    "맞습",
+    "맞네",
+    "맞지",
+    "맞는",
+    "아니",
+    "해줘",
+    "해주",
+    "해요",
+    "하자",
+    "하죠",
+    "할게",
+    "하세요",
+    "합시다",
+    "부탁",
+    "진행",
+    "동의",
+    "알겠",
+    "이대로",
+    "네네",
+];
+/// 앞만 견주면 다른 낱말이 되는 것이다.
+const YES_IN_ENGLISH: [&str; 5] = ["yes", "ok", "okay", "no", "sure"];
 pub(super) const UNCLEAR: &str = "잠긴 프로젝트의 기록을 보아야 알 수 있는 답이라 적지 않았습니다. 정하실 것을 풀어서 말씀하시거나 화면에서 골라 주세요.";
 pub(super) const AS_SAID: &str =
     "\n잠긴 프로젝트의 기록도 보고 답했으므로, 정한 것에는 하신 말씀을 그대로 적었습니다.";
@@ -146,18 +177,53 @@ pub(super) fn as_said(work: &Work, answers: &mut [Choice], speech: &str) -> Opti
 /// 말에 답의 낱말이 있다. "응, 그걸로" 와 "지난번 샘플처럼" 은 다른 글을 가리킬 뿐이다: 가리키는 말과, 물음에 이미 있는 낱말은 세지
 /// 않는다. 어미가 달라도 같은 낱말이도록 앞의 두 글자만 견준다.
 fn clear(ask: &str, answer: &str, speech: &str) -> bool {
-    fn words(text: &str) -> impl Iterator<Item = &str> {
-        let words = text.split(|c: char| !c.is_alphanumeric());
-        words.filter(|it| it.chars().nth(1).is_some())
-    }
-    let points = |word: &str| POINTERS.iter().any(|it| word.contains(it));
-    let within =
-        |text, word: &str| words(text).any(|it| it.chars().take(2).eq(word.chars().take(2)));
+    let told = |word: &str| words(speech).any(|it| !points(it) && alike(it, word));
+    let asked = |word: &str| words(ask).any(|it| alike(it, word));
     let elsewhere = words(speech).any(points);
     let short = words(answer).next().is_none() && speech.contains(answer.trim());
-    short
-        || words(answer)
-            .any(|word| !points(word) && within(speech, word) && !(elsewhere && within(ask, word)))
+    short || words(answer).any(|it| !points(it) && told(it) && !(elsewhere && asked(it)))
+}
+
+fn alike(one: &str, other: &str) -> bool {
+    one.chars().take(2).eq(other.chars().take(2))
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    let words = text.split(|c: char| !c.is_alphanumeric());
+    words.filter(|it| it.chars().nth(1).is_some())
+}
+
+fn points(word: &str) -> bool {
+    POINTERS.iter().any(|it| word.contains(it))
+}
+
+fn agrees(word: &str) -> bool {
+    let word = word.to_lowercase();
+    YES.iter().any(|it| word.starts_with(it)) || YES_IN_ENGLISH.contains(&&*word)
+}
+
+/// 이 답을 정한 사람의 말이다. 봇이 적은 답은 그 말을 고르는 데만 쓰고 적지 않는다. 물음 없이는 뜻을 모르는 짧은 말이면 없다:
+/// "응", "그렇게 해 주세요", "두 번째 걸로". 한 조각에 다 들어가지 않는 긴 말이면 답의 낱말이 가장 많은 문장이다.
+pub(in super::super) fn own_words<'a>(ask: &str, answer: &str, speech: &'a str) -> Option<&'a str> {
+    let mut told = words(speech).filter(|it| !points(it) && !agrees(it));
+    if told.next().is_none() || !clear(ask, answer, speech) {
+        return None;
+    }
+    let fits = |text: &&str| text.chars().count() <= MAX_PIECE_CHARS;
+    let whole = speech.trim();
+    if fits(&whole) {
+        return Some(whole);
+    }
+    let shared = |text: &str| {
+        let answer = words(answer).filter(|word| words(text).any(|it| alike(it, word)));
+        answer.count()
+    };
+    let lines = whole.lines().flat_map(|it| it.split_inclusive(". "));
+    let found = lines.map(|it| (shared(it), it.trim()));
+    let found = found.filter(|(shared, text)| *shared > 0 && fits(text));
+    found
+        .max_by_key(|(shared, _)| *shared)
+        .map(|(_, text)| text)
 }
 
 /// 봇은 가려진 결정이 있는지 모르므로, 그것을 바꾸라는 말이 섞였어도 말하지 못한다. 코드가 알린다.
@@ -319,4 +385,37 @@ pub(super) fn change_decisions(
             .is_none_or(|id| !changed.contains(id))
     });
     retire_chunks(work, Some(&changed), ledger)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::own_words;
+
+    /// 물음에 있는 낱말은, 다른 글을 가리키는 말에서는 무엇을 정했는지 알리지 않는다.
+    #[test]
+    fn a_speech_that_only_points_at_the_question_decides_nothing_alone() {
+        for (ask, answer, speech) in [
+            (
+                "키캡처럼 하루 전에 알리나",
+                "키캡 문구로 하루 전",
+                "응, 키캡 그대로 해 줘",
+            ),
+            (
+                "알림을 언제 보내나",
+                "알림은 하루 전",
+                "알림은 그렇게 해 줘",
+            ),
+        ] {
+            assert_eq!(own_words(ask, answer, speech), None, "{speech}");
+        }
+    }
+
+    #[test]
+    fn a_speech_that_is_too_long_gives_the_sentence_that_decided_the_answer() {
+        let (before, after) = ("가게의 이야기 ".repeat(20), "사진은 나중에 ".repeat(20));
+        let speech = format!("{before}. 체험비는 3.5만 원으로 하자. {after}");
+        let decided = own_words("값", "체험비 3.5만 원", &speech);
+        assert_eq!(decided, Some("체험비는 3.5만 원으로 하자."));
+        assert_eq!(own_words("값", "laser", &speech), None);
+    }
 }

@@ -5,6 +5,7 @@ use super::unclean::Unclean;
 use crate::domain::akra_work::attempt::Attempt;
 use crate::domain::akra_work::engine::ModelChoice;
 use crate::domain::akra_work::{ChunkState, DecidedBy, Work, WorkStage};
+use crate::domain::project_context::rules::unmarked;
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -59,7 +60,14 @@ pub(super) fn prepare(
         }
         _ => Unclean::default(),
     };
-    let shown = unclean.shown(work);
+    let mut shown = unclean.shown(work);
+    for past in shown
+        .decisions
+        .iter_mut()
+        .filter_map(|it| it.borrowed.as_mut())
+    {
+        past.piece_id = unmarked(&past.piece_id).to_owned();
+    }
     let work = &shown;
     // 답을 받은 dot 의 말도 그 답을 본 봇의 글이다.
     ensure!(

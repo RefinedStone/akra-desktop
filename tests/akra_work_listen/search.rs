@@ -286,9 +286,9 @@ fn a_first_answer_that_cites_or_asks_is_dropped_when_it_gives_words() {
 }
 
 /// 사람이 정해 둔 조각이다. 고정하지 않았으므로 낱말이 맞을 때만 온다.
-fn decide(past: &ProjectContextService, at: usize, ask: &str, text: &str) {
+fn decide(past: &ProjectContextService, id: &str, ask: &str, text: &str) {
     let piece = Piece {
-        id: format!("piece-{at:02}"),
+        id: id.into(),
         project_id: KEYCAP.into(),
         kind: PieceKind::Decision,
         ask: Some(ask.into()),
@@ -311,16 +311,28 @@ fn decide(past: &ProjectContextService, at: usize, ask: &str, text: &str) {
 }
 
 /// 둘을 물었고 첫 답은 정한 조각으로 하나만 답했다. 검색어는 모자란 쪽의 것뿐이고, 옛 대화는 정한 것과 반대로 말한다. 그래도
-/// 두 번째 기록에 그 조각이 있다. 그 사이에 잠갔으면 없다.
+/// 두 번째 기록에 그 조각이 있다. 그 사이에 잠갔으면 없다. 그 글을 쓴 봇이 본 프로젝트를 잠가도 그 조각은 없다.
 #[test]
 fn a_kept_decision_of_the_first_call_is_in_the_second_call_too() {
     let kept_text = "오만 원부터 배송비를 받지 않는다";
     let old = "배송비는 삼만 원부터 받지 말고, 환불은 이레 안에 하자";
-    for locked_meanwhile in [false, true] {
+    for locked in [None, Some(KEYCAP), Some(SECRET)] {
+        let locked_meanwhile = locked.is_some();
         setup(|db, bot| {
             let home = home("kept");
             let past = real(&home, projects, [(KEYCAP, "talk-1", old.to_owned())]);
-            decide(&past, 1, "배송비는 얼마부터 받지 않나", kept_text);
+            let lock = |project: &str, locked| LockRequest {
+                project_id: project.into(),
+                locked,
+                expected_generation: 4,
+            };
+            let id = if locked == Some(SECRET) {
+                past.lock(lock(SECRET, false)).unwrap();
+                "piece-01/saw/p-secret"
+            } else {
+                "piece-01"
+            };
+            decide(&past, id, "배송비는 얼마부터 받지 않나", kept_text);
             say(&db, "배송비 기준이랑 환불 기한이 뭐였지?");
             let reply = |cites: &[&str]| told(&[1], "reply", cites, "", json!([]));
             *bot.outputs.lock().unwrap() = vec![
@@ -332,15 +344,10 @@ fn a_kept_decision_of_the_first_call_is_in_the_second_call_too() {
                     json!([reply(&["k1"])])
                 },
             ];
-            if locked_meanwhile {
-                let past = past.clone();
+            if let Some(locked) = locked {
+                let (past, lock) = (past.clone(), lock(locked, true));
                 *bot.during.lock().unwrap() = Some(Box::new(move || {
-                    past.lock(LockRequest {
-                        project_id: KEYCAP.into(),
-                        locked: true,
-                        expected_generation: 4,
-                    })
-                    .unwrap();
+                    past.lock(lock).unwrap();
                 }));
             }
             hear_real(&db, &bot, past.clone()).unwrap();
@@ -348,7 +355,10 @@ fn a_kept_decision_of_the_first_call_is_in_the_second_call_too() {
             assert_eq!(inputs.len(), 2);
             let first = &inputs[0]["records"];
             assert_eq!(first["pieces"][0]["text"], kept_text);
-            if locked_meanwhile {
+            if locked == Some(SECRET) {
+                let second = inputs[1].to_string();
+                assert!(second.contains("삼만") && !second.contains("오만"));
+            } else if locked_meanwhile {
                 for hidden in ["오만", "삼만", "키캡", KEYCAP] {
                     assert!(!inputs[1].to_string().contains(hidden), "{hidden}");
                 }
@@ -383,7 +393,7 @@ fn a_full_second_call_drops_excerpts_and_keeps_every_piece() {
             let about = ["배송비", "환불"][at / 10];
             let text = format!("{about} {at}. {}", "그대로 둔다 ".repeat(26));
             let ask = format!("{about} {at}번은 {}하나", "어떻게 ".repeat(25));
-            decide(&past, at, &ask, &text);
+            decide(&past, &format!("piece-{at:02}"), &ask, &text);
         }
         let question = format!("배송비 규칙이 뭐였지{}", "?".repeat(1200));
         say(&db, &question);

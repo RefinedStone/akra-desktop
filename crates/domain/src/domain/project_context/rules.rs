@@ -3,7 +3,7 @@
 use super::locked_names::LockedNames;
 use super::{
     Piece, PieceAuthor, PieceKind, PieceStatus, Project, ProjectCandidate, ProjectPlace,
-    TalkExcerpt,
+    SourceKind, TalkExcerpt,
 };
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,6 +36,7 @@ pub fn meaning_windows(text: &str) -> Vec<(usize, String)> {
 pub struct AllowedProjects<'a> {
     projects: BTreeMap<&'a str, &'a Project>,
     current: Option<&'a str>,
+    denied: BTreeSet<&'a str>,
     pub has_locked: bool,
     /// 허용한 프로젝트의 글에서도 가릴 이름이다.
     pub locked_names: LockedNames,
@@ -50,6 +51,59 @@ impl AllowedProjects<'_> {
     pub fn contains(&self, project_id: &str) -> bool {
         self.projects.contains_key(project_id)
     }
+
+    /// 조각의 프로젝트와, 그 글을 쓴 봇이 본 프로젝트를 모두 볼 수 있다. 잊었거나 알 수 없는 것이 하나라도 있으면 거짓이다.
+    pub fn shows(&self, project_id: &str, piece_id: &str) -> bool {
+        self.contains(project_id)
+            && seen_by_writer(piece_id).all(|seen| {
+                let mut denied = self.denied.iter();
+                self.projects.keys().any(|id| is_project(seen, id))
+                    && !denied.any(|id| is_project(seen, id))
+            })
+    }
+}
+
+/// 조각의 id 는 불투명한 주소이다. 글을 쓴 봇이 다른 프로젝트도 보았을 때만 그 프로젝트를 id 의 끝에 적는다. 적는 것은
+/// `mark_seen`, 읽는 것은 `seen_by_writer`, 떼는 것은 `unmarked` 뿐이다. 다른 곳은 id 를 풀지 않는다. 봇에게는 뗀 id 를 준다:
+/// 본 프로젝트만큼 길어지고, 봇이 옮겨 적다가 틀릴 수 있다.
+///
+/// 칸이나 표를 더하지 않는 까닭이 있다. 앞 판의 Akra 는 모르는 칸이나 표가 있는 장부를 전혀 읽지 못한다. 또 id 는 조각을 빌린 봇의
+/// 기록에도 남으므로, 그 봇이 무엇을 보았는지까지 이어진다.
+const SEEN: &str = "/saw/";
+
+/// 앞의 표시를 `seen` 으로 바꾼 id 이다. 조각의 프로젝트는 적지 않는다.
+pub fn mark_seen<'a>(
+    piece_id: &str,
+    project_id: &str,
+    seen: impl IntoIterator<Item = &'a str>,
+) -> String {
+    let id = unmarked(piece_id);
+    let seen = seen.into_iter().filter(|it| !is_project(it, project_id));
+    let seen: BTreeSet<_> = seen.map(short_id).collect();
+    if seen.is_empty() {
+        return id.to_owned();
+    }
+    format!("{id}{SEEN}{}", Vec::from_iter(seen).join(","))
+}
+
+pub fn unmarked(piece_id: &str) -> &str {
+    piece_id.rsplit_once(SEEN).map_or(piece_id, |it| it.0)
+}
+
+/// 조각의 글을 쓴 봇이 본 다른 프로젝트이다. 줄인 id 이므로 `is_project` 로 견준다.
+pub fn seen_by_writer(piece_id: &str) -> impl Iterator<Item = &str> {
+    let seen = piece_id.rsplit_once(SEEN).map(|it| it.1);
+    seen.into_iter().flat_map(|it| it.split(','))
+}
+
+/// 프로젝트의 id 는 해시이고 길다. 시도와 조각의 id 에는 끝의 여덟 자만 적는다.
+pub fn short_id(project_id: &str) -> &str {
+    let start = project_id.len().saturating_sub(8);
+    project_id.get(start..).unwrap_or(project_id)
+}
+
+pub fn is_project(seen: &str, project_id: &str) -> bool {
+    seen == project_id || seen == short_id(project_id)
 }
 
 /// 자리가 바로 그 폴더이고 그런 프로젝트가 하나뿐일 때만 그 폴더의 프로젝트이다. 지금 프로젝트는 잠겨 있어도 보이므로 상위
@@ -103,6 +157,7 @@ pub fn may_lend<'a>(
         projects,
         current,
         has_locked: !denied.is_empty(),
+        denied,
         locked_names,
     }
 }
@@ -308,6 +363,34 @@ fn strength(piece: &Piece) -> Strength {
         PieceAuthor::Akra {} => Strength::Verified,
         PieceAuthor::Bot { .. } => Strength::Suggested,
     }
+}
+
+/// 글이 같은 조각이 이미 있을 때 그 자리에 둘 조각이다. 새 글을 쓴 봇이 더 본 프로젝트를 표시에 더한다. 바꿀 것이 없으면 없다.
+/// 표시가 없는 사람의 글과 대화의 인용은 누가 되풀이해도 그대로 보인다.
+pub fn seen_together(current: &Piece, proposed: &Piece) -> Option<Piece> {
+    let seen = |piece: &Piece| -> BTreeSet<String> {
+        seen_by_writer(&piece.id).map(str::to_owned).collect()
+    };
+    let stays = |piece: &Piece| {
+        let person = matches!(piece.author, PieceAuthor::Person {});
+        (person || piece.source_kind == SourceKind::Talk) && seen(piece).is_empty()
+    };
+    if stays(current) {
+        return None;
+    }
+    let (from, after) = if stays(proposed) {
+        (proposed, BTreeSet::new())
+    } else {
+        let after = seen(current).union(&seen(proposed)).cloned().collect();
+        (current, after)
+    };
+    let after = after.iter().map(String::as_str);
+    let marked = Piece {
+        id: mark_seen(&proposed.id, &current.project_id, after),
+        pinned: current.pinned,
+        ..from.clone()
+    };
+    (seen(&marked) != seen(current)).then_some(marked)
 }
 
 /// 같은 프로젝트에서 종류, 물음, 글이 모두 같으면 같은 조각이다. 결정은 물음과 답을 나누어 적으므로 글만 견주면 답이 "네" 인

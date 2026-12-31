@@ -18,7 +18,7 @@ const COPIES: [(&str, &str, &str); 4] = [
 ];
 
 /// 지난 답을 받은 기획이면 `seen` 이 있다.
-fn planner(work: &Work, id: &str, seen: Option<&PieceRef>) -> Attempt {
+pub(super) fn planner(work: &Work, id: &str, seen: Option<&PieceRef>) -> Attempt {
     let past = seen.map(|piece| Finding {
         id: format!("{id}/past/0"),
         text: "관련 없음".into(),

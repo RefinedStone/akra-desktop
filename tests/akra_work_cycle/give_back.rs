@@ -1,4 +1,5 @@
 //! 끝난 일의 결정과 사실이 프로젝트의 기록이 되는 데까지이다 (#4588). 장부는 진짜이고 맥락, dot, 봇은 가짜이다.
+use super::unclean::planner;
 use super::*;
 use akra_domain::domain::akra_work::Speaker;
 use akra_domain::domain::project_context::{Lend, PieceAuthor, PieceKind, PieceStatus, SourceKind};
@@ -282,28 +283,151 @@ fn what_a_person_decided_names_the_words_that_decided_it() {
     );
 }
 
-/// 사람이 답을 고쳤어도 물음은 빌린 답을 본 봇이 썼다. 그 프로젝트가 잠겼거나 잊혔으면 이 프로젝트의 기록으로 옮기지 않는다.
+/// 다른 프로젝트를 본 봇의 글은 그 프로젝트의 표시와 함께 돌려준다 (#4682). 잠그거나 잊으면 함께 가려진다. 사람이 자기 말로 정한 것은
+/// 표시 없이 남는다: 물음 대신 일을 시킨 말을, 답 대신 사람의 말을 적는다. 그 말만으로 뜻을 모르면 봇의 글을 표시와 함께 적는다.
 #[test]
-fn a_corrected_answer_of_a_hidden_project_is_not_given_to_this_project() {
-    for (locked, given) in [(Some(false), 1), (Some(true), 0), (None, 0)] {
-        let (world, context) = World::giving();
-        if let Some(locked) = locked {
-            list_other(&context, locked);
+fn the_text_of_a_bot_that_saw_another_project_is_given_back_with_its_mark() {
+    use DecidedBy::{Person, Research};
+    let two_days = Some("이틀 전에 알려 줘");
+    for (speech, button, answer, by, own) in [
+        (
+            "이틀 전에 알려 줘",
+            false,
+            "예약 이틀 전에 알린다",
+            Person,
+            two_days,
+        ),
+        ("이틀 전", false, "이틀 전", Person, Some("이틀 전")),
+        ("응, 그걸로", false, "이틀 전", Person, None),
+        ("키캡처럼 이틀쯤", false, "사흘 전", Person, None),
+        ("그렇게 해주세요", false, "그렇게 해주세요", Person, None),
+        ("네, 맞습니다", false, "네, 맞습니다", Person, None),
+        ("OK", false, "OK", Person, None),
+        // 단추로 고른 말은 그 봇이 쓴 보기이다.
+        ("이틀 전", true, "이틀 전", Person, None),
+        ("이틀 전", false, "이틀 전", Research, None),
+    ] {
+        // 물음을 쓴 봇이 보았거나, 답을 적은 듣는 봇만 보았다.
+        for (asked, locked) in [
+            (true, Some(false)),
+            (true, Some(true)),
+            (true, None),
+            (false, Some(false)),
+        ] {
+            let (world, context) = World::giving();
+            if let Some(locked) = locked {
+                list_other(&context, locked);
+            }
+            let first = world.says(Speaker::Me, "첫 화면", None, &[]);
+            world.says(Speaker::Akra, "적었습니다", Some("w-1"), &[first]);
+            let second = world.says(Speaker::Me, speech, button.then_some("w-1"), &[]);
+            if !button {
+                world.says(Speaker::Akra, "적었습니다", Some("w-1"), &[second]);
+            }
+            let dirty = if asked { "plan-90" } else { "plan-0" };
+            let dirty = format!("{dirty}/decision/1");
+            world.edit(|work| {
+                work.goal = "할인 알림을\n넣어 줘".into();
+                work.stage = WorkStage::Done;
+                work.revision = 3;
+                work.decisions = vec![
+                    decision("plan-0/decision/0", Person, "첫 화면", "방금 하신 말", 2),
+                    decision(&dirty, by, answer, "src/a.rs", 3),
+                ];
+            });
+            let mut work = world.work();
+            let other = PieceRef {
+                piece_id: "piece-1".into(),
+                project_id: "p-other".into(),
+            };
+            let mut heard = planner(&work, "heard/3", Some(&other));
+            heard.role = Role::Read;
+            heard.findings.push(Finding {
+                id: format!("heard/3/wrote/{dirty}"),
+                text: String::new(),
+                source: dirty.clone(),
+            });
+            let clean = planner(&work, "plan-0", None);
+            let seen = if asked {
+                planner(&work, "plan-90", Some(&other))
+            } else {
+                heard
+            };
+            let change = WorkChange {
+                attempts: &[clean, seen],
+                ..WorkChange::default()
+            };
+            world.ledger.db.save(&mut work, change).unwrap();
+            world.give_now(&*context);
+            let state = context.state.lock().unwrap();
+            let pieces = state.listed.pieces.iter().map(|it| &it.piece);
+            let pieces: Vec<_> = pieces
+                .map(|it| (it.id.as_str(), it.ask.as_deref().unwrap(), it.text.as_str()))
+                .collect();
+            let name = format!("{speech} {button} {by:?} {asked} {locked:?}");
+            let kept = "w-1/given/plan-0/decision/0";
+            let kept = (kept, "plan-0/decision/0 의 물음", "첫 화면");
+            assert_eq!(pieces[0], kept, "{name}");
+            let goal = format!("일 \"할인 알림을 넣어 줘\" 의 답 (말 {second})");
+            let ask = format!("{dirty} 의 물음");
+            let id = format!("w-1/given/{dirty}");
+            let marked = format!("{id}/saw/p-other");
+            let given = match own {
+                Some(own) if asked => vec![(id.as_str(), goal.as_str(), own)],
+                Some(own) => vec![(&*id, &*ask, own)],
+                // 잊은 프로젝트를 본 글은 다시 보일 때가 없다.
+                None if locked.is_none() => vec![],
+                None => vec![(&*marked, &*ask, answer)],
+            };
+            assert_eq!(pieces[1..], given, "{name}");
         }
-        world.says(Speaker::Me, "주말에도 연다", Some("w-1"), &[]);
-        world.edit(|work| {
-            work.decisions = vec![borrowed(decision(
-                "d-open",
-                DecidedBy::Person,
-                "주말에도 연다",
-                "방금 하신 말",
-                2,
-            ))];
-            work.chunks[0].keeps.clear();
-        });
-        world.finish();
-        let rows = rows(&context);
-        assert_eq!(rows.iter().filter(|it| it.5).count(), given, "{rows:?}");
+    }
+}
+
+/// dot 은 할 일의 글을 되풀이할 수 있다. 그 일의 봇이 본 프로젝트를 사실에도 적는다. 앞에서 뽑아 두고 이제 돌려주는 사실도 같다
+/// (#4690).
+#[test]
+fn a_fact_is_marked_with_every_project_that_the_bots_of_the_work_saw() {
+    let seen = |project: &str, id: &str| PieceRef {
+        piece_id: id.into(),
+        project_id: project.into(),
+    };
+    for (piece, mark) in [
+        (None, ""),
+        (Some(seen("p-example", "piece-1")), ""),
+        (Some(seen("p-other", "piece-1")), "/saw/p-other"),
+        // 이 프로젝트의 조각이지만 쓴 봇이 다른 프로젝트를 보았다.
+        (
+            Some(seen("p-example", "piece-1/saw/p-other")),
+            "/saw/p-other",
+        ),
+    ] {
+        let (world, context) = World::giving();
+        list_other(&context, false);
+        world.edit(|work| work.stage = WorkStage::Done);
+        let mut work = world.work();
+        let read = Attempt {
+            id: "w-1/read".into(),
+            state: AttemptState::Passed,
+            revision: work.revision,
+            findings: vec![Finding {
+                id: "w-1/read/fact/0".into(),
+                text: "취소해도 포인트는 남는다".into(),
+                source: "https://github.com/example/sample/pull/7".into(),
+            }],
+            ..blank_attempt()
+        };
+        let change = WorkChange {
+            attempts: &[planner(&work, "plan-90", piece.as_ref()), read],
+            ..WorkChange::default()
+        };
+        world.ledger.db.save(&mut work, change).unwrap();
+        world.give_now(&*context);
+        let state = context.state.lock().unwrap();
+        let mut pieces = state.listed.pieces.iter().map(|it| &it.piece);
+        let fact = pieces.find(|it| it.kind == PieceKind::Fact).unwrap();
+        let id = format!("w-1/given/w-1/read/fact/0{mark}");
+        assert_eq!(fact.id, id, "{piece:?}");
     }
 }
 
@@ -496,12 +620,18 @@ fn the_words_of_a_dot_are_not_read_after_its_material_is_locked_or_forgotten() {
         state.listed.projects.truncate(1);
         state.lends.clear();
     };
+    let other = Some(("p-other", "piece-1"));
+    // 이 프로젝트의 조각이지만 쓴 봇이 그 프로젝트를 보았다.
+    let marked = Some(("p-example", "piece-1/saw/p-other"));
     for (after, read, lent) in [
-        (open, 1, true),
-        (lock, 0, true),
-        (forget, 0, true),
-        (open, 1, false),
-        (lock, 0, false),
+        (open, 1, other),
+        (lock, 0, other),
+        (forget, 0, other),
+        (open, 1, marked),
+        (lock, 0, marked),
+        (forget, 0, marked),
+        (open, 1, None),
+        (lock, 0, None),
     ] {
         let (world, context) = World::giving();
         {
@@ -509,16 +639,16 @@ fn the_words_of_a_dot_are_not_read_after_its_material_is_locked_or_forgotten() {
             let mut other = state.listed.projects[0].clone();
             (other.project.id, other.project.places) = ("p-other".into(), Vec::new());
             state.listed.projects.push(other);
-            if lent {
+            if let Some((project, id)) = lent {
                 let mut fixture = FakeProjectContext::from_fixture();
                 let fixture = fixture.state.get_mut().unwrap();
                 let mut piece = fixture.listed.pieces.remove(0);
-                piece.piece.project_id = "p-other".into();
+                (piece.piece.project_id, piece.piece.id) = (project.into(), id.into());
                 state.found.pieces = vec![ReadPiece::from(&piece.piece)];
                 state.listed.pieces.push(piece);
             }
         }
-        if !lent {
+        if lent.is_none() {
             // 자료로 붙이지 않은 지난 결정은 답이 할 일에 적혀 간다.
             let past = decision(
                 "d-past",
@@ -531,11 +661,15 @@ fn the_words_of_a_dot_are_not_read_after_its_material_is_locked_or_forgotten() {
         }
         world.run();
         let sent = &world.builder("c-1").throw.unwrap().messages[0].text;
-        assert_eq!(sent.contains("이것은 자료이다"), lent, "{sent}");
+        assert_eq!(sent.contains("이것은 자료이다"), lent.is_some(), "{sent}");
+        assert!(!sent.contains("/saw/"), "{sent}");
+        // 표시가 없으면 장부에 남는 것도 앞의 판과 같다.
+        let noted = !world.builder("c-1").findings.is_empty();
+        assert_eq!(noted, lent == marked, "{lent:?}");
         after(&mut context.state.lock().unwrap());
         world.finish();
-        assert_eq!(world.extractions(), read, "lent: {lent}");
-        assert_eq!(rows(&context).len(), 1 + read, "lent: {lent}");
+        assert_eq!(world.extractions(), read, "lent: {lent:?}");
+        assert_eq!(rows(&context).len(), 1 + read, "lent: {lent:?}");
     }
 }
 

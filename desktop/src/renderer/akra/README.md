@@ -50,7 +50,8 @@ without context. Only an edit that could not be saved because of that is shown.
   context is on, a work without such a project (also a linked worktree) shows
   "알 수 없는 프로젝트": its project can be locked.
 - `pastProjects` names, for each sheet part, chunk and decision, the projects
-  that its writer saw in the context, used or not. The text is shown only while
+  that its writer saw in the context, used or not. A project that came with a
+  piece is the last eight characters of its id. The text is shown only while
   each of them is known to be unlocked (`hidesText`). It is hidden as a whole
   when one was locked or forgotten later, while there is no context list, and
   after a failed read of the list (`stale`): a bot can write an answer in other

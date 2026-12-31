@@ -7,7 +7,7 @@ mod repository;
 mod search;
 
 use decisions::{Choice, change_decisions};
-pub(super) use decisions::{DELEGATED, change_decision, is_option, is_said};
+pub(super) use decisions::{DELEGATED, change_decision, is_option, is_said, own_words};
 use records::{Past, Question, Records};
 pub use repository::RepositoryIssue;
 
@@ -171,6 +171,13 @@ struct Batch {
 }
 
 impl Batch {
+    /// 듣는 봇이 본 프로젝트이다.
+    fn saw(&self) -> Projects {
+        let cards = self.cards.iter().flat_map(|card| &card.saw).cloned();
+        let records = self.records.iter().flat_map(Records::project_ids);
+        cards.chain(records).collect()
+    }
+
     fn input(&self) -> Result<String> {
         Ok(serde_json::to_string(self)?)
     }
@@ -805,9 +812,7 @@ impl ListenService {
                     "모든 답을 확인하지 못해 하나도 바꾸지 않았습니다. 물음별로 답을 고르거나 나누어 말씀해 주세요.", at).map(|_| true);
             }
             let before = work.clone();
-            let cards = batch.cards.iter().flat_map(|card| &card.saw).cloned();
-            let records = records.into_iter().flat_map(Records::project_ids);
-            let saw = cards.chain(records).collect();
+            let saw = batch.saw();
             let mut answers = turn.answers.clone();
             // 지금 프로젝트는 잠겨 있어도 듣는 봇이 본다. 그 봇의 글은 적자마자 가려져 같은 물음을 되풀이한다.
             if Locks::new(context.past.as_deref()).hides(&saw) {
@@ -824,9 +829,9 @@ impl ListenService {
             said.text.extend(decisions::left_hidden(&work, card));
             changes.extend(heard(&before, &work, saw, &goal, turn.heard[0], at));
             let same = answers.iter().filter(|it| is_said(&goal, &it.answer));
-            let same = same.map(|it| (it.decision_id.as_str(), it.answer.as_str()));
+            let same: Vec<_> = same.map(|it| &it.decision_id).collect();
             let known = self.ledger.attempts(Some(&work.id))?;
-            changes.extend(said_again(&before, known, &same.collect::<Vec<_>>()));
+            changes.extend(said_again(known, &same));
         } else {
             let settings = self.settings.load();
             if !settings.allows(Engine::Codex, None) || !work.budget.reserve_send(at) {
@@ -894,7 +899,7 @@ impl ListenService {
     ) {
         let mut notice = String::new();
         if let (Some(port), Some(records)) = (&context.past, &batch.records) {
-            let kept = self.records.keep(port, wait, records, turn, at);
+            let kept = (self.records).keep(port, wait, records, turn, &batch.saw(), at);
             said.read_pieces = kept.read;
             notice = kept.notice;
         }

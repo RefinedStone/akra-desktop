@@ -1,12 +1,21 @@
 import { expect, it } from "vitest";
 
-import type { Said, Work } from "../../shared/akraWork";
+import type { Said, Work, WorkView } from "../../shared/akraWork";
 import type { ListContextResult, ProjectPlace } from "../../shared/projectContext";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
-import { canPick, charCount, contextFailure, dayOf, pieceAt, projectOfWork, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
+import { canPick, charCount, contextFailure, dayOf, hidesText, pieceAt, projectOfWork, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
 
 const line = (number: number, extra: Partial<Said>): Said => ({ number, who: "akra", text: "", at: 0, workId: null, workspace: "/fixture", answers: [], ...extra });
 const offer = (...ids: string[]) => ids.map((projectId) => ({ projectId, name: projectId }));
+
+it("hides a text when the full or short id of a seen project is locked or unknown", () => {
+  const id = (of: string) => `project-${of.repeat(64)}`;
+  const context = (locked: boolean): ListContextResult => ({ pieces: [], projects: [["a", false], ["b", locked]].map(([of, isLocked]) =>
+    ({ talks: 1, project: { id: id(of as string), name: "", aliases: [], places: [], locked: isLocked as boolean, generation: 1 } })) });
+  const hides = (locked: boolean, ...seen: string[]) => hidesText(context(locked), { pastProjects: { text: seen } } as unknown as WorkView, "text");
+  for (const seen of [id("b"), "bbbbbbbb"]) expect([hides(false, id("a"), seen), hides(true, id("a"), seen)]).toEqual([false, true]);
+  for (const unknown of ["cccccccc", "*", ""]) expect(hides(false, "aaaaaaaa", unknown)).toBe(true);
+});
 
 it("splits a source at its first two colons only", () => {
   expect(talkPlace('codex:thread-1:["turn:1","item:2"]')).toEqual({ provider: "codex", threadId: "thread-1", turnId: "turn:1" });

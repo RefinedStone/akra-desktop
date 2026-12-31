@@ -222,27 +222,30 @@ impl ProjectContextService {
             .store
             .pieces(std::slice::from_ref(&piece.project_id))
             .map_err(storage)?;
-        if let Some(same) = current
-            .into_iter()
-            .find(|p| p.covered_by.is_none() && rules::same_piece(p, &piece))
-        {
-            return Ok(same);
-        }
-        // save_piece는 고치기에도 쓰인다. 새 조각이 같은 ID로 덮기 판정을 건너뛰면 안 된다.
-        let reference = |piece_id| PieceRef {
-            project_id: piece.project_id.clone(),
-            piece_id,
+        let mut active = current.iter().filter(|p| p.covered_by.is_none());
+        let same = active.find(|p| rules::same_piece(p, &piece));
+        let (piece, covers) = match same {
+            None => (piece, covers),
+            Some(same) => match rules::seen_together(same, &piece) {
+                None => return Ok(same.clone()),
+                Some(marked) => (marked, Some(same.id.clone())),
+            },
         };
-        if self
-            .store
-            .piece(&reference(piece.id.clone()))
-            .map_err(storage)?
-            .is_some()
+        // save_piece는 고치기에도 쓰인다. 새 조각이 같은 ID로 덮기 판정을 건너뛰면 안 된다.
+        // 표시만 다른 id 도 쓴 것이다. 같은 글에 표시를 더할 때만 아니다.
+        let root = rules::unmarked(&piece.id);
+        let is_more = same.is_some_and(|p| rules::unmarked(&p.id) == root);
+        if current
+            .iter()
+            .any(|p| p.id == piece.id || (!is_more && rules::unmarked(&p.id) == root))
         {
             return Err(refused("piece_id_in_use"));
         }
-        let target = covers.map(reference);
-        if let Some(previous) = &target {
+        let target = covers.map(|piece_id| PieceRef {
+            project_id: piece.project_id.clone(),
+            piece_id,
+        });
+        if let Some(previous) = target.as_ref().filter(|_| same.is_none()) {
             let old = self.active(previous)?;
             match rules::cover(&old, &piece) {
                 rules::Cover::Ask => return Err(ProjectContextError::AskPerson),

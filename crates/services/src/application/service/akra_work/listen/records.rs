@@ -9,13 +9,14 @@ use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::decisions::Choice;
+use super::super::unclean::{Projects, shown_by};
+use super::decisions::{Choice, own_words};
 use crate::application::port::inbound::project_context_port::{
     ContextResult, FindRequest, FindResponse, ProjectContextError, ProjectContextPort,
     PutPieceRequest,
 };
 use crate::domain::akra_work::{Said, Speaker};
-use crate::domain::project_context::rules::{MAX_PROJECTS, project_at};
+use crate::domain::project_context::rules::{MAX_PROJECTS, mark_seen, project_at};
 use crate::domain::project_context::{
     Piece, PieceAuthor, PieceKind, PieceStatus, Project, ProjectCandidate, ReadPiece, SourceKind,
     TalkExcerpt, TalkProvider,
@@ -476,14 +477,17 @@ impl Records {
         })
     }
 
-    /// 봇이 본 프로젝트이다. 지금 프로젝트의 이름은 이 일의 봇이 모두 알므로, 이름만 주었으면 본 것이 없다.
+    /// 봇이 본 프로젝트이다. 조각의 글을 쓴 봇이 본 것도 든다. 지금 프로젝트의 이름은 이 일의 봇이 모두 알므로, 이름만
+    /// 주었으면 본 것이 없다.
     pub(super) fn project_ids(&self) -> impl Iterator<Item = String> {
         let texts = self.pieces.iter().map(|it| &it.project);
         let texts: Vec<_> = (texts.chain(self.excerpts.iter().map(|it| &it.project))).collect();
         let seen =
             move |it: &&GivenProject| !it.now || !it.card.is_empty() || texts.contains(&&it.id);
         let seen = self.projects.iter().filter(seen);
-        seen.map(|it| it.project_id.clone())
+        let written = self.pieces.iter().map(|it| &it.read);
+        let written = written.flat_map(|it| shown_by(&it.project_id, &it.piece_id));
+        seen.map(|it| it.project_id.clone()).chain(written)
     }
 
     pub(super) fn gave(&self, id: &str) -> bool {
@@ -537,6 +541,7 @@ impl Records {
         keep: &Keep,
         quoted: Option<&TalkExcerpt>,
         turn: &super::Turn,
+        saw: &Projects,
         at: i64,
     ) -> Option<PutPieceRequest> {
         let said = || {
@@ -559,7 +564,7 @@ impl Records {
             },
         };
         let (_, generation) = self.generations.iter().find(|(id, _)| id == project_id)?;
-        let (kind, ask) = match keep.kind {
+        let (kind, mut ask) = match keep.kind {
             Kind::Decision => (PieceKind::Decision, Some(keep.ask.trim().to_owned())),
             Kind::Fact => (PieceKind::Fact, None),
             Kind::Method => (PieceKind::Method, None),
@@ -585,13 +590,36 @@ impl Records {
                 )
             }
         };
+        let mut text = keep.text.trim();
+        let mut id = format!("piece-{:032x}", rand::random::<u128>());
+        let marked = mark_seen(&id, project_id, saw.iter().map(String::as_str));
+        // 다른 프로젝트를 본 봇의 글이다. 끝난 일의 결정처럼, 사람이 자기 말로 정한 것이면 그 말을 표시 없이 적는다.
+        if marked != id && (quoted.is_none() || ask.is_some()) {
+            let mut speeches = self.questions.iter().map(|(question, _)| question);
+            let speech = speeches.find(|it| it.number.to_string() == keep.source);
+            let asked = ask.as_deref().unwrap_or_default();
+            match speech.and_then(|it| own_words(asked, text, &it.text)) {
+                Some(own) => {
+                    text = own;
+                    // 물음과 글이 같으면 하나의 조각이 되어 앞의 것 하나만 덮는다. 한 말이 여럿을 바꾸면 물음을 가른다.
+                    let mut keeps = turn.more.keep.iter();
+                    let nth = keeps.position(|it| std::ptr::eq(it, keep));
+                    let nth = match nth.filter(|at| *at > 0 && covers.is_some()) {
+                        Some(at) => format!("-{}", at + 1),
+                        None => String::new(),
+                    };
+                    ask = ask.map(|_| format!("사람이 한 말 (말 {source_ref}{nth})"));
+                }
+                None => id = marked,
+            }
+        }
         Some(PutPieceRequest {
             piece: Piece {
-                id: format!("piece-{:032x}", rand::random::<u128>()),
+                id,
                 project_id: project_id.clone(),
                 kind,
                 ask,
-                text: keep.text.trim().to_owned(),
+                text: text.to_owned(),
                 source_kind,
                 source_ref,
                 source_version,
@@ -701,6 +729,7 @@ impl Reader {
         wait: Duration,
         records: &Records,
         turn: &super::Turn,
+        saw: &Projects,
         at: i64,
     ) -> Kept {
         let cited = |id: &String| turn.cites.contains(id);
@@ -713,7 +742,7 @@ impl Reader {
             if quoted.is_some_and(|it| !cited(&it.id)) {
                 continue;
             }
-            let request = records.request(keep, quoted.map(|it| &it.from), turn, at);
+            let request = records.request(keep, quoted.map(|it| &it.from), turn, saw, at);
             let put = match request {
                 Some(it) => self.call(port, wait, move |port| port.put_piece(it)),
                 None => Some(Err(ProjectContextError::Refused("not_given".into()))),

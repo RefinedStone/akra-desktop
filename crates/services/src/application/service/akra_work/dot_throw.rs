@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use sha2::{Digest, Sha256};
 
 use super::look::deadlines;
-use super::unclean::Locks;
+use super::unclean::{Locks, is_open, marks, shown_by};
 use crate::application::port::inbound::project_context_port::{
     ContextRecipient, FindRequest, LendRequest, ListResponse, ProjectContextError,
     ProjectContextPort,
@@ -30,7 +30,7 @@ use crate::domain::akra_work::{
 use crate::domain::issue_masking::IssueTextField;
 use crate::domain::issue_secret_spans::secret_spans;
 use crate::domain::project_context::locked_names::LockedNames;
-use crate::domain::project_context::rules::project_at;
+use crate::domain::project_context::rules::{is_project, project_at, seen_by_writer, unmarked};
 use crate::domain::project_context::{Lend, PieceRef, ReadPiece};
 
 /// 결과를 기다리는 던지기의 상한이다. 세는 것은 `takes_place` 가 정한다.
@@ -179,6 +179,15 @@ pub(super) fn reference(piece: &ReadPiece) -> PieceRef {
     }
 }
 
+/// 봇에게 주는 조각이다. 그 글을 쓴 봇이 무엇을 보았는지는 주지 않는다.
+pub(super) fn as_given(piece: &ReadPiece) -> ReadPiece {
+    let piece_id = unmarked(&piece.piece_id).to_owned();
+    ReadPiece {
+        piece_id,
+        ..piece.clone()
+    }
+}
+
 /// 빌린 글 그대로인 결정의 조각이다. 사람이 고친 답은 출처가 남아 있어도 빌린 글이 아니다.
 pub(super) fn past_piece(decision: &Decision) -> Option<&PieceRef> {
     let borrowed = decision.borrowed.as_ref();
@@ -198,8 +207,15 @@ pub(super) fn shown_title<'a>(work: &'a Work, chunk: &'a Chunk, hidden: bool) ->
 
 pub(super) fn is_locked(listed: &ListResponse, project_id: &str) -> bool {
     // 목록에 없으면 풀렸는지 알 수 없다.
-    let mut projects = listed.projects.iter().map(|entry| &entry.project);
-    !projects.any(|project| project.id == project_id && !project.locked)
+    !is_open(
+        listed.projects.iter().map(|entry| &entry.project),
+        project_id,
+    )
+}
+
+/// 조각의 프로젝트나, 그 글을 쓴 봇이 본 프로젝트가 잠겼다.
+fn is_hidden(listed: &ListResponse, piece: &PieceRef) -> bool {
+    shown_by(&piece.project_id, &piece.piece_id).any(|project| is_locked(listed, &project))
 }
 
 /// 빌린 글 그대로인 결정 가운데 그 프로젝트가 지금 잠긴 것이다. 꺼져 있어도 목록에서 알 수 있다.
@@ -208,7 +224,7 @@ pub(super) fn locked_past<'a>(
     decisions: impl Iterator<Item = &'a Decision>,
 ) -> Result<Vec<&'a Decision>, ProjectContextError> {
     let past: Vec<_> = decisions
-        .filter_map(|decision| Some((decision, &past_piece(decision)?.project_id)))
+        .filter_map(|decision| Some((decision, past_piece(decision)?)))
         .collect();
     if past.is_empty() {
         return Ok(Vec::new());
@@ -216,7 +232,7 @@ pub(super) fn locked_past<'a>(
     let listed = port.list()?;
     let locked = past
         .into_iter()
-        .filter(|(_, project)| is_locked(&listed, project));
+        .filter(|(_, piece)| is_hidden(&listed, piece));
     Ok(locked.map(|(decision, _)| decision).collect())
 }
 
@@ -230,7 +246,7 @@ pub(super) fn locked_texts(
     }
     let listed = port.list()?;
     let pieces = lends.into_iter().map(|lend| lend.piece);
-    let locked = pieces.filter(|piece| is_locked(&listed, &piece.project_id));
+    let locked = pieces.filter(|piece| is_hidden(&listed, &reference(piece)));
     Ok(locked.map(|piece| piece.text).collect())
 }
 
@@ -294,7 +310,8 @@ impl Materials {
             return String::new();
         }
         // 출처와 글 전체를 한 JSON 값에 가둔다. 줄바꿈이나 따옴표도 자료 안에 남는다.
-        let data = serde_json::to_string(&self.pieces).expect("project pieces serialize");
+        let pieces: Vec<_> = self.pieces.iter().map(as_given).collect();
+        let data = serde_json::to_string(&pieces).expect("project pieces serialize");
         format!("\n\n{DATA_HEADER}\n{data}")
     }
 }
@@ -413,8 +430,17 @@ impl DotThrowService {
             let found = found.pieces.iter().map(reference).chain(recorded);
             pieces.extend(found.filter(|piece| !corrected(work, piece)));
         }
+        // 허락은 조각의 프로젝트마다 묻는다. 그 글을 쓴 봇이 본 다른 프로젝트가 잠겼으면 물을 수 없으므로 빼고 보낸다.
+        let own = current_project.as_ref().filter(|_| dot.is_none());
+        let is_shown = |piece: &PieceRef| {
+            let mut saw = seen_by_writer(&piece.piece_id);
+            saw.all(|it| own.is_some_and(|own| is_project(it, own)) || !is_locked(&listed, it))
+        };
         let mut seen = BTreeSet::new();
-        pieces.retain(|piece| seen.insert((piece.project_id.clone(), piece.piece_id.clone())));
+        pieces.retain(|piece| {
+            seen.insert((piece.project_id.clone(), piece.piece_id.clone()))
+                && (required.contains(piece) || is_shown(piece))
+        });
         let mut request = LendRequest {
             work_id: work.id.clone(),
             attempt_id: attempt.into(),
@@ -442,15 +468,16 @@ impl DotThrowService {
             .cloned()
             .collect();
         // 할 일은 자료 밖의 글이다. 그 글을 쓴 봇이 본 프로젝트의 자료를 함께 허락받는 때만 보낸다.
-        let asked = |id: &String| missing.iter().any(|piece| piece.project_id == *id);
+        let asked = |id: &String| missing.iter().any(|it| is_project(id, &it.project_id));
         if !sources.iter().all(asked) {
             return Err(BorrowError::LockedText);
         }
         let mut granted = None;
         if !missing.is_empty() {
-            let needed = missing
-                .iter()
-                .any(|it| required.contains(it) || sources.contains(&it.project_id));
+            let needed = missing.iter().any(|it| {
+                let mut sources = sources.iter();
+                required.contains(it) || sources.any(|id| is_project(id, &it.project_id))
+            });
             let permission = Permission {
                 work,
                 chunk,
@@ -503,7 +530,7 @@ impl DotThrowService {
         if let Some(port) = port.filter(|_| local && !sources.is_empty())
             && let Some(own) = current_project(work, &port.list()?)
         {
-            sources.remove(&own);
+            sources.retain(|it| !is_project(it, &own));
         }
         Ok(sources)
     }
@@ -806,7 +833,7 @@ impl DotThrowService {
             candidates: Vec::new(),
             linked: None,
             observation: None,
-            findings: Vec::new(),
+            findings: marks(attempt_id, &materials.pieces).into_iter().collect(),
             granted_projects: materials.granted_projects(),
         };
         self.write(&mut work, &attempt)?;
