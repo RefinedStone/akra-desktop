@@ -206,7 +206,7 @@ fn said(entry: &Value, id: &str) -> Option<ThreadTextFragment> {
 
 /// 사용자 메시지에서 앱이 넣은 글을 뺀다. 아는 모양은 Gateway 가 붙이는 문서 목록과, Desktop 의 `appRequest.ts` 와
 /// `fileAttachment.ts` 가 아는 것이다. 모르는 모양은 그대로 둔다.
-fn own_words(text: &str) -> Option<String> {
+pub(in crate::adapter::outbound) fn own_words(text: &str) -> Option<String> {
     let trimmed = text.trim();
     let scheduled = trimmed.starts_with("<heartbeat>")
         && trimmed.contains("<instructions>")

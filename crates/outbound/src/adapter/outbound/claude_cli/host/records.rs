@@ -19,7 +19,7 @@ use crate::domain::parallel_agent_profile::claude_thread_id;
 /// 목록에 보일 대화의 수이다. 기록은 수백 개, 수 GB 가 될 수 있다.
 const MAX_LISTED: usize = 100;
 /// 목록은 파일의 앞(작업 폴더, 첫 글)과 뒤(제목)만 읽는다. 앞은 첫 글이 나올 때까지이고, 이만큼 읽어도 없으면 멈춘다.
-const HEAD_BYTES: usize = 1 << 20;
+pub(super) const HEAD_BYTES: usize = 1 << 20;
 const TAIL_BYTES: u64 = 64 << 10;
 const INTERRUPTED: &str = "[Request interrupted by user";
 
@@ -43,7 +43,7 @@ pub(super) struct AutomatedTurn {
 }
 
 /// 파일이 바뀌었는지 보는 값이다.
-type Stamp = (SystemTime, u64);
+pub(super) type Stamp = (SystemTime, u64);
 
 struct LastRead {
     path: PathBuf,
@@ -78,18 +78,9 @@ impl ClaudeRecords {
 
     /// 최근에 바뀐 대화부터이다. 자동 실행은 세지 않지만 돌려준다: 이 host 의 대화도 그 안에 있다.
     pub(super) fn recent(&mut self) -> Vec<RecordThread> {
-        let mut files: Vec<(PathBuf, Stamp)> = project_directories(&self.config_dir)
-            .flat_map(|directory| entries(&directory))
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension == "jsonl")
-            })
-            .filter_map(|path| Some((path.clone(), stamp(&path)?)))
-            .collect();
-        files.sort_by_key(|(_, (modified, _))| std::cmp::Reverse(*modified));
         let mut listed = Vec::new();
         let mut people = 0;
-        for (path, stamp) in files {
+        for (path, stamp) in self.files() {
             if people == MAX_LISTED {
                 break;
             }
@@ -111,6 +102,20 @@ impl ClaudeRecords {
             }
         }
         listed
+    }
+
+    /// 최근에 바뀐 기록부터이다. 하위 에이전트의 기록은 더 깊은 폴더에 있다.
+    pub(super) fn files(&self) -> Vec<(PathBuf, Stamp)> {
+        let mut files: Vec<(PathBuf, Stamp)> = project_directories(&self.config_dir)
+            .flat_map(|directory| entries(&directory))
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "jsonl")
+            })
+            .filter_map(|path| Some((path.clone(), stamp(&path)?)))
+            .collect();
+        files.sort_by_key(|(_, (modified, _))| std::cmp::Reverse(*modified));
+        files
     }
 
     /// 대화 하나를 턴까지 읽는다.
@@ -157,7 +162,7 @@ impl ClaudeRecords {
         Some(self.locate(session_id)?.0)
     }
 
-    fn locate(&self, session_id: &str) -> Option<(PathBuf, Stamp)> {
+    pub(super) fn locate(&self, session_id: &str) -> Option<(PathBuf, Stamp)> {
         // 클라이언트가 준 값이 파일 이름이 된다.
         if session_id.is_empty()
             || !session_id

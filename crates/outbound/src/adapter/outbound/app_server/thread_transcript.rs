@@ -24,6 +24,7 @@ use crate::application::port::outbound::thread_transcript_port::{
 use crate::domain::work_context::path_observation::ObservedFileChange;
 
 mod talk;
+pub(in crate::adapter::outbound) use self::talk::own_words;
 
 const UPSTREAM_WEBSOCKET_URL: &str = "ws://localhost/rpc";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
