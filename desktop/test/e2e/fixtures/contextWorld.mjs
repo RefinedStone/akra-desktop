@@ -1,44 +1,81 @@
 // 버리는 홈에서 실제 Gateway, 실제 장부, 실제 Codex 의 기록 읽기를 띄운다. 대화는 모두 지어낸 것이고 봇은 가짜이다 (contextCodex.cjs).
 // 사용자의 `$AKRA_HOME`, `$CODEX_HOME`, `~/.claude` 를 읽지 않는다.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
-import { homedir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { homedir, userInfo } from "node:os";
+import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 
 import WebSocket from "ws";
 
 const DAY = 86_400_000;
+const WINDOWS = process.platform === "win32";
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
-/** 소켓의 경로는 100자를 넘을 수 없다. 그래서 `/tmp` 아래의 짧은 폴더이다. */
+const inside = (folder, path) => {
+  const way = relative(folder, path);
+  return way !== ".." && !way.startsWith(`..${sep}`) && !isAbsolute(way);
+};
+/** 사용자의 홈과 그 아래를 여는 것을 막는다. `folder` 는 버리는 `root` 의 아래에 있어야 한다. 링크와 짧은 이름을 풀고 견준다. */
+export function assertThrowaway(name, folder, root) {
+  const real = realpathSync.native(folder), base = realpathSync.native(root);
+  // `HOME` 을 바꾼 셸에서도 진짜 홈을 막는다. 대소문자만 다른 것도 같은 홈으로 본다.
+  const mine = [homedir(), userInfo().homedir].some((home) => inside(realpathSync.native(home).toLowerCase(), real.toLowerCase()));
+  assert.ok(real !== base && inside(base, real) && !mine, `${name} must be a throwaway folder`);
+}
+
+/** npm 이 Windows 에 만드는 `codex.cmd` 이다. Gateway 는 이 모양만 읽는다. */
+const SHIM = ["@ECHO off", "GOTO start", ":find_dp0", "SET dp0=%~dp0", "EXIT /b", ":start", "SETLOCAL", "CALL :find_dp0", "",
+  'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"', ") ELSE (", '  SET "_prog=node"', "  SET PATHEXT=%PATHEXT:;.JS;=;%", ")", "",
+  'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*', ""].join("\r\n");
+
+/** 소켓의 경로는 100자를 넘을 수 없다. 그래서 `/tmp` 아래의 짧은 폴더이다. Windows 의 임시 폴더는 사용자의 홈 안이므로 `ProgramData` 아래에 만든다. */
+export const throwawayRoot = () => realpathSync.native(mkdtempSync(WINDOWS ? join(process.env.ProgramData, "akc.") : "/tmp/akc."));
+
 export function createWorld({ gateway, codex }) {
   assert.ok(gateway && existsSync(gateway), "Set AKRA_GATEWAY_BIN to a built akra-gateway.");
   assert.ok(codex && existsSync(codex), "Set AKRA_CODEX_ENTRY to the Codex CLI entry script.");
-  const root = realpathSync(mkdtempSync("/tmp/akc."));
+  const git = WINDOWS ? process.env.PATH.split(delimiter).map((folder) => join(folder, "git.exe")).find((file) => existsSync(file)) : "/usr/bin/git";
+  assert.ok(git, "git.exe must be on PATH.");
+  const root = throwawayRoot();
   const at = (...names) => join(root, ...names);
   for (const name of ["akra", "codex", "home", "claude", "bin", "bot", "work", "tmp"]) mkdirSync(at(name), { mode: 0o700 });
   copyFileSync(join(import.meta.dirname, "contextCodex.cjs"), at("bin", "codex"));
   chmodSync(at("bin", "codex"), 0o755);
+  if (WINDOWS) {
+    const launcher = at("bin", "node_modules", "@openai", "codex", "bin");
+    mkdirSync(launcher, { recursive: true });
+    writeFileSync(join(launcher, "codex.js"), 'require("../../../../codex");\n');
+    writeFileSync(at("bin", "codex.cmd"), SHIM);
+  }
   writeFileSync(at("bin", "real-codex"), realpathSync(codex));
   // 진짜 Codex 는 기록만 읽는다. 로그인이 없고, 부르려고 해도 닿는 곳이 없다.
   writeFileSync(at("codex", "config.toml"), 'chatgpt_base_url = "http://127.0.0.1:9/"\nopenai_base_url = "http://127.0.0.1:9/v1"\ncheck_for_update_on_startup = false\n[analytics]\nenabled = false\n');
   // 이 셸의 값을 물려주지 않는다: 열쇠와 다른 홈이 함께 간다.
-  const env = {
-    PATH: [at("bin"), dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter), LANG: "en_US.UTF-8", TMPDIR: at("tmp"),
+  const { SystemRoot, ComSpec } = process.env;
+  const homes = {
     HOME: at("home"), AKRA_HOME: at("akra"), CODEX_HOME: at("codex"), CLAUDE_CONFIG_DIR: at("claude"),
+    ...(WINDOWS ? { USERPROFILE: at("home"), APPDATA: at("home", "roaming"), LOCALAPPDATA: at("home", "local"), TEMP: at("tmp"), TMP: at("tmp") } : { TMPDIR: at("tmp") }),
+  };
+  const env = {
+    ...homes, LANG: "en_US.UTF-8",
+    PATH: [at("bin"), dirname(process.execPath), ...(WINDOWS ? [dirname(git), join(SystemRoot, "System32")] : ["/usr/bin", "/bin"])].join(delimiter),
+    ...(WINDOWS && { SystemRoot, ComSpec, PATHEXT: ".COM;.EXE;.BAT;.CMD" }),
     // Akra 와의 대화는 이것이 켜졌을 때만 있다. 로그인이 없으므로 dot 에는 닿지 않는다.
     AKRA_DOTS_CLOUD: "1",
   };
-  for (const name of ["AKRA_HOME", "CODEX_HOME", "HOME", "CLAUDE_CONFIG_DIR"]) {
-    assert.ok(realpathSync(env[name]).startsWith(`${root}/`) && !realpathSync(env[name]).startsWith(realpathSync(homedir())), `${name} must be a throwaway folder`);
+  for (const [name, folder] of Object.entries(homes)) {
+    mkdirSync(folder, { recursive: true });
+    assertThrowaway(name, folder, root);
   }
-  const run = (program, args, cwd = root) => execFileSync(program, args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const run = (program, args, cwd = root) => execFileSync(program, args, { cwd, env, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
 
   let child, log = "";
-  const socket = at("akra", "run", "gateway.sock");
+  // Windows 의 이름은 사용자와 `AKRA_HOME` 에서 나온다. 만드는 법은 Gateway 만 안다.
+  const socket = WINDOWS ? run(gateway, ["--print-endpoint"]).trim() : at("akra", "run", "gateway.sock");
+  const endpoint = WINDOWS ? `\\\\.\\pipe\\${basename(root)}` : at("app.sock");
   /** 앱과 Gateway 사이의 연결이다. 시험이 이것만 끊을 수 있다. */
   const links = new Set();
   const proxy = createServer((app) => {
@@ -50,10 +87,10 @@ export function createWorld({ gateway, codex }) {
       from.on("close", () => to.destroy());
     }
     app.on("close", () => links.delete(app));
-  }).listen(at("app.sock"));
+  }).listen(endpoint);
 
   const world = {
-    root, env, at, endpoint: at("app.sock"), log: () => log,
+    root, env, at, endpoint, log: () => log,
     /** 사람과 AI 가 번갈아 한 말이다. 턴의 이름은 `turn-<순서>` 이고, 파일은 옛 모양으로 쓴 뒤 `migrate` 가 지금 모양으로 바꾼다. */
     talk(folder, texts, daysAgo) {
       const id = randomUUID(), timestamp = new Date(Date.now() - daysAgo * DAY).toISOString();
@@ -78,17 +115,17 @@ export function createWorld({ gateway, codex }) {
     repository(name) {
       const folder = at("work", name);
       mkdirSync(folder);
-      run("/usr/bin/git", ["init", "--quiet"], folder);
-      run("/usr/bin/git", ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "fixture"], folder);
+      run(git, ["init", "--quiet"], folder);
+      run(git, ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "fixture"], folder);
       return folder;
     },
     migrate() {
-      const { outcomes } = JSON.parse(run(join(root, "bin", "codex"), ["migrate-rollouts", "--apply", "--json"]));
+      const { outcomes } = JSON.parse(run(process.execPath, [at("bin", "codex"), "migrate-rollouts", "--apply", "--json"]));
       assert.deepEqual([...new Set(outcomes.map((each) => each.status))], ["migrated"]);
       return outcomes.length;
     },
     async start() {
-      child = spawn(gateway, [], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(gateway, [], { cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
       const own = child;
       await new Promise((done, fail) => {
         const timer = setTimeout(() => fail(new Error(`the Gateway did not start:\n${log.slice(-2000)}`)), 60_000);
@@ -105,8 +142,10 @@ export function createWorld({ gateway, codex }) {
       const own = child;
       if (!own || own.exitCode !== null || own.signalCode !== null) return;
       const exited = new Promise((done) => own.once("exit", done));
-      own.kill(signal);
       const force = setTimeout(() => own.kill("SIGKILL"), 10_000);
+      // Windows 의 `kill` 은 무엇을 주어도 바로 죽인다. 그래서 끄기를 부탁하고, 안 되면 위의 기한이 끝낸다.
+      if (WINDOWS && signal === "SIGTERM") execFile(gateway, ["--stop"], { cwd: root, env, windowsHide: true }, () => {});
+      else own.kill(signal);
       await exited;
       clearTimeout(force);
     },

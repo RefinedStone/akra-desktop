@@ -3,12 +3,16 @@
 // 봇이 받은 글은 `bot/<번호>.in.json` 에 적고, 시험이 `bot/<번호>.out.json` 에 적는 답을 그대로 돌려준다.
 const { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const root = join(__dirname, "..");
 const args = process.argv.slice(2);
 if (!args.includes("features.shell_tool=false")) {
   const codex = readFileSync(join(root, "bin", "real-codex"), "utf8");
-  process.execve(process.execPath, [process.execPath, codex, ...args], process.env);
+  if (process.platform !== "win32") process.execve(process.execPath, [process.execPath, codex, ...args], process.env);
+  // Windows 에는 execve 가 없다. 이 프로세스에서 진짜 시작 글을 읽는다.
+  process.argv[1] = codex;
+  return void import(pathToFileURL(codex));
 }
 
 const features = Object.fromEntries(["shell_tool", "unified_exec", "code_mode", "view_image", "apps", "plugins", "hooks", "memories"].map((name) => [name, false]));

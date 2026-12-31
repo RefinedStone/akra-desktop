@@ -271,7 +271,7 @@ try {
   await shot("14-delete");
   await at("confirm").getByRole("button", { name: "지우기" }).click();
   await row(LASER).waitFor({ state: "detached" });
-  const fourth = await ask("키캡 각인 방식은 정했나?");
+  const fourth = await ask("키캡 각인 방식은 아직 그대로인가?");
   assert.deepEqual(fourth.heard.records.pieces, []);
   await fourth.reply({ reply: "정한 것이 없습니다.", action: "talk" });
   assert.ok((await reads()).at(-1).includes(LASER));
