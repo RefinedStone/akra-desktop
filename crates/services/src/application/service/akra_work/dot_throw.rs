@@ -371,16 +371,24 @@ impl DotThrowService {
         if resend && prior.is_empty() {
             return Err(BorrowError::Unavailable);
         }
-        if !resend {
+        let recorded = prior.iter().map(|l| reference(&l.piece));
+        if resend {
+            pieces.extend(recorded);
+        } else {
             let found = port.find(FindRequest {
                 query: chunk.task.clone(),
                 terms: vec![],
                 current_project: current_project.clone(),
                 granted_projects: vec![],
             })?;
-            pieces.extend(found.pieces.iter().map(reference));
+            // 사람이 고치기 전의 답은 참고 자료로도 보내지 않는다. 이 조각이 지키지 않는 결정의 것도 같다.
+            let corrected = |piece: &PieceRef| {
+                let mut decisions = work.decisions.iter();
+                decisions.any(|d| d.by == DecidedBy::Person && d.borrowed.as_ref() == Some(piece))
+            };
+            let found = found.pieces.iter().map(reference).chain(recorded);
+            pieces.extend(found.filter(|piece| !corrected(piece)));
         }
-        pieces.extend(prior.iter().map(|l| reference(&l.piece)));
         let mut seen = BTreeSet::new();
         pieces.retain(|piece| seen.insert((piece.project_id.clone(), piece.piece_id.clone())));
         let mut request = LendRequest {
