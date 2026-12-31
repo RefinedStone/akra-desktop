@@ -3,7 +3,8 @@
 use super::cycle::{minutes, soon, until};
 use super::*;
 use crate::application::port::inbound::akra_work_host_port::{
-    ReadResponse, WORK_ANSWER_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD, WORK_STOP_METHOD,
+    ReadResponse, WORK_ANSWER_METHOD, WORK_LISTEN_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD,
+    WORK_STOP_METHOD,
 };
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotRequest;
 use crate::application::port::outbound::akra_work_code_port::{AkraWorkCodePort, CodeFile};
@@ -30,6 +31,7 @@ struct Bot {
     returned: Mutex<Vec<Value>>,
     /// 기획을 답하지 않고 멈추라는 말을 기다린다.
     hold: AtomicBool,
+    old_codex: Mutex<Option<String>>,
     /// 답을 남기지 못한다.
     broken: AtomicBool,
     /// 듣기가 고를 동작이다: 동작, 일, 결정, 답.
@@ -52,6 +54,10 @@ impl Bot {
 }
 
 impl AkraWorkBotPort for Bot {
+    fn old_codex(&self) -> Option<String> {
+        self.old_codex.lock().unwrap().clone()
+    }
+
     fn read(
         &self,
         request: AkraWorkBotRequest<'_>,
@@ -435,6 +441,28 @@ async fn codex_off_stops_the_plan_at_once_and_on_goes_on_without_a_failure() {
             .iter()
             .all(|it| it.state != AttemptState::Failed)
     );
+}
+
+/// 실패가 아니므로 예산과 시도를 쓰지 않는다. 올린 뒤의 다시 시도가 같은 기획을 이어 한다.
+#[tokio::test]
+async fn a_plan_waits_for_a_newer_codex_without_a_failure() {
+    let world = World::cycling(vec![]);
+    let bot = Arc::new(Bot::default());
+    *bot.old_codex.lock().unwrap() = Some("0.144.0".into());
+    seed_plan(&world, 5);
+    let before = (planned(&world), plans(&world));
+    open(&world, &bot);
+    soon(|| !world.host().has_pending_work()).await;
+    assert_eq!(read(&world).await.old_codex.as_deref(), Some("0.144.0"));
+    assert_eq!((planned(&world), plans(&world)), before);
+    assert_eq!(bot.calls("plan"), 0);
+
+    *bot.old_codex.lock().unwrap() = None;
+    ask::<Value>(world.host(), WORK_LISTEN_METHOD, json!({}))
+        .await
+        .unwrap();
+    assert_eq!(read(&world).await.old_codex, None);
+    soon(|| bot.calls("plan") == 1).await;
 }
 
 /// 듣기가 적은 결정은 다음 사건을 기다리지 않고 바로 반영된다.

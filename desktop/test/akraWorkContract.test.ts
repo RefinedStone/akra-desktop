@@ -32,6 +32,7 @@ it("types every sample that the screen sends and reads", () => {
     typed("ReadParams", methods.read.params), ...Object.values(reads).map((result) => typed("ReadResult", result)),
     typed("ReadResult", { said: [], works: [] }),
     ...LISTENING.map((listening) => typed("ReadResult", { ...reads.question, listening })),
+    typed("ReadResult", { ...reads.question, listening: "failed", oldCodex: "0.144.0" }),
     typed("WorkView", { ...reads.deciding!.works[0], notStarted: true }),
     typed("EnginesResult", methods.readEngines.result),
     typed("EngineSettings", methods.updateEngines.params), typed("EnginesResult", methods.updateEngines.result),

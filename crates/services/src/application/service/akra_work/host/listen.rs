@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, ensure};
 
 use super::AkraWorkHost;
 use crate::application::port::inbound::akra_work_host_port::Listening;
@@ -22,6 +22,7 @@ const TIMEOUT: Duration = Duration::from_secs(90);
 
 pub(super) struct Listener {
     service: ListenService,
+    bot: Arc<dyn AkraWorkBotPort>,
     settings: Arc<dyn EngineSettingsPort>,
     state: Mutex<State>,
 }
@@ -79,7 +80,8 @@ impl AkraWorkHost {
         settings: Arc<dyn EngineSettingsPort>,
     ) {
         let _ = self.listener.set(Listener {
-            service: ListenService::new(self.store.clone(), bot, settings.clone()),
+            service: ListenService::new(self.store.clone(), bot.clone(), settings.clone()),
+            bot,
             settings,
             state: Mutex::default(),
         });
@@ -96,6 +98,12 @@ impl AkraWorkHost {
             State::Now { .. } => Some(Listening::Now),
             State::Failed => Some(Listening::Failed),
         }
+    }
+
+    pub(super) fn look_at_codex(&self) -> bool {
+        self.listener.get().is_some_and(|listener| {
+            self.waits_for_codex(listener.bot.as_ref(), listener.settings.as_ref())
+        })
     }
 
     /// 앞의 설정으로 준비하던 듣기를 멈춘다. 설정을 저장한 요청이 돌아오기 전이므로, 끈 뒤에는 턴이 나가지 않는다.
@@ -162,6 +170,7 @@ impl AkraWorkHost {
 
     /// 먼저 한 말의 폴더부터, 폴더마다 듣는다.
     fn hear(self: &Arc<Self>, listener: &Listener, cancel: &AtomicBool) -> Result<()> {
+        ensure!(!self.look_at_codex(), "akra_codex_too_old");
         while !cancel.load(Ordering::Acquire) && listener.allowed()? {
             let Some(first) = listener.service.owed()?.into_iter().next() else {
                 break;

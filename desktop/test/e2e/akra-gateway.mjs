@@ -13,7 +13,7 @@ const { deciding, feature } = JSON.parse(await readFile(join(root, "../tests/fix
 const profile = await mkdtemp(join(tmpdir(), "akra-work-"));
 let concealAnswer = true;
 const rejected = [];
-let state = { works: [], said: [] }, answering, listening, listens = 0;
+let state = { works: [], said: [] }, answering, listening, oldCodex, listens = 0;
 const reads = [], writes = [], dropped = [], rooms = [], watches = [];
 const messages = [{ id: "one", createdAt: "2026-11-14T02:10:00Z", author: "Fixture", fromDot: true, text: "방에서만 읽는 말" }];
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
@@ -28,11 +28,12 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LI
     if (method === "akra/work/read") {
       reads.push(params.after);
       if (concealAnswer && writes.length === 2) return { result: { works: deciding.works, said: state.said.slice(0, 2).filter(item => item.number > params.after) } };
-      return { result: { ...(answering && { answering }), ...(listening && { listening }), works: state.works, said: state.said.filter(item => item.number > params.after) } };
+      return { result: { ...(answering && { answering }), ...(listening && { listening }), ...(oldCodex && { oldCodex }), works: state.works, said: state.said.filter(item => item.number > params.after) } };
     }
     if (method === "akra/work/listen") {
       listens += 1;
       listening = "now";
+      oldCodex = undefined;
       setTimeout(() => gateway.sendAppServerNotification("akra/work/changed", {}), 0);
       return { result: {} };
     }
@@ -211,6 +212,14 @@ try {
   await page.getByTestId("akra-note").getByText("Akra가 듣는 중입니다…").waitFor();
   assert.equal(await page.getByTestId("akra-listen").count(), 0);
   assert.equal(listens, 1);
+  // A Codex that is too old names its version. The same retry goes on after the update.
+  listening = "failed";
+  oldCodex = "0.144.0";
+  gateway.sendAppServerNotification("akra/work/changed", {});
+  await page.getByTestId("akra-note").getByText("Codex 0.145.0 이상이 필요합니다. 지금은 0.144.0입니다. Codex를 업데이트해 주세요.").waitFor();
+  await page.getByTestId("akra-listen").click();
+  await page.getByTestId("akra-note").getByText("Akra가 듣는 중입니다…").waitFor();
+  assert.equal(listens, 2);
   listening = undefined;
   gateway.sendAppServerNotification("akra/work/changed", {});
   await page.getByTestId("akra-note").getByText("하는 중에도 말할 수 있습니다.").waitFor();

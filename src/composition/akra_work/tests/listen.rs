@@ -19,6 +19,7 @@ struct Bot {
     calling: AtomicBool,
     /// 답할 때 이미 멈추라고 했는지이다. 부른 순서대로이다.
     cancelled: Mutex<Vec<bool>>,
+    old_codex: Mutex<Option<String>>,
 }
 
 enum Answer {
@@ -29,6 +30,10 @@ enum Answer {
 }
 
 impl AkraWorkBotPort for Bot {
+    fn old_codex(&self) -> Option<String> {
+        self.old_codex.lock().unwrap().clone()
+    }
+
     fn read(
         &self,
         request: AkraWorkBotRequest<'_>,
@@ -93,6 +98,7 @@ impl Talk {
             answers: Mutex::new(received),
             calling: AtomicBool::new(false),
             cancelled: Mutex::default(),
+            old_codex: Mutex::default(),
         });
         let talk = Self {
             world,
@@ -271,6 +277,32 @@ async fn a_failure_is_shown_and_the_same_speech_is_heard_on_retry_or_restart() {
         );
     }
     assert_eq!(talk.calls(), 4);
+}
+
+/// 부르지 않고 지금 판을 알린다. 올린 뒤에 다시 시도하면 같은 말을 듣는다.
+#[tokio::test]
+async fn an_old_codex_is_named_and_the_speech_waits_for_the_upgrade() {
+    let talk = Talk::new();
+    *talk.bot.old_codex.lock().unwrap() = Some("0.144.0".into());
+    let failed = |read: &ReadResponse| read.listening == Some(Listening::Failed);
+    talk.say("들어 주세요", Some(FOLDER)).await;
+    let old = talk.until(failed).await;
+    assert_eq!(old.old_codex.as_deref(), Some("0.144.0"));
+    assert!(old.said.len() == 1 && !talk.world.host().has_pending_work());
+    talk.turn_codex(false);
+    assert_eq!(talk.read().await.old_codex, None, "off calls nobody");
+    talk.turn_codex(true);
+    talk.until(failed).await;
+    assert_eq!(talk.calls(), 0);
+
+    *talk.bot.old_codex.lock().unwrap() = None;
+    let _: Value = ask(talk.world.host(), WORK_LISTEN_METHOD, json!({}))
+        .await
+        .unwrap();
+    talk.answer(Answer::Turn("talk", "들었습니다"));
+    let heard = talk.until(|read| read.listening.is_none()).await;
+    assert_eq!(replies(&heard), [("들었습니다", &[1][..])]);
+    assert_eq!(heard.old_codex, None);
 }
 
 #[tokio::test]

@@ -118,6 +118,9 @@ pub struct ReadResponse {
     /// 듣고 있지도 실패하지도 않았으면 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listening: Option<Listening>,
+    /// 설치한 Codex 가 봇에게 너무 오래되어 봇을 부르지 않는다. 그 판이다. 사람이 올린 뒤 `WORK_LISTEN_METHOD` 로 다시 한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_codex: Option<String>,
     pub said: Vec<Said>,
     /// 짧은 물음은 일을 만들지 않는다. 그러면 화면은 한 장을 열지 않는다.
     pub works: Vec<WorkView>,

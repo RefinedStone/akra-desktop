@@ -64,6 +64,7 @@ function combine(previous: ReadResult, next: ReadResult): ReadResult {
   }
   return {
     answering: next.answering === true, listening: LISTENING.find(state => state === next.listening),
+    oldCodex: typeof next.oldCodex === "string" ? next.oldCodex : undefined,
     works: next.works, said: [...lines.values()].sort((a, b) => a.number - b.number),
   };
 }

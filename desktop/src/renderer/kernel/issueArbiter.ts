@@ -1,4 +1,5 @@
 import { t } from "../../shared/i18n";
+import { codexTooOldNote, tooOldCodex } from "../session/codexVersion";
 import type { IssueArbiterWaitReason, IssueDecisionBasisRecord, IssueDecisionFactRecord, IssueDetailAnswer, KernelEvent } from "./protocol";
 
 export type IssueArbiterFinishedRecord = Extract<Extract<KernelEvent, { type: "recorded" }>["event"], { kind: "issue_decision_arbiter_finished" }>;
@@ -14,6 +15,12 @@ export const ISSUE_ARBITER_WAIT_TEXT: Record<IssueArbiterWaitReason, string> = {
   evidence_changed: t("kernel.arbiterChanged"),
   context_unavailable: t("kernel.arbiterContext"),
 };
+
+/** 옛 Codex 로는 중재자를 부르지 않는다. 커널은 까닭을 `model_unavailable` 로만 적으므로, Gateway 의 판으로 할 일을 더한다. */
+export function issueArbiterWaitText(reason: IssueArbiterWaitReason, codexVersion: string | null | undefined): string {
+  const old = reason === "model_unavailable" ? tooOldCodex(codexVersion) : null;
+  return old ? `${ISSUE_ARBITER_WAIT_TEXT[reason]} ${codexTooOldNote(old)}` : ISSUE_ARBITER_WAIT_TEXT[reason];
+}
 
 export function isIssueArbiterWaitReason(value: unknown): value is IssueArbiterWaitReason {
   return typeof value === "string" && Object.hasOwn(ISSUE_ARBITER_WAIT_TEXT, value);

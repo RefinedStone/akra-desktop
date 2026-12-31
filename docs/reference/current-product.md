@@ -1275,6 +1275,12 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   dot are not stored
   (`crates/services/src/application/service/akra_work/host/cycle.rs`, `cycle.rs`, `cycle/question.rs`,
   `dot_throw/words.rs`).
+- The bots of Akra, the read-only Codex delegation, and the issue arbiter need Codex 0.145.0 or later. An older Codex can
+  send the names of the user's own agents (#4658). With an older Codex, Akra does not call them, and the screen shows the
+  installed version and asks for an update. Speech, plans and builds wait and use no calls or attempts, but the time
+  limit of a build still passes. "다시 시도", new speech, or a Gateway start goes on after the update. An issue decision
+  then waits for a person. When the version cannot be read, the call goes on, and an older Codex refuses the settings
+  that Akra sends. Ordinary conversations have no such minimum.
 - Planning (plan 65 C6, #4451): a work that the listener starts from speech is planned by Codex. It only reads, so it
   runs when Codex is on in the engine settings and needs no `cycle-enabled` file. The plan writes the decisions, the
   questions and the sheet. What the code can answer is explored in the base branch of the work, also while a question

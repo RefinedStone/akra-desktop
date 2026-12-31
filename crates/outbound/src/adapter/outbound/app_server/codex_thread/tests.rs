@@ -81,6 +81,54 @@ command = "moonstone"
     assert!(!notified.exists());
 }
 
+#[test]
+fn only_a_known_version_before_the_minimum_is_too_old() {
+    for (told, old) in [
+        ("codex-cli 0.144.0", Some("0.144.0")),
+        ("codex-cli 0.99.12", Some("0.99.12")),
+        ("codex-cli 0.145.0-alpha.3", Some("0.145.0-alpha.3")),
+        (
+            "akra-codex-delegation/0.144.6 (Mac OS 15.1; arm64)",
+            Some("0.144.6"),
+        ),
+        ("codex-cli 0.145.0", None),
+        ("codex-cli 0.146.0-alpha.1", None),
+        ("codex-cli 1.0.0", None),
+        (
+            "akra-codex-delegation/0.180.0 (Ubuntu 24.4.0; x86_64)",
+            None,
+        ),
+        // 읽지 못한 판과 소스에서 만든 판은 옛 판이 아니다.
+        ("codex-cli 0.0.0", None),
+        ("codex-cli next", None),
+        ("codex-cli 0.144", None),
+        ("", None),
+    ] {
+        assert_eq!(old_codex(told).as_deref(), old, "{told}");
+    }
+}
+
+/// Gateway 가 켜진 동안 Codex 를 내리고 올린다. 읽지 못한 답도 기억하지 않는다.
+#[cfg(unix)]
+#[test]
+fn the_installed_version_is_read_each_time() {
+    let directory = IsolatedDirectory::create().unwrap();
+    let codex = directory.root.join("codex");
+    let config = AppServerConnectionConfig::default().with_test_process(codex, []);
+    let old = Some("0.144.6");
+    for (version, expected) in [
+        ("0.180.0", None),
+        ("0.144.6", old),
+        ("", None),
+        ("0.144.6", old),
+        ("0.145.0", None),
+    ] {
+        let script = format!("#!/bin/sh\necho codex-cli {version}\n");
+        crate::test_utils::write_executable_script(&directory.root, "codex", &script);
+        assert_eq!(old_codex_of(&config).as_deref(), expected, "{version}");
+    }
+}
+
 #[cfg(unix)]
 fn run(
     backend: &CodexThreadBackend,
@@ -132,7 +180,6 @@ fn quota_probe_reads_once_without_preparing_a_thread() {
 fn fixture_classifies_terminal_receipts_and_accepts_only_final_text() {
     for (scenario, reason) in [
         ("completed", None),
-        ("old_codex", None),
         ("approval", None),
         ("quota", Some(EndReason::Quota)),
         ("failed", Some(EndReason::Transient)),
@@ -250,7 +297,7 @@ fn missing_executable_is_unavailable_before_send() {
     let backend = CodexThreadBackend {
         fixture: Some(PathBuf::from("/__akra_d2_missing_fixture__")),
     };
-    assert_eq!(backend.readiness(), Err(UNAVAILABLE));
+    assert_eq!(backend.readiness(), Err(UNAVAILABLE.into()));
     assert_eq!(
         run(&backend, &AtomicBool::new(false), || panic!(
             "must not send"
@@ -296,7 +343,10 @@ async fn codex_thread_switches_off_the_users_mcp_servers_before_a_thread() {
         "invalid name must fail before spawn"
     );
     let fixture = Fixture::new("unknown_effective_mcp");
-    assert_eq!(fixture.backend().readiness(), Err(CONFIG_INCOMPATIBLE));
+    assert_eq!(
+        fixture.backend().readiness(),
+        Err(CONFIG_INCOMPATIBLE.into())
+    );
     assert!(!fixture.calls().contains("account/read"));
     assert!(!fixture.calls().contains("thread/start"));
 }
@@ -324,6 +374,8 @@ async fn codex_thread_auth_gate_requires_chatgpt_subscription_before_send() {
         ("auth_missing", AUTH_UNAVAILABLE),
         ("auth_api_key", AUTH_UNAVAILABLE),
         ("auth_tools_enabled", CONFIG_INCOMPATIBLE),
+        ("old_codex", "codex_too_old:0.144.6"),
+        ("old_codex_with_skills_on", "codex_too_old:0.144.6"),
         ("feature_back_on", CONFIG_INCOMPATIBLE),
         ("managed_feature_on", CONFIG_INCOMPATIBLE),
         ("skills_on", CONFIG_INCOMPATIBLE),

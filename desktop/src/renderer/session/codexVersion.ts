@@ -7,6 +7,21 @@ function extractCodexVersion(text: string | null | undefined): string | null {
   return text ? (VERSION_PATTERN.exec(text)?.[0] ?? null) : null;
 }
 
+/** Akra 의 봇, 읽기 전용 위임, 이슈 판정이 받는 가장 낮은 판이다. 정본은 Rust 의 `codex_thread.rs` (`MIN_CODEX`) 이다. */
+const MIN_ISOLATED_CODEX = "0.145.0";
+
+/** 그 셋에 너무 오래된 Codex 이면 그 판이다. 판을 모르거나 소스에서 만든 0.0.0 이면 null 이다. */
+export function tooOldCodex(text: string | null | undefined): string | null {
+  const version = extractCodexVersion(text);
+  if (!version) return null;
+  const [numbers = "", ahead] = version.split("-", 2);
+  const order = numbers.localeCompare(MIN_ISOLATED_CODEX, "en", { numeric: true });
+  return numbers !== "0.0.0" && (order < 0 || (order === 0 && ahead !== undefined)) ? version : null;
+}
+
+/** 지금 판과 할 일이다. */
+export const codexTooOldNote = (version: string): string => t("session.codexTooOld", { min: MIN_ISOLATED_CODEX, version });
+
 export interface CodexVersionCheck {
   generated: string | null;
   gateway: string | null;

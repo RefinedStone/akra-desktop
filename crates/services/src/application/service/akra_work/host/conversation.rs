@@ -255,6 +255,7 @@ impl AkraWorkHost {
         Ok(ReadResponse {
             answering: self.answering(),
             listening,
+            old_codex: self.known_old_codex(),
             said,
             works,
         })
