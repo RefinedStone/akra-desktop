@@ -323,6 +323,7 @@ impl AkraWorkHost {
             })
             .collect();
         Ok(ReadResponse {
+            delivery_proofs: Default::default(),
             projects: None,
             others: None,
             lock_changes: None,
