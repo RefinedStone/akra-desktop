@@ -565,7 +565,8 @@ fn a_folder_without_a_github_repository_is_refused_before_the_network() {
 fn only_a_branch_that_a_person_set_is_the_base() {
     let name = format!("akra-work-base-{:032x}", rand::random::<u128>());
     let home = Home(crate::test_utils::platform_safe_temp_dir().join(name));
-    std::fs::create_dir(&home.0).unwrap();
+    // 전체 설정은 이 사용자만의 폴더에서만 읽는다. Gateway 도 켜질 때 홈을 이렇게 만든다.
+    crate::private_directory::ensure_private_directory(&home.0).unwrap();
     let project = home.0.join("project.toml");
     let chosen = |text: &str| {
         std::fs::write(&project, text).unwrap();

@@ -105,10 +105,28 @@ fn hear(
     bot: &Arc<Bot>,
     past: Arc<dyn ProjectContextPort>,
 ) -> anyhow::Result<()> {
+    hear_within(db, bot, past, Duration::from_millis(300))
+}
+
+/// 실제 장부와 색인은 바쁜 기계에서 300ms 를 넘긴다. 제품이 기록을 기다리는 5초를 준다.
+fn hear_real(
+    db: &Arc<SqliteAkraWorkStore>,
+    bot: &Arc<Bot>,
+    past: Arc<dyn ProjectContextPort>,
+) -> anyhow::Result<()> {
+    hear_within(db, bot, past, Duration::from_secs(5))
+}
+
+fn hear_within(
+    db: &Arc<SqliteAkraWorkStore>,
+    bot: &Arc<Bot>,
+    past: Arc<dyn ProjectContextPort>,
+    wait: Duration,
+) -> anyhow::Result<()> {
     ListenService::new(db.clone(), bot.clone(), bot.clone()).drain(
         &context(Some(past)),
         &AtomicBool::new(false),
-        Duration::from_millis(300),
+        wait,
         || 2,
         || (),
     )
@@ -1142,7 +1160,7 @@ fn the_real_store_answers_from_the_index_and_keeps_a_locked_project_out() {
             json!([told(&[1], "reply", &["t1"], "p2", decided(quote))]),
             json!([told(&[4], "reply", &["t1"], "p2", decided("지어낸 문장"))]),
         ];
-        hear(&db, &bot, past.clone()).unwrap();
+        hear_real(&db, &bot, past.clone()).unwrap();
         let answer = akra(&db).0.remove(0);
         assert_eq!(answer.text, "들었습니다");
         assert_eq!(answer.read_pieces[0].text, quote);
@@ -1161,7 +1179,7 @@ fn the_real_store_answers_from_the_index_and_keeps_a_locked_project_out() {
         })
         .unwrap();
         say(&db, "결제 저장은 또 어떻게 하지?");
-        hear(&db, &bot, past.clone()).unwrap();
+        hear_real(&db, &bot, past.clone()).unwrap();
         let answers = akra(&db).0;
         assert_eq!(answers[0], answer);
         assert_eq!(answers[1].text, "들었습니다 (출처 없음)");
@@ -1198,7 +1216,7 @@ fn a_button_does_not_open_a_project_that_was_locked_later() {
         let past = real(&home, projects, talks);
         say(&db, "결제 저장을 바꿔 줘");
         *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "ask", &[], "", json!([]))])];
-        hear(&db, &bot, past.clone()).unwrap();
+        hear_real(&db, &bot, past.clone()).unwrap();
         let asked = akra(&db).0.remove(0);
         assert!(asked.project_candidates.contains(&candidate(KEYCAP)));
         assert!(bot.requests.lock().unwrap()[0].contains("주문서가 먼저"));
@@ -1211,7 +1229,7 @@ fn a_button_does_not_open_a_project_that_was_locked_later() {
         .unwrap();
         let before = db.said(0).unwrap().len();
         pick(&db, "키캡", KEYCAP);
-        hear(&db, &bot, past).unwrap();
+        hear_real(&db, &bot, past).unwrap();
         // 모델에게도 답에도 잠근 프로젝트의 글이 가지 않는다.
         assert_eq!(bot.requests.lock().unwrap().len(), 1);
         let after = json!(db.said(0).unwrap()[before..]).to_string();
