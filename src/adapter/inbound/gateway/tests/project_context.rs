@@ -1,5 +1,5 @@
 use std::sync::{Arc, LazyLock, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::SinkExt;
 use serde::{Serialize, de::DeserializeOwned};
@@ -9,7 +9,11 @@ use tokio::sync::oneshot;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::super::{recorder::GatewayRecorder, session::GatewayServices};
+use super::super::session::CLIENT_CLOSE_FLUSH_TIMEOUT;
+use super::super::{
+    GatewayListener, idle_interval, recorder::GatewayRecorder, serve, session::GatewayServices,
+};
+use super::daemon_idle::{connect, local_process, stop};
 use super::{
     EchoUpstream, GatewayHosts, KernelTestFolder, connect_with_recorder, connect_with_services,
     kernel_request, next_json_matching, next_text,
@@ -307,6 +311,67 @@ async fn a_blocked_find_or_list_does_not_block_the_same_connection() {
             release.send(()).unwrap();
             let done = next_json_matching(&mut socket, |value| value["id"] == "slow").await;
             assert_eq!(done["result"], example["result"]);
+        }
+    }
+}
+
+/// 앱은 접속을 닫고 곧바로 Gateway 를 끈다. 답을 받을 쪽이 없는 읽기는 기다리지 않고, 쓰기는 끝나야 끈다. 프로세스의
+/// 끝도 읽기를 기다리지 않는다: `main` 은 Tokio 를 버리면서 블로킹 작업이 끝나기를 기다린다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_waits_for_a_write_but_not_for_a_read_of_a_client_that_left() {
+    for (key, reads) in [("list", true), ("find", true), ("configure", false)] {
+        let folder = KernelTestFolder::new("stop-read");
+        let profile = format!("{:064x}", rand::random::<u128>());
+        let gateway = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let entered = gateway.enter();
+        let listener = GatewayListener::bind(&folder.path, &profile).unwrap();
+        drop(entered);
+        let endpoint = listener.endpoint();
+        let process = local_process();
+        *process.status.lock().unwrap() = json!({"type":"idle"});
+        let hosts = GatewayHosts::new(process, vec![]);
+        let probe = Arc::new(Probe::default());
+        let (started, running) = oneshot::channel();
+        let (release, wait) = mpsc::channel();
+        *probe.pause.lock().unwrap() = Some((started, wait));
+        let services = probe.services();
+        let server = gateway.spawn(async move {
+            let clock = idle_interval();
+            let stop = serve(listener, true, hosts, Arc::default(), services, None, clock);
+            stop.await.unwrap().confirm().await;
+        });
+        let mut client = connect(&endpoint, "/host/akra-control").await;
+        let example = &CONTRACT["methods"][key];
+        let slow = json!({"id":"slow","method":example["method"],"params":example["params"]});
+        client.send(Message::text(slow.to_string())).await.unwrap();
+        running.await.unwrap();
+        client.close(None).await.unwrap();
+        drop(client);
+
+        let left = Instant::now();
+        if !reads {
+            // 접속은 이미 끝났다. 남은 쓰기만 막는다.
+            tokio::time::sleep(CLIENT_CLOSE_FLUSH_TIMEOUT + Duration::from_millis(200)).await;
+            assert!(!stop(&endpoint).await, "{key}");
+            release.send(()).unwrap();
+        }
+        while !stop(&endpoint).await {
+            assert!(left.elapsed() < Duration::from_secs(10), "{key}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        if reads {
+            assert!(left.elapsed() < CLIENT_CLOSE_FLUSH_TIMEOUT, "{key}");
+        }
+        server.await.unwrap();
+        let ended = tokio::task::spawn_blocking(move || drop(gateway));
+        let ended = tokio::time::timeout(Duration::from_secs(5), ended).await;
+        ended.expect(key).unwrap();
+        if reads {
+            release.send(()).unwrap();
         }
     }
 }
