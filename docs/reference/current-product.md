@@ -2076,6 +2076,59 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   collected when a client opens that conversation again or when the Gateway starts again. Claude Code does not tell the
   Gateway about new text: it is collected at the next reading after a list, a question to Akra, a Codex turn, or a start.
 
+## Working across projects
+
+[Plan 65](../plan/65-borrowed-context.md) V3 lets the user ask for work in several repositories in one
+message without opening a folder. Project Context, work across projects, and the automatic work cycle each
+default to off. Reading past conversations alone grants no permission to start work in another repository.
+The Gateway checks the two files under `$AKRA_HOME/akra-work/` when it starts.
+
+| Project Context | `many-projects-enabled` | `cycle-enabled` | Result |
+| --- | --- | --- | --- |
+| Off | Either | Either | Work stays in the open folder. |
+| On | Absent | Either | V2 can borrow context. New work stays in the open folder. |
+| On | Present | Absent | Akra assigns each part, plans it and splits it into chunks. Building stays off. |
+| On | Present | Present | Each work can proceed through building, review and merge in its repository. |
+
+The listener can see the mixed request. It handles locked projects separately. Each listening pass allows
+up to four calls, including a second search, with up to 6,000 characters of instructions and data per call.
+Akra checks each part against the original words. An uncertain part can stay open while an identified part
+starts. Each worker gets the assigned goal, the decisions for that work and any context it is allowed to
+borrow with its sources. The repository check distinguishes the local Git identity from the GitHub id and
+checks the folder, remote and base branch before work leaves the Gateway.
+
+- **정할 것** above the conversation lists outstanding questions. Selecting an item focuses its question.
+  The tabs follow the projects in the conversation. A tab selects a sheet and its context. It leaves the
+  target of the next message open. The waiting reason distinguishes a question, a busy slot and a disabled
+  cycle. **아니, 그건 다른 프로젝트** stops the original work and creates a separate one. Earlier changes
+  and pull requests remain with the original repository.
+- Slots in the work ledger limit concurrent Codex work to three calls, local builds to two and dot work to
+  three. The listener has its own call limit. Stopping work keeps a running local build's slot until the
+  Gateway confirms its exit. A stopped dot can still be working remotely after its slot is released.
+- The Gateway keeps the user's words. After a lock or forget, Desktop refreshes the tabs, questions and
+  sheet. It hides a question based on a source that is no longer available, even if the source had no tab.
+  A mixed acknowledgement is hidden as a whole when one of its assignments can no longer be verified.
+  Locking or forgetting a project cannot recall text already sent.
+
+### Verification and limits
+
+[The integration test](../../desktop/test/e2e/akra-many-projects.mjs) (#4648) uses hidden Desktop windows,
+a Gateway started from the Rust test executable, SQLite and three temporary Git repositories. The model,
+kernel worker, dot and GitHub responses are scripted. The test records their requests and effects, including
+local Git commits. It checks independent progress, a race between two windows, reassignment, source locks,
+forgetting, restarts and lost replies after saving, sending and merging.
+
+Build Desktop with `npm run build` in `desktop/`. From the repository root, run
+`cargo build --locked --bin akra-gateway` and `cargo test --locked --lib --no-run`. Set
+`AKRA_GATEWAY_BIN` to the Gateway, `AKRA_WORK_GATEWAY_BIN` to the `akra_ade` test executable and
+`AKRA_CODEX_ENTRY` to the Codex CLI JavaScript entry point. Use absolute paths. Run
+`node desktop/test/e2e/akra-many-projects.mjs`. The three-repository case waits through two real
+five-minute observation intervals. The CLI reads only synthetic conversation history.
+
+These checks measure behavior with scripted answers. Real-model routing (#4647) and the end-to-end V3
+verdict (#4649) are pending. The [V2 evaluation](../validation/akra-v2-verdict.md) found 25 correct answers
+in 30 against a target of 28 and two incorrect sources against a target of zero.
+
 ## Recovery and Limits
 
 - Invalid or conflicting planning updates pause continuation and preserve review evidence.
