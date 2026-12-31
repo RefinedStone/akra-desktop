@@ -16,7 +16,8 @@ assert cwd != Path(os.environ["HOME"])
 assert "OPENAI_API_KEY" not in os.environ
 assert "CODEX_API_KEY" not in os.environ
 assert not any("cli_auth_credentials_store" in arg or "forced_login_method" in arg for arg in sys.argv)
-features = ["shell_tool", "unified_exec", "code_mode", "view_image", "apps", "plugins", "hooks", "memories", "multi_agent"]
+features = ["shell_tool", "unified_exec", "code_mode", "view_image", "apps", "plugins", "hooks", "memories", "multi_agent",
+            "enable_fanout", "code_mode_only", "connectors", "memory_tool"]
 mcp_off = "mcp_servers.user_server.enabled=false" in sys.argv
 if scenario == "user_mcp":
     assert mcp_off, "MCP must be disabled before first initialize"
@@ -100,6 +101,10 @@ for line in sys.stdin:
                              "chatgpt_base_url": "https://chatgpt.com/backend-api/",
                              "openai_base_url": {"wrong_endpoint": "https://example.invalid",
                                                  "pinned_api_endpoint": "https://api.openai.com/v1"}.get(scenario)}}
+    elif method == "experimentalFeature/list":
+        assert params == {}
+        on = {"unified_exec"} | ({"memories"} if scenario == "feature_back_on" else set())
+        result = {"data": [{"name": name, "enabled": name in on} for name in features], "nextCursor": None}
     elif method == "skills/list":
         assert params == {"cwds": [str(cwd)]}
         skills = [{"name": "named", "path": "/skills/named/SKILL.md", "enabled": True}]

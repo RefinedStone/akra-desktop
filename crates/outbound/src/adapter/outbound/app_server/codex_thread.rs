@@ -46,6 +46,11 @@ const DISABLED_FEATURES: &[&str] = &[
     "hooks",
     "memories",
     "multi_agent",
+    // 사용자가 켜 두면 Codex 가 위의 `multi_agent`, `code_mode`, `apps`, `memories` 를 차례로 다시 켠다.
+    "enable_fanout",
+    "code_mode_only",
+    "connectors",
+    "memory_tool",
 ];
 const POLL: Duration = Duration::from_millis(25);
 const MAX_TOLD_CHARS: usize = 500;
@@ -377,6 +382,7 @@ impl CodexThreadBackend {
             .spawn(directory, &home, &disable, signal)
             .map_err(|_| UNAVAILABLE)?;
         read_checked_config(&mut connection, &directory.cwd)?;
+        read_checked_features(&mut connection)?;
         Ok((connection, home))
     }
 
@@ -517,6 +523,28 @@ fn read_checked_config(
     Ok(())
 }
 
+/// `config/read` 는 적은 값을 준다. Codex 는 그 뒤에 다른 설정을 보고 끈 기능을 다시 켤 수 있어, 맞춘 뒤의 값도 묻는다.
+/// 이 값은 프로세스에 하나이므로 연결마다 한 번만 묻는다.
+fn read_checked_features(
+    connection: &mut AppServerConnection,
+) -> std::result::Result<(), &'static str> {
+    let listed = connection
+        .isolated_request("experimentalFeature/list", json!({}))
+        .map_err(|_| UNAVAILABLE)?;
+    let features = listed["data"].as_array().ok_or(CONFIG_INCOMPATIBLE)?;
+    // Codex 0.160 부터 `unified_exec` 은 끌 수 없다. 셸 도구는 `shell_tool=false` 가 뺀다.
+    let back_on = features.iter().any(|feature| {
+        feature["enabled"] != false
+            && feature["name"]
+                .as_str()
+                .is_none_or(|name| name != "unified_exec" && DISABLED_FEATURES.contains(&name))
+    });
+    if features.is_empty() || !listed["nextCursor"].is_null() || back_on {
+        return Err(CONFIG_INCOMPATIBLE);
+    }
+    Ok(())
+}
+
 fn prepare_thread(
     connection: &mut AppServerConnection,
     cwd: &Path,
@@ -599,6 +627,7 @@ fn every_skill_off(connection: &mut AppServerConnection, cwd: &str) -> Result<Ve
 
 /// 사용자가 만든 agent 역할의 이름과 설명은 `agents.enabled=false` 로만 요청에서 빠진다. 0.145.0 보다 옛 Codex 는
 /// 이 설정을 `enabled` 라는 역할로 읽어 시작을 거절한다 (0.144.6 실측). 그 판에서는 `features.multi_agent=false` 가 뺀다.
+/// 다만 0.144.0 은 모델 목록이 정한 `gpt-5.6-*` 의 sub-agent 도구를 남긴다. `luna` 가 도구를 찾아보면 역할이 나간다 (#4658).
 fn can_switch_agents_off(user_agent: &str) -> bool {
     let version = user_agent.split_once('/').map_or("", |(_, rest)| rest);
     let mut numbers = version

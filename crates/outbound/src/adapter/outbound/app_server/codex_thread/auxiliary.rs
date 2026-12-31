@@ -56,6 +56,10 @@ const DISABLED_FEATURES: &[&str] = &[
     "tool_suggest",
     "unified_exec",
     "view_image",
+    // 사용자가 켜 두면 Codex 가 위의 `code_mode`, `apps`, `memories` 를 차례로 다시 켠다.
+    "code_mode_only",
+    "connectors",
+    "memory_tool",
 ];
 
 pub struct CodexNativeAuxiliary {
