@@ -1095,3 +1095,27 @@ fn a_lock_waits_for_the_running_search_and_the_next_search_obeys_it() {
     let after = s.find(query("가을 정원")).unwrap();
     assert!(after.excerpts.is_empty() && after.has_locked);
 }
+
+/// 화면은 상태를 보고 거둘 동의가 있는지 정한다. 도는 동의와 거두기를 기다려 그 답을 보인다.
+#[test]
+fn a_status_waits_for_a_running_answer() {
+    for read in [true, false] {
+        let mut data = enabled();
+        data.status.claude_talks = !read;
+        let (s, f) = service(data);
+        std::thread::scope(|threads| {
+            // 장부가 답하지 않는다. 답은 찾기의 상태를 쥔 채 그것을 기다린다.
+            let stuck = f.0.lock().unwrap();
+            let answer = threads.spawn(|| s.set_claude(read).unwrap().claude_talks);
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while s.state.try_read().is_ok() {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            let status = threads.spawn(|| s.status().unwrap().claude_talks);
+            drop(stuck);
+            assert_eq!(answer.join().unwrap(), read);
+            assert_eq!(status.join().unwrap(), read);
+        });
+    }
+}
