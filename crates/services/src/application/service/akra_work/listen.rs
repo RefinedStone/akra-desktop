@@ -212,6 +212,9 @@ impl Batch {
 
     /// 만들 때 보일 수 있던 것을 지금도 보일 수 있다. 카드와 앞의 답에는 잠긴 것을 주지 않는다. 읽지 못하면 거짓이다.
     fn may_send(&self, port: Option<&dyn ProjectContextPort>) -> bool {
+        if self.before.as_ref().is_some_and(|it| !it.may_send(port)) {
+            return false;
+        }
         let cards = self.cards.iter();
         let cards = cards.flat_map(|card| card.saw.iter().chain(&card.reviewed));
         let before = self.before.iter().flat_map(|it| &it.saw);
@@ -349,7 +352,9 @@ impl ListenService {
                 .filter(|s| s.workspace == context.workspace)
                 .filter(|s| second.is_none_or(|it| it.heard.contains(&s.number)))
                 .peekable();
-            let Some(first) = pending.peek() else { break };
+            let Some(&first) = pending.peek() else {
+                break;
+            };
             if let Some(target) = decisions::delegation(first) {
                 if !self.settings.try_load()?.allows(Engine::Codex, None) {
                     break;
@@ -362,7 +367,6 @@ impl ListenService {
             // Keep an explicit delegation separate from neighboring requests.
             let mut batch = self.batch(
                 context,
-                &history,
                 previous.as_deref(),
                 pending.take_while(|s| decisions::delegation(s).is_none()),
             )?;
@@ -380,6 +384,11 @@ impl ListenService {
                 break;
             }
             let wait = timeout.min(records::WAIT);
+            // 새 말과 일의 카드가 먼저이다. 자리가 모자라면 앞의 말을 뺀다.
+            batch.before = self.before(context, &history, first, wait);
+            if batch.input()?.chars().count() > MAX_INPUT {
+                batch.before = None;
+            }
             let terms = second.map(|it| it.terms);
             let lost = self.find_records(context, &history, &mut batch, wait, terms)?;
             if cancel.load(Ordering::Relaxed) {
@@ -606,13 +615,16 @@ impl ListenService {
         written.is_ok()
     }
 
-    /// 일 없이 한 답을 적는다. 다음 말이 여기에 이어질 수 있다.
-    fn tell(&self, said: &Said, speech: &str, batch: &Batch) -> Result<()> {
+    /// 일 없이 한 답을 적는다. 다음 말이 여기에 이어질 수 있다. 함께 들은 뒤의 말도 이어지면 이번 말까지 잇는다.
+    fn tell(&self, said: &Said, turn: &Turn, speech: String, batch: &mut Batch) -> Result<()> {
         let told = Told {
             number: self.ledger.say(said)?,
-            speech: speech.to_owned(),
+            speech: speech.clone(),
             saw: batch.shown(),
         };
+        if let Some(before) = batch.before.as_mut().filter(|_| turn.continues) {
+            before.speech = speech;
+        }
         let mut last = self.told.lock().unwrap_or_else(PoisonError::into_inner);
         last.insert(said.workspace.clone(), told);
         Ok(())
@@ -648,7 +660,6 @@ impl ListenService {
     fn batch<'a>(
         &self,
         context: &ListenContext,
-        history: &[Said],
         previous: Option<&str>,
         pending: impl Iterator<Item = &'a Said> + Clone,
     ) -> Result<Batch> {
@@ -722,7 +733,7 @@ impl ListenService {
             records: None,
             unread: false,
         };
-        for m in pending.clone() {
+        for m in pending {
             if !batch.messages.is_empty() && card::missing(&batch.cards, &links, m) {
                 break;
             }
@@ -748,13 +759,6 @@ impl ListenService {
                     batch.more += 1;
                 }
             }
-        }
-        // 새 말과 일의 카드가 먼저이다. 자리가 모자라면 앞의 말을 뺀다.
-        let told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        let told = told.get(&context.workspace);
-        batch.before = (pending.clone().next()).and_then(|m| Before::of(history, m, told, &locks));
-        if batch.input()?.chars().count() > MAX_INPUT {
-            batch.before = None;
         }
         Ok(batch)
     }
@@ -812,7 +816,7 @@ impl ListenService {
                 said.project_candidates = records.candidates(&turn.heard);
             }
             let late = self.cite(context, batch, turn, &mut said, wait, at);
-            self.tell(&said, &speech, batch)?;
+            self.tell(&said, turn, speech, batch)?;
             self.cite_later(context, batch, said, late);
             return Ok(true);
         }
@@ -838,7 +842,7 @@ impl ListenService {
         if let Some(guidance) = guidance {
             said.text = guidance;
             let late = self.cite(context, batch, turn, &mut said, wait, at);
-            self.tell(&said, &speech, batch)?;
+            self.tell(&said, turn, speech, batch)?;
             self.cite_later(context, batch, said, late);
             return Ok(true);
         }
@@ -934,7 +938,7 @@ impl ListenService {
             if !settings.allows(Engine::Codex, None) || !work.budget.reserve_send(at) {
                 let text = "기획을 시작할 수 없습니다. 설정과 예산을 확인해 주세요.";
                 let said = reply(context, turn.heard.clone(), text.to_owned(), at);
-                return self.tell(&said, &goal, batch).map(|_| true);
+                return self.tell(&said, turn, goal, batch).map(|_| true);
             }
             if work.version > 0 {
                 work.revision = work

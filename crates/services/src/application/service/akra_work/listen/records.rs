@@ -160,7 +160,7 @@ pub(super) struct Question {
     asked: u64,
     /// 그 말을 한 때이다.
     at: i64,
-    text: String,
+    pub(super) text: String,
     picked: Option<String>,
 }
 
@@ -776,7 +776,7 @@ fn warn<T>(answer: Option<&ContextResult<T>>) {
 }
 
 impl Reader {
-    fn call<T: Send + 'static>(
+    pub(super) fn call<T: Send + 'static>(
         &self,
         port: &Arc<dyn ProjectContextPort>,
         wait: Duration,

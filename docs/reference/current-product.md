@@ -1313,7 +1313,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   500 characters) and what the user said there (up to 1,000). New messages come first when the input is too long. The bot
   says if the new message goes on from them. If so, the goal of a plan starts with all of those words of the user, also
   when Akra asked twice. The answer of Akra is left out while a project that the bot saw for it is locked or forgotten,
-  and when Akra cannot read that. The words of the user are still given.
+  and when Akra cannot read that. The names of other locked projects are hidden in it, as on the screen. The words of
+  the user are still given.
   Limit: what the bot saw is only in memory. After the Gateway starts again, the bot gets only the words of the user that
   the last answer heard: not the answer of Akra, and not the words from before an earlier question.
 - Planning (plan 65 C6, #4451): a work that the listener starts from speech is planned by Codex. It only reads, so it

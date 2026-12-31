@@ -1,10 +1,16 @@
 //! 새 말의 바로 앞에서 주고받은 말이다 (#4752). "네" 는 이것 없이는 무엇에 대한 답인지 알 수 없다. 자료일 뿐 새 말이 아니므로
 //! 번호를 주지 않는다: 봇은 `heard` 에 넣을 수 없고, 정한 말로 남길 수도 없다.
+use std::sync::PoisonError;
+use std::time::Duration;
+
 use serde::Serialize;
 
 use super::super::unclean::{Locks, Projects};
-use super::{MAX_INPUT, cut, records};
+use super::records::{self, Question};
+use super::{ListenContext, ListenService, MAX_INPUT, cut};
+use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::domain::akra_work::{Said, Speaker};
+use crate::domain::project_context::locked_names::LockedNames;
 
 const MAX_ASKED: usize = 1000;
 const MAX_AKRA: usize = 500;
@@ -27,6 +33,9 @@ pub(super) struct Before {
     asked: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     akra: Option<String>,
+    /// 잠긴 이름을 가린, 자르지 않은 `akra` 이다.
+    #[serde(skip)]
+    masked: String,
     /// 자르지 않은 `asked` 이다. 기획의 목표에는 이것이 들어간다. Akra 의 글은 넣지 않는다: 목표는 사람의 말로 여겨 잠금을 보지
     /// 않고 보낸다.
     #[serde(skip)]
@@ -37,14 +46,24 @@ pub(super) struct Before {
 }
 
 impl Before {
+    /// 만든 뒤에 잠근 프로젝트의 이름이 없다. 읽지 못하면 거짓이다.
+    pub(super) fn may_send(&self, port: Option<&dyn ProjectContextPort>) -> bool {
+        let names = || port.map_or_else(|| Ok(LockedNames::default()), |it| it.locked_names());
+        let same = |names: LockedNames| names.mask(&self.masked) == self.masked;
+        self.akra.is_none() || names().is_ok_and(same)
+    }
+}
+
+impl ListenService {
     /// 바로 앞이 일 없이 한 Akra 의 답일 때만 있다. 그보다 더 거슬러 가지 않는다. 일이 있는 말과 후보를 고른 말은 무엇에 대한 답인지
     /// 이미 안다.
-    pub(super) fn of(
+    pub(super) fn before(
+        &self,
+        context: &ListenContext,
         history: &[Said],
         first: &Said,
-        told: Option<&Told>,
-        locks: &Locks<'_>,
-    ) -> Option<Self> {
+        wait: Duration,
+    ) -> Option<Before> {
         if first.work_id.is_some() || first.project_id.is_some() {
             return None;
         }
@@ -54,26 +73,50 @@ impl Before {
         let answer = earlier.next_back().filter(|it| {
             it.who == Speaker::Akra && it.work_id.is_none() && !it.answers.is_empty()
         })?;
+        let told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        let told = told.get(&first.workspace);
         let told = told.filter(|it| it.number == answer.number);
-        let speech = told.map_or_else(
-            || {
-                let asked = history
-                    .iter()
-                    .filter(|it| answer.answers.contains(&it.number));
-                asked.map(|it| &*it.text).collect::<Vec<_>>().join("\n")
-            },
-            |it| it.speech.clone(),
-        );
+        let speech = told.map_or_else(|| asked(history, answer), |it| it.speech.clone());
         // 너무 길어 듣지 않은 말로 일을 만들지 않는다.
-        if speech.chars().count() > MAX_INPUT {
+        if speech.is_empty() || speech.chars().count() > MAX_INPUT {
             return None;
         }
-        let shown = told.filter(|it| !locks.hides(&it.saw));
-        Some(Self {
+        let shown = told.and_then(|it| Some((it, self.names(context, &it.saw, wait)?)));
+        let masked = shown.as_ref().map(|(_, names)| names.mask(&answer.text));
+        Some(Before {
             asked: cut(&speech, MAX_ASKED),
-            akra: shown.map(|_| cut(&answer.text, MAX_AKRA)),
+            akra: masked.as_ref().map(|it| cut(it, MAX_AKRA)),
+            masked: masked.unwrap_or_default(),
             speech,
-            saw: shown.map(|it| it.saw.clone()).unwrap_or_default(),
+            saw: shown.map(|(it, _)| it.saw.clone()).unwrap_or_default(),
         })
     }
+
+    /// 본 프로젝트가 모두 열려 있으면 Akra 의 답에서 가릴 이름이다. 말하기만 한 프로젝트는 화면처럼 이름만 가린다. 장부가 답하지
+    /// 않으면 기다리지 않고 없는 것으로 본다.
+    fn names(
+        &self,
+        context: &ListenContext,
+        saw: &Projects,
+        wait: Duration,
+    ) -> Option<LockedNames> {
+        let Some(port) = &context.past else {
+            return (!Locks::new(None).hides(saw)).then(LockedNames::default);
+        };
+        let saw = saw.clone();
+        let names = self.records.call(port, wait, move |port| {
+            let hidden = Locks::new(Some(port)).hides(&saw);
+            (!hidden).then(|| port.locked_names()).transpose()
+        });
+        names?.ok()?
+    }
+}
+
+/// 이 답이 들은 사람의 말이다. 단추로 고른 말의 글은 프로젝트의 이름이므로 그 단추가 묻던 말이다.
+fn asked(history: &[Said], answer: &Said) -> String {
+    let asked = history
+        .iter()
+        .filter(|it| answer.answers.contains(&it.number));
+    let asked = asked.filter_map(|it| Question::of(history, it));
+    asked.map(|it| it.text).collect::<Vec<_>>().join("\n")
 }
