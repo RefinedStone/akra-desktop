@@ -256,6 +256,7 @@ fn assert_same_as_before(index: &SqliteTalkIndex, scopes: &[&[String]], question
                 let request = TalkSearch {
                     allowed_projects: allowed.to_vec(),
                     terms: terms.clone(),
+                    meaning: None,
                     talks: None,
                     limit,
                     excerpt_chars: 400,
