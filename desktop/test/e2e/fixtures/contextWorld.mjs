@@ -193,7 +193,8 @@ export function createWorld({ gateway, codex }) {
       proxy.close();
       world.disconnect();
       await world.stop();
-      rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+      // Windows 는 막 끝난 프로세스가 있던 폴더를 바로 지우지 못한다.
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     },
   };
   return world;
