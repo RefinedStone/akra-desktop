@@ -83,10 +83,14 @@ it("knows that it is off only after an answer, and asks again by itself after a 
     expect(g.source.getSnapshot()).toBeNull();
     // 그 사이에 켜고 잠갔을 수 있다.
     g.replies[methods.status] = fail;
-    await g.source.refresh();
+    await Promise.all([g.source.refresh(), g.source.refresh()]);
     expect(g.source.getSnapshot()).toBeUndefined();
+    // 이어서 실패해도 한 번만 다시 읽는다.
+    let asked = g.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(g.calls).toHaveLength(asked + 1);
     g.source.dispose();
-    const asked = g.calls.length;
+    asked = g.calls.length;
     await vi.advanceTimersByTimeAsync(60_000);
     expect(g.calls).toHaveLength(asked);
   } finally { vi.useRealTimers(); }
