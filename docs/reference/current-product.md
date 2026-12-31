@@ -1935,6 +1935,8 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   answer, so the first question in a new folder can have no current project.
   Akra then takes no other project as the current one, and says so if it could not keep a decision. A later question
   knows the project.
+  The first call gets at most 10 excerpts and 6,000 characters of input. When the answer is not there, Akra searches once
+  more with other words. Only this second call gets up to 20 more excerpts and 16,000 characters. Each excerpt names its project.
   It gives matching pieces to the bots that build a work, records what each attempt read, and asks before it gives a
   piece of a locked project.
 - When a work is done, its decisions go into the project with the question, the answer, who decided, and the source.

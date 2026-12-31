@@ -1,5 +1,5 @@
-//! 지금 찾은 기록으로 모자란 말은 봇이 낸 검색어로 다시 찾아 한 번 더 듣는다 (plan 65 §2.5, #4591). 잠금과 기록의 상한은 찾기의
-//! 것 그대로이다. 검색어는 찾는 데만 쓰고 봇에게 다시 보내지 않는다.
+//! 지금 찾은 기록으로 모자란 말은 봇이 낸 검색어로 다시 찾아 한 번 더 듣는다 (plan 65 §2.5, #4591). 이때만 토막을 더
+//! 받는다. 잠금은 찾기의 것 그대로이다. 검색어는 찾는 데만 쓰고 봇에게 다시 보내지 않는다.
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -17,6 +17,9 @@ const MAX_TERM_CHARS: usize = 40;
 
 /// 다시 찾을 수 있는 말이 있을 때만 `records::instructions` 의 뒤에 붙인다.
 pub(super) const RULE: &str = " search: 지난 일을 물었는데 records가 모자라 talk로 모른다고 답한 말만 적는다. number에 그 말의 번호를, terms에 다시 찾을 낱말을 적는다. 코드가 사람의 말 대신 terms로만 지난 기록을 찾아 한 번 더 묻는다. 그 일을 이야기할 때 썼을 만한 낱말을 한 칸에 하나씩 8개까지 적는다. 말의 핵심 낱말, 뜻이 같은 다른 낱말, 영어 이름을 함께 적고 조사와 흔한 말은 뺀다. cards나 records로 답했거나, 지난 일을 물은 말이 아니거나, 어느 프로젝트인지 물을 때는 search를 비운다.";
+
+/// 다시 들을 때만 `records::instructions` 의 뒤에 붙인다. 더 주는 토막은 다른 프로젝트의 것일 수 있다.
+pub(super) const MORE: &str = " excerpts에는 여러 프로젝트의 글이 섞여 있다. project가 그 글의 프로젝트이다. 말이 가리키는 프로젝트의 글을 먼저 쓴다. 다른 프로젝트의 글을 한 가지 일로 잇지 않는다. 다른 프로젝트의 글로 답하면 reply에 그 프로젝트의 name을 함께 적는다.";
 
 // 답의 모양이다. 읽는 것은 `again` 이 한다. `///` 로 적으면 봇에게도 간다.
 #[derive(JsonSchema)]
@@ -75,7 +78,7 @@ pub(super) fn again(turn: &Turn, search: &[Value], messages: &[Message]) -> Term
     again
 }
 
-/// 찾을 때만 검색어를 더하는 맥락이다. 나머지는 그대로 전한다.
+/// 찾을 때만 검색어를 더하고 토막을 더 받는 맥락이다. 나머지는 그대로 전한다.
 /// shortcut: `Reader::read` 가 검색어를 받지 않아 port 를 감싼다. `records.rs` 의 다른 고침이 합쳐지면 인자로 바꾼다.
 struct Wider {
     past: Arc<dyn ProjectContextPort>,
@@ -98,8 +101,10 @@ pub(super) fn wider(
 impl ProjectContextPort for Wider {
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {
         // 검색어를 내지 않은 말은 처음처럼 그 말의 낱말로 찾는다.
-        let terms = self.terms.get(&request.query).cloned().unwrap_or_default();
-        self.past.find(FindRequest { terms, ..request })
+        let Some(terms) = self.terms.get(&request.query).cloned() else {
+            return self.past.find(request);
+        };
+        self.past.find_more(FindRequest { terms, ..request })
     }
     fn find_more(&self, request: FindRequest) -> ContextResult<FindResponse> {
         self.past.find_more(request)

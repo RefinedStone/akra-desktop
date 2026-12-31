@@ -57,7 +57,9 @@ impl AkraWorkBotPort for Bot {
         assert_eq!(fields["reply"]["minLength"], 1);
         assert_eq!(fields["reply"]["pattern"], r"\S");
         assert_eq!(fields["heard"]["minItems"], 1);
-        assert!(r.data.chars().count() <= 6000);
+        // 다시 들을 때만 더 받는다.
+        let second = r.instructions.contains("여러 프로젝트의 글이 섞여 있다");
+        assert!(r.data.chars().count() <= if second { 16_000 } else { 6000 });
         let data: Value = serde_json::from_str(r.data)?;
         let cards = data["cards"].as_array().unwrap();
         assert!(cards.len() <= 10 && cards.iter().all(|c| c.to_string().chars().count() <= 300));
