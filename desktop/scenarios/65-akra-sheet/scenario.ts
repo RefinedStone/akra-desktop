@@ -17,7 +17,7 @@ export const scenario: Scenario = {
   ],
   answer: (method) => {
     // The settings dialog may inspect availability; this fixture never exposes an engine or account.
-    if (method === "akra/engines/read") return { error: { code: -32601, message: "unsupported in this fixture" } };
+    if (method === "akra/engines/read" || method === "akra/project/status") return { error: { code: -32601, message: "unsupported in this fixture" } };
     if (method === "model/list") return { result: { data: [], nextCursor: null } };
     if (method === "config/read") return { result: { config: {}, origins: {}, layers: [] } };
     return undefined;
