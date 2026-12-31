@@ -526,7 +526,7 @@ impl ListenService {
             return Ok(vec![]);
         };
         let picked: Vec<_> = questions.iter().filter_map(Question::pick).collect();
-        let root = context.repository.as_ref().ok().map(|r| &r.workspace);
+        let root = context.repository.as_ref().ok().map(|r| &r.workspace.0);
         let folders = context.workspace.iter().chain(root).cloned().collect();
         let port = search::wider(port, terms);
         match self.records.read(&port, wait, folders, questions) {
@@ -796,6 +796,7 @@ impl ListenService {
             Work {
                 id: format!("said-{}", turn.heard[0]),
                 version: 0,
+                project_id: None,
                 project: context.project.clone(),
                 repository: context.repository.clone().ok(),
                 goal: goal.clone(),

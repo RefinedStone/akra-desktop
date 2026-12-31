@@ -68,12 +68,12 @@ impl AkraWorkKernelPort for AkraWorkKernelAdapter {
             attempt_id: request.attempt_id.to_owned(),
             title: request.title.to_owned(),
             task: request.task.to_owned(),
-            base_branch: request.repository.base_branch.clone(),
+            base_branch: request.repository.base_branch.0.clone(),
             start_commit_sha: request.start_commit_sha.map(str::to_owned),
             seen_projects: request.seen_projects.to_vec(),
             granted_projects: request.granted_projects.to_vec(),
         };
-        let sent = (self.connect)(&request.repository.workspace).and_then(|kernel| {
+        let sent = (self.connect)(&request.repository.workspace.0).and_then(|kernel| {
             let payload = serde_json::to_value(&command)?;
             anyhow::ensure!(
                 !request.cancel.load(std::sync::atomic::Ordering::Acquire),
@@ -114,7 +114,7 @@ impl AkraWorkKernelPort for AkraWorkKernelAdapter {
         let query = KernelQuery::HandedWork {
             attempt_id: attempt_id.to_owned(),
         };
-        let answer = (self.connect)(&repository.workspace)?
+        let answer = (self.connect)(&repository.workspace.0)?
             .query(serde_json::to_value(&query)?, false)
             .context("the kernel did not answer about the handed work")?;
         let KernelQueryAnswer::HandedWork {
@@ -132,7 +132,7 @@ impl AkraWorkKernelPort for AkraWorkKernelAdapter {
             HandedWorkState::Waiting => KernelWork::Waiting,
             HandedWorkState::Running => KernelWork::Running,
             HandedWorkState::Pull { number, head_sha } => KernelWork::Pull(PullRef {
-                repository_id: repository.id.clone(),
+                repository_id: repository.id.0.clone(),
                 number,
                 head_sha,
             }),

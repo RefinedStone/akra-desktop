@@ -209,7 +209,7 @@ fn write(
     {
         chunk.pull = Some(pull.clone());
     }
-    let base = work.repository.as_ref().map(|it| it.base_branch.as_str());
+    let base = work.repository.as_ref().map(|it| it.base_branch.0.as_str());
     let (result, line, target) = seen(observed, pull, base);
     attempt.state = if result == ReceiptResult::Done {
         AttemptState::Passed

@@ -130,7 +130,7 @@ fn say(db: &SqliteAkraWorkStore, text: &str) {
 fn context(past: Option<Arc<dyn ProjectContextPort>>) -> ListenContext {
     let w = work();
     ListenContext {
-        workspace: w.repository.as_ref().map(|r| r.workspace.clone()),
+        workspace: w.repository.as_ref().map(|r| r.workspace.0.clone()),
         repository: Ok(w.repository.unwrap()),
         project: w.project,
         budget: w.budget,
@@ -1151,7 +1151,7 @@ fn changing_a_question_during_delegation_does_not_delegate_the_replacement() {
         service
             .drain(
                 &ListenContext {
-                    workspace: w.repository.as_ref().map(|r| r.workspace.clone()),
+                    workspace: w.repository.as_ref().map(|r| r.workspace.0.clone()),
                     repository: Ok(w.repository.clone().unwrap()),
                     project: w.project.clone(),
                     budget: w.budget.clone(),

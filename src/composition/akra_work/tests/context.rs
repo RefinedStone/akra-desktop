@@ -197,7 +197,7 @@ async fn the_bot_that_builds_gets_the_piece_and_the_ledger_keeps_what_it_read() 
 
     let mut work = cycle::work("w-1", &[("c-1", &[])]);
     work.chunks[0].task = "환불 안내를 화면에 보인다".into();
-    work.repository.as_mut().unwrap().workspace = context.folder("sample-booking");
+    work.repository.as_mut().unwrap().workspace = context.folder("sample-booking").into();
     let mut world = World::cycling(vec![work]);
     world.context = Some(port.clone());
     world.restart();
@@ -288,7 +288,7 @@ fn a_work_that_finished_before_the_context_was_on_is_given_back_once() {
     put_said(&ledger, Speaker::Akra, "적었습니다", vec![refund]);
     let mut work = cycle::work("w-1", &[("c-1", &[])]);
     work.stage = WorkStage::Done;
-    work.repository.as_mut().unwrap().workspace = context.folder("sample-booking");
+    work.repository.as_mut().unwrap().workspace = context.folder("sample-booking").into();
     let sample = work.decisions[0].clone();
     let refund_answer = decision(&sample, "d-refund", DecidedBy::Person, "전액 환불한다");
     let mut unread = decision(&sample, "d-code", DecidedBy::Research, "이미 있다");
@@ -391,7 +391,7 @@ async fn two_equal_choices_keep_their_own_words_after_the_listener_confirms_them
     let folder = context.folder("sample-booking");
     let mut work = cycle::work("w-1", &[]);
     work.stage = WorkStage::Deciding;
-    work.repository.as_mut().unwrap().workspace = folder.clone();
+    work.repository.as_mut().unwrap().workspace = folder.clone().into();
     let sample = work.decisions[0].clone();
     work.decisions = ["d-one", "d-two"]
         .map(|id| decision(&sample, id, DecidedBy::Research, "아직 모른다"))

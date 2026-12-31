@@ -1052,7 +1052,7 @@ fn has_secret(project: &Project) -> bool {
     for place in &project.places {
         fields.push(place_path(place));
         if let ProjectPlace::Repository { repository_id, .. } = place {
-            fields.push(repository_id);
+            fields.push(&repository_id.0);
         }
     }
     fields

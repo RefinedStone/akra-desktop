@@ -117,7 +117,7 @@ impl World {
         context.state.lock().unwrap().listed.projects[0]
             .project
             .places = vec![ProjectPlace::Folder {
-            path: world.work().repository.unwrap().workspace,
+            path: world.work().repository.unwrap().workspace.0,
         }];
         world.run();
         world.between(role, skip, &context, change);
@@ -171,7 +171,7 @@ fn no_reader_or_reviewer_gets_what_was_written_with_an_answer_that_is_hidden_now
             context.state.lock().unwrap().listed.projects[0]
                 .project
                 .places = vec![ProjectPlace::Folder {
-                path: world.work().repository.unwrap().workspace,
+                path: world.work().repository.unwrap().workspace.0,
             }];
             world.run();
             assert!(world.said()[0].contains(secret), "{name}");
@@ -799,7 +799,7 @@ fn a_task_whose_writer_saw_its_own_project_names_it_too() {
     for enabled in [true, false] {
         let (answer, copy, _) = COPIES[3];
         let (world, context) = World::planned(Engine::Codex, answer, copy);
-        let path = world.work().repository.unwrap().workspace;
+        let path = world.work().repository.unwrap().workspace.0;
         {
             let mut state = context.state.lock().unwrap();
             state.listed.projects[0].project.places = vec![ProjectPlace::Folder { path }];

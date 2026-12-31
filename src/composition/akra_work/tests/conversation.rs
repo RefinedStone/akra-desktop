@@ -131,7 +131,7 @@ async fn an_answer_commits_its_speech_decision_and_question_together() {
     assert_eq!(spoken.work_id.as_deref(), Some(work.id.as_str()));
     assert_eq!(
         spoken.workspace,
-        work.repository.as_ref().map(|r| r.workspace.clone())
+        work.repository.as_ref().map(|r| r.workspace.0.clone())
     );
     let answered = &snapshot
         .works

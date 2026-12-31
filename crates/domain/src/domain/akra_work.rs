@@ -10,8 +10,11 @@ pub mod observation;
 pub mod pull_facts;
 pub mod pull_link;
 pub mod pull_merge;
+pub mod repository;
 pub mod routing;
+pub mod share;
 pub mod sheet;
+pub mod speech;
 
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +31,9 @@ pub struct Work {
     pub version: u64,
     /// 화면에 보이는 프로젝트의 이름이다.
     pub project: String,
+    /// 옛 일은 이름이 맞아도 프로젝트에 잇지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<speech::ProjectKey>,
     /// 저장소가 없는 일 (바깥 조사) 이면 없다.
     pub repository: Option<WorkRepository>,
     pub goal: String,
@@ -49,11 +55,11 @@ pub struct Work {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkRepository {
     /// 저장소의 고유 id 이다. 이름이 바뀌어도 같다. 안을 해석하지 않는다.
-    pub id: String,
+    pub id: repository::GithubRepositoryId,
     /// 이 컴퓨터의 폴더이다.
-    pub workspace: String,
+    pub workspace: repository::WorkFolder,
     /// 합쳐도 되는 개발 브랜치이다.
-    pub base_branch: String,
+    pub base_branch: repository::BaseBranch,
 }
 
 /// 일의 고비이다. 한 장의 구성은 이것과 사용자의 말에만 바뀐다.

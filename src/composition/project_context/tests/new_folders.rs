@@ -33,7 +33,7 @@ impl World {
         for (at, folder) in folders.iter().enumerate() {
             let mut work: Work = serde_json::from_value(sample.clone()).unwrap();
             (work.id, work.version) = (format!("w-new-{at}"), 0);
-            work.repository.as_mut().unwrap().workspace = folder.to_string();
+            work.repository.as_mut().unwrap().workspace = folder.to_string().into();
             ledger.save(&mut work, WorkChange::default()).unwrap();
         }
         self.context().connect_said(Arc::new(ledger));

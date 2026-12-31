@@ -808,7 +808,7 @@ impl CycleService<'_> {
             && pull.number == built.pull.number
             && repository
                 .as_ref()
-                .is_some_and(|repository| repository.base_branch == pull.base_branch);
+                .is_some_and(|repository| repository.base_branch.0 == pull.base_branch);
         let act = match &read.merge_sha {
             _ if !ours => Act::Ask(format!(
                 "PR #{} 이 이 일의 개발 브랜치가 아닌 곳에 합쳐졌습니다. 어떻게 할지 말씀해 주세요.",

@@ -40,7 +40,7 @@ impl Fixture {
     }
 
     fn read_at(&self, revision: &str, path: &str) -> Option<PinnedFile> {
-        let folder = &self.repository.workspace;
+        let folder = &self.repository.workspace.0;
         let read = GitAkraWorkCodeAdapter.read_at(folder, revision, path);
         read.unwrap()
     }
@@ -127,7 +127,7 @@ fn a_folder_that_is_not_the_repository_is_an_error_and_not_an_empty_repository()
     let mut fixture = Fixture::new();
     fixture.write("app/a.rs", b"a\n");
     fixture.commit();
-    fixture.repository.workspace.push_str("/app");
+    fixture.repository.workspace.0.push_str("/app");
     assert!(GitAkraWorkCodeAdapter.paths(&fixture.repository).is_err());
 }
 
@@ -182,7 +182,7 @@ fn nothing_outside_the_commit_and_no_loose_revision_is_read() {
         "origin/",
         "--all",
     ] {
-        let folder = &fixture.repository.workspace;
+        let folder = &fixture.repository.workspace.0;
         let read = GitAkraWorkCodeAdapter.read_at(folder, revision, "app/a.rs");
         assert!(read.is_err(), "{revision}");
     }

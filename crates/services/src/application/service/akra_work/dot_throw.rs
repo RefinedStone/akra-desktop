@@ -371,7 +371,7 @@ impl Materials {
 
 fn current_project(work: &Work, listed: &ListResponse) -> Option<String> {
     // WorkRepository.id 는 GitHub 의 id 이다. 로컬 저장소 식별자와 같다고 보지 않는다.
-    let root = &work.repository.as_ref()?.workspace;
+    let root = &work.repository.as_ref()?.workspace.0;
     let projects = listed.projects.iter().map(|it| &it.project);
     project_at(projects, &[root]).map(|project| project.id.clone())
 }
@@ -1658,7 +1658,7 @@ fn first_text(
     };
     let plain = format!(
         "{}\n{title}{task}{keeps}\n{}",
-        work.project, repository.base_branch
+        work.project, repository.base_branch.0
     );
     if protected_text(&plain, &work.decisions) {
         return Err(DotThrowError::LockedText);
@@ -1670,7 +1670,7 @@ fn first_text(
          작업 브랜치의 이름은 `{}` 로 해 주세요.\n\n\
          Codex 를 부르지 말고 자체 서브에이전트로 해 주세요.",
         work.project,
-        repository.base_branch,
+        repository.base_branch.0,
         work_branch(attempt_id),
     );
     checked(text)

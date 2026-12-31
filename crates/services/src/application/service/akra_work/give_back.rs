@@ -222,7 +222,7 @@ impl GiveBackService<'_> {
                     (PieceAuthor::Person {}, vec![source], said.at, Some(said.at))
                 }
                 DecidedBy::Research => {
-                    let branch = &work.repository.as_ref()?.base_branch;
+                    let branch = &work.repository.as_ref()?.base_branch.0;
                     let paths = decision.source.iter().flat_map(|it| it.split(", "));
                     let files = paths.map(|it| (SourceKind::File, format!("origin/{branch}:{it}")));
                     (bot(work), files.collect(), self.now, None)
@@ -388,7 +388,7 @@ pub(super) fn may_read(
 }
 
 pub(super) fn project_of<'a>(work: &Work, listed: &'a ListResponse) -> Option<&'a Project> {
-    let root = &work.repository.as_ref()?.workspace;
+    let root = &work.repository.as_ref()?.workspace.0;
     project_at(listed.projects.iter().map(|it| &it.project), &[root])
 }
 

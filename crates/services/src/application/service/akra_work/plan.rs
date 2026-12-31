@@ -428,7 +428,7 @@ impl PlanService<'_> {
             text,
             at: (self.now)(),
             work_id: Some(work.id.clone()),
-            workspace: work.repository.as_ref().map(|it| it.workspace.clone()),
+            workspace: work.repository.as_ref().map(|it| it.workspace.0.clone()),
             answers: Vec::new(),
         }
     }

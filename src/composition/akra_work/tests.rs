@@ -370,7 +370,7 @@ impl World {
                     } else {
                         workspace
                     }
-                    .to_owned(),
+                    .into(),
                     base_branch: if branch_changed.load(Ordering::SeqCst) {
                         "release"
                     } else {

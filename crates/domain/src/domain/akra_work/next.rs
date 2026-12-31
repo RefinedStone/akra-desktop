@@ -81,7 +81,7 @@ fn current(work: &Work, attempt: &Attempt, progress: &Progress<'_>) -> bool {
                 && work
                     .repository
                     .as_ref()
-                    .is_some_and(|repo| repo.id == pull.repository_id)
+                    .is_some_and(|repo| repo.id.0 == pull.repository_id)
                 && attempt
                     .linked
                     .as_ref()

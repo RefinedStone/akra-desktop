@@ -283,7 +283,7 @@ impl ProjectContext {
             }
             let works = ledger.works()?;
             let repositories = works.iter().filter_map(|work| work.repository.as_ref());
-            let folders = repositories.map(|it| it.workspace.as_str()).collect();
+            let folders = repositories.map(|it| it.workspace.0.as_str()).collect();
             anyhow::Ok(self.collect.new_folders(&folders)?)
         };
         look().unwrap_or_else(|error| {

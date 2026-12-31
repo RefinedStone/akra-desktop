@@ -491,7 +491,7 @@ fn belongs_elsewhere(
     let ProjectPlace::Repository { repository_id, .. } = place else {
         return Ok(false);
     };
-    let id = project_id_of(repository_id);
+    let id = project_id_of(&repository_id.0);
     let query = "SELECT payload FROM forgotten WHERE project_id=?1";
     if !rows::<ForgottenProject>(tx, query, [&id])?.is_empty() {
         return Ok(true);
@@ -511,7 +511,7 @@ fn forget_repository(
 ) -> Result<()> {
     if let ProjectPlace::Repository { repository_id, .. } = place {
         let same = ForgottenProject {
-            project_id: project_id_of(repository_id),
+            project_id: project_id_of(&repository_id.0),
             ..forgotten.clone()
         };
         tx.execute(

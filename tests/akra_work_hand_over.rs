@@ -168,7 +168,7 @@ struct Kernel {
 
 impl AkraWorkKernelPort for Kernel {
     fn hand_over(&self, request: AkraWorkHandOver<'_>) -> HandOverOutcome {
-        assert_eq!(request.repository.base_branch, "dev");
+        assert_eq!(request.repository.base_branch.0, "dev");
         self.sent.lock().unwrap().push(request.task.into());
         if let Some(context) = &self.context {
             let state = context.state.lock().unwrap();

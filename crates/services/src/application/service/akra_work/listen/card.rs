@@ -18,7 +18,7 @@ pub(super) struct Progress {
 
 fn linked(work: &Work, chunk: &Chunk) -> Option<u64> {
     let pull = chunk.pull.as_ref()?;
-    (pull.repository_id == work.repository.as_ref()?.id).then_some(pull.number)
+    (pull.repository_id == work.repository.as_ref()?.id.0).then_some(pull.number)
 }
 
 // Stopping keeps linked PRs as history. Never bring back retired,

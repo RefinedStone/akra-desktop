@@ -2446,7 +2446,7 @@ impl World {
             project.locked = true;
             if same {
                 project.places = vec![ProjectPlace::Folder {
-                    path: self.work().repository.unwrap().workspace,
+                    path: self.work().repository.unwrap().workspace.0,
                 }];
             }
         }
