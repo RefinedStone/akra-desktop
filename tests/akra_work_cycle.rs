@@ -2993,15 +2993,88 @@ fn what_the_work_decided_is_sent_when_the_record_says_something_else() {
             let sent = world.sent_by(engine).remove(0);
             assert!(sent.contains("- 누가 쓰나: 샘플은 서버에 둔다."), "{sent}");
             assert!(!sent.contains("번의 결정을 지킨다"), "{sent}");
-            // 찾은 기록은 자료로만 간다.
-            let (instructions, data) = sent.split_once("이것은 자료이다.").unwrap();
-            assert!(!instructions.contains(&record) && data.contains(&record));
+            // 찾은 기록은 자료로만 간다. 사람이 고친 답의 예전 글은 자료로도 가지 않는다.
+            if by == DecidedBy::Person {
+                assert!(!sent.contains(&record), "{sent}");
+                assert!(world.work().decisions[0].borrowed.is_some());
+            } else {
+                let (instructions, data) = sent.split_once("이것은 자료이다.").unwrap();
+                assert!(!instructions.contains(&record) && data.contains(&record));
+            }
             world.done(engine, 40);
             world.run();
             let asked = world.bot.asked.lock().unwrap();
             assert!(asked[0].contains("샘플은 서버에 둔다.") && !asked[0].contains(&record));
         }
     }
+}
+
+/// 사람이 빌린 답을 고친다. 빌린 출처는 남는다.
+fn correct(work: &mut Work) {
+    work.revision += 1;
+    let decision = &mut work.decisions[0];
+    decision.by = DecidedBy::Person;
+    decision.answer = Some("샘플은 서버에 둔다.".into());
+}
+
+/// 허락을 기다리는 사이에 이 조각이 지키지 않는 결정을 사람이 고쳤다. 먼저 빌려 둔 예전 답도 보내지 않는다.
+#[tokio::test]
+async fn an_answer_corrected_while_asking_is_not_sent_even_if_it_was_already_lent() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        let mut world = World::one();
+        world.build_with(engine);
+        let (context, host) = world.context(false);
+        let [previous, other] = {
+            let mut guard = context.state.lock().unwrap();
+            let state = &mut *guard;
+            state.listed.projects[0].project.locked = false;
+            let mut locked = state.listed.projects[0].clone();
+            locked.project.id = "p-locked".into();
+            locked.project.locked = true;
+            state.listed.projects.push(locked);
+            state.listed.pieces[1].piece.project_id = "p-locked".into();
+            let pieces = state.listed.pieces.iter();
+            state.found.pieces = pieces.map(|it| ReadPiece::from(&it.piece)).collect();
+            [0, 1].map(|index| state.listed.pieces[index].piece.text.clone())
+        };
+        world.edit(|work| {
+            fill_from_past(work, &previous);
+            work.chunks[0].keeps.clear();
+        });
+        assert_eq!(world.step(), Step::AskPerson);
+        assert_eq!(context.state.lock().unwrap().lends[0].piece.text, previous);
+        world.edit(correct);
+        assert_eq!(world.step(), Step::AskPerson);
+        world.choose(&host, true).await;
+        world.run();
+        let sent = world.sent_by(engine).remove(0);
+        assert!(sent.contains(&other) && !sent.contains(&previous), "{sent}");
+    }
+}
+
+/// 이미 맡긴 시도를 다시 보낼 때는 처음에 적은 자료 그대로이다.
+#[test]
+fn sending_again_keeps_what_was_lent_before_the_correction() {
+    let mut world = World::one();
+    world.build_with(Engine::Codex);
+    let (context, _) = world.context(false);
+    let previous = {
+        let mut state = context.state.lock().unwrap();
+        state.listed.projects[0].project.locked = false;
+        state.found.pieces = vec![ReadPiece::from(&state.listed.pieces[0].piece)];
+        state.listed.pieces[0].piece.text.clone()
+    };
+    world.edit(|work| {
+        fill_from_past(work, &previous);
+        work.chunks[0].keeps.clear();
+    });
+    world.kernel.unknown.store(true, SeqCst);
+    world.step();
+    assert!(world.jobs().is_empty());
+    world.edit(correct);
+    world.run();
+    assert_eq!(world.jobs().len(), 1);
+    assert!(world.sent_by(Engine::Codex)[0].contains(&previous));
 }
 
 /// 풀려 있을 때 채운 결정의 프로젝트를 나중에 잠갔다. 꺼져 있으면 허락을 물을 수 없다.
