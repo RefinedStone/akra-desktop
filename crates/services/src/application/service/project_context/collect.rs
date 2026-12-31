@@ -739,6 +739,15 @@ impl ProjectContextCollectService {
         let found = self.places.projects(&all);
         let saved = self.store.projects().map_err(storage)?;
         let markers = self.store.forgotten().map_err(storage)?;
+        // A folder or an identity that was forgotten wins over every project that has it.
+        let found = found.into_iter().map(|it| {
+            let is_it = |id: &String| it.old_ids.contains(id) || it.project.id == *id;
+            let gone = markers.iter().any(|marker| is_it(&marker.project_id));
+            let project = known(&saved, &it.project).unwrap_or(&it.project);
+            let project = (!gone).then(|| project.clone());
+            (it, project)
+        });
+        let found: Vec<_> = found.collect();
         let checkpoints = self.index.checkpoints().map_err(storage)?;
         let mut checkpoints: BTreeMap<_, _> = checkpoints
             .into_iter()
@@ -749,7 +758,8 @@ impl ProjectContextCollectService {
             let provider = self.sources[source].provider;
             let key = source_key(provider, &talk.id);
             let checkpoint = checkpoints.remove(&key);
-            let here = found.iter().find(|it| it.folders.contains(&talk.cwd));
+            let here = found.iter().find(|it| it.0.folders.contains(&talk.cwd));
+            let owner = here.and_then(|(_, project)| project.as_ref());
             let project = if let Some(checkpoint) = &checkpoint {
                 // Never reassign, including when the assigned project is now missing or forgotten.
                 saved
@@ -759,20 +769,14 @@ impl ProjectContextCollectService {
                     })
                     .cloned()
             } else {
-                here.and_then(|it| {
-                    let was_forgotten = || {
-                        let mut old_ids = it.old_ids.iter();
-                        old_ids.any(|id| forgotten(&markers, id, &key))
-                    };
-                    let known = known(&saved, &it.project).cloned();
-                    known.or_else(|| (!was_forgotten()).then(|| it.project.clone()))
-                })
+                owner.cloned()
             };
             let Some(project) = project else { continue };
             if forgotten(&markers, &project.id, &key) || has_secret(&project) {
                 continue;
             }
-            let places = here.map_or_else(Vec::new, |it| learned(&project, &it.project));
+            let places = here.filter(|_| owner.is_some_and(|owner| owner.id == project.id));
+            let places = places.map_or_else(Vec::new, |(it, _)| learned(&project, &it.project));
             entries.push(Entry {
                 source,
                 talk,
@@ -881,18 +885,20 @@ fn same_repository(a: &ProjectPlace, b: &ProjectPlace) -> bool {
 }
 
 /// The project of the ledger that is this repository. A moved one has another path, and one that was saved before it had an
-/// identity has another id.
+/// identity has another id. So a folder or an identity can fit two projects: then the locked one wins.
 fn known<'a>(saved: &'a [Project], found: &Project) -> Option<&'a Project> {
-    let with = |same: fn(&ProjectPlace, &ProjectPlace) -> bool| {
-        let is = |old: &&Project| {
-            let mut places = old.places.iter();
-            places.any(|a| found.places.iter().any(|b| same(a, b)))
-        };
-        saved.iter().find(is)
+    let same_id = |old: &&Project| old.id == found.id;
+    let has = |old: &Project, same: fn(&ProjectPlace, &ProjectPlace) -> bool| {
+        let mut places = old.places.iter();
+        places.any(|own| found.places.iter().any(|place| same(own, place)))
     };
-    let same_id = saved.iter().find(|old| old.id == found.id);
-    let moved = same_id.or_else(|| with(same_repository));
-    moved.or_else(|| with(|a, b| place_path(a) == place_path(b)))
+    let moved = |old: &&Project| has(old, same_repository);
+    let same_path = |old: &&Project| has(old, |own, place| place_path(own) == place_path(place));
+    let locked = |old: &&Project| old.locked && (same_id(old) || moved(old) || same_path(old));
+    let first = saved.iter().find(locked);
+    let first = first.or_else(|| saved.iter().find(same_id));
+    let first = first.or_else(|| saved.iter().find(moved));
+    first.or_else(|| saved.iter().find(same_path))
 }
 
 /// The identity of a repository that was known by its path only, or another path of a known identity. Another repository at a

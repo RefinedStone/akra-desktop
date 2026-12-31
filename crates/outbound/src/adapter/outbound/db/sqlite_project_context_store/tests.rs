@@ -310,11 +310,15 @@ fn adding_projects_leaves_what_the_person_changed() {
     let changed = Project {
         name: "사람이 고친 이름".into(),
         aliases: vec!["사람이 부르는 이름".into()],
-        places: vec![],
         locked: true,
         ..project("a")
     };
-    store.save_project(&changed, 0).unwrap();
+    // 사람의 화면이 읽은 뒤에 모으기가 더한 자리는 남는다.
+    let before_places = Project {
+        places: vec![],
+        ..changed.clone()
+    };
+    store.save_project(&before_places, 0).unwrap();
 
     let found = Project {
         generation: 7,
@@ -352,7 +356,7 @@ fn a_place_is_added_once_and_only_to_a_project_that_is_there() {
         store.add_place("a", place).unwrap();
     }
     let a = Project {
-        places: vec![project("a").places[0].clone(), learned, moved.clone()],
+        places: vec![project("a").places[0].clone(), learned, moved],
         locked: true,
         ..project("a")
     };
@@ -363,19 +367,68 @@ fn a_place_is_added_once_and_only_to_a_project_that_is_there() {
         secret,
         Err(ProjectContextStoreError::SecretInText)
     ));
-    // `a` 가 아는 저장소의 프로젝트가 따로 있다. `a` 를 잊어도 그것은 남는다.
+}
+
+/// `b` 는 자리로, `c` 는 `id` 로 자기 저장소를 안다. 잠긴 `d` 만 그것을 함께 배운다.
+#[test]
+fn an_identity_of_two_projects_belongs_to_the_forgotten_one_and_then_to_the_locked_one() {
+    let home = Home::new();
+    let store = home.enabled();
     let id_of_c = project_id_of("저장소-c");
+    let folder_only = |id: &str| Project {
+        places: project(id).places.split_off(1),
+        ..project(id)
+    };
     let c = Project {
         id: id_of_c.clone(),
-        ..project("c")
+        ..folder_only("c")
     };
-    store.add_projects(std::slice::from_ref(&c)).unwrap();
-    store.add_place("a", &c.places[0]).unwrap();
-    store.forget("a", 0, &[]).unwrap();
-    store.add_place("a", &moved).unwrap();
-    assert_eq!(store.projects().unwrap(), [project("b"), c]);
-    let mut forgotten = store.forgotten().unwrap().into_iter();
-    assert!(forgotten.all(|it| it.project_id != id_of_c));
+    store.add_projects(&[c.clone(), folder_only("d")]).unwrap();
+    store.configure(true, &ids(&["d"]), false).unwrap();
+    let [of_b, of_c] = ["b", "c"].map(|id| project(id).places[0].clone());
+    for id in ["a", "d"] {
+        store.add_place(id, &of_b).unwrap();
+        store.add_place(id, &of_c).unwrap();
+    }
+    assert_eq!(store.project("a").unwrap(), Some(project("a")));
+    let places = store.project("d").unwrap().unwrap().places;
+    assert_eq!(places[1..], [of_b.clone(), of_c]);
+
+    // 잊은 `d` 의 저장소는 `b` 가 옮긴 폴더에서도 배우지 않는다. 장부에 따로 있는 `c` 는 잊지 않는다.
+    store.forget("d", 0, &[]).unwrap();
+    let forgotten = store.forgotten().unwrap().into_iter();
+    let forgotten: Vec<_> = forgotten.map(|it| it.project_id).collect();
+    assert_eq!(forgotten, ["d".to_owned(), project_id_of("저장소-b")]);
+    let moved = ProjectPlace::Repository {
+        repository_id: "저장소-b".into(),
+        workspace: "/옮긴/b".into(),
+    };
+    store.add_place("b", &moved).unwrap();
+    let all = [project("a"), project("b"), c];
+    assert_eq!(store.projects().unwrap(), all);
+}
+
+/// 잠근 직후에 잊으면 식별자는 잊은 뒤에 온다.
+#[test]
+fn an_identity_that_comes_after_a_forget_is_forgotten_too() {
+    let home = Home::new();
+    let store = home.open();
+    let folder = Project {
+        places: project("a").places.split_off(1),
+        ..project("a")
+    };
+    store.add_projects(&[folder]).unwrap();
+    store.configure(true, &[], false).unwrap();
+    let forgotten = store.forget("a", 0, &ids(&["codex:대화-1"])).unwrap();
+    assert_eq!(store.forgotten().unwrap(), [forgotten.clone()]);
+    for _ in 0..2 {
+        store.add_place("a", &project("a").places[0]).unwrap();
+        let both = [forgotten.clone(), marker_of_the_repository(&forgotten)];
+        assert_eq!(home.open().forgotten().unwrap(), both);
+    }
+    store.add_place("모름", &project("b").places[0]).unwrap();
+    assert_eq!(store.forgotten().unwrap().len(), 2);
+    assert!(store.projects().unwrap().is_empty());
 }
 
 #[test]

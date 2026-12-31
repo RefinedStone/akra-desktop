@@ -35,9 +35,11 @@ pub trait ProjectContextStorePort: Send + Sync {
     /// 장부에 없는 프로젝트만 넣고, 있는 행은 건드리지 않는다. 모으기 (M16) 의 늦은 쓰기가 사람이 방금 건 잠금을 풀지 못한다.
     /// 잊은 프로젝트도 넣지 않는다. 처음 세대로 다시 넣으면 잊기 전에 시작한 쓰기가 통과한다.
     fn add_projects(&self, projects: &[Project]) -> StoreResult<()>;
+    /// 자리는 장부의 것을 그대로 둔다. 부르는 쪽이 읽은 뒤에 모으기가 더했을 수 있다.
     fn save_project(&self, project: &Project, expected_generation: u64) -> StoreResult<()>;
-    /// 자리 하나를 더한다. 경로만 알던 저장소의 식별자이면 그 경로의 자리를 바꾼다. 잠금은 지금의 것을 그대로 두고, 잊은
-    /// 프로젝트에는 적지 않는다.
+    /// 자리 하나를 더한다. 경로만 알던 저장소의 식별자이면 그 경로의 자리를 바꾼다. 잠금은 지금의 것을 그대로 둔다.
+    /// 잊은 식별자는 더하지 않고, 다른 프로젝트가 아는 식별자는 잠긴 프로젝트에만 더한다. 잊은 프로젝트이면 그 식별자도 잊은
+    /// 것으로 적는다.
     fn add_place(&self, project_id: &str, place: &ProjectPlace) -> StoreResult<()>;
     /// `allowed_projects` 는 `TalkSearch` 의 것과 같다: 비어 있으면 결과도 비어 있다.
     fn pieces(&self, allowed_projects: &[String]) -> StoreResult<Vec<Piece>>;

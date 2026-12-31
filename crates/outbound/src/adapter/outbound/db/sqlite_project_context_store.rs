@@ -145,21 +145,29 @@ impl ProjectContextStorePort for SqliteProjectContextStore {
     /// 장부에 있는 프로젝트만 고친다. 새 프로젝트는 `add_projects` 로 넣는다.
     fn save_project(&self, project: &Project, expected_generation: u64) -> StoreResult<()> {
         self.write(|tx| {
-            ensure_generation(tx, &project.id, expected_generation)?;
             ensure!(
                 project.generation == expected_generation,
                 ProjectContextStoreError::Stale
             );
-            update_project(tx, project)
+            let current = read_project(tx, &project.id)?;
+            let current = current.filter(|it| it.generation == expected_generation);
+            let places = current.ok_or(ProjectContextStoreError::Stale)?.places;
+            let project = project.clone();
+            update_project(tx, &Project { places, ..project })
         })
     }
 
     fn add_place(&self, project_id: &str, place: &ProjectPlace) -> StoreResult<()> {
         self.write(|tx| {
-            let project = read_project(tx, project_id)?;
-            let Some(mut project) = project.filter(|it| !it.places.contains(place)) else {
-                return Ok(());
+            let Some(mut project) = read_project(tx, project_id)? else {
+                // 식별자를 만드는 동안 사람이 잊었다.
+                let marker = "SELECT payload FROM forgotten WHERE project_id=?1";
+                let forgotten = rows(tx, marker, [project_id])?.pop();
+                return forgotten.map_or(Ok(()), |it| forget_repository(tx, &it, place));
             };
+            if project.places.contains(place) || belongs_elsewhere(tx, &project, place)? {
+                return Ok(());
+            }
             let is_path_of_it = |own: &&mut ProjectPlace| {
                 matches!((&**own, place), (ProjectPlace::Folder { path }, ProjectPlace::Repository { workspace, .. }) if path == workspace)
             };
@@ -455,6 +463,48 @@ fn write_lends(
     Ok(())
 }
 
+/// 식별자 하나가 둘에 맞으면 잊은 쪽이 먼저이고 그다음은 잠긴 쪽이다. 그래서 잊은 식별자는 아무도 배우지 않고, 다른
+/// 프로젝트가 아는 것은 잠긴 프로젝트만 배운다.
+fn belongs_elsewhere(
+    tx: &Transaction<'_>,
+    project: &Project,
+    place: &ProjectPlace,
+) -> Result<bool> {
+    let ProjectPlace::Repository { repository_id, .. } = place else {
+        return Ok(false);
+    };
+    let id = project_id_of(repository_id);
+    let query = "SELECT payload FROM forgotten WHERE project_id=?1";
+    if !rows::<ForgottenProject>(tx, query, [&id])?.is_empty() {
+        return Ok(true);
+    }
+    let query = "SELECT payload FROM projects WHERE id<>?1";
+    let others: Vec<Project> = rows(tx, query, [&project.id])?;
+    let knows = |own: &ProjectPlace| matches!(own, ProjectPlace::Repository { repository_id: own, .. } if own == repository_id);
+    let mut others = others.iter();
+    Ok(!project.locked && others.any(|it| it.id == id || it.places.iter().any(knows)))
+}
+
+/// 잊은 뒤에 폴더를 옮긴 저장소는 식별자의 id 로만 다시 찾는다. 그 id 의 프로젝트가 따로 있으면 그것은 잊지 않는다.
+fn forget_repository(
+    tx: &Transaction<'_>,
+    forgotten: &ForgottenProject,
+    place: &ProjectPlace,
+) -> Result<()> {
+    if let ProjectPlace::Repository { repository_id, .. } = place {
+        let same = ForgottenProject {
+            project_id: project_id_of(repository_id),
+            ..forgotten.clone()
+        };
+        tx.execute(
+            "INSERT OR IGNORE INTO forgotten(project_id,payload)
+             SELECT ?1,?2 WHERE ?1 NOT IN (SELECT id FROM projects)",
+            [&same.project_id, &payload(&same)?],
+        )?;
+    }
+    Ok(())
+}
+
 fn write_forgotten(
     tx: &Transaction<'_>,
     project_id: &str,
@@ -473,21 +523,9 @@ fn write_forgotten(
         "INSERT INTO forgotten(project_id,payload) VALUES(?1,?2)",
         [project_id, &payload(&forgotten)?],
     )?;
-    // 잊은 뒤에 폴더를 옮긴 저장소는 식별자의 id 로만 다시 찾는다. 그 id 의 프로젝트가 따로 있으면 그것은 잊지 않는다.
     let project = read_project(tx, project_id)?;
     for place in project.into_iter().flat_map(|it| it.places) {
-        if let ProjectPlace::Repository { repository_id, .. } = place {
-            let project_id = project_id_of(&repository_id);
-            let same = ForgottenProject {
-                project_id,
-                ..forgotten.clone()
-            };
-            tx.execute(
-                "INSERT OR IGNORE INTO forgotten(project_id,payload)
-                 SELECT ?1,?2 WHERE ?1 NOT IN (SELECT id FROM projects)",
-                [&same.project_id, &payload(&same)?],
-            )?;
-        }
+        forget_repository(tx, &forgotten, &place)?;
     }
     for (table, column) in [
         ("lends", "project_id"),
