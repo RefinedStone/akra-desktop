@@ -89,6 +89,10 @@ fn original(project: &Project) -> Result<Checkout, Issue> {
             if Path::new(path).is_absolute() && Path::new(path).exists() {
                 missing = Issue::NotGit;
             }
+            // 표지를 알던 원본을 잃었을 때 같은 이름의 다른 폴더로 바꿔치기하지 않는다.
+            if matches!(place, ProjectPlace::Repository { .. }) {
+                return Err(missing);
+            }
             continue;
         };
         let root = place_path(&found.place);

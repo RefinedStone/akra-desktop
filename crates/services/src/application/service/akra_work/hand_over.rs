@@ -381,6 +381,9 @@ impl HandOverService<'_> {
     ) -> Result<HandOver, HandOverError> {
         let chunk = current.chunk();
         self.check_codex_on()?;
+        self.dots
+            .verify_project(&current.work)
+            .map_err(HandOverError::Kernel)?;
         // Reserving an attempt and dispatching it are separate operations.
         // A stop, changed decision or a new owner can land between them.
         let latest = self.current(&current.work.id, &chunk.id)?;

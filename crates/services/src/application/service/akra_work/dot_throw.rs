@@ -370,6 +370,14 @@ impl Materials {
 }
 
 fn current_project(work: &Work, listed: &ListResponse) -> Option<String> {
+    if let Some(key) = &work.project_id {
+        return listed
+            .projects
+            .iter()
+            .map(|p| &p.project)
+            .find(|p| p.id == key.id && p.generation == key.generation)
+            .map(|p| p.id.clone());
+    }
     // WorkRepository.id 는 GitHub 의 id 이다. 로컬 저장소 식별자와 같다고 보지 않는다.
     let root = &work.repository.as_ref()?.workspace.0;
     let projects = listed.projects.iter().map(|it| &it.project);
@@ -829,9 +837,12 @@ impl Permission<'_> {
 }
 
 pub struct DotThrowService {
+    pub(super) projects: OnceLock<
+        Arc<dyn crate::application::port::outbound::akra_work_project_port::AkraWorkProjectPort>,
+    >,
     choices: Mutex<BTreeMap<String, (String, bool)>>,
     project_context: OnceLock<Arc<dyn ProjectContextPort>>,
-    store: Arc<dyn AkraWorkStorePort>,
+    pub(super) store: Arc<dyn AkraWorkStorePort>,
     settings: Arc<dyn EngineSettingsPort>,
     dots: Arc<dyn DotsPort>,
     account: AccountReader,
@@ -866,6 +877,7 @@ impl DotThrowService {
         now: Clock,
     ) -> Self {
         Self {
+            projects: OnceLock::new(),
             choices: Mutex::default(),
             project_context: OnceLock::new(),
             store,
@@ -1268,6 +1280,8 @@ impl DotThrowService {
             return Ok(());
         }
         let work = self.work(&attempt.work_id)?;
+        self.verify_project(&work)
+            .map_err(|_| DotThrowError::DotNotReady("akra_repository_changed"))?;
         let attempts = self.store.attempts(Some(&work.id))?;
         let known = find_attempt(&attempts, &work.id, &attempt.id)?;
         let chunk = work

@@ -100,12 +100,24 @@ pub struct SpecialistRequest<'a> {
     pub models: &'a [ModelChoice],
 }
 
+pub type ProjectCheck<'a> = dyn Fn(&Work) -> Result<()> + Send + Sync + 'a;
+
 pub struct SpecialistService<'a> {
+    /// 장부에 프로젝트를 정한 일은 검증 없이는 읽거나 보내지 않는다.
+    pub check_project: Option<&'a ProjectCheck<'a>>,
     pub ledger: &'a dyn AkraWorkStorePort,
     pub bot: &'a dyn AkraWorkBotPort,
 }
 
 impl SpecialistService<'_> {
+    fn verify_project(&self, work: &Work) -> Result<()> {
+        if work.project_id.is_some() {
+            self.check_project
+                .context("akra_project_resolver_missing")?(work)?;
+        }
+        Ok(())
+    }
+
     /// Claim Sending -> Thrown before dispatch. If the turn or final save
     /// fails, this attempt stays claimed across restarts. The host must use
     /// a fresh budgeted attempt for any retry, never replay this id.
@@ -171,6 +183,7 @@ impl SpecialistService<'_> {
                 ..WorkChange::default()
             },
         )?;
+        self.verify_project(&work)?;
         if let SpecialistInput::PlanWithContext { past, .. } = &input {
             past.revalidate()?;
         }

@@ -132,6 +132,12 @@ fn a_copy_or_replaced_local_repository_cannot_borrow_the_first_remote() {
         resolve_selected(&p, Some(&known), unexpected),
         Err(Issue::NoFolder)
     );
+    let mut extra = p.clone();
+    extra.places.push(root.folder("two"));
+    assert_eq!(
+        resolve_selected(&extra, None, unexpected),
+        Err(Issue::NoFolder)
+    );
     root.repo("one");
     assert_eq!(
         resolve_selected(&p, Some(&known), unexpected),

@@ -122,6 +122,7 @@ impl PlanService<'_> {
         let input = match attempt.role {
             Role::Explore => {
                 let repository = work.repository.as_ref();
+                self.specialist.verify_project(&work)?;
                 let offered = self
                     .code
                     .paths(repository.context("akra_repository_missing")?)?;
@@ -209,6 +210,7 @@ impl PlanService<'_> {
         let Some(repository) = now.work.repository.as_ref().filter(|_| !paths.is_empty()) else {
             return Ok(Vec::new());
         };
+        self.specialist.verify_project(&now.work)?;
         let files = self.code.read(repository, &paths)?.into_iter();
         let facts = files.map(|file| Finding {
             id: file.path.clone(),

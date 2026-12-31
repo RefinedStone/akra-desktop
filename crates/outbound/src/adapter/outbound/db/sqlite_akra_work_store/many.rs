@@ -299,6 +299,11 @@ pub(super) fn check_places(
     changes: &[Attempt],
     limits: Limits,
 ) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    ensure!(
+        changes.iter().all(|a| seen.insert(&a.id)),
+        AkraWorkStoreError::Stale
+    );
     if !changes.iter().any(|a| Place::held_by(a).is_some()) {
         return Ok(());
     }
@@ -308,10 +313,8 @@ pub(super) fn check_places(
             held.insert(a.id, place);
         }
     }
-    let mut seen = BTreeSet::new();
     let mut starts = BTreeSet::new();
     for a in changes {
-        ensure!(seen.insert(&a.id), AkraWorkStoreError::Stale);
         let before = held.remove(&a.id);
         if let Some(place) = Place::held_by(a) {
             if before != Some(place) {

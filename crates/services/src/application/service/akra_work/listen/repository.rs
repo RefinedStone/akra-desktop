@@ -1,6 +1,6 @@
 pub use crate::application::port::outbound::akra_work_project_port::RepositoryIssue;
 
-pub(super) trait Guidance {
+pub(in crate::application::service::akra_work) trait Guidance {
     fn guidance(self) -> &'static str;
 }
 
