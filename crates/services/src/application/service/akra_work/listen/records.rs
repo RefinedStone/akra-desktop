@@ -1,6 +1,5 @@
 //! 듣는 봇에게 지난 기록을 함께 준다 (plan 65 §4.4, #4568). 무엇을 찾고 무엇이 잠겼는지는 `ProjectContextPort` 가 정하고
 //! 여기서 계산하지 않는다. 봇은 준 것만 인용하고, port 가 받은 문장만 출처로 남는다.
-use std::path::Path;
 use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -16,9 +15,10 @@ use crate::application::port::inbound::project_context_port::{
     PutPieceRequest,
 };
 use crate::domain::akra_work::{Said, Speaker};
+use crate::domain::project_context::rules::project_at;
 use crate::domain::project_context::{
-    Piece, PieceAuthor, PieceKind, PieceStatus, Project, ProjectCandidate, ProjectPlace, ReadPiece,
-    SourceKind, TalkExcerpt, TalkProvider,
+    Piece, PieceAuthor, PieceKind, PieceStatus, Project, ProjectCandidate, ReadPiece, SourceKind,
+    TalkExcerpt, TalkProvider,
 };
 
 /// 기록을 기다리는 시간이다. 넘으면 기록 없이 답한다.
@@ -661,7 +661,7 @@ impl Reader {
             // 세대를 먼저 읽는다: 찾는 동안 잊은 프로젝트에는 적지 못한다. 잠금은 여기서 보지 않는다: `find` 가 부를
             // 때마다 장부에서 새로 읽는다.
             let projects = port.known()?;
-            let now = project_of(&projects, &folders);
+            let now = project_at(&projects, &folders).map(|project| project.id.clone());
             let mut found = Vec::new();
             for question in questions {
                 let response = port.find(FindRequest {
@@ -736,24 +736,6 @@ impl Reader {
 /// 찾은 것을 먼저 보인 말이다. 어느 말에도 답하지 않는다.
 pub(super) fn is_note(said: &Said) -> bool {
     said.who == Speaker::Akra && said.answers.is_empty() && said.text.starts_with(FOUND)
-}
-
-/// 자리가 바로 그 폴더이고 그런 프로젝트가 하나뿐일 때만 지금 프로젝트이다. 지금 프로젝트는 잠겨 있어도 보이므로 상위
-/// 폴더로 짐작하거나 여럿 가운데 고르지 않는다.
-fn project_of(projects: &[Project], folders: &[String]) -> Option<String> {
-    let here = |place: &ProjectPlace| {
-        let (ProjectPlace::Repository {
-            workspace: path, ..
-        }
-        | ProjectPlace::Folder { path }) = place;
-        folders
-            .iter()
-            .any(|folder| Path::new(folder) == Path::new(path))
-    };
-    let mut projects = projects.iter();
-    let project = projects.find(|project| project.places.iter().any(here))?;
-    let only = !projects.any(|project| project.places.iter().any(here));
-    only.then(|| project.id.clone())
 }
 
 /// 첫째 것들부터 번갈아 놓는다. 자리가 모자라도 말마다 앞의 것이 남는다.

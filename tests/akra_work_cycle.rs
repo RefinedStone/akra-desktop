@@ -42,6 +42,8 @@ use std::time::Duration;
 
 #[path = "akra_work_cycle/give_back.rs"]
 mod give_back;
+#[path = "akra_work_cycle/same_folder.rs"]
+mod same_folder;
 #[path = "akra_work_cycle/unclean.rs"]
 mod unclean;
 

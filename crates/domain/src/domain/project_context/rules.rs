@@ -1,8 +1,12 @@
 //! D1 §6–§8. M7은 먼저 `may_lend`의 ID로 장부와 색인을 제한하고, 그 결과를
 //! `rank`와 `limit_context`에 넘긴다. 허용되지 않은 프로젝트는 뺀 수에도 들어가지 않는다.
-use super::{Piece, PieceAuthor, PieceKind, PieceStatus, Project, ProjectCandidate, TalkExcerpt};
+use super::{
+    Piece, PieceAuthor, PieceKind, PieceStatus, Project, ProjectCandidate, ProjectPlace,
+    TalkExcerpt,
+};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 pub const MAX_PROJECTS: usize = 3;
 pub const MAX_PIECES: usize = 10;
@@ -28,6 +32,27 @@ impl AllowedProjects<'_> {
     pub fn contains(&self, project_id: &str) -> bool {
         self.projects.contains_key(project_id)
     }
+}
+
+/// 자리가 바로 그 폴더이고 그런 프로젝트가 하나뿐일 때만 그 폴더의 프로젝트이다. 지금 프로젝트는 잠겨 있어도 보이므로 상위
+/// 폴더로 짐작하거나 여럿 가운데 고르지 않는다. 글자로 견주지 않는다: Windows 에서 git 은 `C:/a` 를, 목록은 `C:\a` 를 준다.
+pub fn project_at<'a>(
+    projects: impl IntoIterator<Item = &'a Project>,
+    folders: &[impl AsRef<Path>],
+) -> Option<&'a Project> {
+    let here = |place: &ProjectPlace| {
+        let (ProjectPlace::Repository {
+            workspace: path, ..
+        }
+        | ProjectPlace::Folder { path }) = place;
+        let mut folders = folders.iter().map(|folder| folder.as_ref());
+        !path.is_empty() && folders.any(|folder| folder == Path::new(path))
+    };
+    let mut projects = projects
+        .into_iter()
+        .filter(|project| project.places.iter().any(here));
+    let project = projects.next()?;
+    projects.next().is_none().then_some(project)
 }
 
 /// `granted`는 이번에 추가로 허락한 ID다. 비어도 잠기지 않은 프로젝트는 포함한다.

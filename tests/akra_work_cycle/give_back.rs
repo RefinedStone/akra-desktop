@@ -44,7 +44,7 @@ type Row = (PieceKind, Option<String>, String, SourceKind, String, bool);
 
 impl World {
     /// 맥락이 켜져 있고 이 일의 폴더가 잠기지 않은 프로젝트이다. 결정 하나와 dot 의 사실 하나가 있다.
-    fn giving() -> (Self, Arc<FakeProjectContext>) {
+    pub(super) fn giving() -> (Self, Arc<FakeProjectContext>) {
         Self::giving_from(Self::one())
     }
 
@@ -71,7 +71,7 @@ impl World {
     }
 
     /// dot 이 PR 을 올리고, 답장하고, 합쳐져서 일이 끝난다.
-    fn finish(&self) {
+    pub(super) fn finish(&self) {
         self.run();
         self.dot_says(
             "dot-1",
@@ -117,7 +117,7 @@ impl World {
         !service.waiting().unwrap().is_empty()
     }
 
-    fn extractions(&self) -> usize {
+    pub(super) fn extractions(&self) -> usize {
         self.bot.extracted.lock().unwrap().len()
     }
 
