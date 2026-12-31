@@ -28,7 +28,7 @@ export const LISTENING = ["now", "failed"] as const;
 export const ENGINES = ["dot", "codex", "claude", "tunnel"] as const;
 /** 봇의 역할과 시도의 상태이다. 구조 보기만 쓴다. */
 export const BOT_ROLES = ["plan", "split", "build", "review", "explore", "research", "read"] as const;
-export const ATTEMPT_STATES = ["sending", "thrown", "looking", "again", "quiet", "passed", "moved", "dropped", "failed"] as const;
+export const ATTEMPT_STATES = ["deferred", "sending", "thrown", "looking", "again", "quiet", "passed", "moved", "dropped", "failed"] as const;
 export type WorkStage = (typeof WORK_STAGES)[number];
 export type ChunkState = (typeof CHUNK_STATES)[number];
 export type RowMark = (typeof ROW_MARKS)[number];

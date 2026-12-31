@@ -1267,6 +1267,7 @@
       "read"
     ],
     "attemptState": [
+      "deferred",
       "sending",
       "thrown",
       "looking",
