@@ -475,13 +475,17 @@ async fn a_stopped_work_gives_its_place_back_without_github() {
 #[tokio::test(start_paused = true)]
 async fn a_ledger_that_cannot_be_read_at_the_start_is_read_again() {
     let world = World::cycling(vec![work("w-1", &[("c-1", &[])])]);
+    // 열린 장부의 파일은 Windows 에서 옮길 수 없다. 모르는 판의 장부도 읽지 못한다.
     let file = work_directory(&world.home.0).join("akra-work.db");
-    let away = file.with_extension("away");
-    std::fs::rename(&file, &away).unwrap();
+    let ledger = rusqlite::Connection::open(file).unwrap();
+    let version = ledger.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0));
+    let version = version.unwrap();
+    let mark = |version| ledger.pragma_update(None, "user_version", version);
+    mark(version + 1).unwrap();
     world.start();
     tokio::time::sleep(Duration::from_secs(90)).await;
     assert_eq!(world.dots.sends(), 0);
-    std::fs::rename(&away, &file).unwrap();
+    mark(version).unwrap();
     minutes(4).await;
     assert_eq!(world.dots.sends(), 1);
 }
