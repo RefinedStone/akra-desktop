@@ -91,6 +91,7 @@ fn methods_round_trip_and_reject_unknown_fields_and_values() {
     method::<LockRequest, Project>("lock", PROJECT_LOCK_METHOD);
     method::<ForgetRequest, ForgottenProject>("forget", PROJECT_FORGET_METHOD);
     method::<ClearIndexRequest, ContextStatus>("clearIndex", PROJECT_CLEAR_INDEX_METHOD);
+    method::<ModelRequest, ModelStatus>("model", PROJECT_MODEL_METHOD);
     let fixture = contract();
     closed::<IndexedTalk>(&fixture["indexedTalk"]);
     closed::<TalkCheckpoint>(&fixture["checkpoint"]);
@@ -203,6 +204,7 @@ fn every_listed_enum_and_author_shape_round_trips_and_rejects_unknown_values() {
     values::<TalkProvider>(&fixture["values"]["provider"]);
     values::<TalkSpeaker>(&fixture["values"]["speaker"]);
     values::<ReadState>(&fixture["values"]["readState"]);
+    values::<ModelState>(&fixture["values"]["modelState"]);
     values::<PieceAuthor>(&fixture["authors"]);
     closed::<Vec<ReadPiece>>(&fixture["readPiecesByStatus"]);
     closed::<Vec<ListedPiece>>(&fixture["listedPiecesByStatus"]);

@@ -77,7 +77,7 @@ impl LocalTextEmbedder {
 
     fn embed(&self, text: String) -> Result<Option<Vec<f32>>> {
         let mut state = lock(&self.state);
-        if self.removing.try_exists()? || !self.folder.try_exists()? {
+        if !self.has_model() {
             *state = State::Resting;
             return Ok(None);
         }
@@ -102,6 +102,10 @@ impl LocalTextEmbedder {
 
 /// The instructions of the model: a question and a text to find start with different words.
 impl TextEmbedderPort for LocalTextEmbedder {
+    fn has_model(&self) -> bool {
+        self.folder.exists() && matches!(self.removing.try_exists(), Ok(false))
+    }
+
     fn question(&self, text: &str) -> Result<Option<Vec<f32>>> {
         self.embed(format!("query: {text}"))
     }

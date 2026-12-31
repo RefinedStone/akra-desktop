@@ -168,6 +168,7 @@ fn dispatch(port: &dyn ProjectContextPort, method: &str, text: &str) -> Result<V
         PROJECT_LOCK_METHOD => answer(port.lock(params(text)?)),
         PROJECT_FORGET_METHOD => answer(port.forget(params(text)?)),
         PROJECT_CLEAR_INDEX_METHOD => answer(port.clear_index(params(text)?)),
+        PROJECT_MODEL_METHOD => answer(port.model(params(text)?)),
         _ => Err(json!({"code":-32601,"message":"unknown gateway method"})),
     }
 }

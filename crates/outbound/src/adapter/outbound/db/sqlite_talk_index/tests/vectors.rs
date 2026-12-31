@@ -367,6 +367,29 @@ fn a_deleted_changed_or_forgotten_message_loses_its_vectors() {
     assert_eq!(count(&home), 0);
 }
 
+#[test]
+fn the_vectors_are_counted_by_message_and_can_all_be_deleted() {
+    let home = Home::new();
+    let index = home.open();
+    assert_eq!(index.count_vectors().unwrap(), (0, 0));
+    put(&index, &talk("orchard", "long", &"지불은 ".repeat(200)));
+    put(&index, &talk("harbor", "short", "배송은 배로 한다"));
+    let newest = index.without_vectors(1).unwrap();
+    index.put_vectors(&[vectors(&newest[0])]).unwrap();
+    assert_eq!(index.count_vectors().unwrap(), (1, 2));
+    fill(&index);
+    assert!(count(&home) > 2);
+    assert_eq!(index.count_vectors().unwrap(), (2, 2));
+    assert_eq!(
+        items(&ask(&index, &["harbor"], "없는말", "택배")),
+        ["short"]
+    );
+    index.clear_vectors().unwrap();
+    assert_eq!((index.count_vectors().unwrap(), count(&home)), ((0, 2), 0));
+    // The question after it does not use the vectors that were in the memory.
+    assert!(ask(&index, &["harbor"], "없는말", "택배").is_empty());
+}
+
 /// The model reads a message, and the message is forgotten before its vector is written. SQLite can give its id to the
 /// next message.
 #[test]

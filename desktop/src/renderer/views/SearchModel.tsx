@@ -5,7 +5,7 @@ import { create } from "zustand";
 
 import type { SearchModelState } from "../../shared/bridge";
 import { locale, t } from "../../shared/i18n";
-import { MODEL_STATES, PROJECT_CHANGED, PROJECT_DISABLED, PROJECT_MODEL, type ModelParams, type ModelStatus } from "../../shared/projectContext";
+import { MODEL_STATES, PROJECT_CHANGED, PROJECT_DISABLED, PROJECT_METHODS, type ModelParams, type ModelStatus } from "../../shared/projectContext";
 import { askConfirm } from "../design/askConfirm";
 import { Icon } from "../design/icons";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
@@ -13,12 +13,13 @@ import { type ContextLink, useContextLink } from "./projectContextSettings";
 
 const WAIT_MS = 25_000;
 const AGAIN_MS = 10_000;
+const COUNT_MS = 5_000;
 
 /** `file` 은 이 PC 에 받은 것이고, `use` 는 Gateway 가 그것을 쓰는 상태이다. 이 요청을 모르는 Gateway 이면 `use` 가 없다. */
 const useModel = create<{ file: SearchModelState | null; use: ModelStatus | null }>(() => ({ file: null, use: null }));
 
 async function askModel({ client }: ContextLink, params: ModelParams): Promise<void> {
-  const use = await client.requestBounded<ModelStatus>(PROJECT_MODEL, params, WAIT_MS);
+  const use = await client.requestBounded<ModelStatus>(PROJECT_METHODS.model, params, WAIT_MS);
   if (!MODEL_STATES.includes(use?.state) || ![use.made, use.total].every(Number.isSafeInteger)) throw new Error("invalid search model status");
   if (useContextLink.getState().link?.client === client) useModel.setState({ use });
 }
@@ -75,6 +76,13 @@ export function SearchModel({ link, enabled }: { link: ContextLink; enabled: boo
     read();
     return link.client.onNotification((method) => { if (method === PROJECT_CHANGED) read(); });
   }, [link, enabled, shown]);
+  // Gateway 는 상태가 바뀔 때만 알린다. 만든 수는 이 화면만 보므로 여기서 묻는다.
+  const making = shown && enabled && use?.state === "making";
+  useEffect(() => {
+    if (!making) return;
+    const timer = setInterval(() => { askModel(link, {}).catch(() => undefined); }, COUNT_MS);
+    return () => clearInterval(timer);
+  }, [link, making]);
   if (!use || !shown) return null;
   return <div className="context-model" data-state={file.state} data-testid="context-model">
     {file.state === "absent" ? <Offer file={file} /> : file.state === "downloading" ? <Bar label={t("projectContext.model.downloading")} value={file.received} max={file.total}

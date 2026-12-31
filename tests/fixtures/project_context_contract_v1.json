@@ -419,6 +419,17 @@
         },
         "claudeTalks": true
       }
+    },
+    "model": {
+      "method": "akra/project/model",
+      "params": {
+        "use": true
+      },
+      "result": {
+        "state": "making",
+        "made": 120,
+        "total": 480
+      }
     }
   },
   "changed": {
@@ -432,7 +443,8 @@
       "akra/project/status",
       "akra/project/configure",
       "akra/project/claude",
-      "akra/project/list"
+      "akra/project/list",
+      "akra/project/model"
     ],
     "error": {
       "code": -32000,
@@ -490,6 +502,12 @@
       "reading",
       "stopped",
       "done"
+    ],
+    "modelState": [
+      "absent",
+      "making",
+      "ready",
+      "broken"
     ]
   },
   "indexedTalk": {

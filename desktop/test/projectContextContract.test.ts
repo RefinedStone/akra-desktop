@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { GatewayConnection } from "../src/main/gatewayConnection";
-import { CONTEXT_RECIPIENTS, PIECE_KINDS, PIECE_STATUSES, PROJECT_CHANGED, PROJECT_LIST_UNAVAILABLE, PROJECT_METHODS, READ_STATES, SOURCE_KINDS, TALK_PROVIDERS, TALK_SPEAKERS, type ContextStatus, type ListContextResult, type ReadProgress } from "../src/shared/projectContext";
+import { CONTEXT_RECIPIENTS, MODEL_STATES, PIECE_KINDS, PIECE_STATUSES, PROJECT_CHANGED, PROJECT_LIST_UNAVAILABLE, PROJECT_METHODS, READ_STATES, SOURCE_KINDS, TALK_PROVIDERS, TALK_SPEAKERS, type ContextStatus, type ListContextResult, type ReadProgress } from "../src/shared/projectContext";
 import { BASIC_RECORDING, startFakeGateway, uniqueTestEndpoint } from "./fake-gateway/fakeGateway";
 import { contractTypeErrors } from "./fixtures/contractTypes";
 
@@ -14,6 +14,7 @@ const types: Record<keyof typeof PROJECT_METHODS, readonly [string, string]> = {
   editPiece: ["EditPieceParams", "Piece"], pinPiece: ["PinPieceParams", "Piece"],
   deletePiece: ["DeletePieceParams", "EmptyContext"], lock: ["LockProjectParams", "Project"],
   forget: ["ForgetProjectParams", "ForgottenProject"], clearIndex: ["ClearIndexParams", "ContextStatus"],
+  model: ["ModelParams", "ModelStatus"],
 };
 
 it("types the same request/response JSON as Rust and rejects unknown fields and enum values", () => {
@@ -48,6 +49,7 @@ it("types the same request/response JSON as Rust and rejects unknown fields and 
     bad("ListedPiece", { ...contract.listedPiecesByStatus[0], status: "unknown" }),
     bad("ContextStatus", { ...contract.methods.status.result, enabled: "yes" }),
     bad("ReadProgress", { ...contract.progressByPhase.done, state: "unknown" }),
+    bad("ModelStatus", { ...contract.methods.model.result, state: "unknown" }),
   );
   expect(contractTypeErrors("projectContext", lines)).toBe("");
 });
@@ -56,7 +58,7 @@ it("names every method, closed value and OFF response from the common fixture", 
   expect(Object.fromEntries(Object.entries(contract.methods).map(([name, value]) => [name, (value as { method: string }).method]))).toEqual(PROJECT_METHODS);
   expect(contract.changed.method).toBe(PROJECT_CHANGED);
   expect(contract.listUnavailable.error).toEqual({ code: -32000, message: PROJECT_LIST_UNAVAILABLE });
-  expect(contract.values).toEqual({ pieceKind: PIECE_KINDS, pieceStatus: PIECE_STATUSES, sourceKind: SOURCE_KINDS, recipient: CONTEXT_RECIPIENTS, provider: TALK_PROVIDERS, speaker: TALK_SPEAKERS, readState: READ_STATES });
+  expect(contract.values).toEqual({ pieceKind: PIECE_KINDS, pieceStatus: PIECE_STATUSES, sourceKind: SOURCE_KINDS, recipient: CONTEXT_RECIPIENTS, provider: TALK_PROVIDERS, speaker: TALK_SPEAKERS, readState: READ_STATES, modelState: MODEL_STATES });
   expect(contract.methods.status.result).toEqual({ enabled: false, progress: { state: "reading", readTalks: 0, failedTalks: 0, totalTalks: 0 }, claudeTalks: false });
 });
 

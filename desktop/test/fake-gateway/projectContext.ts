@@ -32,7 +32,7 @@ export function projectContextReplies(first: ContextStatus = fixture.methods.sta
       return { result: structuredClone(status) };
     }
     if (method === PROJECT_METHODS.list) return { result: structuredClone(status.enabled ? listed : { ...listed, pieces: [] }) };
-    if (!status.enabled) return { error: structuredClone(fixture.disabled.error) };
+    if (!status.enabled && method !== PROJECT_METHODS.model) return { error: structuredClone(fixture.disabled.error) };
     if (method === PROJECT_METHODS.lock) {
       setLocked([params.projectId], params.locked === true);
       return { result: structuredClone(listed.projects.find(entry => entry.project.id === params.projectId)?.project ?? sample.result) };

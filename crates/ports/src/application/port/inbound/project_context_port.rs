@@ -19,6 +19,7 @@ pub const PROJECT_PIECE_DELETE_METHOD: &str = "akra/project/piece/delete";
 pub const PROJECT_LOCK_METHOD: &str = "akra/project/lock";
 pub const PROJECT_FORGET_METHOD: &str = "akra/project/forget";
 pub const PROJECT_CLEAR_INDEX_METHOD: &str = "akra/project/index/clear";
+pub const PROJECT_MODEL_METHOD: &str = "akra/project/model";
 /// 알림이다. params 는 `ProjectChanged` 이다. 설정, 목록, 읽은 만큼이 바뀌었으므로 다시 읽는다. 로컬 접속에만 보낸다.
 pub const PROJECT_CHANGED_NOTIFICATION: &str = "akra/project/changed";
 pub const PROJECT_DISABLED_CODE: &str = "project_context_disabled";
@@ -41,6 +42,7 @@ pub const PROJECT_METHODS: &[&str] = &[
     PROJECT_LOCK_METHOD,
     PROJECT_FORGET_METHOD,
     PROJECT_CLEAR_INDEX_METHOD,
+    PROJECT_MODEL_METHOD,
 ];
 
 pub fn is_project_method(method: &str) -> bool {
@@ -55,6 +57,7 @@ pub fn available_when_disabled(method: &str) -> bool {
             | PROJECT_CONFIGURE_METHOD
             | PROJECT_CLAUDE_METHOD
             | PROJECT_LIST_METHOD
+            | PROJECT_MODEL_METHOD
     )
 }
 
@@ -124,6 +127,11 @@ pub trait ProjectContextPort: Send + Sync {
     fn forget(&self, request: ForgetRequest) -> ContextResult<ForgottenProject>;
     /// 지운 뒤에는 `Stopped` 이다. 지운 말을 저절로 다시 읽지 않는다. 전체 수는 그대로 둔다.
     fn clear_index(&self, request: ClearIndexRequest) -> ContextResult<ContextStatus>;
+    /// 받은 검색 모델이다 (#4664). 파일은 Desktop 이 받고 지운다. 꺼져 있어도 답한다: 끈 뒤에도 모델을 지울 수 있다.
+    /// `used` 가 거짓이면 모델을 놓고 벡터를 지운 뒤에 답한다. 참은 접속할 때마다 와도 된다. 없으면 묻기만 한다.
+    fn model(&self, _request: ModelRequest) -> ContextResult<ModelStatus> {
+        Err(ProjectContextError::Refused("search_model".into()))
+    }
     /// 이 호출 뒤에 바뀔 때마다 하나가 온다. 조립한 맥락만 알린다.
     fn changes(&self) -> BoxStream<'static, ProjectChanged> {
         stream::pending().boxed()
@@ -276,6 +284,35 @@ pub struct ForgetRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClearIndexRequest {
     pub project_id: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelRequest {
+    #[serde(rename = "use", default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelState {
+    /// 파일이 없거나 놓기로 했다.
+    #[default]
+    Absent,
+    /// 벡터가 없는 말이 남았다. Codex 가 쉴 때만 만든다.
+    Making,
+    Ready,
+    /// 파일이 있지만 쓰지 못한다. 글자만으로 찾는다.
+    Broken,
+}
+
+/// 벡터가 있는 말의 수와 전체 수이다. 모델이 없으면 세지 않는다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelStatus {
+    pub state: ModelState,
+    pub made: u64,
+    pub total: u64,
 }
 
 #[cfg(test)]

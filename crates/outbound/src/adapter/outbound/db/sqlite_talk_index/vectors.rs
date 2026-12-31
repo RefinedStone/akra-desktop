@@ -198,4 +198,22 @@ impl TalkVectorPort for SqliteTalkIndex {
             Ok(())
         })
     }
+
+    fn count_vectors(&self) -> StoreResult<(u64, u64)> {
+        self.transact(TransactionBehavior::Deferred, |tx| {
+            Ok(tx.query_row(
+                "SELECT count(CASE WHEN EXISTS (SELECT 1 FROM talk_vectors WHERE talk_id=talks.id)
+                              THEN 1 END),count(*) FROM talks WHERE text<>''",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?)
+        })
+    }
+
+    fn clear_vectors(&self) -> StoreResult<()> {
+        self.transact(TransactionBehavior::Immediate, |tx| {
+            tx.execute("DELETE FROM talk_vectors", [])?;
+            Ok(())
+        })
+    }
 }
