@@ -439,3 +439,44 @@ async fn two_equal_choices_keep_their_own_words_after_the_listener_confirms_them
     let ids = ["w-1/given/d-one", "w-1/given/d-two"].map(str::to_owned);
     assert!(sources.eq(ids.into_iter().zip(picked)));
 }
+
+#[tokio::test]
+async fn startup_requires_the_complete_connection_only_for_enabled_many_projects() {
+    for context_on in [false, true] {
+        let context = ContextWorld::new();
+        if context_on {
+            context.turn_on();
+        }
+        for many in [false, true] {
+            for cycle in [false, true] {
+                let world = World::new();
+                let folder = work_directory(&world.home.0);
+                if many {
+                    std::fs::write(folder.join("many-projects-enabled"), []).unwrap();
+                }
+                if cycle {
+                    std::fs::write(folder.join("cycle-enabled"), []).unwrap();
+                }
+                let opened = build_host(
+                    &world.home.0,
+                    Some(world.dots.clone()),
+                    world.settings.clone(),
+                    context.context(),
+                );
+                if context_on && many {
+                    // N4 가 연결하기 전에는 시작을 거절한다. 듣기나 순환을 먼저 깨우지 않는다.
+                    assert!(
+                        matches!(opened, Err(e) if e.to_string() == "akra_many_projects_not_connected")
+                    );
+                    continue;
+                }
+                let host = opened.unwrap().unwrap();
+                let read = host
+                    .request(WORK_READ_METHOD.into(), json!({"after": 0}))
+                    .await
+                    .unwrap();
+                assert_eq!(read, json!({"said":[],"works":[]}));
+            }
+        }
+    }
+}

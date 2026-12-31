@@ -44,7 +44,7 @@ export interface SpeechPart {
   readonly project: ProjectKey | null;
   readonly state: "assigned" | "answered" | "asking" | "unheard" | "stopped";
   readonly workId: string | null;
-  readonly candidates?: readonly ProjectCandidate[];
+  readonly candidates?: readonly { readonly project: ProjectKey; readonly name: string | null }[];
 }
 export interface ProjectView extends ProjectKey {
   readonly name: string | null;

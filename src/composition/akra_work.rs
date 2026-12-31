@@ -14,6 +14,7 @@ use crate::adapter::outbound::github::issue_snapshot::GithubApiAccessError;
 use crate::adapter::outbound::github::pull_request::GithubPullRequestAdapter;
 use crate::adapter::outbound::github::{GithubReviewPollerAdapter, repository};
 use crate::application::port::inbound::akra_work_host_port::AkraWorkHostPort;
+use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotPort;
 use crate::application::port::outbound::akra_work_kernel_port::AkraWorkKernelPort;
 use crate::application::port::outbound::akra_work_store_port::EngineSettingsPort;
@@ -52,46 +53,63 @@ fn cycle_enabled(home: &Path) -> bool {
     work_directory(home).join("cycle-enabled").exists()
 }
 
-/// 장부를 열지 못하면 Gateway 는 던지기 없이 시작한다. 대화와 dot 방은 계속 되어야 한다.
+fn many_projects_enabled(home: &Path, context: Option<&ProjectContext>) -> Result<bool> {
+    if !work_directory(home).join("many-projects-enabled").is_file() {
+        return Ok(false);
+    }
+    Ok(context
+        .context("akra_many_projects_not_connected")?
+        .status()?
+        .enabled)
+}
+
+/// 단일 폴더와 V2 는 장부를 열지 못해도 대화와 dot 방을 계속 쓴다.
+/// V3 가 필요한데 연결을 만들지 못하면 Gateway 가 시작 오류를 알린다.
 pub(crate) fn build_host(
-    dots: Arc<dyn DotsPort>,
+    home: &Path,
+    dots: Option<Arc<dyn DotsPort>>,
     settings: Arc<dyn EngineSettingsPort>,
     context: Arc<ProjectContext>,
-) -> Option<Arc<dyn AkraWorkHostPort>> {
-    let opened = crate::configuration::akra_home_dir().and_then(|home| {
-        let github_home = home.clone();
-        open_host(
-            &home,
-            dots,
-            settings.clone(),
-            // 요청마다 다시 읽는다: 던지는 사이에 사람이 계정을 바꿀 수 있다.
-            Arc::new(|| codex_auth_path().ok().and_then(|path| dots_account(&path))),
-            PullConnections {
-                cycle: cycle_enabled(&home)
-                    .then(|| Arc::new(CodexThreadBackend::default()) as Arc<dyn AkraWorkBotPort>),
-                kernel: Arc::new(super::akra_work_kernel::AkraWorkKernelAdapter::new()),
-                reader: Box::new(|work| {
-                    let repo = work
-                        .repository
-                        .as_ref()
-                        .context("akra_repository_missing")?;
-                    Ok(Arc::new(
-                        GithubPullRequestAdapter::from_local_github_credentials(Path::new(
-                            &repo.workspace.0,
-                        ))?,
-                    ))
-                }),
-            },
-            Box::new(move |workspace| read_repository(&github_home, workspace)),
-            Arc::new(|| chrono::Utc::now().timestamp_millis()),
-            Some(context),
-        )
-    });
+) -> Result<Option<Arc<dyn AkraWorkHostPort>>> {
+    let many = many_projects_enabled(home, Some(&context))?;
+    let Some(dots) = dots else {
+        anyhow::ensure!(!many, "akra_many_projects_not_connected");
+        return Ok(None);
+    };
+    let github_home = home.to_path_buf();
+    let opened = open_host(
+        home,
+        dots,
+        settings.clone(),
+        // 요청마다 다시 읽는다: 던지는 사이에 사람이 계정을 바꿀 수 있다.
+        Arc::new(|| codex_auth_path().ok().and_then(|path| dots_account(&path))),
+        PullConnections {
+            cycle: cycle_enabled(home)
+                .then(|| Arc::new(CodexThreadBackend::default()) as Arc<dyn AkraWorkBotPort>),
+            kernel: Arc::new(super::akra_work_kernel::AkraWorkKernelAdapter::new()),
+            reader: Box::new(|work| {
+                let repo = work
+                    .repository
+                    .as_ref()
+                    .context("akra_repository_missing")?;
+                Ok(Arc::new(
+                    GithubPullRequestAdapter::from_local_github_credentials(Path::new(
+                        &repo.workspace.0,
+                    ))?,
+                ))
+            }),
+        },
+        Box::new(move |workspace| read_repository(&github_home, workspace)),
+        Arc::new(|| chrono::Utc::now().timestamp_millis()),
+        Some(context),
+        many,
+    );
     let host = match opened {
         Ok(host) => host,
+        Err(error) if many => return Err(error),
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "the akra work ledger is not available");
-            return None;
+            return Ok(None);
         }
     };
     let settling = host.clone();
@@ -108,7 +126,7 @@ pub(crate) fn build_host(
         Arc::new(GitAkraWorkCodeAdapter),
     );
     host.start_listening(bot, settings);
-    Some(host)
+    Ok(Some(host))
 }
 
 /// `context` 는 시작하기 전에 꽂는다. 꺼져 있으면 듣기, 던지기, 관찰은 지금과 같다.
@@ -122,6 +140,7 @@ fn open_host(
     repository: RepositoryReader,
     now: Clock,
     context: Option<Arc<ProjectContext>>,
+    many: bool,
 ) -> Result<Arc<AkraWorkHost>> {
     let store = Arc::new(SqliteAkraWorkStore::open(&work_directory(home))?);
     let clock = now.clone();
@@ -163,10 +182,7 @@ fn open_host(
     if let Some(context) = context {
         let _ = host.connect_project_context(context);
     }
-    host.connect_many_projects(
-        work_directory(home).join("many-projects-enabled").is_file(),
-        None,
-    )?;
+    host.connect_many_projects(many, None)?;
     Ok(host)
 }
 

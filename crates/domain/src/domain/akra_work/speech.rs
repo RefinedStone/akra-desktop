@@ -2,7 +2,6 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Said, Speaker};
-use crate::domain::project_context::ProjectCandidate;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -33,6 +32,14 @@ impl PartId {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PartCandidate {
+    /// 이 물음을 만들 때의 세대를 보낸다. 고를 때 최신 세대로 바꾸지 않는다.
+    pub project: ProjectKey,
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SpeechPart {
     pub id: PartId,
     /// 처음은 1. 고르기와 고쳐 맡기기 때마다 커진다.
@@ -45,7 +52,7 @@ pub struct SpeechPart {
     pub work_id: Option<String>,
     /// 후보가 같은 물음 둘도 따로 남긴다. 답할 때에는 이 조각의 id 와 판을 보낸다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub candidates: Vec<ProjectCandidate>,
+    pub candidates: Vec<PartCandidate>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,8 +102,7 @@ pub fn legacy_part(said: &Said, reply: Option<&Said>) -> SpeechPart {
             None => PartState::Unheard,
         },
         work_id: reply.and_then(|s| s.work_id.clone()),
-        candidates: reply
-            .map(|s| s.project_candidates.clone())
-            .unwrap_or_default(),
+        // 예전 후보에는 세대가 없다. 원래 Said 의 V2 선택으로만 답한다.
+        candidates: Vec::new(),
     }
 }

@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::domain::akra_work::attempt::{Attempt, AttemptState, Receipt, Role};
 use crate::domain::akra_work::engine::{Engine, EngineSettings, ModelChoice};
-use crate::domain::akra_work::speech::{PartId, SpeechPart};
+use crate::domain::akra_work::speech::{PartId, PartState, ProjectKey, SpeechPart};
 use crate::domain::akra_work::{Said, Work};
 
 /// `SayRequest` -> `SayResponse`. 말을 적고 바로 답한다. 모델을 기다리지 않는다.
@@ -84,8 +84,22 @@ pub struct SayRequest {
 pub struct AssignPart {
     pub part_id: PartId,
     pub version: u64,
-    pub project: crate::domain::akra_work::speech::ProjectKey,
+    pub project: ProjectKey,
     pub previous: Option<StopRequest>,
+}
+
+impl AssignPart {
+    /// 후보를 골랐을 때 장부에 남은 물음과 현재 목록의 세대를 각각 확인한다.
+    /// 이미 맡긴 일의 정정은 별도로 일의 revision 까지 대조한다.
+    pub fn matches_pick(&self, part: &SpeechPart, current: &ProjectKey) -> bool {
+        self.previous.is_none()
+            && self.part_id == part.id
+            && self.version == part.version
+            && part.state == PartState::Asking
+            && part.work_id.is_none()
+            && &self.project == current
+            && part.candidates.iter().any(|c| c.project == self.project)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -455,6 +469,35 @@ mod tests {
         assert_closed::<ReadResponse>(&sample["read"]);
         assert_closed::<SayRequest>(&sample["pick"]);
         assert_closed::<SayRequest>(&sample["correct"]);
+
+        let read: ReadResponse = serde_json::from_value(sample["read"].clone()).unwrap();
+        let part = &read.parts.unwrap()[1];
+        let candidate = &part.candidates[0];
+        assert!(
+            read.projects
+                .unwrap()
+                .iter()
+                .all(|p| p.id != candidate.project.id)
+        );
+        let pick = AssignPart {
+            part_id: part.id,
+            version: part.version,
+            project: candidate.project.clone(),
+            previous: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&pick).unwrap(),
+            sample["pick"]["assignment"]
+        );
+        assert!(pick.matches_pick(part, &candidate.project));
+        let mut later = candidate.project.clone();
+        later.generation += 1;
+        assert!(!pick.matches_pick(part, &later));
+        let changed = AssignPart {
+            project: later.clone(),
+            ..pick
+        };
+        assert!(!changed.matches_pick(part, &later));
     }
 
     #[test]
