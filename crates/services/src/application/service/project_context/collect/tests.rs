@@ -418,6 +418,7 @@ fn rejected_project_is_omitted_without_blocking_valid_projects() {
                 folders: vec!["/fixture/bad".into()],
                 old_ids: Vec::new(),
                 candidates: None,
+                doubt: None,
             },
         );
         d.reject.insert("bad".into());
@@ -656,6 +657,7 @@ fn clearing_one_project_keeps_other_projects_failed_counts() {
                 folders: vec!["/fixture/other".into()],
                 old_ids: Vec::new(),
                 candidates: None,
+                doubt: None,
             },
         );
         d.errors.insert("codex:bad".into());
@@ -771,3 +773,114 @@ fn an_older_read_failure_cannot_suppress_a_new_turn_completion() {
 
 mod claude;
 mod lifecycle;
+
+/// 다른 사람이 바꿀 수 있는 식별자이다 (#4723). 폴더 `copy` 의 식별자는 저장소 `garden` 의 것이라고 한다. 지운 worktree
+/// `left` 의 주소는 `copy` 와 같다.
+#[test]
+fn a_shared_identity_can_lock_or_forget_a_folder_but_never_frees_it() {
+    use crate::application::port::outbound::project_places_port::IdentityDoubt;
+    let repository = |path: &str| ProjectPlace::Repository {
+        repository_id: "garden-identity".into(),
+        workspace: path.into(),
+    };
+    // 장부에 있는 프로젝트와 잠금, 잊은 것, 그때 `copy` 의 대화가 가는 곳과 그 잠금이다.
+    let cases: [(&[(&str, bool)], &str, Option<(&str, bool)>); 13] = [
+        (&[], "", Some(("garden", false))),
+        (&[("garden", false)], "", Some(("garden", false))),
+        (&[("garden", true)], "", Some(("garden", true))),
+        (&[("copy", false)], "", Some(("copy", false))),
+        (&[("copy", true)], "", Some(("copy", true))),
+        (
+            &[("copy", false), ("garden", false)],
+            "",
+            Some(("copy", false)),
+        ),
+        (
+            &[("copy", false), ("garden", true)],
+            "",
+            Some(("garden", true)),
+        ),
+        (
+            &[("garden", false), ("copy", true)],
+            "",
+            Some(("copy", true)),
+        ),
+        (
+            &[("garden", true), ("copy", true)],
+            "",
+            Some(("copy", true)),
+        ),
+        (&[], "garden", None),
+        (&[("copy", false)], "garden", None),
+        (&[("garden", false)], "copy", None),
+        // 경로로는 모르지만 잊은 대화가 그 폴더에 있다.
+        (&[("garden", false)], "codex:before", None),
+    ];
+    for (saved, forgotten, expected) in cases {
+        for has_garden in [true, false] {
+            let (s, f) = fixture(true);
+            for (id, folder) in [("one", "copy"), ("before", "copy"), ("two", "left")] {
+                add_talk(
+                    &f,
+                    TalkProvider::Codex,
+                    id,
+                    &format!("/fixture/{folder}"),
+                    1,
+                );
+            }
+            {
+                let mut d = f.data.lock().unwrap();
+                d.found[0].project.places = vec![repository("/fixture/garden")];
+                let garden = d.found[0].clone();
+                let found = |id: &str| {
+                    let path = format!("/fixture/{id}");
+                    let (project, folders) = (project(id, &path), vec![path]);
+                    FoundProject {
+                        project,
+                        folders,
+                        ..garden.clone()
+                    }
+                };
+                let (mut copy, mut left) = (found("copy"), found("left"));
+                copy.doubt = Some(IdentityDoubt::Shared(Project {
+                    places: vec![repository("/fixture/copy")],
+                    ..garden.project.clone()
+                }));
+                left.candidates = Some(["copy".to_owned()].into());
+                for (id, locked) in saved {
+                    let known = if *id == "garden" { &garden } else { &copy };
+                    let project = known.project.clone();
+                    d.projects.push(Project {
+                        locked: *locked,
+                        ..project
+                    });
+                }
+                if !forgotten.is_empty() {
+                    d.forgotten.push(ForgottenProject {
+                        project_id: forgotten.into(),
+                        generation: 1,
+                        source_ids: vec![forgotten.into()],
+                    });
+                }
+                d.found.extend([copy, left]);
+                if !has_garden {
+                    d.found.remove(0);
+                }
+            }
+            let entries = s.inventory(Some(asked(true))).unwrap();
+            let owner = |folder: &str| {
+                let cwd = format!("/fixture/{folder}");
+                let entry = entries.iter().find(|it| it.talk.cwd == cwd)?;
+                Some((&*entry.project.id, entry.project.locked))
+            };
+            let case = format!("{saved:?} {forgotten} {has_garden}");
+            assert_eq!(owner("copy"), expected, "{case}");
+            assert_eq!(owner("left"), expected, "{case}");
+            // 잠긴 폴더는 식별자를 배운다. 다른 프로젝트가 그 식별자로 잠겨 있으면 배우지 않는다: 그 대화가 이리로 온다.
+            let copy = entries.iter().find(|it| it.project.id == "copy");
+            let learns = copy.is_some_and(|it| !it.places.is_empty());
+            let is_free = !saved.contains(&("garden", true));
+            assert_eq!(learns, copy.is_some() && is_free, "{case}");
+        }
+    }
+}

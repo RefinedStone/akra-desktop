@@ -10,6 +10,27 @@ fn has_identity(folder: &str) -> bool {
     Path::new(folder).join(".git/akra-repository-id").exists()
 }
 
+/// 사람이 하듯이 통째로 복사한다. Windows 의 복사는 그 자리의 권한을 물려받는다. 다른 곳에서는 권한을 넓혀 흉내 낸다.
+fn copy(from: &str, to: &str) {
+    #[cfg(windows)]
+    let [shell, option, script] = [
+        "powershell",
+        "-Command",
+        "Copy-Item -Recurse -Force -LiteralPath $env:FROM -Destination $env:TO",
+    ];
+    #[cfg(unix)]
+    let [shell, option, script] = [
+        "sh",
+        "-c",
+        r#"cp -R "$FROM" "$TO" && find "$TO" -name akra-repository-id -exec chmod 644 {} +"#,
+    ];
+    let mut command = std::process::Command::new(shell);
+    command.args([option, script]);
+    command.env("FROM", from).env("TO", to);
+    let output = crate::subprocess::command_output(&mut command, "copy").unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
 impl World {
     /// 대화가 하나 있는 저장소이다. 예약 앱과 메모의 대화 셋도 있다.
     fn shop(&self) -> String {
@@ -200,4 +221,106 @@ fn a_forgotten_repository_does_not_come_back_with_its_identity() {
         world.collected(3);
         assert!(!world.stored(OLD) && !world.stored(NEW));
     }
+}
+
+/// 폴더를 복사하고 앞의 것을 지웠다 (#4723): 백업에서 되돌리거나 다른 드라이브로 옮긴 것과 같다.
+#[test]
+fn a_copy_of_a_locked_or_forgotten_repository_is_locked_or_forgotten() {
+    for forgets in [false, true] {
+        let world = World::new();
+        let shop = world.shop();
+        world.turn_on();
+        world.collected(4);
+        world.lock("shop");
+        until("an identity", || world.knows("shop"));
+        if forgets {
+            world.forget("shop");
+        }
+        let copied = format!("{shop}-copy");
+        copy(&shop, &copied);
+        std::fs::remove_dir_all(&shop).unwrap();
+        world.work_in(&[&copied]);
+        assert_eq!(world.new_folders(), [""; 0]);
+        world.say("talk-copy", "shop-copy", &[NEW]);
+        if forgets {
+            assert_eq!(world.shops(), []);
+            world.collected(3);
+            assert!(!world.stored(NEW));
+            continue;
+        }
+        assert_eq!(world.shops(), [("shop".into(), true, 2)]);
+        std::fs::rename(&copied, format!("{copied}-moved")).unwrap();
+        world.say("talk-moved", "shop-copy-moved", &[NEW]);
+        assert_eq!(world.shops(), [("shop".into(), true, 3)]);
+        world.collected(6);
+        world.lends_nothing_of_the_shop();
+    }
+}
+
+/// 다른 사람이 식별자를 잠기지 않은 저장소의 것으로 바꾸었다. 폴더가 이긴다.
+#[test]
+fn another_identity_does_not_free_a_locked_or_forgotten_folder() {
+    for forgets in [false, true] {
+        let world = World::new();
+        let shop = world.shop();
+        let other = world.repository("other");
+        world.say("talk-other", "other", &["문은 파랗게 합니다"]);
+        for folder in [&shop, &other] {
+            identify(folder);
+        }
+        world.turn_on();
+        world.collected(5);
+        world.lock("shop");
+        if forgets {
+            world.forget("shop");
+        }
+        let marker = |folder: &str| format!("{folder}/.git/akra-repository-id");
+        std::fs::remove_file(marker(&shop)).unwrap();
+        copy(&marker(&other), &marker(&shop));
+        world.say("talk-new", "shop", &[NEW]);
+        let expected = [("shop".to_owned(), true, 2)];
+        assert_eq!(world.shops(), &expected[usize::from(forgets)..]);
+        world.collected(if forgets { 4 } else { 6 });
+        assert_eq!(world.texts("간판"), [""; 0]);
+        assert!(!world.project("other").locked);
+    }
+}
+
+/// 경로로만 잠근 사본도 식별자를 배운다. 그래서 이름을 바꾸어도 잠겨 있다.
+#[test]
+fn a_copy_that_was_locked_by_its_path_stays_locked_in_another_folder() {
+    let world = World::new();
+    let shop = world.shop();
+    let copied = world.repository("shop-copy");
+    let marker = Path::new(&copied).join(".git/akra-repository-id");
+    std::fs::create_dir(&marker).unwrap();
+    world.say("talk-copy", "shop-copy", &[NEW]);
+    // 읽지 못하는 식별자이다. 켜기 전에도 잠긴 것으로 보이고 까닭이 있다.
+    let row = |name: &str| {
+        let mut projects = world.context().list().unwrap().projects.into_iter();
+        let row = projects.find(|it| it.project.name == name).unwrap();
+        (row.project.locked, row.repository_unclear)
+    };
+    assert_eq!(row("shop-copy"), (true, true));
+    assert_eq!(row("shop"), (false, false));
+    world.turn_on();
+    world.collected(5);
+    assert_eq!(row("shop-copy"), (true, true));
+    std::fs::remove_dir(&marker).unwrap();
+    identify(&shop);
+    copy(
+        &format!("{shop}/.git/akra-repository-id"),
+        marker.to_str().unwrap(),
+    );
+    assert_eq!(row("shop-copy"), (true, false));
+    assert!(world.knows("shop-copy"));
+    let moved = format!("{copied}-moved");
+    std::fs::rename(&copied, &moved).unwrap();
+    world.say("talk-moved", "shop-copy-moved", &[NEW]);
+    let mut shops = world.shops();
+    shops.sort();
+    assert_eq!(
+        shops,
+        [("shop".into(), false, 1), ("shop-copy".into(), true, 2)]
+    );
 }

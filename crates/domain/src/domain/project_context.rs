@@ -117,7 +117,7 @@ pub enum PieceStatus {
 pub struct ListedProject {
     pub project: Project,
     pub talks: u64,
-    /// 지운 worktree 의 대화인데 주소가 같은 저장소가 둘 이상이다. 처음 볼 때 잠근 채로 더한다.
+    /// 지운 worktree 의 대화인데 주소가 같은 저장소가 둘 이상이거나, 저장소의 식별자가 바르지 않다. 처음 볼 때 잠근 채로 더한다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repository_unclear: bool,
 }

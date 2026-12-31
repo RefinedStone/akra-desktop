@@ -6,7 +6,9 @@ use crate::application::port::inbound::project_context_port::{
 use crate::application::port::outbound::project_context_store_port::{
     ProjectContextStoreError, ProjectContextStorePort,
 };
-use crate::application::port::outbound::project_places_port::{FoundProject, ProjectPlacesPort};
+use crate::application::port::outbound::project_places_port::{
+    FoundProject, IdentityDoubt, ProjectPlacesPort,
+};
 use crate::application::port::outbound::talk_index_port::TalkIndexPort;
 use crate::application::port::outbound::thread_transcript_port::{Talk, TalkPage, TalkSourcePort};
 use crate::domain::issue_masking::IssueTextField;
@@ -49,7 +51,7 @@ struct Entry {
     project: Project,
     /// What the ledger does not know yet of the repository of `project`.
     places: Vec<ProjectPlace>,
-    /// A removed worktree of one of two or more repositories.
+    /// A removed worktree of one of two or more repositories, or a repository with an identity that is not valid.
     unclear: bool,
     checkpoint: Option<TalkCheckpoint>,
 }
@@ -747,14 +749,15 @@ impl ProjectContextCollectService {
         let found = self.places.projects(&all);
         let saved = self.store.projects().map_err(storage)?;
         let markers = self.store.forgotten().map_err(storage)?;
+        let is_marked = |id: &String| markers.iter().any(|marker| marker.project_id == *id);
         // A folder or an identity that was forgotten wins over every project that has it.
-        let found = found.into_iter().map(|it| {
-            let is_it = |id: &String| it.old_ids.contains(id) || it.project.id == *id;
-            let gone = markers.iter().any(|marker| is_it(&marker.project_id));
-            // The marker has no path. When the repository is gone, its forgotten talks still tell the folder.
+        let itself = |it: &FoundProject| {
+            let gone = it.old_ids.iter().chain([&it.project.id]).any(is_marked);
+            // The marker has no path. When the repository or its identity is gone, its forgotten talks still tell the folder.
+            let by_talks = it.candidates.is_some() || it.doubt.is_some();
             let mut here = talks
                 .iter()
-                .filter(|(_, talk)| it.candidates.is_some() && it.folders.contains(&talk.cwd));
+                .filter(|(_, talk)| by_talks && it.folders.contains(&talk.cwd));
             let gone = gone
                 || here.any(|(source, talk)| {
                     let key = source_key(self.sources[*source].provider, &talk.id);
@@ -763,11 +766,30 @@ impl ProjectContextCollectService {
                         .any(|marker| marker.source_ids.contains(&key))
                 });
             let project = known(&saved, &it.project).unwrap_or(&it.project);
-            let project = (!gone).then(|| project.clone());
-            (it, project)
-        });
-        let own: Vec<_> = found.collect();
-        let found = own.iter().map(|it| (&it.0, owner(&saved, &own, it)));
+            (!gone).then(|| project.clone())
+        };
+        // Other people can change a shared identity. So it can lock or forget a folder, but it never frees one.
+        let trusted = |it: &FoundProject| {
+            let project = itself(it)?;
+            let is_saved = saved.iter().any(|old| old.id == project.id);
+            let claim = match &it.doubt {
+                Some(IdentityDoubt::Shared(claim)) if !project.locked => claim,
+                Some(IdentityDoubt::Invalid) => {
+                    let locked = project.locked || !is_saved;
+                    return Some(Project { locked, ..project });
+                }
+                _ => return Some(project),
+            };
+            let claimed = match found.iter().find(|other| other.project.id == claim.id) {
+                Some(other) => itself(other)?,
+                None if is_marked(&claim.id) => return None,
+                None => known(&saved, claim).unwrap_or(claim).clone(),
+            };
+            let stays = is_saved && !claimed.locked;
+            Some(if stays { project } else { claimed })
+        };
+        let own: Vec<_> = found.iter().map(|it| (it, trusted(it))).collect();
+        let found = own.iter().map(|it| (it.0, owner(&saved, &own, it)));
         let found: Vec<_> = found.collect();
         let checkpoints = self.index.checkpoints().map_err(storage)?;
         let mut checkpoints: BTreeMap<_, _> = checkpoints
@@ -797,10 +819,13 @@ impl ProjectContextCollectService {
                 continue;
             }
             let here = here.filter(|_| owner.is_some_and(|owner| owner.id == project.id));
-            let places = here.map_or_else(Vec::new, |(it, _)| learned(&project, &it.project));
+            let places = here.map_or_else(Vec::new, |(it, _)| learned(&saved, &project, it));
             let here = here.filter(|(it, _)| it.project.id == project.id);
-            let candidates = here.and_then(|(it, _)| it.candidates.as_ref());
-            let unclear = candidates.is_some_and(|same| same.len() > 1);
+            let unclear = here.is_some_and(|(it, _)| {
+                let candidates = it.candidates.as_ref();
+                let is_invalid = matches!(it.doubt, Some(IdentityDoubt::Invalid));
+                is_invalid || candidates.is_some_and(|same| same.len() > 1)
+            });
             entries.push(Entry {
                 source,
                 talk,
@@ -932,8 +957,8 @@ fn known<'a>(saved: &'a [Project], found: &Project) -> Option<&'a Project> {
 /// or more nobody knows which one it was, so it is locked from the start.
 fn owner(
     saved: &[Project],
-    own: &[(FoundProject, Option<Project>)],
-    (it, project): &(FoundProject, Option<Project>),
+    own: &[(&FoundProject, Option<Project>)],
+    (it, project): &(&FoundProject, Option<Project>),
 ) -> Option<Project> {
     let mut project = project.as_ref()?;
     let candidates = it.candidates.as_ref().filter(|_| !project.locked);
@@ -974,8 +999,18 @@ fn owner(
 }
 
 /// The identity of a repository that was known by its path only, or another path of a known identity. Another repository at a
-/// known path is not learned.
-fn learned(project: &Project, found: &Project) -> Vec<ProjectPlace> {
+/// known path is not learned. A shared identity is not learned when it is the identity of another locked project: the talks of
+/// that one would come here, and then this lock alone would keep them.
+fn learned(saved: &[Project], project: &Project, it: &FoundProject) -> Vec<ProjectPlace> {
+    let mut found = &it.project;
+    if let Some(IdentityDoubt::Shared(claim)) = &it.doubt {
+        let has_it = |own: &ProjectPlace| claim.places.iter().any(|it| same_repository(own, it));
+        let mut others = saved.iter().filter(|old| old.id != project.id);
+        if others.any(|old| old.locked && old.places.iter().any(has_it)) {
+            return Vec::new();
+        }
+        found = claim;
+    }
     let tells_more = |place: &&ProjectPlace| {
         !project.places.contains(place)
             && project.places.iter().any(|own| match own {

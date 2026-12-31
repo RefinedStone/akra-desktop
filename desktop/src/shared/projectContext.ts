@@ -73,7 +73,7 @@ export interface Piece {
 export interface ListedProject {
   readonly project: Project;
   readonly talks: number;
-  /** 지운 worktree 의 대화인데 주소가 같은 저장소가 둘 이상이라, 처음 볼 때 잠근 채로 더했다. */
+  /** 지운 worktree 의 대화인데 주소가 같은 저장소가 둘 이상이거나, 저장소의 식별자가 바르지 않아, 처음 볼 때 잠근 채로 더했다. */
   readonly repositoryUnclear?: boolean;
 }
 export interface ListedPiece { readonly piece: Piece; readonly status: PieceStatus }
