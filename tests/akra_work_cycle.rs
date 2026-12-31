@@ -8,7 +8,8 @@ use akra_domain::domain::akra_work::{
 use akra_domain::domain::github_review::{GithubCommitSha as Sha, GithubPullRequestTarget};
 use akra_domain::domain::handed_work::HandedWorkFailure;
 use akra_domain::domain::project_context::{
-    ContextStatus, ForgottenProject, Piece, PieceRef, Project, ProjectPlace, ReadPiece, SourceKind,
+    ContextStatus, ForgottenProject, Piece, PieceRef, Project, ProjectCandidate, ProjectPlace,
+    ReadPiece, SourceKind,
 };
 use akra_outbound::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
 use akra_ports::application::port::inbound::akra_work_host_port::{
@@ -2664,7 +2665,13 @@ async fn an_earlier_answer_is_read_without_the_name_that_was_locked_later() {
         said(Speaker::Akra, note, vec![]),
         said(Speaker::Me, asked, vec![]),
     ];
-    let numbers = lines.map(|it| world.ledger.db.say(&it).unwrap());
+    let numbers = lines.map(|mut it| {
+        if it.who == Speaker::Akra {
+            let (project_id, name) = ("p-example".into(), "sample-secret".into());
+            it.project_candidates = vec![ProjectCandidate { project_id, name }];
+        }
+        world.ledger.db.say(&it).unwrap()
+    });
     let read = async || {
         let after = json!({"after":numbers[0] - 1});
         let read = host.clone().request(WORK_READ_METHOD.into(), after).await;
@@ -2682,12 +2689,20 @@ async fn an_earlier_answer_is_read_without_the_name_that_was_locked_later() {
             hidden[1]["text"],
             "찾은 지난 기록은 2개입니다 ((잠긴 프로젝트)). 아직 답이 아닙니다."
         );
+        assert_eq!(hidden[1]["projectCandidates"][0]["name"], "(잠긴 프로젝트)");
         // 사람의 말은 바꾸지 않는다.
         assert_eq!(hidden[2]["text"], asked);
     }
-    // 무엇이 잠겼는지 모르면 출처가 있는 답을 보이지 않는다.
+    // 무엇이 잠겼는지 모르면 출처가 있는 답과 후보를 보이지 않는다. 다른 답은 읽을 수 있다.
     context.state.lock().unwrap().fails = Some("known");
-    assert!(!read().await[0].to_string().contains("sample-secret"));
+    let unknown = read().await;
+    assert!(!unknown[0].to_string().contains("sample-secret"));
+    assert_eq!(unknown[1]["text"], note);
+    assert!(
+        !unknown[1]["projectCandidates"]
+            .to_string()
+            .contains("sample-secret")
+    );
     context.state.lock().unwrap().fails = None;
     context.state.lock().unwrap().listed.projects[0]
         .project
@@ -2695,6 +2710,7 @@ async fn an_earlier_answer_is_read_without_the_name_that_was_locked_later() {
     let shown = read().await;
     assert_eq!(shown[0]["readPieces"][0]["text"], "sample-secret 처럼 한다");
     assert_eq!(shown[1]["text"], note);
+    assert_eq!(shown[1]["projectCandidates"][0]["name"], "sample-secret");
 }
 
 #[tokio::test]

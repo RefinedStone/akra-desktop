@@ -1927,7 +1927,8 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   unless it is the current project or the request grants it.
   - Text of other projects can say the name or the folder of a locked project. The answer of a search, the text that goes
     to a bot, and on the screen the quotes and every answer of Akra show `(잠긴 프로젝트)` in its place. The answers show it
-    also while context is off. The ledger and the index keep the original text, so unlocking brings it back. An edit of a
+    also while context is off. When the locks cannot be read, an answer with sources is left out and the other answers
+    stay as they are. The ledger and the index keep the original text, so unlocking brings it back. An edit of a
     quote keeps the hidden name when the marks stay. A name in English letters and digits is hidden as a whole word;
     every other character ends the word. A name with a Korean letter is hidden wherever its letters are, also inside a
     longer word, so a short common name hides much text.
