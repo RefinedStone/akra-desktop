@@ -2003,6 +2003,7 @@ the Claude Code conversations of this computer after the user agrees to that. Co
 - Only text of a locked project, 8 characters or more, stops a hand-over (in the task) or a review (in the change).
   A review also stops when a piece of a project that is now locked or forgotten was given and its record cannot be read:
   forgetting deletes the record, and the record is not read while the switch is off. Akra asks the person.
+  Exception: a Codex attempt that got a piece of its own project does not stop for that project after it is forgotten.
 - `akra/project/changed` tells each local connection that the settings, the pieces, or the reading state changed. It
   does not say what changed: the client reads the status and the list again. While conversations are read, it comes at
   most once every five seconds. `lockChanges` counts how often a lock, a forgotten project, or the switch changed since
