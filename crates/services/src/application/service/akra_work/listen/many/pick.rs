@@ -149,8 +149,20 @@ pub fn assign(
             .into_iter()
             .flat_map(|r| r.pieces)
             .filter(|p| p.project_id == project.id)
+            .filter(input::visible(
+                &known,
+                project.locked.then_some(project.id.as_str()),
+            ))
             .take(3)
             .collect();
+        let names = crate::domain::project_context::locked_names::LockedNames::new(
+            &known,
+            project.locked.then_some(project.id.as_str()),
+            &[],
+        );
+        for piece in &mut spoken.read_pieces {
+            names.hide(piece);
+        }
         let lines = spoken
             .read_pieces
             .iter()

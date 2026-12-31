@@ -1,7 +1,24 @@
 //! 목록의 이름과 id에서만 후보를 고른다. PC의 폴더, 별도의 원격 조회, 다른 방의 대화는 입력에 없다.
 use super::*;
 use crate::application::port::inbound::project_context_port::FindRequest;
-use crate::domain::project_context::locked_names::LockedNames;
+use crate::domain::project_context::{
+    PieceKind, PieceStatus, SourceKind,
+    locked_names::LockedNames,
+    rules::{is_project, may_lend, seen_by_writer},
+};
+
+pub(super) fn visible<'a>(
+    known: &'a [Project],
+    locked: Option<&'a str>,
+) -> impl Fn(&ReadPiece) -> bool + 'a {
+    let allowed = may_lend(known, locked, &[]);
+    move |r| {
+        allowed.shows(&r.project_id, &r.piece_id)
+            && locked.is_none_or(|id| {
+                r.project_id == id && seen_by_writer(&r.piece_id).all(|seen| is_project(seen, id))
+            })
+    }
+}
 
 #[derive(Serialize)]
 struct Message {
@@ -30,8 +47,9 @@ pub(super) struct Record {
     pub id: String,
     pub project: String,
     text: String,
+    pub status: PieceStatus,
     #[serde(skip)]
-    pub piece: Option<ReadPiece>,
+    pub piece: ReadPiece,
 }
 
 #[derive(Serialize)]
@@ -57,7 +75,7 @@ impl Input {
 }
 
 impl Hearing<'_> {
-    fn previous(&self) -> Option<String> {
+    pub(super) fn previous(&self) -> Option<String> {
         let last = self
             .snapshot
             .parts
@@ -233,7 +251,14 @@ impl Hearing<'_> {
             let project = work.project_id.as_ref().unwrap().id.clone();
             // 잠금 뒤 읽지 못하는 문장이 든 카드는 통째로 빼고 짐작하지 않는다.
             let raw = serde_json::to_string(&card)?;
-            if hidden.mask(&raw) != raw {
+            if hidden.mask(&raw) != raw
+                || locked.is_some_and(|id| {
+                    card.saw
+                        .iter()
+                        .chain(&card.reviewed)
+                        .any(|seen| !is_project(seen, id))
+                })
+            {
                 continue;
             }
             input.works.push(WorkInfo { project, card });
@@ -242,24 +267,37 @@ impl Hearing<'_> {
                 break;
             }
         }
-        let pieces = found
-            .pieces
-            .into_iter()
-            .map(|p| (p.project_id.clone(), p.text.clone(), Some(p)));
         found.excerpts.append(&mut found.from_current);
-        let excerpts = found
-            .excerpts
-            .into_iter()
-            .map(|e| (e.project_id, e.text, None));
-        for (project, text, piece) in pieces.chain(excerpts) {
-            if !input.includes(&project) {
+        // 지난 대화의 원본 주소는 화면에서 출처를 열 때만 쓴다. 봇에는 이번 입력 안의 번호만 준다.
+        let excerpts = found.excerpts.into_iter().map(|e| {
+            let address = records::address(&e);
+            ReadPiece {
+                kind: PieceKind::Fact,
+                status: PieceStatus::Unchecked,
+                piece_id: format!("excerpt-{address}"),
+                project_id: e.project_id,
+                ask: None,
+                text: e.text,
+                source_kind: SourceKind::Talk,
+                source_ref: address,
+                source_version: e.source_version,
+                seen_at: e.seen_at,
+                said_at: e.said_at,
+            }
+        });
+        let permit = visible(&self.known, locked);
+        for mut piece in found.pieces.into_iter().chain(excerpts).filter(permit) {
+            if !input.includes(&piece.project_id) {
                 continue;
             }
+            hidden.hide(&mut piece);
+            piece.text = cut(&piece.text, 300);
             let id = format!("record-{}", input.records.len() + 1);
             input.records.push(Record {
                 id,
-                project,
-                text: cut(&hidden.mask(&text), 300),
+                project: piece.project_id.clone(),
+                text: piece.text.clone(),
+                status: piece.status,
                 piece,
             });
             if !input.fits()? {

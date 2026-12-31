@@ -80,6 +80,7 @@ fn catalog() -> Arc<FakeProjectContext> {
 type Script = dyn Fn(&Value, usize) -> Value + Send + Sync;
 
 struct Splitter {
+    max_chars: std::sync::atomic::AtomicUsize,
     calls: Mutex<Vec<Value>>,
     script: Box<Script>,
 }
@@ -87,6 +88,7 @@ struct Splitter {
 impl Splitter {
     fn new(script: impl Fn(&Value, usize) -> Value + Send + Sync + 'static) -> Arc<Self> {
         Arc::new(Self {
+            max_chars: Default::default(),
             calls: Mutex::default(),
             script: Box::new(script),
         })
@@ -100,7 +102,9 @@ impl AkraWorkBotPort for Splitter {
         _: &AtomicBool,
         _: Duration,
     ) -> anyhow::Result<String> {
-        assert!(request.data.chars().count() + request.instructions.chars().count() <= 6000);
+        let chars = request.data.chars().count() + request.instructions.chars().count();
+        self.max_chars.fetch_max(chars, Ordering::Relaxed);
+        assert!(chars <= 6000);
         assert!(!request.data.contains("never-send"));
         assert_eq!(request.output_schema["additionalProperties"], false);
         let input: Value = serde_json::from_str(request.data)?;
@@ -480,8 +484,10 @@ fn candidate_recall_with_three_hundred_similar_project_names() {
         }
         samples.sort_unstable();
         println!(
-            "recall={seen}/300 groups=50 median_us={} p95_us={} max_data_chars={largest}",
-            samples[24], samples[47]
+            "recall={seen}/300 groups=50 median_us={} p95_us={} max_data_chars={largest} max_chars={}",
+            samples[24],
+            samples[47],
+            bot.max_chars.load(Ordering::Relaxed)
         );
         assert_eq!(seen, 300);
         assert!(repos.reads.lock().unwrap().is_empty());
@@ -615,5 +621,162 @@ fn a_decision_and_a_request_have_different_destinations_in_the_same_speech() {
         assert!(view.works[0].questions.is_empty());
         assert_eq!(view.parts[0].state, PartState::Answered);
         assert_eq!(view.parts[1].state, PartState::Assigned);
+    });
+}
+
+#[test]
+fn never_assign_a_mixed_clause_or_a_skipped_request_and_do_not_drop_the_next_message() {
+    for text in ["파랑과 노랑의 환불을 고쳐 줘.", "파랑의 버튼을 넣어 줘."] {
+        setup(|db, _| {
+            let (repos, ctx) = (Repos::default(), catalog());
+            let bot = Splitter::new(|input, n| {
+                let mut answer = script(input, n);
+                if input["messages"][0]["number"] == 1 {
+                    answer["turns"][0]["action"] = json!("skip");
+                }
+                answer
+            });
+            say(&db, text);
+            say(&db, "노랑의 검색을 고쳐 줘.");
+            assert!(hear(&db, &bot, &env(&repos, &ctx)).unwrap());
+            let view = db.many().unwrap().snapshot(0).unwrap();
+            assert_eq!(view.parts[0].state, PartState::Unheard);
+            assert_eq!(view.works.len(), 1);
+            assert_eq!(view.works[0].goal, "노랑의 검색을 고쳐 줘.");
+        });
+    }
+}
+
+#[test]
+fn a_long_message_is_preserved_without_stealing_the_next_turn() {
+    setup(|db, _| {
+        let (repos, ctx, bot) = (Repos::default(), catalog(), Splitter::new(script));
+        let env = env(&repos, &ctx);
+        let too_long = "파랑은 고치고 ".repeat(1000);
+        say(&db, "노랑의 검색을 고쳐 줘.");
+        say(&db, &too_long);
+        say(&db, "파랑도 검색을 고쳐 줘.");
+        for _ in 0..3 {
+            assert!(hear(&db, &bot, &env).unwrap());
+        }
+        assert!(!hear(&db, &bot, &env).unwrap());
+        let view = db.many().unwrap().snapshot(0).unwrap();
+        assert_eq!(view.parts[1].state, PartState::Unheard);
+        assert_eq!(view.parts[1].text, too_long);
+        assert_eq!(bot.calls.lock().unwrap().len(), 2);
+        assert_eq!(view.works.len(), 2);
+    });
+}
+
+#[test]
+fn a_reference_to_a_locked_project_is_not_given_to_the_next_open_project() {
+    setup(|db, _| {
+        let (repos, ctx) = (Repos::default(), catalog());
+        let bot = Splitter::new(|input, n| {
+            let mut answer = script(input, n);
+            if input["messages"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("거기")
+            {
+                assert_eq!(input["projects"].as_array().unwrap().len(), 1);
+                assert_eq!(input["previous"], "p3");
+                answer["turns"][0]["action"] = json!("plan");
+                answer["turns"][0]["project"] = json!("p3");
+                answer["search"] = json!(["한 번 더"]);
+            } else {
+                assert!(!input.to_string().contains("영수증"));
+            }
+            answer
+        });
+        let env = env(&repos, &ctx);
+        say(&db, "잠금상점에 검색을 넣어 줘.");
+        assert!(hear(&db, &bot, &env).unwrap());
+        say(&db, "거기에 영수증도 넣어 줘. 파랑은 검색을 고쳐 줘.");
+        assert!(hear(&db, &bot, &env).unwrap());
+        let view = db.many().unwrap().snapshot(0).unwrap();
+        assert_eq!(view.works.len(), 3);
+        assert_eq!(view.works[1].project, "sample/p3");
+        assert_eq!(bot.calls.lock().unwrap().len(), 3);
+    });
+}
+
+#[test]
+fn inherited_and_forgotten_sources_are_not_evidence_even_if_search_returns_them() {
+    use akra_domain::domain::project_context::{TalkExcerpt, TalkProvider, rules::mark_seen};
+    setup(|db, _| {
+        let (repos, ctx) = (Repos::default(), catalog());
+        let mut piece = FakeProjectContext::from_fixture()
+            .state
+            .into_inner()
+            .unwrap()
+            .found
+            .pieces
+            .remove(0);
+        let mut state = ctx.state.lock().unwrap();
+        piece.project_id = "p1".into();
+        for denied in ["p3", "forgotten"] {
+            piece.piece_id = mark_seen("derived", "p1", [denied]);
+            piece.text = "잠금에서 옮겨 적은 내용".into();
+            state.found.pieces.push(piece.clone());
+        }
+        state.found.excerpts.push(TalkExcerpt {
+            project_id: "p1".into(),
+            provider: TalkProvider::Codex,
+            source_id: "source-only".into(),
+            item_id: "item".into(),
+            text: "한 장만 허용".into(),
+            source_version: Some("v1".into()),
+            seen_at: 100,
+            said_at: Some(50),
+        });
+        drop(state);
+        let bot = Splitter::new(|input, _| {
+            assert!(!input.to_string().contains("잠금에서"));
+            assert!(!input.to_string().contains("source-only"));
+            assert_eq!(input["records"].as_array().unwrap().len(), 1);
+            let mut t = turn(&input["messages"][0], "p1", "reply");
+            t["cites"] = json!([input["records"][0]["id"]]);
+            t["reply"] = json!("한 장만 허용합니다.");
+            json!({"turns":[t],"search":[]})
+        });
+        say(&db, "파랑의 제한은 뭐였지?");
+        assert!(hear(&db, &bot, &env(&repos, &ctx)).unwrap());
+        let view = db.many().unwrap().snapshot(0).unwrap();
+        assert!(view.works.is_empty());
+        assert_eq!(view.said[1].read_pieces.len(), 1);
+        let source = &view.said[1].read_pieces[0];
+        assert_eq!(source.source_ref, "codex:source-only:item");
+        assert_eq!(source.said_at, Some(50));
+        assert_eq!(source.source_version.as_deref(), Some("v1"));
+    });
+}
+
+#[test]
+fn an_unknown_name_cannot_be_silently_replaced_with_the_open_folder() {
+    setup(|db, _| {
+        let (repos, ctx) = (Repos::default(), catalog());
+        ctx.state.lock().unwrap().listed.projects[0].project.places = vec![ProjectPlace::Folder {
+            path: "/work/sample-booking".into(),
+        }];
+        let bot = Splitter::new(|input, _| {
+            let turns: Vec<_> = input["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| {
+                    assert_eq!(m["current"], "p1");
+                    turn(m, "p1", "plan")
+                })
+                .collect();
+            json!({"turns":turns,"search":[]})
+        });
+        say(&db, "새로온상점에 달력을 추가해 줘.");
+        say(&db, "여기 검색을 고쳐 줘.");
+        assert!(hear(&db, &bot, &env(&repos, &ctx)).unwrap());
+        let view = db.many().unwrap().snapshot(0).unwrap();
+        assert_eq!(view.parts[0].state, PartState::Asking);
+        assert_eq!(view.works.len(), 1);
+        assert_eq!(view.works[0].goal, "여기 검색을 고쳐 줘.");
     });
 }

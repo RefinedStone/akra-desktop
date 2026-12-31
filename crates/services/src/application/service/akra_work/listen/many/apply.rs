@@ -150,17 +150,7 @@ impl Hearing<'_> {
                     .works
                     .iter()
                     .find(|w| w.card.id == turn.work_id && w.project == id);
-                let pointing = [
-                    "그거",
-                    "그 일",
-                    "그곳",
-                    "거기",
-                    "이어서",
-                    "방금",
-                    "그 프로젝트",
-                ]
-                .iter()
-                .any(|s| turn.text.contains(s));
+                let pointing = clauses::points(&turn.text);
                 let alone = self
                     .snapshot
                     .said
@@ -170,7 +160,10 @@ impl Hearing<'_> {
                 ((turn.action == Action::Decide || turn.action == Action::Reply)
                     && question.is_some())
                     || (pointing && input.previous.as_deref() == Some(id))
-                    || (alone && !pointing && clause.current.as_deref() == Some(id))
+                    || (alone
+                        && !pointing
+                        && clause.current.as_deref() == Some(id)
+                        && clauses::local(&turn.text))
             }
             _ => false,
         };
@@ -209,7 +202,12 @@ impl Hearing<'_> {
                 && (clauses::negative(text) || clauses::quoted(text)))
                 || (clauses::shared(text) != (t.action == Action::Common))
                 || (t.action == Action::Common && (!c.named.is_empty() || clauses::quoted(text)))
-                || (t.action == Action::Plan && (!t.work_id.is_empty() || !clauses::request(text)))
+                || (t.action == Action::Skip && !clauses::negative(text) && !clauses::quoted(text))
+                || (t.action == Action::Plan
+                    && (!t.work_id.is_empty()
+                        || !t.answers.is_empty()
+                        || !t.cites.is_empty()
+                        || !clauses::request(text)))
             {
                 reject.insert(t.number);
             }
@@ -323,7 +321,7 @@ impl Hearing<'_> {
                             .iter()
                             .find(|r| r.id == *id && r.project == turn.project)
                         {
-                            evidence.extend(record.piece.clone());
+                            evidence.push(record.piece.clone());
                             true
                         } else {
                             input
@@ -333,7 +331,8 @@ impl Hearing<'_> {
                         }
                     });
                 if !cited || project.is_none() || turn.reply.trim().is_empty() {
-                    "기록에서 확인하지 못했습니다. 어느 프로젝트인지 말씀해 주세요.".into()
+                    "출처 없음. 기록에서 확인하지 못했습니다. 어느 프로젝트인지 말씀해 주세요."
+                        .into()
                 } else {
                     spoken.read_pieces.extend(evidence);
                     format!("{name} · {}", cut(&turn.reply, 500))
@@ -342,6 +341,10 @@ impl Hearing<'_> {
             Action::Skip => "제외한 부분은 맡기지 않았습니다.".into(),
             Action::Common => format!("함께 지킬 조건 · {}", part.text),
             Action::Correct => "옮길 일을 골라 ‘고쳐 맡기기’에서 프로젝트를 선택해 주세요.".into(),
+            Action::Talk if clauses::request(&part.text) => {
+                part.state = PartState::Unheard;
+                "부탁하신 변경을 확인하지 못했습니다. 프로젝트와 내용을 따로 말씀해 주세요.".into()
+            }
             Action::Talk => {
                 if turn.reply.trim().is_empty() {
                     "조금 더 말씀해 주세요.".into()
@@ -409,6 +412,20 @@ impl Hearing<'_> {
         let mut work = before.clone();
         let changes = change_decisions(&mut work, &choices, listener.ledger.as_ref())?;
         batch.attempts.extend(changes);
+        // 같은 답을 이번에는 사람이 직접 말하면, 이전에 빌린 답의 표시만 걷는다.
+        let same: Vec<_> = choices
+            .iter()
+            .filter(|a| is_said(&turn.text, &a.answer))
+            .map(|a| &a.decision_id)
+            .collect();
+        let attempts = self
+            .snapshot
+            .attempts
+            .iter()
+            .filter(|a| a.work_id == work.id)
+            .cloned()
+            .collect();
+        batch.attempts.extend(said_again(attempts, &same));
         batch.works.push(work);
         Ok(true)
     }
