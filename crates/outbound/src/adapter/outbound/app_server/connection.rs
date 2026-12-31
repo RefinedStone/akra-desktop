@@ -984,6 +984,8 @@ fn app_server_command_with_environment(
                 "-c",
                 "features.memories=false",
                 "-c",
+                "features.multi_agent=false",
+                "-c",
                 // 이것이 켜져 있으면 Codex 는 `agents.enabled=false` 를 보지 않는다.
                 "features.multi_agent_v2=false",
                 "-c",

@@ -33,7 +33,7 @@ fn real_no_turn_empty_profile_isolation() {
 }
 
 /// 사용자의 CODEX_HOME 에 있는 이름과 임시 폴더의 경로가 실제 Codex 의 요청에 들지 않는다. CI 에는 Codex 가 없어서 손으로
-/// 돌린다: `AKRA_TEST_CODEX=<codex 실행 파일> cargo test -p akra-outbound --lib real_request -- --ignored`.
+/// 돌린다 (0.166.0 이상): `AKRA_TEST_CODEX=<codex 실행 파일> cargo test -p akra-outbound --lib real_request -- --ignored`.
 #[cfg(unix)]
 #[test]
 #[ignore = "requires stock Codex at AKRA_TEST_CODEX; a local server answers instead of the model"]
@@ -61,15 +61,16 @@ command = "moonstone"
     };
     let request = AkraWorkBotRequest {
         instructions: "지어낸 규칙",
-        data: "지어낸 말",
+        data: "지어낸 말 $moonstone 값은 $5",
         output_schema: json!({"type":"object","properties":{"a":{"type":"string"}},"required":["a"],"additionalProperties":false}),
         model: None,
     };
     let answer = backend.read(request, &AtomicBool::new(false), Duration::from_secs(60));
     assert_eq!(answer.unwrap(), r#"{"a":"b"}"#);
     let sent = fs::read_to_string(fixture.root.join("sent.json")).unwrap();
-    assert!(sent.contains("지어낸 말"));
-    for name in ["moonstone", "akra-delegation-"] {
+    assert!(sent.contains("지어낸 말 $moonstone 값은 $5"));
+    let sent = sent.replace("$moonstone", "");
+    for name in ["moonstone", "sunstone", "akra-delegation-"] {
         assert!(!sent.contains(name), "{name}");
     }
     assert!(!notified.exists());
@@ -136,6 +137,7 @@ fn fixture_classifies_terminal_receipts_and_accepts_only_final_text() {
         ("no_mcp_isolation", Some(EndReason::Unavailable)),
         ("malformed_disabled_mcp", Some(EndReason::Unavailable)),
         ("mixed_mcp", Some(EndReason::Unavailable)),
+        ("no_skill_list", Some(EndReason::Unavailable)),
         ("paginated_mcp", Some(EndReason::Unavailable)),
         ("unexpected_instructions", Some(EndReason::Unavailable)),
     ] {

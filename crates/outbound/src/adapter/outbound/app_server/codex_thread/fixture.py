@@ -16,7 +16,7 @@ assert cwd != Path(os.environ["HOME"])
 assert "OPENAI_API_KEY" not in os.environ
 assert "CODEX_API_KEY" not in os.environ
 assert not any("cli_auth_credentials_store" in arg or "forced_login_method" in arg for arg in sys.argv)
-features = ["shell_tool", "unified_exec", "code_mode", "view_image", "apps", "plugins", "hooks", "memories"]
+features = ["shell_tool", "unified_exec", "code_mode", "view_image", "apps", "plugins", "hooks", "memories", "multi_agent"]
 mcp_off = "mcp_servers.user_server.enabled=false" in sys.argv
 if scenario == "user_mcp":
     assert mcp_off, "MCP must be disabled before first initialize"
@@ -100,6 +100,10 @@ for line in sys.stdin:
                              "chatgpt_base_url": "https://chatgpt.com/backend-api/",
                              "openai_base_url": {"wrong_endpoint": "https://example.invalid",
                                                  "pinned_api_endpoint": "https://api.openai.com/v1"}.get(scenario)}}
+    elif method == "skills/list":
+        assert params == {"cwds": [str(cwd)]}
+        skills = [{"name": "named", "path": "/skills/named/SKILL.md", "enabled": True}]
+        result = {} if scenario == "no_skill_list" else {"data": [{"cwd": str(cwd), "skills": skills, "errors": []}]}
     elif method == "thread/start":
         while scenario == "held_thread" and not calls.with_name("release").exists():
             time.sleep(0.01)
@@ -109,6 +113,8 @@ for line in sys.stdin:
         assert params["approvalPolicy"] == "never"
         assert params["config"]["web_search"] == "disabled"
         assert params["config"].get("agents") == (None if scenario == "old_codex" else {"enabled": False})
+        assert params["config"]["skills"] == {
+            "include_instructions": False, "config": [{"path": "/skills/named/SKILL.md", "enabled": False}]}
         assert params["environments"] == params["runtimeWorkspaceRoots"] == []
         if scenario.startswith("specialist"):
             calls.with_name("thread.json").write_text(json.dumps(params))
