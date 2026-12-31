@@ -266,6 +266,18 @@ it("takes back an answer when Claude Code is off, and never turns context on or 
     await vi.advanceTimersByTimeAsync(60_000);
     expect([g.sent(methods.setClaude).length, g.server.status.claudeTalks]).toEqual(again ? [2, false] : [1, true]);
   }
+
+  // 상태의 답이 늦는 동안 다시 켰다. 그 사이에 새로 한 동의를 거두지 않는다.
+  let ended = false;
+  let reply = () => {};
+  const late = setup(contract.methods.setClaude.result);
+  await settle();
+  late.answer((method) => method === methods.status ? new Promise((done) => { reply = () => done(contract.methods.setClaude.result); }) : undefined);
+  const stopping = stopClaudeTalks(late.link!, () => ended);
+  ended = true;
+  reply();
+  await stopping;
+  expect(late.sent(methods.setClaude)).toEqual([]);
 });
 
 it("keeps the choices that still exist when the list changed, and is still off", async () => {
