@@ -66,7 +66,12 @@ pub(super) fn goal<'a>(part: &SpeechPart, others: impl Iterator<Item = &'a Speec
 }
 
 /// 결정으로 보관할 때에도 모델이 줄이거나 바꾼 글, 다른 절의 글은 보관하지 않는다.
-fn reservation(project: &Project, part: &SpeechPart, at: i64) -> Option<PendingPiece> {
+fn reservation(
+    project: &Project,
+    part: &SpeechPart,
+    said_at: i64,
+    at: i64,
+) -> Option<PendingPiece> {
     let id = format!(
         "said-{}-{}/decision/{}",
         part.id.number, part.id.order, part.version
@@ -84,7 +89,7 @@ fn reservation(project: &Project, part: &SpeechPart, at: i64) -> Option<PendingP
         source_ref: part.id.number.to_string(),
         source_version: None,
         seen_at: at,
-        said_at: Some(at),
+        said_at: Some(said_at),
         author: PieceAuthor::Person {},
         covered_by: None,
         pinned: false,
@@ -121,7 +126,12 @@ impl Hearing<'_> {
             .known
             .iter()
             .filter(|p| {
-                input.includes(&p.id) && (clause.named.is_empty() || clause.named.contains(&p.id))
+                input.includes(&p.id)
+                    && if !clause.named.is_empty() {
+                        clause.named.contains(&p.id)
+                    } else {
+                        !clauses::points(&part.text) || clause.previous.as_ref() == Some(&p.id)
+                    }
             })
             .map(|p| PartCandidate {
                 project: key(p),
@@ -159,7 +169,7 @@ impl Hearing<'_> {
                     .is_some_and(|s| s.text.trim() == turn.text);
                 ((turn.action == Action::Decide || turn.action == Action::Reply)
                     && question.is_some())
-                    || (pointing && input.previous.as_deref() == Some(id))
+                    || (pointing && clause.previous.as_deref() == Some(id))
                     || (alone
                         && !pointing
                         && clause.current.as_deref() == Some(id)
@@ -191,6 +201,7 @@ impl Hearing<'_> {
             let Some((t, _)) = heard(&c.part) else {
                 if c.protected
                     || clauses::negative(text)
+                    || clauses::conditional(text)
                     || clauses::shared(text)
                     || clauses::quoted(text)
                 {
@@ -198,8 +209,27 @@ impl Hearing<'_> {
                 }
                 continue;
             };
-            if (matches!(t.action, Action::Plan | Action::Decide)
-                && (clauses::negative(text) || clauses::quoted(text)))
+            // 다른 절에서 "승인을 받은 뒤에만", "배포하지 마"를 제외하거나 되묻는 동안
+            // 나머지를 먼저 맡기지 않는다. 별도 프로젝트에만 내린 금지는 그 프로젝트에 한정한다.
+            let restricts = (clauses::negative(text) || clauses::conditional(text))
+                && !matches!(t.action, Action::Common | Action::Plan | Action::Decide)
+                && clauses
+                    .iter()
+                    .filter(|other| other.part.id.number == t.number && other.part.id != c.part.id)
+                    .any(|other| {
+                        let changes = heard(&other.part).is_some_and(|(turn, _)| {
+                            matches!(turn.action, Action::Plan | Action::Decide)
+                                || (turn.action == Action::Ask
+                                    && clauses::request(&other.part.text))
+                        });
+                        changes
+                            && (c.named.len() != 1
+                                || other.named.len() != 1
+                                || c.named == other.named)
+                    });
+            if restricts
+                || (matches!(t.action, Action::Plan | Action::Decide)
+                    && (clauses::negative(text) || clauses::quoted(text)))
                 || (clauses::shared(text) != (t.action == Action::Common))
                 || (t.action == Action::Common && (!c.named.is_empty() || clauses::quoted(text)))
                 || (t.action == Action::Skip && !clauses::negative(text) && !clauses::quoted(text))
@@ -240,13 +270,14 @@ impl Hearing<'_> {
                 reject.insert(common.number);
             }
         }
+        let mut updates = BTreeMap::<String, Vec<Choice>>::new();
         for c in clauses {
             let mut part = c.part.clone();
             let number = part.id.number;
             let message = match heard(&part).filter(|_| !reject.contains(&number)) {
                 None => "아직 듣지 못함. 이 부분을 따로 말씀해 주세요.".into(),
                 Some((turn, input)) => self.apply_one(
-                    listener,
+                    &mut updates,
                     c,
                     &mut part,
                     turn,
@@ -259,6 +290,39 @@ impl Hearing<'_> {
             lines.push(message);
             batch.parts.push(part);
         }
+        // 같은 일의 서로 다른 물음에 답한 절도 한 판으로 바꾼다.
+        for (id, choices) in updates {
+            let mut work = self
+                .snapshot
+                .works
+                .iter()
+                .find(|w| w.id == id)
+                .context("akra_work_missing")?
+                .clone();
+            batch.attempts.extend(change_decisions(
+                &mut work,
+                &choices,
+                listener.ledger.as_ref(),
+            )?);
+            let same: Vec<_> = choices
+                .iter()
+                .filter(|choice| {
+                    batch.parts.iter().any(|p| {
+                        p.work_id.as_ref() == Some(&id) && is_said(&p.text, &choice.answer)
+                    })
+                })
+                .map(|a| &a.decision_id)
+                .collect();
+            let attempts = self
+                .snapshot
+                .attempts
+                .iter()
+                .filter(|a| a.work_id == id)
+                .cloned()
+                .collect();
+            batch.attempts.extend(said_again(attempts, &same));
+            batch.works.push(work);
+        }
         spoken.text = lines.join("\n");
         batch.said.push(spoken);
         Ok(batch)
@@ -267,7 +331,7 @@ impl Hearing<'_> {
     #[allow(clippy::too_many_arguments)]
     fn apply_one(
         &self,
-        listener: &ListenService,
+        updates: &mut BTreeMap<String, Vec<Choice>>,
         clause: &Clause,
         part: &mut SpeechPart,
         turn: &Turn,
@@ -304,7 +368,7 @@ impl Hearing<'_> {
                     part.state = PartState::Unheard;
                     return Ok("어느 일의 물음에 답하셨는지 말씀해 주세요.".into());
                 };
-                if self.decide(listener, p, turn, input, batch)? {
+                if self.decide(p, turn, input, updates) {
                     part.work_id = Some(turn.work_id.clone());
                     format!("{name}의 결정에 반영했습니다.")
                 } else {
@@ -358,7 +422,7 @@ impl Hearing<'_> {
             && part.state == PartState::Answered
             && matches!(turn.action, Action::Decide | Action::Talk)
             && !clauses::quoted(&part.text)
-            && let Some(piece) = reservation(p, part, self.env.now)
+            && let Some(piece) = reservation(p, part, clause.said_at, self.env.now)
         {
             batch.pieces.push(piece);
         }
@@ -367,18 +431,17 @@ impl Hearing<'_> {
 
     fn decide(
         &self,
-        listener: &ListenService,
         p: &Project,
         turn: &Turn,
         input: &Input,
-        batch: &mut WorkBatch,
-    ) -> Result<bool> {
+        updates: &mut BTreeMap<String, Vec<Choice>>,
+    ) -> bool {
         let Some(info) = input
             .works
             .iter()
             .find(|w| w.card.id == turn.work_id && w.project == p.id)
         else {
-            return Ok(false);
+            return false;
         };
         let Some(before) = self.snapshot.works.iter().find(|w| {
             w.id == turn.work_id
@@ -386,13 +449,15 @@ impl Hearing<'_> {
                 && !card::closed(w)
                 && w.revision == info.card.revision
         }) else {
-            return Ok(false);
+            return false;
         };
         let mut seen = HashSet::new();
         if turn.answers.is_empty()
-            || batch.works.iter().any(|w| w.id == before.id)
             || turn.answers.iter().any(|a| {
                 !seen.insert(&a.decision_id)
+                    || updates
+                        .get(&before.id)
+                        .is_some_and(|prior| prior.iter().any(|c| c.decision_id == a.decision_id))
                     || a.answer.trim().is_empty()
                     || !turn.text.contains(a.answer.trim())
                     || !info
@@ -403,30 +468,16 @@ impl Hearing<'_> {
             })
             || !decisions::complete(before, &info.card, &turn.text, &seen)
         {
-            return Ok(false);
+            return false;
         }
         let mut choices = turn.answers.clone();
         if decisions::as_said(before, &mut choices, &turn.text).is_none() {
-            return Ok(false);
+            return false;
         }
-        let mut work = before.clone();
-        let changes = change_decisions(&mut work, &choices, listener.ledger.as_ref())?;
-        batch.attempts.extend(changes);
-        // 같은 답을 이번에는 사람이 직접 말하면, 이전에 빌린 답의 표시만 걷는다.
-        let same: Vec<_> = choices
-            .iter()
-            .filter(|a| is_said(&turn.text, &a.answer))
-            .map(|a| &a.decision_id)
-            .collect();
-        let attempts = self
-            .snapshot
-            .attempts
-            .iter()
-            .filter(|a| a.work_id == work.id)
-            .cloned()
-            .collect();
-        batch.attempts.extend(said_again(attempts, &same));
-        batch.works.push(work);
-        Ok(true)
+        updates
+            .entry(before.id.clone())
+            .or_default()
+            .extend(choices);
+        true
     }
 }

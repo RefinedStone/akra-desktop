@@ -571,6 +571,8 @@ fn past_words_are_not_an_order_or_a_decision_in_another_project() {
         assert_eq!(pending[0].request.piece.text, "파랑은 하루로 정하자.");
         assert_eq!(pending[0].request.piece.project_id, "p1");
         assert_eq!(pending[0].request.piece.source_ref, "1");
+        assert_eq!(pending[0].request.piece.said_at, Some(1));
+        assert_eq!(pending[0].request.piece.seen_at, 123);
         let tasks = db.works().unwrap();
         assert_eq!(tasks.len(), 1);
         assert!(!serde_json::to_string(&tasks).unwrap().contains("하루"));
@@ -680,7 +682,7 @@ fn a_reference_to_a_locked_project_is_not_given_to_the_next_open_project() {
                 .starts_with("거기")
             {
                 assert_eq!(input["projects"].as_array().unwrap().len(), 1);
-                assert_eq!(input["previous"], "p3");
+                assert_eq!(input["messages"][0]["previous"], "p3");
                 answer["turns"][0]["action"] = json!("plan");
                 answer["turns"][0]["project"] = json!("p3");
                 answer["search"] = json!(["한 번 더"]);
@@ -778,5 +780,231 @@ fn an_unknown_name_cannot_be_silently_replaced_with_the_open_folder() {
         assert_eq!(view.parts[0].state, PartState::Asking);
         assert_eq!(view.works.len(), 1);
         assert_eq!(view.works[0].goal, "여기 검색을 고쳐 줘.");
+    });
+}
+
+#[test]
+fn a_separate_restriction_must_not_disappear_behind_skip_or_ask() {
+    for (text, action) in [
+        ("파랑에 검색을 넣어 줘. 배포하지 마.", "skip"),
+        ("파랑에 버튼을 넣어 줘. 승인을 받은 뒤에만.", "ask"),
+        ("승인 후에만. 파랑의 배지를 고쳐 줘.", "talk"),
+        ("파랑에 검색을 넣어 줘. 파랑은 건드리지 마.", "skip"),
+        ("파랑에 버튼을 넣어 주면 안 돼.", "plan"),
+    ] {
+        setup(|db, _| {
+            let (repos, ctx) = (Repos::default(), catalog());
+            let bot = Splitter::new(move |input, n| {
+                let mut answer = script(input, n);
+                let index = usize::from(!text.starts_with("승인") && text.contains(". "));
+                answer["turns"][index]["action"] = json!(action);
+                answer
+            });
+            say(&db, text);
+            assert!(hear(&db, &bot, &env(&repos, &ctx)).unwrap());
+            let view = db.many().unwrap().snapshot(0).unwrap();
+            assert!(
+                view.parts.iter().all(|p| p.state == PartState::Unheard),
+                "{text}"
+            );
+            assert!(view.works.is_empty(), "{text}");
+            assert!(repos.reads.lock().unwrap().is_empty());
+        });
+    }
+    setup(|db, _| {
+        let (repos, ctx) = (Repos::default(), catalog());
+        let bot = Splitter::new(|input, n| {
+            let mut answer = script(input, n);
+            answer["turns"][0]["action"] = json!("skip");
+            answer
+        });
+        say(&db, "파랑은 건드리지 마. 노랑에만 환불을 넣어 줘.");
+        assert!(hear(&db, &bot, &env(&repos, &ctx)).unwrap());
+        assert_eq!(&*repos.reads.lock().unwrap(), &["p2"]);
+    });
+}
+
+#[test]
+fn the_previous_project_belongs_to_each_clause_even_in_a_single_batch() {
+    for one_speech in [false, true] {
+        for chosen in ["p1", "p2"] {
+            setup(|db, _| {
+                let (repos, ctx) = (Repos::default(), catalog());
+                let bot = Splitter::new(move |input, n| {
+                    let mut answer = script(input, n);
+                    if n > 1 {
+                        assert_eq!(input["messages"][1]["previous"], "p2");
+                        answer["turns"][1]["action"] = json!("plan");
+                        answer["turns"][1]["project"] = json!(chosen);
+                    }
+                    answer
+                });
+                let env = env(&repos, &ctx);
+                say(&db, "파랑에 달력을 넣어 줘.");
+                assert!(hear(&db, &bot, &env).unwrap());
+                if one_speech {
+                    say(&db, "노랑에 달력을 추가해 줘. 거기에 검색도 추가해 줘.");
+                } else {
+                    say(&db, "노랑에 달력을 추가해 줘.");
+                    say(&db, "거기에 검색도 추가해 줘.");
+                }
+                assert!(hear(&db, &bot, &env).unwrap());
+                let view = db.many().unwrap().snapshot(0).unwrap();
+                if chosen == "p1" {
+                    assert_eq!(view.works.len(), 2);
+                    assert_eq!(view.parts[2].state, PartState::Asking);
+                    assert_eq!(view.parts[2].candidates.len(), 1);
+                    assert_eq!(view.parts[2].candidates[0].project.id, "p2");
+                } else {
+                    assert_eq!(view.works.len(), 3);
+                    assert_eq!(view.works[2].project, "sample/p2");
+                    assert_eq!(view.works[2].goal, "거기에 검색도 추가해 줘.");
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn delayed_answers_for_two_questions_update_one_work_in_one_revision() {
+    use akra_domain::domain::akra_work::{DecidedBy, Question};
+    setup(|db, _| {
+        let (repos, ctx) = (Repos::default(), catalog());
+        let mut prior = work();
+        prior.project_id = Some(ProjectKey {
+            id: "p1".into(),
+            generation: 4,
+        });
+        prior.stage = WorkStage::Deciding;
+        prior.chunks.clear();
+        prior.questions.clear();
+        let first = prior.decisions[0].clone();
+        prior.decisions = vec![first.clone(), first];
+        for (i, d) in prior.decisions.iter_mut().enumerate() {
+            d.id = format!("d{i}");
+            d.ask = ["사용 대상", "기본 색"][i].into();
+            d.by = DecidedBy::Person;
+            d.answer = None;
+            d.source = None;
+            d.locked = false;
+            prior.questions.push(Question {
+                id: format!("q{i}"),
+                decision_id: Some(d.id.clone()),
+                text: d.ask.clone(),
+                options: vec![],
+            });
+        }
+        db.save(&mut prior, WorkChange::default()).unwrap();
+        let bot = Splitter::new(|input, n| {
+            let mut answer = script(input, n);
+            for i in 0..2 {
+                let t = &mut answer["turns"][i];
+                t["action"] = json!("decide");
+                t["workId"] = input["works"][0]["card"]["id"].clone();
+                t["answers"] =
+                    json!([{"decisionId":format!("d{i}"),"answer":(["회원만","초록색"][i])}]);
+            }
+            answer
+        });
+        say(&db, "파랑은 회원만 쓰게 하자. 파랑은 초록색으로 하자.");
+        assert!(hear(&db, &bot, &env(&repos, &ctx)).unwrap());
+        let view = db.many().unwrap().snapshot(0).unwrap();
+        assert_eq!(view.works.len(), 1);
+        assert_eq!(view.works[0].revision, prior.revision + 1);
+        assert!(view.works[0].questions.is_empty());
+        assert!(view.parts.iter().all(|p| p.state == PartState::Answered));
+        for (d, p) in view.works[0].decisions.iter().zip(&view.parts) {
+            assert_eq!(d.answer.as_ref(), Some(&p.text));
+        }
+    });
+}
+
+#[test]
+fn reopening_the_sqlite_file_keeps_the_first_assignment_and_the_unresolved_part() {
+    let home = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("reopen-listen-{:x}", rand::random::<u64>()));
+    let open = || Arc::new(SqliteAkraWorkStore::open(&home).unwrap());
+    let (repos, ctx, bot) = (Repos::default(), catalog(), Splitter::new(script));
+    let env = env(&repos, &ctx);
+    let db = open();
+    say(
+        &db,
+        "파랑에 환불을 넣어 줘. 검색을 추가해 줘. 잠금상점에 버튼을 넣어 줘.",
+    );
+    assert!(hear(&db, &bot, &env).unwrap());
+    let before = db.many().unwrap().snapshot(0).unwrap();
+    drop(db);
+    ctx.state
+        .lock()
+        .unwrap()
+        .listed
+        .projects
+        .retain(|p| !p.project.locked);
+    let db = open();
+    let selection = pick(&before.parts[1], 2, None);
+    let saved = assign(db.as_ref(), &env, &selection).unwrap().0;
+    drop(db);
+    let db = open();
+    assert_eq!(assign(db.as_ref(), &env, &selection).unwrap().0, saved);
+    assert!(!hear(&db, &bot, &env).unwrap());
+    let view = db.many().unwrap().snapshot(0).unwrap();
+    assert_eq!(view.works.len(), 3);
+    assert_eq!(view.parts[0], before.parts[0]);
+    assert_eq!(view.parts[2], before.parts[2]);
+    assert_eq!(bot.calls.lock().unwrap().len(), 2);
+    drop(db);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn another_windows_answer_during_listening_rolls_back_the_whole_batch() {
+    use akra_domain::domain::akra_work::{DecidedBy, Question};
+    setup(|db, _| {
+        let (repos, ctx) = (Repos::default(), catalog());
+        let mut prior = work();
+        prior.project_id = Some(ProjectKey {
+            id: "p1".into(),
+            generation: 4,
+        });
+        prior.stage = WorkStage::Deciding;
+        prior.decisions.truncate(1);
+        prior.chunks.clear();
+        let d = &mut prior.decisions[0];
+        d.by = DecidedBy::Person;
+        d.answer = None;
+        d.source = None;
+        prior.questions = vec![Question {
+            id: "q".into(),
+            decision_id: Some(d.id.clone()),
+            text: d.ask.clone(),
+            options: vec![],
+        }];
+        db.save(&mut prior, WorkChange::default()).unwrap();
+        let other = db.clone();
+        let bot = Splitter::new(move |input, n| {
+            let mut newer = prior.clone();
+            newer.revision += 1;
+            newer.decisions[0].answer = Some("방문객".into());
+            newer.questions.clear();
+            other.save(&mut newer, WorkChange::default()).unwrap();
+            say(&other, "노랑에 새 메모를 추가해 줘.");
+            let mut answer = script(input, n);
+            let first = &mut answer["turns"][0];
+            first["action"] = json!("decide");
+            first["workId"] = input["works"][0]["card"]["id"].clone();
+            first["answers"] = json!([{"decisionId":"d-who","answer":"회원만"}]);
+            first["keep"] = first["text"].clone();
+            answer
+        });
+        say(&db, "파랑은 회원만 쓰게 하자. 노랑에 달력을 추가해 줘.");
+        assert!(hear(&db, &bot, &env(&repos, &ctx)).is_err());
+        let view = db.many().unwrap().snapshot(0).unwrap();
+        assert_eq!(view.works.len(), 1);
+        assert_eq!(view.works[0].decisions[0].answer.as_deref(), Some("방문객"));
+        assert!(view.parts.iter().all(|p| p.state == PartState::Unheard));
+        assert_eq!(view.said.len(), 2);
+        assert!(db.many().unwrap().pending_pieces().unwrap().is_empty());
     });
 }
