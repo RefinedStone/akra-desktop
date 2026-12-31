@@ -5,6 +5,7 @@ use crate::application::service::parallel_mode::{
     ParallelModeOfficialCompletionReport, ParallelModeOrchestratorTrigger, ParallelModeService,
 };
 use crate::application::service::task_verification::TaskVerificationContinuation;
+use crate::domain::handed_work::HANDED_WORK_MARK;
 use crate::domain::parallel_mode::{ParallelModeSlotLeaseRequest, ParallelModeSlotLeaseSnapshot};
 use crate::domain::planning::{ParallelTurnHandoff, PostTurnContinuationPermit};
 use std::sync::Arc;
@@ -534,6 +535,15 @@ impl ParallelModeTurnService {
         prompt: &str,
     ) -> Result<String, ParallelWorkOrderLaunchFailure> {
         use crate::application::port::outbound::planning_work_order_repository_port::PlanningWorkOrderLaunchError;
+        // 모르면 시작하지 않는다. 표지가 없는 대화는 빌린 글까지 이 프로젝트의 말로 모인다.
+        let handed = self
+            .parallel_mode_service
+            .planning_authority
+            .handed_work_for_task(workspace, &lease.task_id)
+            .map_err(|error| ParallelWorkOrderLaunchFailure {
+                preserve_lease: false,
+                detail: format!("handed work terms are unavailable: {error}"),
+            })?;
         // 같은 transaction에서 현재 control/permit/lease와 지시 목록을 고정한다.
         let instructions = self
             .parallel_mode_service
@@ -547,6 +557,9 @@ impl ParallelModeTurnService {
                 detail: format!("work order launch was withheld: {error}"),
             })?;
         let mut prompt = append_work_order_instructions(prompt, &instructions);
+        if handed.is_some() {
+            prompt.insert_str(0, &format!("{HANDED_WORK_MARK}\n\n"));
+        }
         if let Some(context) = &self.parallel_mode_service.work_context {
             let selection = ContextSelectionRequest {
                 cwd: workspace.to_owned(),

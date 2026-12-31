@@ -2081,6 +2081,12 @@ fn a_task_that_gets_no_slot_leaves_its_agent_profile_to_the_next_task() {
     assert_eq!(result.outcome.launched_task_ids.len(), 1);
     assert!(worker_port.wait_for_captured_launch());
     let launch = worker_port.launches().remove(0);
+    // 맡긴 일이 아닌 작업자의 대화는 지금처럼 모은다.
+    assert!(
+        !launch
+            .prompt
+            .contains(crate::domain::handed_work::HANDED_WORK_MARK)
+    );
     let projections = authority
         .inner
         .load_runtime_projections(&workspace_dir)

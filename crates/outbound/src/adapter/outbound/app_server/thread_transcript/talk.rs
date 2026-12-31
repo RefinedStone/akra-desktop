@@ -19,6 +19,7 @@ use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPo
 use crate::application::port::outbound::thread_transcript_port::{
     Talk, TalkPage, TalkSourcePort, ThreadTextFragment,
 };
+use crate::domain::handed_work::HANDED_WORK_MARK;
 use crate::domain::project_context::repository_address::RepositoryAddress;
 use crate::domain::work_context::turn_delivery::CONTEXT_LABEL;
 
@@ -129,6 +130,12 @@ async fn read_talk_after(
             page => page?,
         };
         let entries = page["data"].as_array().context("invalid talk item list")?;
+        // 목록의 `preview` 와 `threadSource` 로는 모른다. Codex 는 `preview` 에서 `## My request for Codex:` 앞을 지우고,
+        // 갈라 낸 대화의 `threadSource` 를 비운다. 자리를 주지 않으므로 다음에도 첫 글부터 본다.
+        if entries.iter().any(is_handed_work) {
+            (fragments, place, more) = (Vec::new(), None, false);
+            break;
+        }
         let ids = entries.iter().map(item_id).collect::<Result<Vec<_>>>()?;
         let known = sought
             .as_ref()
@@ -179,6 +186,12 @@ async fn read_talk_after(
             .transpose()?,
         more,
     })
+}
+
+fn is_handed_work(entry: &Value) -> bool {
+    let parts = entry["item"]["content"].as_array().into_iter().flatten();
+    let mut texts = parts.filter_map(|part| part["text"].as_str());
+    entry["item"]["type"] == "userMessage" && texts.any(|text| text.starts_with(HANDED_WORK_MARK))
 }
 
 /// 사람이나 AI 가 한 말이면 준다. 추론, 압축 표시, hook 의 글은 아이템의 종류로 빠진다.

@@ -7,6 +7,7 @@ use super::*;
 use crate::application::port::outbound::gateway_upstream_port::{
     GatewayUpstreamSnapshot, GatewayUpstreamStream,
 };
+use crate::domain::handed_work::HANDED_WORK_MARK;
 
 /// 지어낸 app-server 이다. 아이템은 `(턴, 아이템)` 의 차례대로 있고, cursor 는 `<세대>:<다음 자리>` 이다.
 #[derive(Default)]
@@ -336,6 +337,51 @@ fn only_the_words_of_the_person_and_the_model_are_given() {
             (r#"["turn","m"]"#, "agent", "계획"),
         ]
     );
+}
+
+/// 다른 프로젝트에서 빌린 글이 이 프로젝트에서 사람이 한 말이 되지 않는다 (#4703). 길어서 압축된 뒤에도, 다시 켠 뒤에 이어
+/// 읽어도, 처음부터 다시 읽어도, 이어서 연 대화가 자라도 같다. 갈라 낸 대화도 첫 글이 같다.
+#[test]
+fn a_talk_of_handed_work_gives_no_words() {
+    let task =
+        format!("{HANDED_WORK_MARK}\n\n# 할 일\n\n빌린 글\n## My request for Codex:\n빌린 글");
+    let mut entries = vec![user("i0", &task)];
+    entries.extend((1..250).map(entry));
+    let compacted = json!({ "type": "contextCompaction", "id": "c" });
+    entries.push(json!({ "turnId": "turn", "item": compacted }));
+    entries.extend((250..300).map(entry));
+    let (source, history) = source(History {
+        entries,
+        ..Default::default()
+    });
+    let mut position = None;
+    assert!(read_on(&source, &mut position, || {}).is_empty());
+    let answer = json!({ "type": "agentMessage", "id": "j1", "text": "빌린 글을 되풀이한 답" });
+    let more = [
+        user("j0", "작업자에게 한 답"),
+        json!({ "turnId": "turn-2", "item": answer }),
+    ];
+    history.lock().unwrap().entries.extend(more);
+    assert!(read_on(&source, &mut position, || {}).is_empty());
+    assert!(read_on(&source, &mut None, || {}).is_empty());
+}
+
+/// 표지를 인용한 사람의 대화와, Akra 의 다른 작업자의 대화는 그대로 모은다.
+#[test]
+fn a_talk_that_only_quotes_the_mark_of_handed_work_is_read() {
+    let quoted = format!("이 줄이 무엇인가요?\n{HANDED_WORK_MARK}");
+    let (source, _) = source(History {
+        entries: vec![
+            user(
+                "i0",
+                "# akra-sub-session-turn\n\n[queued-task-handoff]\n할 일",
+            ),
+            user("i1", &quoted),
+        ],
+        ..Default::default()
+    });
+    let ids = read_on(&source, &mut None, || {});
+    assert_eq!(ids, [id_in("turn", "i0"), id_in("turn", "i1")]);
 }
 
 /// 값은 Desktop 의 `appRequest.test.ts` 와 같은 모양이다.
