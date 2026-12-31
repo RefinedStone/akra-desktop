@@ -406,7 +406,7 @@ impl ProjectContextPort for ProjectContextService {
             }
             Ok(state)
         };
-        let claude_before = look()?.claude_talks;
+        drop(look()?);
         if piece.id.trim().is_empty() || piece.covered_by.is_some() {
             return Err(refused("invalid_piece"));
         }
@@ -415,8 +415,10 @@ impl ProjectContextPort for ProjectContextService {
             .ok_or_else(|| refused("source_missing"))?;
         let _putting = self.putting.lock().unwrap_or_else(PoisonError::into_inner);
         let state = look()?;
-        // 읽는 사이에 Claude 의 동의를 거두었다.
-        if claude_before && !state.claude_talks {
+        // 읽는 사이에 Claude 의 동의를 거두었다. 다른 출처는 그 동의와 상관없다.
+        let of_claude =
+            piece.source_kind == SourceKind::Talk && piece.source_ref.starts_with("claude:");
+        if of_claude && !state.claude_talks {
             return Err(ProjectContextError::Stale);
         }
         let projects = self.store.projects().map_err(storage)?;

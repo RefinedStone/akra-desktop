@@ -96,10 +96,19 @@ export function setPartOpen(workId: string, partId: string, open: boolean): void
   useAkraSurface.setState((state) => ({ folds: { ...state.folds, [foldKey(workId, partId)]: open } }));
 }
 
+type Line = ReadResult["said"][number];
+
+/** 늦은 출처를 잇는 말이다. 그 답의 번호를 준다. */
+const lateFor = (line: Line) => line.who === "akra" ? line.questionNumber : undefined;
+
+/** 늦은 출처는 그 사이에 다른 답이 나왔어도 자기 답의 바로 뒤에 둔다. */
+export const inTalkOrder = (said: readonly Line[]): Line[] =>
+  [...said].sort((a, b) => (lateFor(a) ?? a.number) - (lateFor(b) ?? b.number) || a.number - b.number);
+
 /** The latest conversation entry selects the sheet, not a task-kind or stage. A short answer clears it. */
 export function activeWork(snapshot: ReadResult): WorkView | null {
-  const last = snapshot.said.reduce<ReadResult["said"][number] | null>((latest, line) =>
-    !latest || line.number > latest.number ? line : latest, null);
+  const last = snapshot.said.reduce<Line | null>((latest, line) =>
+    lateFor(line) === undefined && (!latest || line.number > latest.number) ? line : latest, null);
   if (!last?.workId) return null;
   return snapshot.works.find(({ work }) => work.id === last.workId) ?? null;
 }

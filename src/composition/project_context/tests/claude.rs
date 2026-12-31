@@ -164,27 +164,34 @@ fn an_answer_before_turning_on_shows_the_projects_first_and_reads_them_after() {
     assert_eq!(put.text, TERRACE);
 }
 
-/// 인용을 확인하는 사이에 동의를 거두면 이미 읽은 글도 적지 않는다.
+/// 인용을 확인하는 사이에 동의를 거두면 이미 읽은 글도 적지 않는다. Codex 의 말은 그 동의와 상관없다.
 #[test]
 fn a_quote_is_dropped_when_the_person_stops_the_reading_meanwhile() {
     let world = world();
     world.context().set_claude(true).unwrap();
     world.turn_on();
     world.collected(5);
-    let request = quote(&world);
-    let (reading, release) = hold(&world.claude.reading);
-    let context = world.context();
-    let putting = std::thread::spawn(move || context.put_piece(request));
-    reading.recv_timeout(LONG).unwrap();
-    let asked = Instant::now();
-    assert!(!world.context().set_claude(false).unwrap().claude_talks);
-    assert!(asked.elapsed() < PROMPT);
-    drop(release);
-    assert_eq!(
-        putting.join().unwrap().unwrap_err(),
-        ProjectContextError::Stale
-    );
-    assert!(world.context().list().unwrap().pieces.is_empty());
+    let booking = world.project("sample-booking");
+    let of_codex = talk_item("talk-refund", 1);
+    let of_codex = piece(&booking, SourceKind::Talk, &of_codex, REFUND);
+    for (gate, request, kept) in [
+        (&world.claude.reading, quote(&world), false),
+        (&world.codex.reading, of_codex, true),
+    ] {
+        world.context().set_claude(true).unwrap();
+        let (reading, release) = hold(gate);
+        let context = world.context();
+        let putting = std::thread::spawn(move || context.put_piece(request));
+        reading.recv_timeout(LONG).unwrap();
+        let asked = Instant::now();
+        assert!(!world.context().set_claude(false).unwrap().claude_talks);
+        assert!(asked.elapsed() < PROMPT);
+        drop(release);
+        let refused = (!kept).then_some(ProjectContextError::Stale);
+        assert_eq!(putting.join().unwrap().err(), refused);
+        let pieces = world.context().list().unwrap().pieces;
+        assert_eq!(pieces.len(), usize::from(kept));
+    }
 }
 
 #[test]

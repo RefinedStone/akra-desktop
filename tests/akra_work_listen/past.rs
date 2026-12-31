@@ -1112,15 +1112,15 @@ fn real<const TALKS: usize>(
     projects: impl Fn() -> Vec<ListedProject> + Send + Sync + 'static,
     talks: [(&'static str, &'static str, String); TALKS],
 ) -> Arc<ProjectContextService> {
-    real_read(home, projects, talks, || ())
+    real_read(home, projects, talks, |_| ())
 }
 
-/// 원본을 읽을 때마다 `reads` 를 먼저 한다.
+/// 원본을 읽을 때마다 그 프로젝트의 id 로 `reads` 를 먼저 한다.
 fn real_read<const TALKS: usize>(
     home: &std::path::Path,
     projects: impl Fn() -> Vec<ListedProject> + Send + Sync + 'static,
     talks: [(&'static str, &'static str, String); TALKS],
-    reads: impl Fn() + Send + Sync + 'static,
+    reads: impl Fn(&str) + Send + Sync + 'static,
 ) -> Arc<ProjectContextService> {
     let index = Arc::new(SqliteTalkIndex::open(home).unwrap());
     let originals = talks.clone();
@@ -1131,7 +1131,7 @@ fn real_read<const TALKS: usize>(
         ContextInputs {
             now_ms: Box::new(|| SEEN),
             source: Box::new(move |project, kind, address| {
-                reads();
+                reads(project);
                 if kind == SourceKind::Said {
                     let (text, version) = (None, None);
                     return Ok(Some(Source { text, version }));
@@ -1574,12 +1574,15 @@ fn a_slow_source_neither_stops_the_next_question_nor_gets_lost() {
                 .unwrap()
                 .join(format!("listen-slow-{:x}", rand::random::<u64>()));
             std::fs::create_dir(&home).unwrap();
-            let quote = "키캡 결제는 주문서를 먼저 저장하기로 했다";
-            let talks = [(KEYCAP, "talk-1", format!("{quote}. 끊겨도 남는다."))];
+            let quotes = [
+                "키캡 결제는 주문서를 먼저 저장하기로 했다",
+                "끊겨도 주문이 남는다",
+            ];
+            let talks = [(KEYCAP, "talk-1", quotes.join(". "))];
             let (release, held) = channel::<()>();
             let held = Mutex::new(held);
             // 놓을 때까지 원본의 모든 읽기가 멈춘다.
-            let past = real_read(&home, projects, talks, move || {
+            let past = real_read(&home, projects, talks, move |_| {
                 let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(20));
             });
             let service = ListenService::new(db.clone(), bot.clone(), bot.clone());
@@ -1587,7 +1590,7 @@ fn a_slow_source_neither_stops_the_next_question_nor_gets_lost() {
             let told_later = Mutex::new(told_later);
             let mut context = context(Some(past.clone()));
             context.later = Arc::new(move || told_later.lock().unwrap().send(()).unwrap());
-            for number in [1, 4] {
+            for (number, quote) in [1, 4].into_iter().zip(quotes) {
                 say(&db, "결제 저장은 어떻게 하기로 했지?");
                 let keep = kept("fact", "", quote, "t1", "");
                 *bot.outputs.lock().unwrap() =
@@ -1605,7 +1608,7 @@ fn a_slow_source_neither_stops_the_next_question_nor_gets_lost() {
                 );
                 assert!(answer.read_pieces.is_empty());
             }
-            assert!(bot.requests.lock().unwrap()[1].contains("끊겨도 남는다"));
+            assert!(bot.requests.lock().unwrap()[1].contains("주문서를 먼저"));
             if let Some(change) = change {
                 change(&past);
             }
@@ -1614,21 +1617,110 @@ fn a_slow_source_neither_stops_the_next_question_nor_gets_lost() {
                 later.recv_timeout(Duration::from_secs(20)).unwrap();
             }
             let notes = akra(&db).1.into_iter();
-            let notes: Vec<_> = notes.filter(|it| it.text.starts_with("앞의 답")).collect();
+            let notes: Vec<_> = notes.filter(|it| it.question_number.is_some()).collect();
             assert_eq!(notes.len(), 2);
             let pieces = past.list().unwrap().pieces;
-            for note in notes {
+            assert_eq!(pieces.len(), if change.is_some() { 0 } else { 2 });
+            for ((note, answer), quote) in notes.iter().zip(&answers).zip(quotes) {
+                // 뒤의 답이 먼저 나왔어도 자기 답을 가리킨다.
+                assert_eq!(note.question_number, Some(answer.number));
                 if change.is_some() {
                     assert_eq!(note.text, "앞의 답의 출처를 확인하지 못했습니다.");
-                    assert!(note.read_pieces.is_empty() && pieces.is_empty());
+                    assert!(note.read_pieces.is_empty());
                     continue;
                 }
                 assert_eq!(note.text, "앞의 답의 출처를 확인했습니다.");
                 assert_eq!(note.read_pieces.len(), 1);
                 assert_eq!(note.read_pieces[0].text, quote);
-                // 같은 문장을 두 번 인용해도 조각은 하나이다.
-                assert_eq!(note.read_pieces[0].piece_id, pieces[0].piece.id);
-                assert_eq!(pieces.len(), 1);
+            }
+            drop((context, service, past));
+            let _ = std::fs::remove_dir_all(home);
+        });
+    }
+}
+
+/// 한 답이 두 프로젝트의 말을 인용했다. 먼저 적은 쪽을 나머지를 기다리는 사이에 잠그거나 잊으면 그 글을 새로 말하지 않는다. 남은
+/// 쪽도 닫은 프로젝트를 본 봇이 물음을 썼으면 (`decision`) 말하지 않는다.
+#[test]
+fn a_late_source_of_a_project_that_was_closed_meanwhile_is_not_told() {
+    for (forget, kind) in [
+        (false, "fact"),
+        (true, "fact"),
+        (false, "decision"),
+        (true, "decision"),
+    ] {
+        setup(|db, bot| {
+            let home = std::env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(format!("listen-closed-{:x}", rand::random::<u64>()));
+            std::fs::create_dir(&home).unwrap();
+            let (closed, open) = ("키캡 결제는 새벽에 저장한다", "예약 결제는 바로 저장한다");
+            let talks = [
+                (KEYCAP, "talk-1", closed.to_owned()),
+                (HERE, "talk-2", open.to_owned()),
+            ];
+            let ((release_first, first), (release_last, last)) = (channel::<()>(), channel::<()>());
+            let gates = Mutex::new((first, last));
+            let past = real_read(&home, projects, talks, move |project| {
+                let gates = gates.lock().unwrap();
+                let gate = if project == KEYCAP {
+                    &gates.0
+                } else {
+                    &gates.1
+                };
+                let _ = gate.recv_timeout(Duration::from_secs(20));
+            });
+            say(&db, "결제는 언제 저장하지?");
+            let hearing = bot.clone();
+            *bot.during.lock().unwrap() = Some(Box::new(move || {
+                let inputs = hearing.inputs.lock().unwrap();
+                let excerpts = inputs[0]["records"]["excerpts"].as_array().unwrap().clone();
+                let id = |text: &str| {
+                    let mut all = excerpts.iter();
+                    let it = all.find(|it| it["text"].as_str().unwrap().contains(text));
+                    it.unwrap()["id"].as_str().unwrap().to_owned()
+                };
+                let ids = [closed, open].map(id);
+                let mut keep = kept("fact", "", closed, &ids[0], "");
+                let ask = if kind == "fact" {
+                    ""
+                } else {
+                    "키캡처럼 새벽에 저장하나"
+                };
+                let more = kept(kind, ask, open, &ids[1], "");
+                keep.as_array_mut().unwrap().push(more[0].clone());
+                let cites = [ids[0].as_str(), ids[1].as_str()];
+                *hearing.outputs.lock().unwrap() =
+                    vec![json!([told(&[1], "reply", &cites, "", keep)])];
+            }));
+            let service = ListenService::new(db.clone(), bot.clone(), bot.clone());
+            let (told_later, later) = channel();
+            let told_later = Mutex::new(told_later);
+            let mut context = context(Some(past.clone()));
+            context.later = Arc::new(move || told_later.lock().unwrap().send(()).unwrap());
+            let (quiet, wait) = (AtomicBool::new(false), Duration::from_secs(1));
+            service.drain(&context, &quiet, wait, || 2, || ()).unwrap();
+            drop(release_first);
+            let until = std::time::Instant::now() + Duration::from_secs(10);
+            while past.list().unwrap().pieces.is_empty() {
+                assert!(
+                    std::time::Instant::now() < until,
+                    "the first source is not kept"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            hide_keycap(&past, forget);
+            drop(release_last);
+            later.recv_timeout(Duration::from_secs(20)).unwrap();
+            let note = db.said(0).unwrap().pop().unwrap();
+            let shown: Vec<_> = note.read_pieces.iter().map(|it| it.text.as_str()).collect();
+            if kind == "fact" {
+                assert_eq!(note.text, "앞의 답의 출처를 확인했습니다.");
+                assert_eq!(shown, [open]);
+            } else {
+                assert_eq!(note.text, "앞의 답의 출처를 확인하지 못했습니다.");
+                assert!(shown.is_empty(), "{shown:?}");
             }
             drop((context, service, past));
             let _ = std::fs::remove_dir_all(home);

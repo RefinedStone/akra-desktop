@@ -7,7 +7,7 @@ import contextRaw from "../../../../tests/fixtures/project_context_contract_v1.j
 import type { Chunk, Decision, ReadResult, Said } from "../../shared/akraWork";
 import { setLanguage } from "../../shared/i18n";
 import type { ListContextResult } from "../../shared/projectContext";
-import { activeWork, AkraWriteNotSent, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, installAkraSurface, pieceKey, saveEdit, setPartOpen, startEdit, typeEdit, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
+import { activeWork, AkraWriteNotSent, answerQuestion, inTalkOrder, restoreDraft, sendDraft, setDraft, foldKey, installAkraSurface, pieceKey, saveEdit, setPartOpen, startEdit, typeEdit, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import type { ContextSource } from "./contextSource";
 import { SheetBody } from "./SheetBody";
 import { AkraWorkspace } from "./AkraWorkspace";
@@ -115,6 +115,18 @@ describe("Akra sheet contract", () => {
     expect(activeWork({ ...samples.question!, works: samples.feature!.works })).toBeNull();
     const unordered = { ...samples.feature!, said: [...samples.feature!.said].reverse() };
     expect(activeWork(unordered)?.work.id).toBe("w-1");
+  });
+
+  it("puts a late source under its own answer and keeps the work of the newer one", () => {
+    const feature = samples.feature!, last = Math.max(...feature.said.map((line) => line.number));
+    const answer = (number: number, workId: string | null, more = {}) => ({ ...feature.said.at(-1)!, number, who: "akra" as const, workId, answers: [], text: `말 ${number}`, ...more });
+    // 일이 없는 답의 출처가, 일이 있는 다음 답보다 늦게 왔다.
+    const said = [answer(last + 1, null), answer(last + 2, "w-1"), answer(last + 3, null, { questionNumber: last + 1 })];
+    const snapshot = { ...feature, said };
+    expect(activeWork(snapshot)?.work.id).toBe("w-1");
+    expect(inTalkOrder(said).map((line) => line.number - last)).toEqual([1, 3, 2]);
+    const html = renderToStaticMarkup(createElement(AkraWorkspace, { source: source(snapshot), workspace: null }));
+    expect([1, 3, 2].map((it) => html.indexOf(`>말 ${last + it}<`)).every((at, index, all) => at > (all[index - 1] ?? 0))).toBe(true);
   });
 
   it("keeps stage and existing room for empty parts, but never invents a missing work", () => {

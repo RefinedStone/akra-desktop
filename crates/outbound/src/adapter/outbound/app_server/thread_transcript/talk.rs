@@ -7,9 +7,8 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
-use std::ops::RangeFrom;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -62,9 +61,9 @@ impl TalkSourcePort for AppServerThreadTranscript {
         &self,
         talk_id: &str,
         item_id: &str,
-        _go_on: &dyn Fn() -> bool,
+        go_on: &dyn Fn() -> bool,
     ) -> Result<Option<String>> {
-        block_on(read_item(self.upstream.as_ref(), talk_id, item_id))
+        block_on(read_item(self.upstream.as_ref(), talk_id, item_id, go_on))
     }
 }
 
@@ -211,15 +210,19 @@ async fn read_talk_after(
     })
 }
 
+const STOPPED: &str = "the talk is not read any more";
+
 /// 아이템의 id 에 턴의 id 가 있으므로 그 턴에서 바로 읽는다. 맡긴 일의 대화는 `read_talk_after` 처럼 주지 않는다.
 async fn read_item(
     upstream: &dyn GatewayUpstreamPort,
     talk_id: &str,
     id: &str,
+    go_on: &dyn Fn() -> bool,
 ) -> Result<Option<String>> {
     let [turn, item]: [String; 2] = serde_json::from_str(id).context("invalid talk item id")?;
     let mut websocket = connect_for(upstream, CLIENT, true).await?;
-    let mut calls = 2..;
+    // 끄면 다음 요청을 보내지 않는다.
+    let mut calls = (2..).take_while(|_| go_on());
     let is_it = |entry: &Value| item_id(entry).is_ok_and(|it| it == id);
     // 사람의 말이 없는 대화도 있다. 그때는 찾는 말까지만 본다.
     let first_or_it = |entry: &Value| is_message_of_user(entry) || is_it(entry);
@@ -233,7 +236,7 @@ async fn read_item(
     let params = json!({
         "threadId": talk_id, "turnId": turn, "itemIds": [item], "deferImages": true
     });
-    let call = calls.next().context("no request id is left")?;
+    let call = calls.next().context(STOPPED)?;
     let entry = match request(&mut websocket, call, "thread/items/read", params).await {
         Ok(read) => read["data"].get(0).cloned(),
         // 옛 Codex 에는 이 요청이 없다. 그 턴의 쪽만 넘긴다.
@@ -246,7 +249,7 @@ async fn read_item(
 /// 오래된 것부터 보다가 찾으면 멈춘다. `turn` 이 있으면 그 턴만 본다.
 async fn find_entry(
     websocket: &mut Upstream,
-    calls: &mut RangeFrom<u64>,
+    calls: &mut impl Iterator<Item = u64>,
     talk_id: &str,
     turn: Option<&str>,
     wanted: impl Fn(&Value) -> bool,
@@ -267,11 +270,11 @@ async fn find_entry(
         let next = text_of(&page["nextCursor"]);
         ensure!(next.is_none() || next != cursor, "repeated talk cursor");
         if next.is_none() {
-            break;
+            return Ok(None);
         }
         cursor = next;
     }
-    Ok(None)
+    bail!(STOPPED)
 }
 
 fn is_message_of_user(entry: &Value) -> bool {

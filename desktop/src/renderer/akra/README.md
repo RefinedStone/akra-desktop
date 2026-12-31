@@ -44,6 +44,9 @@ without context. Only an edit that could not be saved because of that is shown.
   after its pick or after a newer question in the same folder that offers one of
   its projects. An older pick has no number: it answers each question before it
   that offers its project.
+- A source can come after its answer. That line of Akra has the number of the
+  answer in `questionNumber`. It stays under that answer and never changes the
+  selected work.
 - A locked project is never named and its context text is not shown.
 - A work belongs to the only project that has its folder as a place. Its
   repository id and name come from GitHub and never match the list. While the

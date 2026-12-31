@@ -248,6 +248,24 @@ fn one_item_of_a_talk_without_a_person_is_read_up_to_that_item() {
     assert_eq!(history.lock().unwrap().item_requests(), 3);
 }
 
+/// 읽는 사이에 사람이 끄면 다음 쪽을 열지 않는다. "없음" 이라고 하지 않는다.
+#[test]
+fn one_item_is_not_searched_on_after_the_reading_is_stopped() {
+    let entries = (0..1_000).filter(|index| index % 3 != 0).map(entry);
+    let (source, history) = source(History {
+        entries: entries.collect(),
+        ..Default::default()
+    });
+    let asked = std::cell::Cell::new(0);
+    let go_on = || asked.replace(asked.get() + 1) < 2;
+    assert!(
+        source
+            .item_text("t", &id_in("turn", "i997"), &go_on)
+            .is_err()
+    );
+    assert_eq!(history.lock().unwrap().item_requests(), 2);
+}
+
 /// 맡긴 일의 대화에는 다른 프로젝트의 글이 있다. 뒤의 말을 바로 읽어도 주지 않는다.
 #[test]
 fn one_item_of_a_handed_work_is_not_given() {

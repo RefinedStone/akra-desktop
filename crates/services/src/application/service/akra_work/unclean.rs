@@ -450,6 +450,14 @@ pub(super) fn full_ids<'a>(
     seen.into_iter().flat_map(named).collect()
 }
 
+/// 만들 때 보일 수 있던 기록을 지금도 보일 수 있다. 지금 프로젝트의 것은 잠겨 있어도 보이므로 잊었는지만 본다. 줄인 표시가 다른
+/// 프로젝트도 가리키면 그 잠금을 본다.
+pub(super) fn may_show(known: &[Project], seen: Projects, now: Option<&String>) -> bool {
+    let seen = full_ids(known.iter(), seen).into_iter();
+    let (own, seen): (Vec<_>, Vec<_>) = seen.partition(|id| now == Some(id));
+    may_send(known, &seen, &own)
+}
+
 /// 지금 보내면 안 되는 글이다.
 #[derive(Default)]
 pub(super) struct Unclean {
