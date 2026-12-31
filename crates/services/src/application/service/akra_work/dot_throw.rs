@@ -165,7 +165,8 @@ pub(super) struct Materials {
     request: Option<LendRequest>,
     pieces: Vec<ReadPiece>,
     names: LockedNames,
-    /// 보낼 글을 쓴 봇이 본 프로젝트이다. 보내기 바로 앞에서도, 맡긴 뒤에 기다리는 동안에도 모두 열려 있어야 한다.
+    /// 보낼 글을 쓴 봇이 본 프로젝트와, Codex 에게 준 조각이 말하는 프로젝트이다. 보내기 바로 앞에서도, 맡긴 뒤에 기다리는
+    /// 동안에도 모두 열려 있어야 한다.
     pub(super) seen: Vec<String>,
     /// 그 가운데 잠겨 있어도 되는 것이다. 사람이 이번에 허락했거나, 이 PC 의 Codex 가 보는 자기 프로젝트이다. 그 뒤에 잊었으면
     /// 보내지 않는다.
@@ -181,6 +182,22 @@ fn locked_names(listed: &ListResponse, request: &LendRequest) -> LockedNames {
         ContextRecipient::Dot => None,
     };
     listed.locked_names(current, &request.granted_projects)
+}
+
+/// 이 조각들이 이름이나 폴더를 말하는 다른 프로젝트이다. 맡긴 뒤에 잠그면 kernel 이 시작하지 않고, 이름을 가려 다시 준비한다 (#4743).
+fn named(listed: &ListResponse, request: &LendRequest, pieces: &[ReadPiece]) -> Projects {
+    let current = request.current_project.as_deref();
+    let mut projects = listed.projects.clone();
+    projects.retain_mut(|it| {
+        it.project.locked = true;
+        let names = LockedNames::new([&it.project], current, &request.granted_projects);
+        pieces.iter().any(|piece| {
+            let mut hidden = piece.clone();
+            names.hide(&mut hidden);
+            hidden != *piece
+        })
+    });
+    projects.into_iter().map(|it| it.project.id).collect()
 }
 
 pub(super) fn reference(piece: &ReadPiece) -> PieceRef {
@@ -556,6 +573,9 @@ impl DotThrowService {
         let own = own.filter(|own| lent.remove(*own)).cloned().or(saw_own);
         let mut seen = lent.clone();
         seen.extend(writers_saw);
+        if dot.is_none() {
+            seen.append(&mut named(&listed, &request, &pieces));
+        }
         seen.retain(|it| !request.granted_projects.contains(it));
         Ok(Materials {
             names: locked_names(&listed, &request),

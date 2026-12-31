@@ -388,6 +388,42 @@ fn work_without_a_text_of_its_own_project_names_nothing() {
     assert!(world.kernel.granted.lock().unwrap().concat().is_empty());
 }
 
+/// 빌려준 글이 말하는 다른 프로젝트를 기다리는 사이에 잠그면, 이름을 가려 다시 맡긴다. 할 일에만 있는 이름으로는 멈추지 않는다:
+/// 사람이 한 말이라 다시 준비해도 남는다 (#4743).
+#[test]
+fn work_that_waits_names_the_projects_that_its_pieces_mention() {
+    let (world, context) = World::lends(Engine::Codex);
+    {
+        let mut state = context.state.lock().unwrap();
+        for (id, name) in [("p-named", "sample-named"), ("p-told", "sample-told")] {
+            let mut project = state.listed.projects[1].clone();
+            (project.project.id, project.project.name) = (id.into(), name.into());
+            project.project.aliases.clear();
+            state.listed.projects.push(project);
+        }
+        state.listed.pieces[1].piece.text = "sample-named 처럼 알린다".into();
+    }
+    world.edit(|work| work.chunks[0].task += " sample-told 와 같다.");
+    world.run();
+    assert!(world.sent_by(Engine::Codex)[0].contains("sample-named 처럼 알린다"));
+    assert_eq!(world.kernel.seen.lock().unwrap()[0], ["p-named", OTHER]);
+
+    set_locked(&context, "p-named", true);
+    *world.kernel.work.lock().unwrap() = KernelWork::Failed(HandedWorkFailure::ProjectLocked);
+    world.step();
+    *world.kernel.work.lock().unwrap() = KernelWork::Running;
+    world.run();
+    let sent = world.sent_by(Engine::Codex);
+    assert_eq!(sent.len(), 2);
+    assert!(
+        sent[1].contains("(잠긴 프로젝트) 처럼 알린다"),
+        "{}",
+        sent[1]
+    );
+    assert!(!sent[1].contains("sample-named"));
+    assert_eq!(world.kernel.seen.lock().unwrap()[1], [OTHER]);
+}
+
 /// 닫는 두 가지이다. 어느 쪽이든 빌려준 글을 기록에서 읽을 수 없다.
 fn close(context: &FakeProjectContext, forgotten: bool) {
     if forgotten {
