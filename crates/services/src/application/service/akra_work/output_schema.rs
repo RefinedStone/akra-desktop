@@ -111,12 +111,27 @@ mod tests {
     fn strict_accepts_what_the_listener_asks_with_and_without_the_past_records() {
         let schema = super::super::listen::answer_schema;
         let schemas = [
-            schema(false, false),
-            schema(true, false),
-            schema(true, true),
+            schema(false, false, false),
+            schema(true, false, false),
+            schema(true, true, false),
         ];
-        for schema in &schemas {
+        for (schema, asked) in schemas
+            .iter()
+            .zip([(false, false), (true, false), (true, true)])
+        {
             assert_eq!(problem(schema), None);
+            // 앞의 말을 주면 거기에 이어지는지만 더 받는다.
+            let mut with_before = super::super::listen::answer_schema(asked.0, asked.1, true);
+            assert_eq!(problem(&with_before), None);
+            let turn = &mut with_before["$defs"]["Turn"];
+            let continues = turn["properties"]
+                .as_object_mut()
+                .unwrap()
+                .remove("continues");
+            assert_eq!(continues, Some(json!({"type": "boolean"})));
+            let required = turn["required"].as_array_mut().unwrap().pop();
+            assert_eq!(required, Some(json!("continues")));
+            assert_eq!(with_before, *schema);
         }
         // 다시 찾을 수 있을 때만 검색어를 받고, 나머지 모양은 같다. 수와 길이에 상한이 있다.
         let [_, last, first] = &schemas;

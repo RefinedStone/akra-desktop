@@ -1,18 +1,20 @@
 //! One listener per Gateway. The host appends speech before waking the
 //! listener. No lock on the ledger is held during a model call.
+mod before;
 mod card;
 mod decisions;
 mod records;
 mod repository;
 mod search;
 
+use before::{Before, Told};
 use decisions::{Choice, change_decisions};
 pub(super) use decisions::{DELEGATED, change_decision, is_option, is_said, own_words};
 use records::{Late, Past, Question, Records};
 pub(super) use repository::Guidance;
 pub use repository::RepositoryIssue;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{
     Arc, Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
@@ -22,7 +24,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::output_schema::output_schema;
 use super::unclean::{Locks, Projects, heard, may_show, reviewed, said_again};
@@ -51,6 +53,8 @@ pub struct ListenService {
     // 다음 부름이 마지막인 말이다: 답이 빠뜨렸거나, 기록과 함께 이미 한 번 불렀다.
     // A first omission survives a temporary failure of the next call.
     last_try: Mutex<HashSet<u64>>,
+    /// 폴더마다 일 없이 한 마지막 답이다.
+    told: Mutex<HashMap<Option<String>, Told>>,
     records: records::Reader,
 }
 
@@ -88,19 +92,30 @@ struct Turn {
     action: Action,
     work_id: String,
     answers: Vec<Choice>,
+    /// 새 말이 `before` 에 이어진다. 그것을 주었을 때만 받는다.
+    #[serde(default)]
+    #[schemars(skip)]
+    continues: bool,
     #[serde(skip)]
     more: records::More,
 }
 
-/// 기록을 함께 주었으면 답의 모양도 다르다. 다시 찾을 수 있으면 검색어도 받는다.
-pub(super) fn answer_schema(with_records: bool, may_search: bool) -> Value {
-    if may_search {
+/// 기록을 함께 주었으면 답의 모양도 다르다. 다시 찾을 수 있으면 검색어도 받는다. 앞의 말을 주었으면 거기에 이어지는지도 받는다.
+pub(super) fn answer_schema(with_records: bool, may_search: bool, with_before: bool) -> Value {
+    let mut schema = if may_search {
         output_schema::<search::Answer>()
     } else if with_records {
         output_schema::<records::Answer>()
     } else {
         output_schema::<Answer>()
+    };
+    if with_before {
+        let turn = &mut schema["$defs"]["Turn"];
+        turn["properties"]["continues"] = json!({"type": "boolean"});
+        let required = turn["required"].as_array_mut();
+        required.unwrap().push("continues".into());
     }
+    schema
 }
 
 fn read_turn(value: Value, with_records: bool) -> Option<Turn> {
@@ -171,6 +186,8 @@ struct Batch {
     more: usize,
     messages: Vec<Message>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    before: Option<Before>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     records: Option<Records>,
     /// 기록을 읽지 못했다. 답에 그렇게 적는다.
     #[serde(skip)]
@@ -182,15 +199,24 @@ impl Batch {
     fn saw(&self) -> Projects {
         let cards = self.cards.iter().flat_map(|card| &card.saw).cloned();
         let records = self.records.iter().flat_map(Records::project_ids);
-        cards.chain(records).collect()
+        let before = self.before.iter().flat_map(|it| &it.saw).cloned();
+        cards.chain(records).chain(before).collect()
     }
 
-    /// 만들 때 보일 수 있던 것을 지금도 보일 수 있다. 카드에는 잠긴 것을 주지 않는다. 읽지 못하면 거짓이다.
+    /// 봇에게 준 글의 프로젝트이다. 검토의 글에 있을 수 있는 것도 든다.
+    fn shown(&self) -> Projects {
+        let mut shown = self.saw();
+        shown.extend(self.cards.iter().flat_map(|it| &it.reviewed).cloned());
+        shown
+    }
+
+    /// 만들 때 보일 수 있던 것을 지금도 보일 수 있다. 카드와 앞의 답에는 잠긴 것을 주지 않는다. 읽지 못하면 거짓이다.
     fn may_send(&self, port: Option<&dyn ProjectContextPort>) -> bool {
         let cards = self.cards.iter();
         let cards = cards.flat_map(|card| card.saw.iter().chain(&card.reviewed));
-        let cards: Vec<_> = cards.cloned().collect();
-        if cards.is_empty() && self.saw().is_empty() {
+        let before = self.before.iter().flat_map(|it| &it.saw);
+        let stored: Vec<_> = cards.chain(before).cloned().collect();
+        if stored.is_empty() && self.saw().is_empty() {
             return true;
         }
         let locks = Locks::new(port);
@@ -199,7 +225,7 @@ impl Batch {
         };
         let now = self.records.as_ref().and_then(|it| it.now.as_ref());
         let records = self.records.iter().flat_map(Records::project_ids);
-        may_show(known, records.collect(), now) && may_send(known, &cards, &[])
+        may_show(known, records.collect(), now) && may_send(known, &stored, &[])
     }
 
     fn input(&self) -> Result<String> {
@@ -251,6 +277,7 @@ impl ListenService {
             bot,
             settings,
             last_try: Mutex::default(),
+            told: Mutex::default(),
             records: records::Reader::default(),
         }
     }
@@ -335,6 +362,7 @@ impl ListenService {
             // Keep an explicit delegation separate from neighboring requests.
             let mut batch = self.batch(
                 context,
+                &history,
                 previous.as_deref(),
                 pending.take_while(|s| decisions::delegation(s).is_none()),
             )?;
@@ -394,6 +422,9 @@ impl ListenService {
                 };
                 records::instructions(instructions) + rule
             });
+            let with_before = batch.before.is_some();
+            let before = if with_before { before::RULE } else { "" };
+            let instructions = wider.as_deref().unwrap_or(instructions).to_owned() + before;
             // 찾기를 기다리는 사이에 잠갔을 수 있다 (#4704). 말은 장부에 있으므로 처음부터 다시 만든다.
             if !batch.may_send(context.past.as_deref()) {
                 ensure!(conflicts < 2, "akra_project_locked");
@@ -402,9 +433,9 @@ impl ListenService {
             }
             let output = self.bot.read(
                 AkraWorkBotRequest {
-                    instructions: wider.as_deref().unwrap_or(instructions),
+                    instructions: &instructions,
                     data: &data,
-                    output_schema: answer_schema(with_records, may_search),
+                    output_schema: answer_schema(with_records, may_search, with_before),
                     model: None,
                 },
                 cancel,
@@ -575,6 +606,18 @@ impl ListenService {
         written.is_ok()
     }
 
+    /// 일 없이 한 답을 적는다. 다음 말이 여기에 이어질 수 있다.
+    fn tell(&self, said: &Said, speech: &str, batch: &Batch) -> Result<()> {
+        let told = Told {
+            number: self.ledger.say(said)?,
+            speech: speech.to_owned(),
+            saw: batch.shown(),
+        };
+        let mut last = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        last.insert(said.workspace.clone(), told);
+        Ok(())
+    }
+
     fn notice(
         &self,
         context: &ListenContext,
@@ -605,6 +648,7 @@ impl ListenService {
     fn batch<'a>(
         &self,
         context: &ListenContext,
+        history: &[Said],
         previous: Option<&str>,
         pending: impl Iterator<Item = &'a Said> + Clone,
     ) -> Result<Batch> {
@@ -674,10 +718,11 @@ impl ListenService {
             more: more + works.len() - cards.len(),
             cards,
             messages: vec![],
+            before: None,
             records: None,
             unread: false,
         };
-        for m in pending {
+        for m in pending.clone() {
             if !batch.messages.is_empty() && card::missing(&batch.cards, &links, m) {
                 break;
             }
@@ -703,6 +748,13 @@ impl ListenService {
                     batch.more += 1;
                 }
             }
+        }
+        // 새 말과 일의 카드가 먼저이다. 자리가 모자라면 앞의 말을 뺀다.
+        let told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        let told = told.get(&context.workspace);
+        batch.before = (pending.clone().next()).and_then(|m| Before::of(history, m, told, &locks));
+        if batch.input()?.chars().count() > MAX_INPUT {
+            batch.before = None;
         }
         Ok(batch)
     }
@@ -737,6 +789,10 @@ impl ListenService {
         {
             return Ok(false);
         }
+        let words = messages().map(Message::speech).collect::<Vec<_>>();
+        let words = words.join("\n");
+        let before = batch.before.as_ref().filter(|_| turn.continues);
+        let speech = before.map_or_else(|| words.clone(), |it| format!("{}\n{words}", it.speech));
         let mut said = reply(context, turn.heard.clone(), turn.reply.clone(), at);
         if !turn.work_id.is_empty() {
             said.work_id = Some(turn.work_id.clone());
@@ -756,7 +812,7 @@ impl ListenService {
                 said.project_candidates = records.candidates(&turn.heard);
             }
             let late = self.cite(context, batch, turn, &mut said, wait, at);
-            self.ledger.say(&said)?;
+            self.tell(&said, &speech, batch)?;
             self.cite_later(context, batch, said, late);
             return Ok(true);
         }
@@ -782,14 +838,16 @@ impl ListenService {
         if let Some(guidance) = guidance {
             said.text = guidance;
             let late = self.cite(context, batch, turn, &mut said, wait, at);
-            self.ledger.say(&said)?;
+            self.tell(&said, &speech, batch)?;
             self.cite_later(context, batch, said, late);
             return Ok(true);
         }
-        let goal = messages()
-            .map(Message::speech)
-            .collect::<Vec<_>>()
-            .join("\n");
+        // 정하는 말에는 이번 말만 쓴다: 사람의 말 그대로인지 견준다.
+        let goal = if matches!(turn.action, Action::Plan) {
+            speech
+        } else {
+            words
+        };
         let mut work = if turn.work_id.is_empty() {
             if !matches!(turn.action, Action::Plan) {
                 return Ok(false);
@@ -874,14 +932,9 @@ impl ListenService {
         } else {
             let settings = self.settings.load();
             if !settings.allows(Engine::Codex, None) || !work.budget.reserve_send(at) {
-                return self
-                    .notice(
-                        context,
-                        turn.heard.clone(),
-                        "기획을 시작할 수 없습니다. 설정과 예산을 확인해 주세요.",
-                        at,
-                    )
-                    .map(|_| true);
+                let text = "기획을 시작할 수 없습니다. 설정과 예산을 확인해 주세요.";
+                let said = reply(context, turn.heard.clone(), text.to_owned(), at);
+                return self.tell(&said, &goal, batch).map(|_| true);
             }
             if work.version > 0 {
                 work.revision = work
