@@ -1962,6 +1962,8 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   - Not hidden: words that the user says, text that a bot wrote in a work before the lock, a path in another encoding
     (`%20`), an English name joined to other English letters (`myShopApi`), and the name of a
     forgotten project. Akra does not keep that name, so it cannot find it.
+  - A lock covers one project, not one app or topic. When a project that is not locked has a conversation about the same
+    app, that text is searched and quoted. To keep an app out, lock every project that has a conversation about it.
 - Search model: Desktop can download one model (`multilingual-e5-small`, 135 MB) for a search by meaning. It asks
   for this apart from the other answers, and shows the size, the source (Hugging Face, which sees the IP address), and
   that no conversation text is sent there. It offers this only when the Gateway answers `akra/project/model`, which is
