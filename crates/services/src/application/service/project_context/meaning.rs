@@ -70,7 +70,9 @@ impl TalkMeaningService {
             return Ok(None);
         }
         self.vectors()?;
-        self.embedder.question(text)
+        let vector = self.embedder.question(text);
+        self.broken.store(vector.is_err(), Ordering::SeqCst);
+        vector
     }
 
     /// 거짓이면 벡터까지 지운 뒤에 돌아온다. 그 뒤에는 `use_model(true)` 까지 모델을 쓰지 않는다.

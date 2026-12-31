@@ -78,6 +78,7 @@ impl TextEmbedderPort for Fake {
     }
 
     fn question(&self, _text: &str) -> anyhow::Result<Option<Vec<f32>>> {
+        ensure!(!self.fails.load(Ordering::SeqCst), "the files are wrong");
         Ok(Some(vec![self.made() as f32]))
     }
 
@@ -221,6 +222,21 @@ fn a_model_that_fails_is_tried_again_and_a_new_download_is_read_again() {
     service.use_model(true).unwrap();
     assert_eq!(*fake.released.lock().unwrap(), 1);
     assert!(!service.step().unwrap());
+    assert_eq!(status(&service), (ModelState::Ready, 2, 2));
+}
+
+/// 다 만든 뒤에는 물음만 모델을 부른다.
+#[test]
+fn a_question_that_fails_also_says_that_the_model_is_broken() {
+    let (fake, service) = world(short(2));
+    service.step().unwrap();
+    fake.fails.store(true, Ordering::SeqCst);
+    assert!(service.question("말").is_err());
+    assert_eq!(status(&service), (ModelState::Broken, 2, 2));
+    fake.fails.store(false, Ordering::SeqCst);
+    service.use_model(true).unwrap();
+    assert_eq!(*fake.released.lock().unwrap(), 1);
+    assert_eq!(service.question("말").unwrap(), Some(vec![2.0]));
     assert_eq!(status(&service), (ModelState::Ready, 2, 2));
 }
 

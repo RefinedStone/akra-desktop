@@ -202,15 +202,19 @@ impl TalkVectorPort for SqliteTalkIndex {
     }
 
     fn keep_vectors_of(&self, mark: &str) -> StoreResult<()> {
-        // Most calls change nothing, and an immediate transaction would drop the corpus in the memory.
-        let same = self.transact(TransactionBehavior::Deferred, |tx| {
+        let same = |tx: &Transaction<'_>| -> Result<bool> {
             let same = "SELECT EXISTS (SELECT 1 FROM talk_vector_model WHERE mark=?1)";
             Ok(tx.query_row(same, [mark], |row| row.get(0))?)
-        })?;
-        if same {
+        };
+        // Most calls change nothing, and an immediate transaction would drop the corpus in the memory.
+        if self.transact(TransactionBehavior::Deferred, same)? {
             return Ok(());
         }
         self.transact(TransactionBehavior::Immediate, |tx| {
+            // Another thread can have done it since the look above, and the new vectors must stay.
+            if same(tx)? {
+                return Ok(());
+            }
             tx.execute_batch("DELETE FROM talk_vectors; DELETE FROM talk_vector_model;")?;
             tx.execute("INSERT INTO talk_vector_model(mark) VALUES (?1)", [mark])?;
             Ok(())
