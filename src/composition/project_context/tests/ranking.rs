@@ -509,7 +509,8 @@ fn long_line(talk: usize, at: usize) -> String {
 #[test]
 fn the_wider_search_looks_inside_the_found_talks() {
     let mut long = vec!["영수증".to_owned()];
-    long.extend((0..12).map(|at| long_line(0, at).repeat(2)));
+    // 같은 낱말이 하나이고 두 배로 길어서 다른 대화의 말보다 뒤이다.
+    long.extend((0..12).map(|at| long_line(0, at) + &"본다 ".repeat(150)));
     let mut talks = vec![(0, long)];
     talks.extend((1..=30).map(|talk| (2, vec![long_line(talk, 0)])));
     let records = Records::new(&talks, &[]);
@@ -532,4 +533,23 @@ fn the_wider_search_stops_at_twelve_thousand_characters() {
     let more = records.service.find_more(find("영수증")).unwrap();
     assert_eq!((first.excerpts.len(), more.excerpts.len()), (10, 29));
     assert_eq!(more.omitted, first.omitted + 1);
+}
+
+/// 조각이 자리를 차지해 처음에 뺀 토막은, 다시 들을 때 들어오면 뺀 수에서도 빠진다.
+#[test]
+fn an_excerpt_that_comes_back_is_no_longer_counted_as_left_out() {
+    let kept: Vec<_> = (0..10)
+        .map(|at| {
+            let text = format!("영수증 {at}번은 {}", "그대로 둔다 ".repeat(25));
+            (0, format!("영수증 {at}번은 어떻게 하나"), text)
+        })
+        .collect();
+    let line = |at| format!("배송비 {at}번을 {}", "본다 ".repeat(150));
+    let records = Records::new(&[(0, (0..40).map(line).collect())], &kept);
+    let first = records.service.find(find("영수증 배송비")).unwrap();
+    let more = records.service.find_more(find("영수증 배송비")).unwrap();
+    let left = 10 - first.excerpts.len() as u64;
+    assert!((1..10).contains(&left), "{left}");
+    assert_eq!(more.excerpts.len(), first.excerpts.len() + 20);
+    assert_eq!(more.omitted, first.omitted - left);
 }

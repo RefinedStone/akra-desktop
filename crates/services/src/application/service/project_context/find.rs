@@ -31,6 +31,14 @@ pub(super) fn find(
     service: &ProjectContextService,
     request: FindRequest,
 ) -> ContextResult<FindResponse> {
+    Ok(search(service, &request)?.0)
+}
+
+/// 답과, 글자 수를 세기 전에 고른 토막이다.
+fn search(
+    service: &ProjectContextService,
+    request: &FindRequest,
+) -> ContextResult<(FindResponse, Vec<TalkExcerpt>)> {
     let projects = service.store.projects().map_err(storage)?;
     let scope = allowed(
         &projects,
@@ -40,13 +48,14 @@ pub(super) fn find(
     );
     let ids = scope.ids();
     if ids.is_empty() {
-        return Ok(FindResponse {
+        let response = FindResponse {
             has_locked: scope.has_locked,
             ..Default::default()
-        });
+        };
+        return Ok((response, Vec::new()));
     }
     let initial = rules::rank(&scope, &request.query, &[]);
-    let terms = search_terms(&request, &projects, &initial);
+    let terms = search_terms(request, &projects, &initial);
     let weights = Weights::new(service, &ids, &terms);
     let mut pieces = service.store.pieces(&ids).map_err(storage)?;
     pieces.retain(|piece| {
@@ -58,7 +67,8 @@ pub(super) fn find(
     });
     let first = Selection::new(initial, pieces, &weights);
     if terms.is_empty() || first.answered(&weights) {
-        return first.response(service, &[], scope.has_locked);
+        let response = first.response(service, &[], scope.has_locked)?;
+        return Ok((response, Vec::new()));
     }
 
     let mut search = TalkSearch {
@@ -69,10 +79,11 @@ pub(super) fn find(
         excerpt_chars: EXCERPT_CHARS,
     };
     let mut hits = service.index.find(&search).map_err(storage)?;
-    let ranked = rank_hits(service, &scope, &request, &search, &hits)?;
+    let ranked = rank_hits(service, &scope, request, &search, &hits)?;
     let selected = Selection::new(ranked, first.pieces, &weights);
     if selected.answered(&weights) {
-        return selected.response(service, &[], scope.has_locked);
+        let response = selected.response(service, &[], scope.has_locked)?;
+        return Ok((response, Vec::new()));
     }
     // 전체 허용 목록으로 찾은 열 자리가 다른 프로젝트로 찼을 수 있다.
     if hits.len() >= search.limit
@@ -86,7 +97,8 @@ pub(super) fn find(
         hits = service.index.find(&search).map_err(storage)?;
     }
     let excerpts = ranked_excerpts(hits, &selected.ranked);
-    selected.response(service, &excerpts, scope.has_locked)
+    let response = selected.response(service, &excerpts, scope.has_locked)?;
+    Ok((response, excerpts))
 }
 
 /// 다시 들을 때이다. 처음 답에 토막을 두 번 더한다: 프로젝트를 줄이지 않은 순위에서, 그리고 처음에 찾은 대화 안에서.
@@ -95,7 +107,7 @@ pub(super) fn find_more(
     service: &ProjectContextService,
     request: FindRequest,
 ) -> ContextResult<FindResponse> {
-    let mut response = find(service, request.clone())?;
+    let (mut response, chosen) = search(service, &request)?;
     let projects = service.store.projects().map_err(storage)?;
     let scope = allowed(
         &projects,
@@ -147,6 +159,10 @@ pub(super) fn find_more(
     let kept = fits.count().max(first);
     response.omitted += (found.len() - kept) as u64;
     found.truncate(kept);
+    // 처음에 글자 수로 뺀 토막이 이번에 들어왔으면 뺀 것이 아니다.
+    let back = found[first..].iter();
+    let back = back.filter(|it| chosen.iter().any(|old| same(old, it)));
+    response.omitted -= back.count() as u64;
     for excerpt in &found[first..] {
         let new = |it: &&Project| {
             it.id == excerpt.project_id
