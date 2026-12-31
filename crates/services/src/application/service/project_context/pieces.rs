@@ -7,7 +7,7 @@ use crate::application::port::outbound::project_context_store_port::{
 };
 use crate::application::port::outbound::talk_index_port::TalkIndexPort;
 use crate::domain::project_context::{rules, *};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// M16이 읽기를 멈춘 뒤에만 사본을 지운다. 지운 범위의 수는 M16에서 다시 센다.
 pub enum ReadingChange {
@@ -41,8 +41,9 @@ pub struct ProjectContextService {
     pub(super) store: Arc<dyn ProjectContextStorePort>,
     pub(super) index: Arc<dyn TalkIndexPort>,
     pub(super) inputs: ContextInputs,
-    // 잠금과 잊기가 허용 목록 계산과 빌림 기록 사이에 끼어들지 않게 한다.
-    state: Mutex<ContextStatus>,
+    // 잠금과 잊기가 허용 목록 계산과 빌림 기록 사이에 끼어들지 않게 한다. 읽기끼리는 기다리지 않는다: 목록은 대화가
+    // 많으면 몇 초가 걸린다.
+    state: RwLock<ContextStatus>,
 }
 
 pub(super) fn storage(error: ProjectContextStoreError) -> ProjectContextError {
@@ -69,17 +70,32 @@ impl ProjectContextService {
             store,
             index,
             inputs,
-            state: Mutex::new(initial),
+            state: RwLock::new(initial),
         }
     }
 
-    fn state(&self) -> ContextResult<MutexGuard<'_, ContextStatus>> {
+    fn state(&self) -> ContextResult<RwLockWriteGuard<'_, ContextStatus>> {
         self.state
-            .lock()
+            .write()
             .map_err(|_| ProjectContextError::Storage("project_context_state".into()))
     }
 
-    fn enabled(&self) -> ContextResult<MutexGuard<'_, ContextStatus>> {
+    fn shared(&self) -> ContextResult<RwLockReadGuard<'_, ContextStatus>> {
+        self.state
+            .read()
+            .map_err(|_| ProjectContextError::Storage("project_context_state".into()))
+    }
+
+    /// 바꾸지 않는 요청이다. 바꾸는 요청만 기다린다.
+    fn readable(&self) -> ContextResult<RwLockReadGuard<'_, ContextStatus>> {
+        let state = self.shared()?;
+        if !state.enabled {
+            return Err(ProjectContextError::Disabled);
+        }
+        Ok(state)
+    }
+
+    fn enabled(&self) -> ContextResult<RwLockWriteGuard<'_, ContextStatus>> {
         let state = self.state()?;
         if !state.enabled {
             return Err(ProjectContextError::Disabled);
@@ -153,7 +169,7 @@ impl ProjectContextService {
 
 impl ProjectContextPort for ProjectContextService {
     fn status(&self) -> ContextResult<ContextStatus> {
-        let state = self.state()?;
+        let state = self.shared()?;
         if state.enabled {
             return self.store.status().map_err(storage);
         }
@@ -193,7 +209,7 @@ impl ProjectContextPort for ProjectContextService {
     }
 
     fn list(&self) -> ContextResult<ListResponse> {
-        let state = self.state()?;
+        let state = self.shared()?;
         let projects = (self.inputs.list_projects)(state.enabled)?;
         if !state.enabled {
             return Ok(ListResponse {
@@ -216,7 +232,7 @@ impl ProjectContextPort for ProjectContextService {
     }
 
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {
-        let _state = self.enabled()?;
+        let _state = self.readable()?;
         find::find(self, request)
     }
 
@@ -226,7 +242,7 @@ impl ProjectContextPort for ProjectContextService {
     }
 
     fn lends(&self, attempt_ids: &[String]) -> ContextResult<LendResponse> {
-        let _state = self.enabled()?;
+        let _state = self.readable()?;
         let lends = self.store.attempt_lends(attempt_ids).map_err(storage)?;
         Ok(LendResponse { lends })
     }

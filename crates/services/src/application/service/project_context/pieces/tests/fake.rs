@@ -3,6 +3,7 @@ use crate::application::port::outbound::project_context_store_port::{
     ProjectGeneration, StoreResult,
 };
 use crate::application::port::outbound::talk_index_port::{TalkSearch, TalkTerm};
+use std::sync::{Mutex, MutexGuard};
 
 #[derive(Default)]
 pub(super) struct Data {
