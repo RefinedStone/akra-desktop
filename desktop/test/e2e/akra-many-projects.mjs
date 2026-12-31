@@ -53,14 +53,15 @@ function projectOf(repos, repository) {
 }
 
 // 대역도 실제 Git의 내용, 브랜치와 커밋으로만 답한다. 같은 저장소에서만 검토하고 합친다.
-function openPull(s, repo, attempt) {
+function openPull(s, repo, attempt, baseSha) {
   const git = (...args) => s.world.git(repo.folder, ...args);
-  const baseSha = git("rev-parse", "HEAD");
+  assert.equal(baseSha, repo.base);
+  assert.equal(git("rev-parse", "HEAD"), baseSha);
   assert.equal(git("branch", "--show-current"), repo.branch);
   assert.equal(git("remote", "get-url", "origin"), "https://github.com/" + repo.remote + ".git");
   const number = s.pulls.length + 31;
   const headBranch = "work/" + repo.slug + "-" + number;
-  git("switch", "--quiet", "-c", headBranch);
+  git("switch", "--quiet", "-c", headBranch, baseSha);
   writeFileSync(join(repo.folder, path), "export const ready = " + number + ";\n", { flag: "a" });
   git("add", path);
   git("commit", "--quiet", "-m", "fixture " + attempt);
@@ -158,8 +159,11 @@ function kernel(s, method, input) {
   const id = input.attempt;
   if (method === "kernel.handOver") {
     assert.ok(!s.jobs.has(id), "same kernel attempt was sent twice");
+    // 시작 커밋이 없을 때만 그 저장소 통합 브랜치의 끝을 쓴다. 넘겨받은 시점의 값을 고정한다.
+    const start = input.start === null ? s.world.git(repo.folder, "rev-parse", "refs/heads/" + repo.branch) : input.start;
+    assert.equal(start, repo.base, "kernel must start at the approved commit of its own repository");
     count(s, "kernel", 1);
-    s.jobs.set(id, { repo, input });
+    s.jobs.set(id, { repo, input, start });
     return true;
   }
   assert.equal(method, "kernel.look");
@@ -168,7 +172,7 @@ function kernel(s, method, input) {
   assert.equal(job.repo.id, repo.id);
   if (s.running.has(repo.id)) return "running";
   if (!job.pull) {
-    job.pull = openPull(s, repo, id);
+    job.pull = openPull(s, repo, id, job.start);
     count(s, "kernel", -1);
   }
   const { repositoryId, number, headSha } = job.pull;
@@ -254,9 +258,15 @@ async function until(s, check, message, timeout = 45_000) {
 
 async function boot(s, { many, cycle }) {
   const { world } = s;
+  const dir = world.at("akra", "akra-work");
+  // Windows에서 Node가 먼저 만든 폴더는 상위 ACL을 물려받아 장부가 거절한다.
+  // 스위치를 쓰기 전에 제품이 직접 비공개 폴더와 장부를 만들게 한다.
+  if ((many || cycle) && !existsSync(dir)) {
+    await world.start();
+    await world.stop();
+    assert.ok(existsSync(dir), "the Gateway must create its own private work directory");
+  }
   for (const [name, enabled] of [["many-projects-enabled", many], ["cycle-enabled", cycle]]) {
-    const dir = world.at("akra", "akra-work");
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
     if (enabled) writeFileSync(join(dir, name), "");
     else rmSync(join(dir, name), { force: true });
   }
@@ -561,34 +571,53 @@ async function switches(s) {
       for (const many of context ? [false] : [false, true]) {
         const result = await boot(s, { many, cycle });
         assert.equal(result.projects, undefined);
-        if (!cycle && !many) {
-          const ui = await connect(s);
-          await ui.at("akra-project").waitFor();
-          assert.equal(await ui.at("akra-workspace").getAttribute("data-many"), null);
-          const mark = s.events.length;
-          await send(ui, context ? "지금은 어떤가요?" : "지금은 어떻습니까?");
-          await until(s, async () => {
-            const state = await s.get();
-            return state.said.length > result.said.length && state.said.at(-1).text === "지금은 모릅니다.";
-          }, "current legacy turn completes");
-          const rows = s.events.slice(mark).filter(e => e.method === "model");
-          assert.equal(rows.length, 1);
-          const input = JSON.parse(rows[0].input.data);
-          assert.equal(!!input.records, context);
-          assert.ok(!input.messages[0].occurrence);
-          await windowsOff(s);
+        const ui = await connect(s);
+        await ui.at("akra-project").waitFor();
+        assert.equal(await ui.at("akra-workspace").getAttribute("data-many"), null);
+        const mark = s.events.length;
+        const text = "솔방울과 은하수는 어디까지 됐어? " + (s.spoken.length + 1) + "번째 확인이야.";
+        await send(ui, text);
+        const state = await until(s, async () => {
+          const next = await s.get();
+          return next.said.length >= result.said.length + 2 && next.said.at(-1).text === "지금은 모릅니다." && next;
+        }, "current legacy turn completes");
+        await windowsOff(s);
+        assert.equal(state.projects, undefined);
+        assert.equal(state.parts, undefined);
+        assert.equal(state.works.length, 0);
+        const added = state.said.slice(result.said.length);
+        assert.equal(added[0].text, text);
+        // V2는 두 프로젝트의 원문를 찾았다고 먼저 알린 다음에 답한다.
+        assert.deepEqual(added.map(m => m.who), context ? ["me", "akra", "akra"] : ["me", "akra"]);
+        const rows = s.events.slice(mark);
+        assert.deepEqual(rows.map(e => e.method), ["model"], "one legacy call, no handover, dot or merge");
+        const input = JSON.parse(rows[0].input.data);
+        if (context) {
+          const expected = s.repos.slice(0, 2).map(r => r.name);
+          assert.deepEqual(input.records.projects.map(p => p.name).sort(), expected.toSorted());
+          for (const name of expected) assert.ok(added[1].text.includes(name));
+        } else {
+          assert.equal(input.records, undefined);
+          if (input.before) assert.equal(input.before.asked, s.spoken.at(-2));
         }
-        assert.equal((await s.get()).works.length, 0);
+        assert.equal(input.projects, undefined);
+        assert.equal(input.project, "");
+        assert.deepEqual(input.messages, [{ number: added[0].number, text, workId: null }]);
         await halt(s);
       }
     }
     if (!context) {
       await boot(s, { many: false, cycle: false });
       assert.equal((await s.client.ask("akra/project/configure", { enabled: true, lockedProjects: [] })).enabled, true);
+      await until(s, async () => {
+        const { progress } = await s.client.ask("akra/project/status");
+        return progress.state === "done" && progress.readTalks === s.repos.length;
+      }, "all synthetic conversations indexed before testing V2");
       await halt(s);
     }
   }
-  assert.equal(s.jobs.size, 0);
+  assert.equal(s.spoken.length, 6);
+  assert.equal(s.jobs.size + s.messages.length + s.pulls.length + s.merged.length, 0);
   passed("context off keeps single-workspace behavior with either switch");
   passed("context on and many off retains the V2 listener and UI after restart");
 }
@@ -777,7 +806,7 @@ async function dots(s) {
   assert.equal(s.messages.length, 1);
   assert.equal(s.jobs.size, 0);
   passed("lost dot receipt is reconciled from the same room without sending again");
-  const pull = openPull(s, first, "dot");
+  const pull = openPull(s, first, "dot", first.base);
   s.messages.push({ id: "msg-2", text: "#" + pull.number, createdAt: new Date().toISOString(),
     fromDot: true, replyTo: s.messages[0].id });
   count(s, "dot", -1);
