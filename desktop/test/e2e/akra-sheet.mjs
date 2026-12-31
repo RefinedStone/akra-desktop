@@ -262,6 +262,32 @@ try {
   assert.equal(await decisions.getAttribute("aria-expanded"), "false");
   passed("human expand/collapse survives updates and navigation");
 
+  // 지난 답 (#4569): 접힌 자리는 결정을 가리킨다. 답을 고치면 결정만 바뀌어도 한 장 전체에 앞의 답이 없다.
+  const borrowed = "체험 사흘 전까지 전액 환불한다.", corrected = "체험 이레 전까지 전액 환불한다.";
+  const showPast = (answer, by, counts) => page.evaluate(([answer, by, counts]) => {
+    const f = window.__akraSheetFixture, snapshot = structuredClone(f.source.getSnapshot()), work = snapshot.works[0].work;
+    const row = (name, value, source = "") => ({ kind: "value", name, value, source, mark: null });
+    work.decisions = [{ ...work.decisions[0], id: "refund", ask: "환불은 언제까지 되나요?", answer, by, source: by === "past" ? "지난 대화" : "방금 하신 말" }];
+    work.sheet = [
+      { id: "plan-1/part/0", title: "정한 것", folded: false, body: { kind: "text", text: `환불: ${answer}` } },
+      { id: "plan-1/past-summary", title: "지난 기획에서 확인한 물음", folded: true, body: { kind: "facts", rows: [
+        row("지난 결정", counts), row("지난 물음", "찾은 물음 1개 · 이번에는 아님 1개"), { kind: "decision", decisionId: "refund" }, row("알림은 언제 보내나요?", "알림을 바꾸지 않는다", "이번에는 아님"),
+      ] } },
+    ];
+    f.publish(snapshot);
+  }, [answer, by, counts]);
+  await showPast(borrowed, "past", "채움 1개 · 고침 0개");
+  const past = page.getByTestId("akra-part-plan-1/past-summary");
+  assert.ok(await past.getByText(borrowed).isHidden(), "the past answers stay folded");
+  await past.getByRole("button").click();
+  assert.match(await past.innerText(), /채움 1개 · 고침 0개[^]*환불은 언제까지 되나요\?[^]*사흘[^]*지난 대화[^]*이번에는 아님/);
+  await showPast(corrected, "person", "채움 0개 · 고침 1개");
+  assert.match(await past.innerText(), /채움 0개 · 고침 1개[^]*이레[^]*방금 하신 말/);
+  assert.doesNotMatch(await page.getByTestId("akra-sheet").innerText(), /사흘|지난 대화/);
+  await hidden.captureViewport({ path: join(output, "past-corrected.png"), stage: "corrected past answer" });
+  await page.evaluate(() => window.__akraSheetFixture.sample("feature"));
+  passed("a corrected past answer replaces the old one everywhere on the sheet");
+
   await page.getByTestId("akra-open-room").click();
   assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.rooms), [{ dotId: "dot-1", roomId: "room-1" }]);
   assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.calls), []);

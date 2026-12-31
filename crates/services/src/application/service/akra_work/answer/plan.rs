@@ -569,11 +569,11 @@ impl ContextPlan {
         }
         let found = format!("찾은 물음 {found}개 · 이번에는 아님 {}개", skipped.len());
         let mut rows = vec![fact("지난 물음", found, "")];
-        // 답은 화면이 결정에서 읽는다. 글로 옮겨 적으면 사람이 고친 뒤에도 앞의 답이 남는다.
+        // 답은 화면이 결정에서 읽는다. 글로 옮겨 적으면 사람이 고친 뒤에도 앞의 답이 남는다. 잠긴 답은 수에만 든다.
         let linked = work.decisions.iter().filter(|decision| {
             let name = decision.research_ask.as_ref().unwrap_or(&decision.ask);
             let mut links = self.coverage.iter().map(|it| &it.decision);
-            links.any(|link| link == &decision.id || link == name)
+            !decision.locked && links.any(|link| link == &decision.id || link == name)
         });
         rows.extend(linked.map(|decision| FactRow::Decision {
             decision_id: decision.id.clone(),
