@@ -67,7 +67,8 @@ without context. Only an edit that could not be saved because of that is shown.
 `test/e2e/akra-context.mjs` checks this in the production window against the
 fake Gateway. `test/e2e/akra-context-gateway.mjs` uses a real Gateway, a real
 ledger, synthetic Codex conversations and a fake bot. Run it by hand: it needs
-`AKRA_GATEWAY_BIN` and `AKRA_CODEX_ENTRY`. It also runs on Windows, and on a
+`AKRA_GATEWAY_BIN` and `AKRA_CODEX_ENTRY`, and on Linux an `XDG_RUNTIME_DIR` that
+only you can write: the Gateway trusts no program below `/tmp`. It also runs on Windows, and on a
 busy computer: an answer reads the ledger and does not wait for the list of
 conversations (#4627). The test keeps the app's
 `akra/kernel/extensions/attach` away from the Gateway: the Gateway would open the

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import { homedir, userInfo } from "node:os";
@@ -34,8 +34,24 @@ const SHIM = ["@ECHO off", "GOTO start", ":find_dp0", "SET dp0=%~dp0", "EXIT /b"
   'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"', ") ELSE (", '  SET "_prog=node"', "  SET PATHEXT=%PATHEXT:;.JS;=;%", ")", "",
   'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*', ""].join("\r\n");
 
-/** 소켓의 경로는 100자를 넘을 수 없다. 그래서 `/tmp` 아래의 짧은 폴더이다. Windows 의 임시 폴더는 사용자의 홈 안이므로 `ProgramData` 아래에 만든다. */
-export const throwawayRoot = () => realpathSync.native(mkdtempSync(WINDOWS ? join(process.env.ProgramData, "akc.") : "/tmp/akc."));
+/** Gateway 처럼 root 와 나만 쓸 수 있는 조상만 믿는다. `/tmp` 처럼 누구나 쓰는 폴더의 아래에서는 가짜 `gh` 가 거절된다. */
+export function assertPrivate(folder) {
+  for (let at = realpathSync.native(folder), below; at !== below; below = at, at = dirname(at)) {
+    const { mode, uid } = statSync(at);
+    assert.ok((uid === 0 || uid === process.getuid()) && (mode & 0o022) === 0, `${folder}: others can write to ${at}, so the Gateway trusts no program below it`);
+  }
+}
+
+/** 소켓의 경로는 100자를 넘을 수 없으므로 짧은 폴더이다. Windows 의 임시 폴더는 사용자의 홈 안이므로 `ProgramData` 를 쓴다. */
+export function privateBase(env = process.env) {
+  if (WINDOWS) return env.ProgramData;
+  // macOS 에는 `XDG_RUNTIME_DIR` 가 없다. 운영체제가 사용자마다 0700 으로 만든 폴더를 묻는다.
+  const folder = process.platform === "darwin" ? execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8" }).trim() : env.XDG_RUNTIME_DIR;
+  assert.ok(folder, "Set XDG_RUNTIME_DIR to a short folder that only you can write, such as /run/user/<uid>.");
+  assertPrivate(folder);
+  return folder;
+}
+export const throwawayRoot = (base = privateBase()) => realpathSync.native(mkdtempSync(join(base, "akc.")));
 
 /** 앱과 Gateway 사이의 연결이다. 시험이 이것만 끊을 수 있다. `REAL_FOLDER` 는 여기서 거절하고 넘기지 않는다. */
 export function relay(endpoint, socket) {
