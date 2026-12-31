@@ -1308,6 +1308,12 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   questions in planning (#4691). When none of the four is set, the request stays as it is. Codex can leave out the two
   global files from 0.179.0. With an older Codex and such a file that is not empty, the bots wait, and the screen asks
   for 0.179.0. The read-only delegation and the issue arbiter still get the global files.
+- Listening (#4752): Akra can ask what to plan, and the user can answer only "yes". When the last message before the
+  first new one is an answer of Akra without a work, in the same folder, the listening bot also gets that answer (up to
+  500 characters) and what the user said there (up to 1,000). New messages come first when the input is too long. The bot
+  says if the new message goes on from them. If so, the goal of a plan starts with all of those words of the user, also
+  when Akra asked twice. The answer of Akra is left out after the Gateway starts again, while a project that the bot saw
+  for it is locked or forgotten, and when Akra cannot read that. The words of the user are still given.
 - Planning (plan 65 C6, #4451): a work that the listener starts from speech is planned by Codex. It only reads, so it
   runs when Codex is on in the engine settings and needs no `cycle-enabled` file. The plan writes the decisions, the
   questions and the sheet. What the code can answer is explored in the base branch of the work, also while a question

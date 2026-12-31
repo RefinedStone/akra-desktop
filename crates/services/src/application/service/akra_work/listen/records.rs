@@ -84,6 +84,9 @@ pub(super) struct Turn {
     answers: Vec<Choice>,
     project: String,
     keep: Vec<Keep>,
+    #[serde(default)]
+    #[schemars(skip)]
+    continues: bool,
 }
 
 // 값에 `///` 를 적으면 strict 가 받지 않는 schema 가 된다.
@@ -134,6 +137,7 @@ impl From<Turn> for super::Turn {
             cites: turn.cites,
             work_id: turn.work_id,
             answers: turn.answers,
+            continues: turn.continues,
             more: More {
                 project: turn.project,
                 keep: turn.keep,
