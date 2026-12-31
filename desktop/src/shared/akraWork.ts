@@ -82,6 +82,8 @@ export interface WorkView {
   readonly notStarted?: boolean;
   /** 지금 부른 봇이다. 구조 보기만 쓴다. */
   readonly bots?: readonly CalledBot[];
+  /** 한 장의 부분, 조각, 결정의 id 마다 그 글을 쓴 봇이 맥락에서 본 프로젝트이다. 없으면 보지 않았다. */
+  readonly pastProjects?: Readonly<Record<string, readonly string[]>>;
 }
 /** 빌린 조각은 `akra/project/lends` 에 `attemptId` 로 묻는다. */
 export interface CalledBot {

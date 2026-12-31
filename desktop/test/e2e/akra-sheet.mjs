@@ -262,14 +262,14 @@ try {
   assert.equal(await decisions.getAttribute("aria-expanded"), "false");
   passed("human expand/collapse survives updates and navigation");
 
-  // 지난 답 (#4569): 접힌 자리는 결정을 가리킨다. 답을 고치면 결정만 바뀌어도 한 장 전체에 앞의 답이 없다.
+  // 지난 답 (#4569): 접힌 자리는 결정을 가리킨다. 답을 고치면 장부는 결정을 바꾸고, 앞의 답을 옮겨 적은 부분을 통째로 뺀다.
   const borrowed = "체험 사흘 전까지 전액 환불한다.", corrected = "체험 이레 전까지 전액 환불한다.";
   const showPast = (answer, by, counts) => page.evaluate(([answer, by, counts]) => {
     const f = window.__akraSheetFixture, snapshot = structuredClone(f.source.getSnapshot()), work = snapshot.works[0].work;
     const row = (name, value, source = "") => ({ kind: "value", name, value, source, mark: null });
     work.decisions = [{ ...work.decisions[0], id: "refund", ask: "환불은 언제까지 되나요?", answer, by, source: by === "past" ? "지난 대화" : "방금 하신 말" }];
     work.sheet = [
-      { id: "plan-1/part/0", title: "정한 것", folded: false, body: { kind: "text", text: `환불: ${answer}` } },
+      ...(by === "past" ? [{ id: "plan-1/part/0", title: "정한 것", folded: false, body: { kind: "text", text: `환불: ${answer}` } }] : []),
       { id: "plan-1/past-summary", title: "지난 기획에서 확인한 물음", folded: true, body: { kind: "facts", rows: [
         row("지난 결정", counts), { kind: "decision", decisionId: "refund" }, row("지난 물음", "찾은 물음 1개 · 이번에는 아님 1개"), row("이번에는 아님", "알림을 바꾸지 않는다"),
       ] } },
@@ -286,7 +286,7 @@ try {
   assert.doesNotMatch(await page.getByTestId("akra-sheet").innerText(), /사흘|지난 대화/);
   await hidden.captureViewport({ path: join(output, "past-corrected.png"), stage: "corrected past answer" });
   await page.evaluate(() => window.__akraSheetFixture.sample("feature"));
-  passed("a corrected past answer replaces the old one everywhere on the sheet");
+  passed("a corrected past answer leaves no old one on the sheet");
 
   await page.getByTestId("akra-open-room").click();
   assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.rooms), [{ dotId: "dot-1", roomId: "room-1" }]);

@@ -10,7 +10,7 @@ import { askConfirm } from "../design/askConfirm";
 import { NAMES as ENGINE_NAMES } from "../views/EngineSettingsRows";
 import { endEdit, pickProject, pieceKey, saveEdit, shownEdits, startEdit, typeEdit, useAkraSurface, type AkraSurfaceSource, type PieceEdit } from "./akraSurface";
 import type { ContextSource } from "./contextSource";
-import { canPick, charCount, contextFailure, type ContextFailure, dayOf, MAX_PIECE_CHARS, pieceAt, projectName, projectOf, projectOfWork, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
+import { canPick, charCount, contextFailure, type ContextFailure, type ContextSnapshot, dayOf, hidesText, MAX_PIECE_CHARS, pieceAt, projectName, projectOf, projectOfWork, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
 
 const KIND: Record<PieceKind, Extract<Key, `akra.context.kind.${string}`>> = { decision: "akra.context.kind.decision", fact: "akra.context.kind.fact", method: "akra.context.kind.method", state: "akra.context.kind.state" };
 /** 할 말이 있는 상태만 보인다. */
@@ -166,13 +166,13 @@ const DOING: Partial<Record<CalledBot["state"], BotKey>> = {
 };
 
 /** 구조 보기이다: 남는 맥락과, 일하고 사라지는 봇. */
-export function ContextMap({ said, works, context, source }: { said: readonly Said[]; works: readonly WorkView[]; context: ListContextResult; source: ContextSource }) {
+export function ContextMap({ said, works, context, source }: { said: readonly Said[]; works: readonly WorkView[]; context: ContextSnapshot; source: ContextSource }) {
   const [lends, setLends] = useState<readonly Lend[] | "failed">([]);
   const [again, setAgain] = useState(0);
-  const bots = works.flatMap(({ work, bots = [] }) => bots.map((bot) => ({
-    ...bot, home: projectOfWork(context, work)?.id,
-    name: `${workProjectName(context, work)} ${t(ROLE[bot.role])}`,
-    what: work.chunks.find((chunk) => chunk.id === bot.chunkId)?.title ?? work.goal,
+  const bots = works.flatMap((view) => (view.bots ?? []).map((bot) => ({
+    ...bot, home: projectOfWork(context, view.work)?.id,
+    name: `${workProjectName(context, view.work)} ${t(ROLE[bot.role])}`,
+    what: view.work.chunks.find((chunk) => chunk.id === bot.chunkId && !hidesText(context, view, chunk.id))?.title ?? view.work.goal,
   })));
   const attempts = JSON.stringify(bots.map((bot) => bot.attemptId));
   useEffect(() => {

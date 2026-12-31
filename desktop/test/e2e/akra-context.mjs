@@ -50,7 +50,7 @@ let said = [
   line(7, "me", "말랭이 체험", { projectId: "mallang" }),
   line(8, "akra", "예약 페이지까지 됐습니다. 결제가 없어서 아직 돈을 받을 수 없습니다.", { readPieces: read("m-now", "m-size", "l-push") }),
 ];
-let works = [], enabled = false, refuse, says = [], unknownThread = false;
+let works = [], enabled = false, listFails = false, refuse, says = [], unknownThread = false;
 const asked = [], turnPages = [];
 const lends = [["attempt-dev", ["k-pay", "m-now", "l-push"]], ["attempt-price", ["m-size"]]];
 const turns = Array.from({ length: 80 }, (_, index) => 80 - index).map((number) => ({
@@ -67,6 +67,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
   projectReply(method, params) {
     asked.push({ method, params });
     if (method === "akra/project/status") return { result: { enabled, progress: { state: "done", readTalks: 122, failedTalks: 0, totalTalks: 122 } } };
+    if (method === "akra/project/list" && listFails) return { error: { code: -32000, message: "fixture" } };
     if (method === "akra/project/list") return { result: { projects, pieces: enabled ? pieces : [] } };
     if (method === "akra/project/lends") return { result: { lends: lends.filter(([id]) => params.attemptIds.includes(id))
       .flatMap(([attemptId, ids]) => read(...ids).map((lent) => ({ workId: "w-1", attemptId, piece: lent, at: day(1, 10) }))) } };
@@ -368,6 +369,46 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement.dataset.testid), "akra-input", "the returned field takes no focus");
   await at("akra-edit-cancel").click();
   passed("locking hides an open edit and keeps its text");
+
+  // 지난 답을 빌려 기획한 뒤에 잠그거나, 목록을 다시 읽지 못했다. 봇은 답을 풀어 쓰므로 봇이 쓴 부품을 통째로 가린다.
+  const copy = "내 컴퓨터에만 남긴다", sheet = at("akra-sheet"), covered = "지금 보일 수 없는 지난 답을 보고 쓴 글이라 가렸습니다.";
+  const planned = structuredClone(view);
+  planned.work.chunks[0].title = copy;
+  planned.work.decisions[0] = { ...planned.work.decisions[0], ask: "어디에 두나요?", answer: "샘플은 로컬에 둔다.", by: "past", borrowed: { pieceId: "k-pay", projectId: "keycap" } };
+  const decided = { kind: "decision", decisionId: planned.work.decisions[0].id };
+  planned.work.sheet = [
+    { id: "written", title: copy, folded: false, body: { kind: "text", text: copy } },
+    { id: "made", title: null, folded: false, body: { kind: "list", rows: [{ kind: "chunk", chunkId: planned.work.chunks[0].id }] } },
+    { id: "past", title: "지난 기획에서 확인한 물음", folded: false, body: { kind: "facts", rows: [decided, { kind: "value", name: "이번에는 아님", value: copy, source: "", mark: null }] } },
+  ];
+  planned.pastProjects = Object.fromEntries(["written", "past", planned.work.chunks[0].id, decided.decisionId].map((id) => [id, ["keycap"]]));
+  works = [planned];
+  said = [...said, line(said.at(-1).number + 1, "akra", "지난 답으로 채웠습니다.", { workId: planned.work.id })];
+  changed("work");
+  await sheet.getByText("샘플은 로컬에 둔다.").waitFor();
+  assert.equal((await sheet.innerText()).split(copy).length - 1, 4);
+  await shot("past-shown");
+  for (const [name, hide, restore] of [
+    ["locked", () => { projects[0].project.locked = true; }, () => { projects[0].project.locked = false; }],
+    ["list-failed", () => { listFails = true; }, () => { listFails = false; }],
+  ]) {
+    hide();
+    await back();
+    await sheet.getByText(covered).first().waitFor();
+    assert.equal(await sheet.getByText(covered).count(), 2, name);
+    await sheet.getByText("가려진 물음").waitFor();
+    await shot(`past-${name}`);
+    await at("akra-map-toggle").click();
+    await bots.first().waitFor();
+    const all = await page.content();
+    for (const secret of [copy, "어디에 두나요?", "샘플은 로컬에 둔다."]) assert.ok(!all.includes(secret), `${name}: ${secret}`);
+    await at("akra-map-toggle").click();
+    restore();
+    await back();
+    await sheet.getByText("샘플은 로컬에 둔다.").waitFor();
+    assert.equal((await sheet.innerText()).split(copy).length - 1, 4, name);
+  }
+  passed("a part that a bot wrote from a past answer is hidden while that answer cannot be shown");
 
   // 끄면 저절로 사라진다. 다시 접속해도 고치던 글은 남는다.
   await tool("한 번에 8명", "edit");

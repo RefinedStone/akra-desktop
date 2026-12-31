@@ -9,7 +9,7 @@ import { useSettings } from "../session/settingsStore";
 import { MOD_KEY } from "../session/modifierKey";
 import { activeWork, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, setPartOpen, shownEdits, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { Candidates, ContextList, ContextMap, ReadContext, type OpenSource } from "./AkraContext";
-import { projectOf, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
+import { type ContextSnapshot, hidesText, projectOf, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
 import { SheetBody } from "./SheetBody";
 import "./akra.css";
 
@@ -45,7 +45,7 @@ function StopWork({ view, source }: { view: WorkView; source: AkraSurfaceSource 
     </div>;
 }
 
-function Sheet({ view, source, context, children }: { view: WorkView; source: AkraSurfaceSource; context: ListContextResult | null; children?: ReactNode }) {
+function Sheet({ view, source, context, children }: { view: WorkView; source: AkraSurfaceSource; context: ContextSnapshot | null; children?: ReactNode }) {
   const folds = useAkraSurface((state) => state.folds);
   const [opening, setOpening] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -69,12 +69,13 @@ function Sheet({ view, source, context, children }: { view: WorkView; source: Ak
       {failed && <p role="alert">{t("akra.roomFailed")}</p>}
       {work.sheet.map((part) => {
         const open = folds[foldKey(work.id, part.id)] ?? !part.folded;
+        const hidden = hidesText(context, view, part.id);
         return <section className="akra-part" key={part.id} data-testid={`akra-part-${part.id}`}>
           <h3><button type="button" className="akra-part-toggle" aria-expanded={open} onClick={() => setPartOpen(work.id, part.id, !open)}
             aria-controls={`akra-part-${encodeURIComponent(work.id)}-${encodeURIComponent(part.id)}`}>
-            <span aria-hidden="true">{open ? "▾" : "▸"}</span> {part.title ?? t("akra.details")}
+            <span aria-hidden="true">{open ? "▾" : "▸"}</span> {(!hidden || part.body.kind === "facts") && part.title || t("akra.details")}
           </button></h3>
-          <div hidden={!open} id={`akra-part-${encodeURIComponent(work.id)}-${encodeURIComponent(part.id)}`}><SheetBody body={part.body} work={work} context={context} /></div>
+          <div hidden={!open} id={`akra-part-${encodeURIComponent(work.id)}-${encodeURIComponent(part.id)}`}><SheetBody body={part.body} view={view} context={context} hidden={hidden} /></div>
         </section>;
       })}
       {children}
@@ -94,7 +95,7 @@ function Note({ snapshot, source }: { snapshot: ReadResult; source: AkraSurfaceS
   </div>;
 }
 
-function Choice({ workId, question, source }: { workId: string; question: Question; source: AkraSurfaceSource }) {
+function Choice({ workId, question, hidden, source }: { workId: string; question: Question; hidden: boolean; source: AkraSurfaceSource }) {
   const key = JSON.stringify([workId, question.id]);
   const status = useAkraSurface((state) => state.answers[key]);
   const offer = useAkraSurface(state => status === "unknown" ? state.resends[key] : undefined);
@@ -104,6 +105,7 @@ function Choice({ workId, question, source }: { workId: string; question: Questi
   const pending = status === "pending" || status === "sent" || status === "unknown";
   const failed = status === "unknown" || status === "rejected";
   const pick = (optionId: string, resendId?: string) => answerQuestion(source, key, { workId, questionId: question.id, optionId }, resendId);
+  if (hidden) return <div className="akra-choice" data-testid="akra-choice"><p className="akra-dim">{t("akra.questionHidden")}</p></div>;
   return <div className="akra-choice" data-testid="akra-choice">
     <p>{question.text}</p><div className="akra-options">{question.options.map((option) =>
       <button key={option.id} type="button" disabled={pending && (!offer || !!offer.optionId)} aria-pressed={offer && option.id === selected}
@@ -232,7 +234,8 @@ export function AkraWorkspace({ source, workspace, picker }: {
       }}>
         {!snapshot.said.length && <p className="akra-dim">{t("akra.empty")}</p>}
         {snapshot.said.map((line) => <Line key={line.number} line={line} said={snapshot.said} context={context} source={source} open={openSource} />)}
-        {work?.work.questions.map((question) => <Choice key={JSON.stringify([work.work.id, question.id])} workId={work.work.id} question={question} source={source} />)}
+        {work?.work.questions.map((question) => <Choice key={JSON.stringify([work.work.id, question.id])} workId={work.work.id} question={question} source={source}
+          hidden={!!question.decisionId && hidesText(context, work, question.decisionId)} />)}
       </div>
       <form className="akra-composer" onSubmit={(event) => void submit(event)}>
         <div className="akra-line akra-entry"><textarea ref={input} rows={1} value={draft} onChange={(event) => setDraft(event.target.value)}

@@ -5,15 +5,15 @@ import {
   type Lend, type LendResult, type LendsParams, type ListContextResult, type PinPieceParams,
 } from "../../shared/projectContext";
 import { JsonRpcError, type JsonRpcClient } from "../rpc/jsonRpcClient";
-import type { TalkPlace } from "./contextView";
+import type { ContextSnapshot, TalkPlace } from "./contextView";
 
 const WAIT_MS = 25_000;
 
 export interface ContextSource {
   /** 켜져 있을 때의 목록이다. */
-  getSnapshot(): ListContextResult | null;
+  getSnapshot(): ContextSnapshot | null;
   subscribe(changed: () => void): () => void;
-  /** 부른 뒤에 시작한 읽기가 끝나면 끝난다. 읽지 못하면 앞의 목록을 남긴다. */
+  /** 부른 뒤에 시작한 읽기가 끝나면 끝난다. 읽지 못하면 앞의 목록에 `stale` 을 달아 남긴다. */
   refresh(): Promise<void>;
   lends(attemptIds: readonly string[]): Promise<readonly Lend[]>;
   /** 고치기, 고정, 지우기는 거절되면 그 오류를 던진다. 끝나기 전에 목록을 다시 읽는다: 거절된 까닭이 목록에 보인다. */
@@ -25,24 +25,27 @@ export interface ContextSource {
 }
 
 export function connectContext(client: Pick<JsonRpcClient, "requestBounded" | "onNotification">, openTalk: ContextSource["openTalk"]): ContextSource & { dispose(): void } {
-  let snapshot: ListContextResult | null = null;
+  let snapshot: ContextSnapshot | null = null;
   let stopped = false, dirty = false;
   let reading: Promise<void> | undefined;
   const listeners = new Set<() => void>();
   const request = <T>(method: string, params: object) => client.requestBounded<T>(method, params, WAIT_MS);
 
+  function publish(next: ContextSnapshot | null): void {
+    if (stopped || next === snapshot) return;
+    snapshot = next;
+    listeners.forEach((listener) => listener());
+  }
   async function read(): Promise<void> {
     while (dirty && !stopped) {
       dirty = false;
       try {
         const { enabled } = await request<ContextStatus>(methods.status, {});
-        const next = enabled ? await request<ListContextResult>(methods.list, {}) : null;
-        if (stopped || next === snapshot) continue;
-        snapshot = next;
-        listeners.forEach((listener) => listener());
+        publish(enabled ? await request<ListContextResult>(methods.list, {}) : null);
       } catch (error) {
         // 맥락을 모르는 Gateway 이다. 이 접속에서는 다시 묻지 않는다.
         if (error instanceof JsonRpcError && error.code === -32601) stopped = true;
+        else if (snapshot && !snapshot.stale) publish({ ...snapshot, stale: true });
       }
     }
   }
