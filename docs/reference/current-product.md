@@ -2014,9 +2014,9 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   only. A copy of the whole folder is the same project. A new clone is another project.
 - On Windows a copied folder takes the permissions of its new place, so other users may be able to change that file. Such
   a copy is in the locked or forgotten project of the file, but the file never frees a folder that is locked or
-  forgotten itself. A folder that Akra already knows as an unlocked project keeps its project, unless the project of the
-  file is locked or forgotten. When the file has another owner, is not valid, or cannot be read, a new folder is added as
-  a locked project, and the settings show the reason. This is for the context list only: Akra does not open a repository
+  forgotten itself. When the folder and the file tell two projects, a forgotten one comes first, then a locked one, then
+  the project of the folder. When the file has another owner, is not valid, or cannot be read, a new folder is added as a
+  locked project, and the settings show the reason. This is for the context list only: Akra does not open a repository
   with such a file.
 - Limits: a ledger or index that cannot be read is an error (`project storage error`), not "off" or an empty list;
   the Gateway and conversations continue. The list needs the Codex server, and so do turning context on and

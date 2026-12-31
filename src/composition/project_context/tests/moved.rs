@@ -241,19 +241,21 @@ fn a_copy_of_a_locked_or_forgotten_repository_is_locked_or_forgotten() {
         std::fs::remove_dir_all(&shop).unwrap();
         world.work_in(&[&copied]);
         assert_eq!(world.new_folders(), [""; 0]);
-        world.say("talk-copy", "shop-copy", &[NEW]);
+        if !forgets {
+            world.say("talk-copy", "shop-copy", &[NEW]);
+            assert_eq!(world.shops(), [("shop".into(), true, 2)]);
+        }
+        std::fs::rename(&copied, format!("{copied}-moved")).unwrap();
+        world.say("talk-moved", "shop-copy-moved", &[NEW]);
         if forgets {
             assert_eq!(world.shops(), []);
             world.collected(3);
             assert!(!world.stored(NEW));
-            continue;
+        } else {
+            assert_eq!(world.shops(), [("shop".into(), true, 3)]);
+            world.collected(6);
+            world.lends_nothing_of_the_shop();
         }
-        assert_eq!(world.shops(), [("shop".into(), true, 2)]);
-        std::fs::rename(&copied, format!("{copied}-moved")).unwrap();
-        world.say("talk-moved", "shop-copy-moved", &[NEW]);
-        assert_eq!(world.shops(), [("shop".into(), true, 3)]);
-        world.collected(6);
-        world.lends_nothing_of_the_shop();
     }
 }
 
@@ -286,41 +288,82 @@ fn another_identity_does_not_free_a_locked_or_forgotten_folder() {
     }
 }
 
-/// 경로로만 잠근 사본도 식별자를 배운다. 그래서 이름을 바꾸어도 잠겨 있다.
+/// 식별자를 읽지 못해 경로로만 안 저장소이다. 뒤에 통째로 복사한 것처럼 된다.
+fn blocked(world: &World, name: &str) -> PathBuf {
+    let marker = Path::new(&world.repository(name)).join(".git/akra-repository-id");
+    std::fs::create_dir(&marker).unwrap();
+    marker
+}
+
+fn becomes_a_copy(marker: &Path, of: &str) {
+    std::fs::remove_dir(marker).unwrap();
+    identify(of);
+    let from = format!("{of}/.git/akra-repository-id");
+    copy(&from, marker.to_str().unwrap());
+}
+
+/// 본래 저장소의 대화가 없으면, 경로로만 잠근 사본도 식별자를 배운다. 그래서 이름을 바꾸어도 잠겨 있다.
 #[test]
 fn a_copy_that_was_locked_by_its_path_stays_locked_in_another_folder() {
     let world = World::new();
-    let shop = world.shop();
-    let copied = world.repository("shop-copy");
-    let marker = Path::new(&copied).join(".git/akra-repository-id");
-    std::fs::create_dir(&marker).unwrap();
-    world.say("talk-copy", "shop-copy", &[NEW]);
+    let original = world.repository("original");
+    let marker = blocked(&world, "shop");
+    world.say("talk-old", "shop", &[OLD]);
     // 읽지 못하는 식별자이다. 켜기 전에도 잠긴 것으로 보이고 까닭이 있다.
-    let row = |name: &str| {
+    let row = || {
         let mut projects = world.context().list().unwrap().projects.into_iter();
-        let row = projects.find(|it| it.project.name == name).unwrap();
+        let row = projects.find(|it| it.project.name == "shop").unwrap();
         (row.project.locked, row.repository_unclear)
     };
-    assert_eq!(row("shop-copy"), (true, true));
-    assert_eq!(row("shop"), (false, false));
+    assert_eq!(row(), (true, true));
     world.turn_on();
-    world.collected(5);
-    assert_eq!(row("shop-copy"), (true, true));
-    std::fs::remove_dir(&marker).unwrap();
-    identify(&shop);
-    copy(
-        &format!("{shop}/.git/akra-repository-id"),
-        marker.to_str().unwrap(),
-    );
-    assert_eq!(row("shop-copy"), (true, false));
-    assert!(world.knows("shop-copy"));
-    let moved = format!("{copied}-moved");
-    std::fs::rename(&copied, &moved).unwrap();
-    world.say("talk-moved", "shop-copy-moved", &[NEW]);
-    let mut shops = world.shops();
-    shops.sort();
-    assert_eq!(
-        shops,
-        [("shop".into(), false, 1), ("shop-copy".into(), true, 2)]
-    );
+    world.collected(4);
+    assert_eq!(row(), (true, true));
+    becomes_a_copy(&marker, &original);
+    assert_eq!(row(), (true, false));
+    assert!(world.knows("shop"));
+    world.moves(&world.folder("shop"));
+    assert_eq!(world.shops(), [("shop".into(), true, 2)]);
+}
+
+/// 저장소와 사본을 따로 모은 뒤이다. 저장소의 말은 사본의 잠금을 따르지 않는다. 따르면 사본의 잠금만 풀어도 나간다.
+#[test]
+fn the_original_keeps_its_own_lock_when_its_copy_was_listed_apart() {
+    for copy_is_first in [true, false] {
+        let world = World::new();
+        let shop = world.repository("shop");
+        let marker = blocked(&world, "shop-copy");
+        let mut talks = [("talk-copy", "shop-copy", FONT), ("talk-old", "shop", OLD)];
+        if copy_is_first {
+            talks.reverse();
+        }
+        for (id, name, text) in talks {
+            world.say(id, name, &[text]);
+        }
+        world.turn_on();
+        world.collected(5);
+        becomes_a_copy(&marker, &shop);
+        let mut shops = world.shops();
+        shops.sort();
+        assert_eq!(
+            shops,
+            [("shop".into(), false, 1), ("shop-copy".into(), true, 1)]
+        );
+        assert!(world.knows("shop") && !world.knows("shop-copy"));
+
+        world.say("talk-new", "shop", &[NEW]);
+        world.collected(6);
+        world.lock("shop");
+        world.say("talk-later", "shop", &[NEW]);
+        world.collected(7);
+        let copied = world.project("shop-copy");
+        let unlock = LockRequest {
+            project_id: copied.id,
+            locked: false,
+            expected_generation: copied.generation,
+        };
+        world.context().lock(unlock).unwrap();
+        assert_eq!(world.texts("간판"), [""; 0]);
+        assert_eq!(world.texts("글꼴"), [FONT]);
+    }
 }
