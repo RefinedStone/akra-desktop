@@ -794,6 +794,7 @@ impl ListenService {
                     "모든 답을 확인하지 못해 하나도 바꾸지 않았습니다. 물음별로 답을 고르거나 나누어 말씀해 주세요.", at).map(|_| true);
             }
             changes = change_decisions(&mut work, &turn.answers, self.ledger.as_ref())?;
+            said.text.extend(decisions::left_hidden(&work, card));
         } else {
             let settings = self.settings.load();
             if !settings.allows(Engine::Codex, None) || !work.budget.reserve_send(at) {

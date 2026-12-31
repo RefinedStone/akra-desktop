@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 
 use super::cycle::{Now, SPENT, Step, WHOLE, put_question, read, save};
 use super::listen::retire;
-use super::unclean::{Locks, Unclean, clear_sheet, fresh_id, is_fresh, keep_answers};
+use super::unclean::{Locks, Unclean, clear_sheet, fresh, is_fresh, keep_answers};
 use super::{PastContext, SpecialistInput, SpecialistRequest, SpecialistService};
 use crate::application::port::outbound::akra_work_code_port::AkraWorkCodePort;
 use crate::application::port::outbound::akra_work_store_port::{
@@ -398,10 +398,8 @@ impl PlanService<'_> {
         keep_answers(&mut work, answers);
         attempts.push(closed(attempt, AttemptState::Dropped));
         let model = self.settings.load().plan;
-        attempts.push(Attempt {
-            id: fresh_id(attempt, unclean),
-            ..reserved(&work, now, Role::Plan, model, (self.now)())
-        });
+        let next = reserved(&work, now, Role::Plan, model, (self.now)());
+        attempts.push(fresh(next, now.attempts.len(), unclean));
         let said = self.said(
             &work,
             format!("맥락에서 본 프로젝트가 잠겼거나 지워졌습니다. 그 답을 보고 쓴 계획은 버리고 다시 기획합니다.{again}"),

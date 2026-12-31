@@ -1823,9 +1823,9 @@ fn current_project_uses_a_unique_workspace_not_the_remote_repository_id() {
 
 const BORROWED: &str = "샘플은 로컬에 둔다.";
 
-/// 듣는 봇이다. 받은 글을 적고 알아들었다고만 답한다.
+/// 듣는 봇이다. 받은 글을 적고 알아들었다고만 답하거나, 물음 하나에 답을 적는다.
 #[derive(Default)]
-struct Ears(Mutex<Vec<String>>);
+struct Ears(Mutex<Vec<String>>, Option<(String, String)>);
 
 impl EngineSettingsPort for Ears {
     fn load(&self) -> EngineSettings {
@@ -1847,12 +1847,22 @@ impl AkraWorkBotPort for Ears {
             turn["project"] = json!("");
             turn["keep"] = json!([]);
         }
+        if let Some((decision, answer)) = &self.1 {
+            turn["action"] = json!("decide");
+            turn["workId"] = json!("said-1");
+            turn["answers"] = json!([{"decisionId": decision, "answer": answer}]);
+        }
         Ok(json!({"turns": [turn]}).to_string())
     }
 }
 
 /// 사람이 한마디 한다. 듣는 봇이 받은 글이다.
 fn heard(world: &World) -> String {
+    heard_as(world, "어디까지 됐어?", None)
+}
+
+/// `answer` 가 있으면 듣는 봇이 그 결정의 답으로 그 글을 적는다.
+fn heard_as(world: &World, speech: &str, answer: Option<(&str, &str)>) -> String {
     let db = Arc::new(SqliteAkraWorkStore::open(&world.home).unwrap());
     let Work {
         repository, budget, ..
@@ -1865,14 +1875,15 @@ fn heard(world: &World) -> String {
         question_number: None,
         number: 0,
         who: Speaker::Me,
-        text: "어디까지 됐어?".into(),
+        text: speech.into(),
         at: NOW,
         work_id: None,
         workspace: Some(repository.workspace.clone()),
         answers: vec![],
     })
     .unwrap();
-    let ears = Arc::new(Ears::default());
+    let answer = answer.map(|(decision, answer)| (decision.to_owned(), answer.to_owned()));
+    let ears = Arc::new(Ears(Mutex::default(), answer));
     let past = world.context.clone();
     let context = ListenContext {
         project: "sample".into(),
@@ -1947,7 +1958,7 @@ fn hide(world: &World, forgotten: bool) {
 #[test]
 fn no_bot_gets_what_was_written_with_an_answer_that_is_hidden_now() {
     // 답, 봇이 옮긴 글, 물음, 보낸 글에 없어야 하는 말이다.
-    for (answer, copy, ask, secret) in [
+    for (answer, copy, ask, unseen) in [
         (
             "하루 전",
             "하루 전에 알린다",
@@ -1977,9 +1988,9 @@ fn no_bot_gets_what_was_written_with_an_answer_that_is_hidden_now() {
         for forgotten in [false, true] {
             let name = format!("{copy} {forgotten}");
             let world = divided_with_copies(answer, copy, ask);
-            assert!(heard(&world).contains(secret), "{name}");
+            assert!(heard(&world).contains(unseen), "{name}");
             hide(&world, forgotten);
-            assert!(!heard(&world).contains(secret), "{name}");
+            assert!(!heard(&world).contains(unseen), "{name}");
             // 새 기획이 채웠던 것을 다시 묻는다. 사람이 한 번 답하면 끝까지 간다.
             world.then(plan("person", json!([person("어디에", &["서버"])])));
             world.run();
@@ -1987,7 +1998,7 @@ fn no_bot_gets_what_was_written_with_an_answer_that_is_hidden_now() {
             let asked: Vec<_> = work.decisions.iter().map(|it| it.ask.as_str()).collect();
             assert_eq!(asked, ["어디에"], "{name}");
             assert_eq!(work.questions.len(), 1, "{name}");
-            assert!(!heard(&world).contains(secret), "{name}");
+            assert!(!heard(&world).contains(unseen), "{name}");
             decide(&world.db, "어디에", "서버");
             let ids = [&*work.decisions[0].id];
             let chunks = split(&[("하나", &ids), ("둘", &[]), ("셋", &[]), ("넷", &[])]);
@@ -1999,13 +2010,13 @@ fn no_bot_gets_what_was_written_with_an_answer_that_is_hidden_now() {
             assert_eq!(roles, [Plan, Split, Review, Plan, Split, Review], "{name}");
             assert_eq!(attempts[2].1, AttemptState::Dropped, "{name}");
             let later = world.outbound.lock().unwrap()[2..].concat();
-            for text in [secret, "codex:thread-example:item-1", "piece-1"] {
+            for text in [unseen, "codex:thread-example:item-1", "piece-1"] {
                 assert!(!later.contains(text), "{name}: {text}");
             }
             let work = world.work();
             assert_eq!(work.stage, WorkStage::Doing, "{name}");
-            assert!(!serde_json::to_string(&work.sheet).unwrap().contains(secret));
-            assert!(!heard(&world).contains(secret), "{name}");
+            assert!(!serde_json::to_string(&work.sheet).unwrap().contains(unseen));
+            assert!(!heard(&world).contains(unseen), "{name}");
             let said = world.db.said(0).unwrap();
             let told = said.iter().filter(|it| it.text.contains("다시 기획합니다"));
             assert_eq!(told.count(), 1, "{name}");
@@ -2113,7 +2124,7 @@ fn a_question_written_after_a_past_answer_leaves_no_bot_text_whoever_answered_it
                 _ => "둘 다 쓴다",
             };
             let world = planned_after_a_past_answer(saw, answer);
-            let secrets = [PAST_ASK, "로컬에 둔다", "서버에 둔다", answer];
+            let texts = [PAST_ASK, "로컬에 둔다", "서버에 둔다", answer];
             let shown = heard(&world);
             assert!(shown.contains(PAST_ASK), "{name}: {shown}");
             let context = world.context.clone().unwrap();
@@ -2124,8 +2135,8 @@ fn a_question_written_after_a_past_answer_leaves_no_bot_text_whoever_answered_it
                 assert_eq!(world.calls().len(), 4, "{name}");
             }
             let hides = |sent: &str| {
-                for secret in secrets {
-                    assert!(!sent.contains(secret), "{name}: {secret}: {sent}");
+                for unseen in texts {
+                    assert!(!sent.contains(unseen), "{name}: {unseen}: {sent}");
                 }
             };
             if gone == Gone::Unreadable {
@@ -2181,6 +2192,46 @@ fn a_question_written_after_a_past_answer_leaves_no_bot_text_whoever_answered_it
             hides(&heard(&world));
             assert_eq!(world.work().stage, WorkStage::Doing, "{name}");
         }
+    }
+}
+
+/// 다시 기획한 봇의 물음도 듣는 봇의 카드에 모두 들어가야 말로 답할 수 있다. 실제 프로젝트의 id 는 72자이다.
+#[test]
+fn questions_that_are_asked_again_fit_on_the_card_and_are_answered_by_speech() {
+    let project = format!("project-{}", "ab".repeat(32));
+    let ask = |i: usize| {
+        format!(
+            "{i} {}",
+            "후기를 남길 때 별점도 함께 받을지 정해 주세요 ".repeat(2)
+        )
+    };
+    let asks = [ask(0), ask(1), ask(2)];
+    let world = with_context(contextual(
+        "person",
+        json!([person(PAST_ASK, &["새로"])]),
+        json!([coverage(0, "", "이번 일이 아니다")]),
+    ));
+    {
+        let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+        state.listed.projects[0].project.id = project.clone();
+        state.listed.pieces[0].piece.project_id = project.clone();
+        state.found.pieces[0].project_id = project.clone();
+    }
+    world.run();
+    hide(&world, false);
+    let asked = asks.iter().map(|ask| person(ask, &["받는다"]));
+    world.then(plan("person", Value::from_iter(asked)));
+    world.run();
+    let work = world.work();
+    let ids: Vec<_> = work.decisions.iter().map(|it| it.id.clone()).collect();
+    assert_eq!((ids.len(), world.calls().len()), (3, 2));
+    assert!(ids.iter().all(|id| !id.contains(&project)), "{ids:?}");
+    for (i, id) in ids.iter().enumerate() {
+        let card = heard_as(&world, "받는다", Some((id, "받는다")));
+        assert!(ids[i..].iter().all(|id| card.contains(id)), "{card}");
+        let work = world.work();
+        assert_eq!(work.questions.len(), 2 - i);
+        assert_eq!(work.decisions[i].answer.as_deref(), Some("받는다"));
     }
 }
 

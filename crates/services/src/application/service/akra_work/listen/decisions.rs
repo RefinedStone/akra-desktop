@@ -89,11 +89,21 @@ pub(super) fn complete(
     text: &str,
     answers: &HashSet<&String>,
 ) -> bool {
-    work.decisions.iter().filter(|d| !d.locked).all(|d| {
+    let shown = |d: &&Decision| !d.locked && !card.hidden.contains(&d.id);
+    work.decisions.iter().filter(shown).all(|d| {
         (!named(text, d) || answers.contains(&d.id))
-            && (!open(work, d)
-                || card.hidden.contains(&d.id)
-                || card.decisions.iter().any(|(id, _, _)| id == &d.id))
+            && (!open(work, d) || card.decisions.iter().any(|(id, _, _)| id == &d.id))
+    })
+}
+
+/// 봇은 가려진 결정이 있는지 모르므로, 그것을 바꾸라는 말이 섞였어도 말하지 못한다. 코드가 알린다.
+pub(super) fn left_hidden(work: &Work, card: &super::Card) -> Option<String> {
+    let hidden = |d: &&Decision| !d.locked && card.hidden.contains(&d.id);
+    let count = work.decisions.iter().filter(hidden).count();
+    (count > 0).then(|| {
+        format!(
+            "\n지금 보일 수 없는 프로젝트를 보고 정한 결정 {count}개는 바꾸지 않았습니다. 잠금을 풀면 바꿀 수 있습니다."
+        )
     })
 }
 

@@ -1405,11 +1405,12 @@ fn a_question_does_not_wait_for_a_list_that_is_being_read() {
     });
 }
 
-/// 잠긴 프로젝트의 지난 답을 본 봇이 쓴 물음 하나가 가려져도, 같은 일의 다른 물음에는 말로 답한다. 가려진 물음을 바로 짚은 말은
-/// 일부만 적지 않는다.
+/// 잠긴 프로젝트의 지난 답을 본 봇이 쓴 물음 하나가 가려져도, 같은 일의 다른 물음에는 말로 답한다. 가려진 것을 바꾸라는
+/// 말이 섞이면 보이는 것만 고치고 그렇게 말한다.
 #[test]
 fn a_hidden_question_does_not_block_the_answers_to_the_others() {
-    for names_hidden in [false, true] {
+    // 가려진 것은 열린 물음이거나 이미 답한 결정이다.
+    for (names_hidden, answered) in [(false, false), (true, false), (false, true), (true, true)] {
         setup(|db, bot| {
             let mut w = asking(3);
             let ids = [
@@ -1422,6 +1423,10 @@ fn a_hidden_question_does_not_block_the_answers_to_the_others() {
                 let mut decisions = w.decisions.iter_mut();
                 let decision = decisions.find(|it| Some(&it.id) == asked.as_ref());
                 decision.unwrap().id = id.into();
+            }
+            if answered {
+                w.questions.pop();
+                w.decisions.last_mut().unwrap().answer = Some("위".into());
             }
             let planner = |id: &str, seen: Value| -> Attempt {
                 let mut plan = fixture()["ledger"]["attempts"][1].clone();
@@ -1464,8 +1469,14 @@ fn a_hidden_question_does_not_block_the_answers_to_the_others() {
                 .iter()
                 .filter_map(|it| it.decision_id.as_deref())
                 .collect();
-            let left = if names_hidden { &ids[..] } else { &ids[2..] };
-            assert_eq!(open, left);
+            assert_eq!(open, if answered { &[] } else { &ids[2..] });
+            let kept = after.decisions.last().unwrap();
+            assert_eq!(kept.answer.as_deref(), answered.then_some("위"));
+            // 바꾸지 못한 것이 있다고 코드가 말한다. 물음과 프로젝트의 이름은 말하지 않는다. 쓴 시도를 모르는 둘도 가려져 있다.
+            let (answers, _) = akra(&db);
+            let told = &answers[0].text;
+            assert!(told.contains("결정 3개는 바꾸지 않았습니다"), "{told}");
+            assert!(!told.contains("후기 물음") && !told.contains("비밀 상점"));
         });
     }
 }

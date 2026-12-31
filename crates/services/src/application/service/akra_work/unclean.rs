@@ -14,9 +14,11 @@ use crate::domain::akra_work::sheet::{FactRow, SheetBody, SheetPart};
 use crate::domain::akra_work::{Chunk, Decision, Question, Work};
 use crate::domain::project_context::{PieceRef, Project, ReadPiece};
 
-/// 앞의 봇이 쓴 글을 받지 않고 다시 시작한 기획의 id 이다.
+/// 앞의 봇이 쓴 글을 받지 않고 다시 시작한 기획의 옛 id 이다. 새 id 는 `f3/12` 처럼 짧다: 결정의 id 가 이것으로 시작하고, 듣는 봇의
+/// 카드에는 물음 셋이 겨우 들어간다.
 const FRESH: &str = "fresh/";
-/// 다시 시작한 기획, 검토, 합친 것의 검토가 더한 조각의 id 에 적는다. 뒤에 있는 프로젝트를 보고 쓴 글은 받지 않았다.
+/// 검토와, 합친 것의 검토가 더한 조각의 id 에 적는다. 뒤에 있는 프로젝트를 보고 쓴 글은 받지 않았다. 다시 시작한 기획은 id 대신
+/// 시도에 적는다.
 const WITHOUT: &str = "/without/";
 /// dot 이 방에 한 말을 읽은 시도는 dot 의 시도 id 로 시작한다.
 pub(super) const ASKS: &str = "/asks/";
@@ -26,12 +28,29 @@ const HIDDEN: &str = "이미 만들고 있거나 합쳤습니다. 잠기거나 �
 
 type Projects = BTreeSet<String>;
 
-pub(super) fn fresh_id(replaced: &Attempt, unclean: &Unclean) -> String {
-    format!("{FRESH}{}{}", replaced.id, unclean.without())
+/// `count` 는 지금까지의 시도의 수이다.
+pub(super) fn fresh(attempt: Attempt, count: usize, unclean: &Unclean) -> Attempt {
+    let work = attempt.work_id.trim_start_matches("said-");
+    let id = format!("f{count}/{work}");
+    let without = Finding {
+        id: format!("{id}{WITHOUT}0"),
+        text: String::new(),
+        source: serde_json::json!(unclean.hidden).to_string(),
+    };
+    Attempt {
+        id,
+        findings: vec![without],
+        ..attempt
+    }
 }
 
 pub(super) fn is_fresh(attempt: &Attempt) -> bool {
+    let id = attempt.id.strip_prefix('f');
+    let short = id.and_then(|it| it.split_once('/'));
     attempt.id.starts_with(FRESH)
+        || short.is_some_and(|(count, work)| {
+            count.parse::<usize>().is_ok() && attempt.work_id.ends_with(work)
+        })
 }
 
 /// 시도마다 본 프로젝트이다. 지금 잠겼는지와 상관없고, 보고 쓰지 않은 것도 본 것이다.
@@ -60,7 +79,14 @@ impl Origins {
         }
         for attempt in attempts {
             if is_fresh(attempt) {
+                let without = format!("{}{WITHOUT}", attempt.id);
+                let mut findings = attempt.findings.iter();
+                let without = findings.find(|it| it.id.starts_with(&without));
+                // 읽을 수 없으면 뺀 것이 없는 것으로 본다.
+                let without = without.and_then(|it| serde_json::from_str(&it.source).ok());
+                let without: Projects = without.unwrap_or_default();
                 origins.last = except(&attempt.id, origins.last);
+                origins.last.retain(|it| !without.contains(it));
             }
             let mut seen = offered(attempt);
             seen.extend(lent(attempt));
@@ -145,14 +171,19 @@ fn said_by(attempt_id: &str) -> &str {
     dot.map_or(attempt_id, |(dot, _)| dot)
 }
 
-/// 다시 시작한 것을 또 다시 시작할 수 있다. 마지막에 뺀 것만 맞다.
+/// 다시 시작한 것을 또 다시 시작할 수 있다. 마지막에 뺀 것만 맞다. 프로젝트의 id 를 모두 적은 옛 id 도 읽는다.
 fn except(id: &str, mut seen: Projects) -> Projects {
     if let Some((_, without)) = id.rsplit_once(WITHOUT) {
-        for project in without.split([',', '/']) {
-            seen.remove(project);
-        }
+        let named = |it: &String| (without.split([',', '/'])).any(|id| id == it || id == short(it));
+        seen.retain(|it| !named(it));
     }
     seen
+}
+
+/// 프로젝트의 id 는 해시이고 길다. 시도의 id 에는 끝의 여덟 자만 적는다.
+fn short(project_id: &str) -> &str {
+    let start = project_id.len().saturating_sub(8);
+    project_id.get(start..).unwrap_or(project_id)
 }
 
 /// 기획에 준 지난 답의 프로젝트이다. 답을 적지 못한 시도는 글도 남기지 않았다.
@@ -271,7 +302,7 @@ impl Unclean {
         if self.is_empty() {
             return String::new();
         }
-        let projects: Vec<_> = self.hidden.iter().map(String::as_str).collect();
+        let projects: Vec<_> = self.hidden.iter().map(|it| short(it)).collect();
         format!("{WITHOUT}{}", projects.join(","))
     }
 
@@ -432,6 +463,26 @@ mod tests {
             role: Role::Review,
             ..attempt(id, Some(chunk), &[], &[])
         };
+        // 새 id 에는 짧게 적고, 다시 시작한 기획은 시도에 적는다.
+        let long = format!("project-{}", "ab".repeat(32));
+        let unclean = Unclean {
+            hidden: Projects::from([long.clone()]),
+            ..Unclean::default()
+        };
+        assert_eq!(unclean.without(), "/without/abababab");
+        let seen = || Projects::from([long.clone(), "p-a".into()]);
+        for id in [unclean.without(), format!("w/without/{long}/retry")] {
+            assert_eq!(except(&id, seen()), Projects::from(["p-a".into()]), "{id}");
+        }
+        let again = fresh(attempt("plan-9", None, &[], &[]), 7, &unclean);
+        assert!(is_fresh(&again) && !is_fresh(&attempts[0]));
+        let saw = attempt("plan-8", None, &["p-a", &long], &[]);
+        let origins = Origins::of(&work, [&saw, &again]);
+        assert_eq!(Vec::from_iter(origins.text("f7/w/decision/0")), ["p-a"]);
+        let mut said = attempt("plan-9", None, &[], &[]);
+        said.work_id = "said-1234".into();
+        let again = fresh(said, 12, &unclean);
+        assert!(again.id == "f12/1234" && is_fresh(&again));
         let more = [
             attempt("plan-1/chunk/0/1/dot", Some("plan-1/chunk/0"), &[], &[]),
             review("r-1/without/p-a", "plan-1/chunk/0"),
