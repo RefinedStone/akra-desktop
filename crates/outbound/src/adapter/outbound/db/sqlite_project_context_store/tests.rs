@@ -420,7 +420,7 @@ fn an_identity_that_comes_after_a_forget_is_forgotten_too() {
     store.add_projects(&[folder]).unwrap();
     store.configure(true, &[], false).unwrap();
     let forgotten = store.forget("a", 0, &ids(&["codex:대화-1"])).unwrap();
-    assert_eq!(store.forgotten().unwrap(), [forgotten.clone()]);
+    assert_eq!(store.forgotten().unwrap(), std::slice::from_ref(&forgotten));
     for _ in 0..2 {
         store.add_place("a", &project("a").places[0]).unwrap();
         let both = [forgotten.clone(), marker_of_the_repository(&forgotten)];
