@@ -122,15 +122,11 @@ fn rest_later(state: Weak<Mutex<State>>) {
             std::thread::sleep(wait);
             let Some(state) = state.upgrade() else { return };
             let mut state = lock(&state);
-            match &*state {
-                State::Awake(awake) if awake.used.elapsed() < REST => {
-                    wait = REST - awake.used.elapsed();
-                }
-                State::Awake(_) => {
-                    *state = State::Resting;
-                    return;
-                }
-                State::Resting | State::Broken => return,
+            let State::Awake(awake) = &*state else { return };
+            wait = REST.saturating_sub(awake.used.elapsed());
+            if wait.is_zero() {
+                *state = State::Resting;
+                return;
             }
         }
     });
