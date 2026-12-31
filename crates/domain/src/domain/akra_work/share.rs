@@ -358,6 +358,25 @@ mod tests {
     }
 
     #[test]
+    fn an_unsent_deferred_reservation_has_no_place_and_is_not_closed() {
+        let mut a = Fixture::new().attempt;
+        a.throw = None;
+        a.engine = Engine::Codex;
+        for (role, place) in [(Role::Plan, Place::Codex), (Role::Build, Place::Kernel)] {
+            a.role = role;
+            a.state = AttemptState::Deferred;
+            assert!(!a.state.is_closed());
+            assert_eq!(Place::held_by(&a), None);
+            assert_eq!(
+                stop_change(&a, Execution::NotSent).unwrap().state,
+                AttemptState::Dropped
+            );
+            a.state = AttemptState::Sending;
+            assert_eq!(Place::held_by(&a), Some(place));
+        }
+    }
+
+    #[test]
     fn each_unconfirmed_call_takes_one_place_until_the_result() {
         let mut a = Fixture::new().attempt;
         a.throw = None;
