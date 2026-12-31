@@ -237,6 +237,7 @@ impl ProjectContextPort for ProjectContextService {
     }
 
     fn list(&self) -> ContextResult<ListResponse> {
+        // 목록이 끝날 때까지 놓지 않는다. 놓으면 동의를 거두었다고 답한 뒤에 Claude Code 의 기록을 열게 된다.
         let state = self.shared()?;
         let projects = (self.inputs.list_projects)(*state)?;
         if !state.enabled {

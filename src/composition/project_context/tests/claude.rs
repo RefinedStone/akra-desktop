@@ -225,3 +225,59 @@ fn a_later_answer_locks_claude_only_projects_and_taking_it_back_keeps_them_liste
     world.turn_on();
     assert!(!world.context().status().unwrap().claude_talks);
 }
+
+/// 목록끼리는 서로 기다리지 않는다. 거두기는 도는 목록을 기다리므로, 거두었다고 답한 뒤에는 기록을 열지 않는다.
+#[test]
+fn no_list_opens_a_record_after_the_withdrawal_is_answered() {
+    for turned_on in [false, true] {
+        let world = world();
+        world.context().set_claude(true).unwrap();
+        if turned_on {
+            world.turn_on();
+            world.collected(5);
+        }
+        let (held, release) = hold(&world.codex.listing);
+        let context = world.context();
+        let listing = std::thread::spawn(move || context.list());
+        held.recv_timeout(LONG).unwrap();
+        let context = world.context();
+        let withdrawing = std::thread::spawn(move || context.set_claude(false));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!withdrawing.is_finished(), "a list still runs");
+        drop(release);
+        assert!(!withdrawing.join().unwrap().unwrap().claude_talks);
+        let calls = world.claude.calls();
+        // 앞의 목록은 그 사이에 동의가 바뀌었으므로 거절해도 된다.
+        let _ = listing.join().unwrap();
+        listed(&world);
+        if turned_on {
+            world.collected(3);
+        }
+        assert_eq!(world.claude.calls(), calls, "turned on: {turned_on}");
+    }
+}
+
+#[test]
+fn two_lists_at_once_both_lock_a_new_claude_only_project() {
+    let world = world();
+    world.context().set_claude(true).unwrap();
+    world.turn_on();
+    world.collected(5);
+    let (held, release) = hold(&world.codex.listing);
+    let context = world.context();
+    let first = std::thread::spawn(move || context.list());
+    held.recv_timeout(LONG).unwrap();
+    let kiln = world.folder("sample-kiln");
+    world.claude.wrote("kiln", &kiln, "가마는 목요일에 엽니다");
+    let new = row("kiln", true, 1);
+    assert!(listed(&world).contains(&new));
+    assert!(!first.is_finished(), "the first list is still held");
+    drop(release);
+    let projects = first.join().unwrap().unwrap().projects;
+    let seen = projects.iter().find(|it| it.project.name == new.0).unwrap();
+    assert!(seen.project.locked);
+    world.collected(6);
+    let kilns = listed(&world).into_iter().filter(|it| it.0 == new.0);
+    assert_eq!(kilns.collect::<Vec<_>>(), [new]);
+    assert!(world.texts("가마").is_empty());
+}
