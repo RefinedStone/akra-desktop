@@ -107,9 +107,74 @@ fn wider_words_find_what_the_question_does_not_and_locks_still_hold() {
     }
 }
 
-/// 실제 찾기의 상한이다. 넓힌 검색어가 더 많이 찾아도 봇은 열 개까지, 모두 합쳐 6,000자까지 받는다.
+/// 다시 들을 때만 토막을 더 받는다. 첫 입력은 6,000자, 두 번째는 16,000자까지이고 넘치면 뒤의 토막부터 빠진다. 더한 토막에는 그
+/// 프로젝트가 붙고, 옮겨 적은 것은 그 프로젝트에 남는다. 사람에게 보이는 후보는 셋까지이다.
 #[test]
-fn the_second_call_gets_no_more_records_than_the_first() {
+fn only_the_second_call_gets_more_records_and_they_name_their_project() {
+    let added = |at: usize, project: &str| TalkExcerpt {
+        item_id: format!("item-{at}"),
+        ..excerpt(project, &format!("각인 {at}. {}", "염료 승화 ".repeat(90)))
+    };
+    let first: Vec<_> = (0..10).map(|at| added(at, HERE)).collect();
+    let mut more = first.clone();
+    more.push(added(10, KEYCAP));
+    more.extend((11..30).map(|at| added(at, "p-4")));
+    let mut wide = found(&[HERE], vec![], more);
+    let named = |id: &str, name: &str| ProjectCandidate {
+        project_id: id.into(),
+        name: name.into(),
+    };
+    wide.candidates.extend([
+        candidate(KEYCAP),
+        named("p-3", "찻집"),
+        named("p-4", "우산 가게"),
+    ]);
+    for asks in [false, true] {
+        setup(|db, bot| {
+            let past = knows(found(&[HERE], vec![], first.clone()));
+            past.state.lock().unwrap().more = Some(wide.clone());
+            say(&db, QUESTION);
+            let keep = kept("fact", "", "각인 10.", "t11", "");
+            *bot.outputs.lock().unwrap() = vec![
+                unknown(&[1], &["각인"]),
+                if asks {
+                    json!([told(&[1], "ask", &[], "", json!([]))])
+                } else {
+                    json!([told(&[1], "reply", &["t11"], "", keep)])
+                },
+            ];
+            hear(&db, &bot, past.clone()).unwrap();
+
+            let inputs = bot.inputs.lock().unwrap();
+            let size = |at: usize| inputs[at].to_string().chars().count();
+            assert_eq!(inputs.len(), 2);
+            assert!(size(0) <= 6000, "{}", size(0));
+            assert!((15_000..=16_000).contains(&size(1)), "{}", size(1));
+            let records = &inputs[1]["records"];
+            let excerpts = records["excerpts"].as_array().unwrap();
+            assert!(records["omitted"].as_u64() == Some(30 - excerpts.len() as u64));
+            assert_eq!(records["projects"][1]["name"], "키캡");
+            assert_eq!(
+                (&excerpts[10]["id"], &excerpts[10]["project"]),
+                (&json!("t11"), &records["projects"][1]["id"])
+            );
+            let state = past.state.lock().unwrap();
+            let (answers, _) = akra(&db);
+            if asks {
+                let shown = &answers[0].project_candidates;
+                let shown: Vec<_> = shown.iter().map(|it| it.name.as_str()).collect();
+                assert_eq!(shown, ["말랭이 체험", "키캡", "찻집"]);
+            } else {
+                assert_eq!(answers[0].text, "들었습니다");
+                assert_eq!(state.puts[0].piece.project_id, KEYCAP);
+            }
+        });
+    }
+}
+
+/// 실제 찾기의 상한이다. 벡터가 없어도 글자만으로 처음의 열 개보다 더 준다.
+#[test]
+fn the_real_records_stay_within_each_limit() {
     setup(|db, bot| {
         let home = home("limit");
         let talks: [_; 14] = std::array::from_fn(|at| {
@@ -125,10 +190,9 @@ fn the_second_call_gets_no_more_records_than_the_first() {
         *bot.outputs.lock().unwrap() = vec![unknown(&[1], &["각인", "승화"]), talk(&[1])];
         hear_real(&db, &bot, past.clone()).unwrap();
         let inputs = bot.inputs.lock().unwrap();
-        let records = &inputs[1]["records"];
-        let excerpts = records["excerpts"].as_array().unwrap();
-        assert!((1..=10).contains(&excerpts.len()), "{}", excerpts.len());
-        assert!(records.to_string().chars().count() <= 6000);
+        let excerpts = inputs[1]["records"]["excerpts"].as_array().unwrap();
+        assert!((11..=30).contains(&excerpts.len()), "{}", excerpts.len());
+        assert!(inputs[1].to_string().chars().count() <= 16_000);
         drop(past);
         std::fs::remove_dir_all(home).unwrap();
     });

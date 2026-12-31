@@ -15,7 +15,7 @@ use crate::application::port::inbound::project_context_port::{
     PutPieceRequest,
 };
 use crate::domain::akra_work::{Said, Speaker};
-use crate::domain::project_context::rules::project_at;
+use crate::domain::project_context::rules::{MAX_PROJECTS, project_at};
 use crate::domain::project_context::{
     Piece, PieceAuthor, PieceKind, PieceStatus, Project, ProjectCandidate, ReadPiece, SourceKind,
     TalkExcerpt, TalkProvider,
@@ -339,6 +339,8 @@ impl Records {
             }
             pieces.push(found.pieces);
             excerpts.push(found.excerpts);
+            // 다시 찾으면 더한 토막의 프로젝트가 뒤에 붙는다. 사람에게는 앞의 후보만 보인다.
+            found.candidates.truncate(MAX_PROJECTS);
             records.questions.push((question, found.candidates));
         }
         for piece in by_turns(&pieces) {
