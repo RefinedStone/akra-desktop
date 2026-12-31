@@ -170,12 +170,10 @@ fn pinned_reader_snapshot_precedes_writer_commit_then_cache_observes_clear() {
             start.send(()).unwrap();
             wait_staged.recv_timeout(Duration::from_secs(5)).unwrap();
             let cache = reader.corpus.lock().unwrap();
-            let scoped = &cache.as_ref().unwrap().connection;
-            let terms = BTreeSet::from(["결제".to_string()]);
-            assert_eq!(
-                search(tx, scoped, &query(&["orchard"], "결제"), &terms)?.len(),
-                1
-            );
+            let scoped = cache.as_ref().unwrap();
+            let request = query(&["orchard"], "결제");
+            let shares = shares(&request.terms);
+            assert_eq!(search(tx, scoped, &request, &shares)?.len(), 1);
             Ok(())
         })
         .unwrap();
