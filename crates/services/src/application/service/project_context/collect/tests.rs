@@ -437,6 +437,20 @@ fn secret_shaped_metadata_is_omitted_even_in_off_preview() {
     f.data.lock().unwrap().found[0].project.name = format!("ghp_{}", "a".repeat(36));
     assert!(s.list_projects(asked(false)).unwrap().is_empty());
     assert_eq!(f.data.lock().unwrap().writes, 0);
+    // Nor when it tells which folders are left out because a person forgot them.
+    let project_id = f.data.lock().unwrap().found[0].project.id.clone();
+    f.data.lock().unwrap().forgotten.push(ForgottenProject {
+        project_id,
+        generation: 1,
+        source_ids: Vec::new(),
+    });
+    for (name, folders) in [(None, 0), (Some("garden"), 1)] {
+        if let Some(name) = name {
+            f.data.lock().unwrap().found[0].project.name = name.into();
+        }
+        assert!(s.list_projects(asked(false)).unwrap().is_empty());
+        assert_eq!(s.forgotten_folders().unwrap().len(), folders);
+    }
 }
 
 #[test]
