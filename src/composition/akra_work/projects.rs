@@ -9,7 +9,9 @@ use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_project_port::{
     AkraWorkProjectPort, RepositoryIssue as Issue,
 };
-use crate::application::port::outbound::github_automation_port::parse_github_repository_identity;
+use crate::application::port::outbound::github_automation_port::{
+    credential_redacted_canonical_github_push_url, parse_github_repository_identity,
+};
 use crate::application::port::outbound::project_places_port::ProjectPlacesPort;
 use crate::domain::akra_work::{WorkRepository, speech::ProjectKey};
 use crate::domain::project_context::{
@@ -116,8 +118,24 @@ fn original(project: &Project) -> Result<Checkout, Issue> {
 /// 읽는 origin, origin 의 모든 push URL, 배달용 push 대상이 하나임을 확인한다.
 /// 원격의 원문이나 git 의 진단에는 인증 정보가 있을 수 있어 밖으로 보내지 않는다.
 fn target(root: &Path) -> Result<String, Issue> {
-    let mut git = git_subprocess::command(["remote", "get-url", "--all", "--", "origin"]);
-    git.current_dir(root)
+    let origin = remote(root, false)?;
+    let push = remote(root, true)?;
+    let delivery =
+        GithubReviewPollerAdapter::review_repository(root).map_err(|_| Issue::NotGitHub)?;
+    if !origin.eq_ignore_ascii_case(&push) || !origin.eq_ignore_ascii_case(&delivery) {
+        return Err(Issue::Changed);
+    }
+    Ok(origin)
+}
+
+fn remote(root: &Path, push: bool) -> Result<String, Issue> {
+    // 긴 경로는 Windows 의 프로세스 시작 폴더가 될 수 없다.
+    let mut git = git_subprocess::command(["-c", "core.longpaths=true", "-C"]);
+    git.arg(root).args(["remote", "get-url"]);
+    if push {
+        git.arg("--push");
+    }
+    git.args(["--all", "--", "origin"])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     let read = subprocess::command_output_with_timeout(
@@ -126,24 +144,21 @@ fn target(root: &Path) -> Result<String, Issue> {
         subprocess::configured_subprocess_timeout(),
     )
     .map_err(|_| Issue::NotGitHub)?;
-    let url = std::str::from_utf8(&read.stdout).map_err(|_| Issue::NotGitHub)?;
-    if !read.status.success() || url.lines().count() != 1 {
+    let raw = std::str::from_utf8(&read.stdout).map_err(|_| Issue::NotGitHub)?;
+    let url = raw.strip_suffix('\n').ok_or(Issue::NotGitHub)?;
+    let url = url.strip_suffix('\r').unwrap_or(url);
+    if !read.status.success()
+        || url.contains(['?', '#'])
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
         return Err(Issue::NotGitHub);
     }
-    let origin = parse_github_repository_identity(url.trim()).ok_or(Issue::NotGitHub)?;
-    let push = GithubReviewPollerAdapter::inspection_repository_for_remote(root, "origin")
-        .ok_or(Issue::NotGitHub)?;
-    let delivery =
-        GithubReviewPollerAdapter::review_repository(root).map_err(|_| Issue::NotGitHub)?;
-    let expected =
-        RepositoryAddress::parse(&format!("https://github.com/{push}")).ok_or(Issue::NotGitHub)?;
-    if RepositoryAddress::parse(url).as_ref() != Some(&expected)
-        || !origin.eq_ignore_ascii_case(&push)
-        || !origin.eq_ignore_ascii_case(&delivery)
-    {
-        return Err(Issue::Changed);
+    let canonical = credential_redacted_canonical_github_push_url(url).ok_or(Issue::NotGitHub)?;
+    let name = parse_github_repository_identity(&canonical).ok_or(Issue::NotGitHub)?;
+    if RepositoryAddress::parse(url) != RepositoryAddress::parse(&canonical) {
+        return Err(Issue::NotGitHub);
     }
-    Ok(origin)
+    Ok(name)
 }
 
 fn resolve_selected(
