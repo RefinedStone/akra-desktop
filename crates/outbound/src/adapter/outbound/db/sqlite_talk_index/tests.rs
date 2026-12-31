@@ -609,7 +609,7 @@ fn an_index_without_talk_dates_keeps_its_words_and_is_read_again() {
     let home = Home::new();
     let mut old = talk("orchard", "one", "결제는 카드로 한다");
     put(&home.open(), &old);
-    let file = Connection::open(home.file()).unwrap();
+    let file = rusqlite::Connection::open(home.file()).unwrap();
     file.execute_batch("ALTER TABLE talks DROP COLUMN said_at; PRAGMA user_version=1;")
         .unwrap();
     drop(file);
@@ -682,5 +682,6 @@ fn retrying_applied_forget_does_not_delete_new_generation_talks() {
 
 mod performance;
 
+mod before;
 mod cache;
 mod forgetting;

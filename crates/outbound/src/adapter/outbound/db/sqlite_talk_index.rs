@@ -1,10 +1,11 @@
 //! Rebuildable, private talk index (plan 65-D1, M3). Only the final allowed corpus is ranked.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Mutex;
 
 use anyhow::{Result, anyhow, ensure};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::application::port::outbound::project_context_store_port::{
     ProjectContextStoreError as StoreError, StoreResult,
@@ -49,19 +50,30 @@ END;
 /// Version 1 had no talk time. Its words stay searchable; every talk is read once more from the start to fill the time in.
 const ADD_SAID_AT: &str =
     "ALTER TABLE talks ADD COLUMN said_at INTEGER; UPDATE checkpoints SET cursor=NULL;";
+/// Reads the terms that `talk_fts` already has. It is a view of this connection only; the file does not change.
+const TERMS: &str =
+    "CREATE VIRTUAL TABLE temp.talk_terms USING fts5vocab(main, talk_fts, instance);";
+
+/// FTS5 keeps this many bytes of a longer token. Only an identifier can be so long, and it is ASCII.
+const LONGEST_TERM: usize = 32_768;
 
 pub struct SqliteTalkIndex {
     database: Mutex<PrivateConnection>,
     corpus: Mutex<Option<ScopedCorpus>>,
 }
 
+/// The sizes of the allowed documents, and where the terms of the last question are. It has no text.
 struct ScopedCorpus {
     allowed: BTreeSet<String>,
     data_version: u64,
-    connection: Connection,
-    /// Row N is document N-1. The order is the semantic identity, so that equal scores have a stable order.
+    /// The order is the semantic identity, so that equal scores have a stable order.
     documents: Vec<Document>,
-    talks: usize,
+    /// Where a row of `talks` is in `documents`.
+    places: HashMap<i64, usize>,
+    /// The documents of one project are next to each other.
+    projects: Vec<(String, Range<usize>)>,
+    /// The documents with each term, and how many times each has it.
+    terms: BTreeMap<String, Vec<(usize, u32)>>,
 }
 
 struct Document {
@@ -70,6 +82,16 @@ struct Document {
     talk: usize,
     /// When it was said, or else when it was read.
     at: i64,
+    tokens: u64,
+}
+
+/// The part of the corpus that one search may use. Only this part is counted and ranked.
+struct Scope<'a> {
+    corpus: &'a ScopedCorpus,
+    allowed: Vec<bool>,
+    documents: usize,
+    talks: usize,
+    tokens: u64,
 }
 
 impl SqliteTalkIndex {
@@ -102,6 +124,7 @@ impl SqliteTalkIndex {
         )?;
         guard.verify_identity()?;
         tx.commit()?;
+        connection.execute_batch(TERMS)?;
         Ok(Self {
             database: Mutex::new(db),
             corpus: Mutex::new(None),
@@ -142,13 +165,14 @@ impl SqliteTalkIndex {
         run().map_err(|error: anyhow::Error| error.downcast().unwrap_or_else(StoreError::Storage))
     }
 
-    /// Reads the corpus of the final allow-list. Without a project or a term there is nothing to read, and the terms
-    /// of an earlier scope do not stay in memory.
+    /// Reads the corpus of the final allow-list. A narrower list, which one question asks for next, uses the same
+    /// corpus. Without a project or a term there is nothing to read, and the terms of an earlier question do not stay
+    /// in memory.
     fn scoped<T: Default>(
         &self,
         allowed_projects: &[String],
         shares: &BTreeMap<String, f64>,
-        operation: impl FnOnce(&Transaction<'_>, &ScopedCorpus) -> Result<T>,
+        operation: impl FnOnce(&Transaction<'_>, &Scope<'_>) -> Result<T>,
     ) -> StoreResult<T> {
         let corpus = || {
             self.corpus
@@ -164,15 +188,16 @@ impl SqliteTalkIndex {
             let data_version = tx.pragma_query_value(None, "data_version", |row| row.get(0))?;
             let mut corpus = corpus()?;
             if !corpus.as_ref().is_some_and(|cached| {
-                cached.allowed == allowed && cached.data_version == data_version
+                allowed.is_subset(&cached.allowed) && cached.data_version == data_version
             }) {
                 corpus.take();
-                *corpus = Some(scoped_corpus(tx, allowed, data_version)?);
+                *corpus = Some(scoped_corpus(tx, allowed.clone(), data_version)?);
             }
             let scoped = corpus
-                .as_ref()
+                .as_mut()
                 .ok_or_else(|| anyhow!("talk corpus missing"))?;
-            operation(tx, scoped)
+            scoped.read_terms(tx, shares)?;
+            operation(tx, &scoped.only(&allowed))
         })
     }
 }
@@ -243,28 +268,20 @@ impl TalkIndexPort for SqliteTalkIndex {
         allowed_projects: &[String],
         terms: &[String],
     ) -> StoreResult<Vec<Vec<TalkTerm>>> {
-        self.scoped(allowed_projects, &shares(terms), |_, corpus| {
-            let mut documents = corpus
-                .connection
-                .prepare("SELECT rowid FROM scoped_fts WHERE scoped_fts MATCH ?1")?;
-            let mut weigh = |token: Token| -> Result<TalkTerm> {
-                let found: Vec<usize> = documents
-                    .query_map([phrase(&token.text)], |row| row.get(0))?
-                    .collect::<rusqlite::Result<_>>()?;
-                let talks = corpus.talks_of(found.iter().copied());
-                Ok(TalkTerm {
+        self.scoped(allowed_projects, &shares(terms), |_, scope| {
+            let weigh = |token: Token| {
+                let found = scope.with(&token.text);
+                TalkTerm {
                     text: token.text,
-                    weight: rarity(talks, corpus.talks)
-                        * rarity(found.len(), corpus.documents.len()),
+                    weight: rarity(scope.talks_of(&found), scope.talks)
+                        * rarity(found.len(), scope.documents),
                     in_talks: !found.is_empty(),
-                })
+                }
             };
-            let mut weighed = Vec::new();
-            for term in terms {
-                let tokens = tokens(term).into_iter();
-                weighed.push(tokens.map(&mut weigh).collect::<Result<_>>()?);
-            }
-            Ok(weighed)
+            let weighed = terms
+                .iter()
+                .map(|term| tokens(term).into_iter().map(weigh).collect());
+            Ok(weighed.collect())
         })
     }
 
@@ -273,8 +290,8 @@ impl TalkIndexPort for SqliteTalkIndex {
             0 => BTreeMap::new(),
             _ => shares(&request.terms),
         };
-        self.scoped(&request.allowed_projects, &shares, |tx, corpus| {
-            search(tx, corpus, request, &shares)
+        self.scoped(&request.allowed_projects, &shares, |tx, scope| {
+            search(tx, scope, request, &shares)
         })
     }
 
@@ -454,10 +471,77 @@ fn read_provider(value: &str) -> rusqlite::Result<TalkProvider> {
 }
 
 impl ScopedCorpus {
-    fn talks_of(&self, rows: impl Iterator<Item = usize>) -> usize {
-        rows.map(|row| self.documents[row - 1].talk)
-            .collect::<BTreeSet<_>>()
-            .len()
+    /// Keeps the terms of this question only. A row outside the allow-list has no place here, so it is not counted.
+    fn read_terms(&mut self, tx: &Transaction<'_>, shares: &BTreeMap<String, f64>) -> Result<()> {
+        self.terms.retain(|term, _| shares.contains_key(term));
+        // One row is one occurrence. The occurrences in one document are next to each other.
+        let mut select = tx.prepare("SELECT doc FROM temp.talk_terms WHERE term=?1")?;
+        for term in shares.keys() {
+            if self.terms.contains_key(term) {
+                continue;
+            }
+            let mut found: Vec<(i64, u32)> = Vec::new();
+            let mut rows = select.query([term.get(..LONGEST_TERM).unwrap_or(term)])?;
+            while let Some(row) = rows.next()? {
+                let id = row.get(0)?;
+                match found.last_mut() {
+                    Some((last, times)) if *last == id => *times += 1,
+                    _ => found.push((id, 1)),
+                }
+            }
+            let places = found
+                .into_iter()
+                .filter_map(|(id, times)| Some((*self.places.get(&id)?, times)));
+            self.terms.insert(term.clone(), places.collect());
+        }
+        Ok(())
+    }
+
+    fn only(&self, allowed: &BTreeSet<String>) -> Scope<'_> {
+        let mut scope = Scope {
+            corpus: self,
+            allowed: vec![false; self.documents.len()],
+            documents: 0,
+            talks: 0,
+            tokens: 0,
+        };
+        for (project, range) in &self.projects {
+            if !allowed.contains(project) {
+                continue;
+            }
+            let documents = &self.documents[range.clone()];
+            scope.allowed[range.clone()].fill(true);
+            scope.documents += documents.len();
+            scope.talks += documents
+                .chunk_by(|one, next| one.talk == next.talk)
+                .count();
+            scope.tokens += documents.iter().map(|it| it.tokens).sum::<u64>();
+        }
+        scope
+    }
+}
+
+impl Scope<'_> {
+    fn with(&self, term: &str) -> Vec<(usize, u32)> {
+        let found = self.corpus.terms.get(term).into_iter().flatten().copied();
+        found.filter(|(place, _)| self.allowed[*place]).collect()
+    }
+
+    fn talks_of(&self, found: &[(usize, u32)]) -> usize {
+        let talks = found
+            .iter()
+            .map(|(place, _)| self.corpus.documents[*place].talk);
+        talks.collect::<BTreeSet<_>>().len()
+    }
+
+    /// The same numbers as `-bm25(talk_fts)` of FTS5 for one term in an index that has only this scope.
+    fn bm25(&self, with: usize, times: u32, tokens: u64) -> f64 {
+        let (k1, b) = (1.2, 0.75);
+        let (all, with, times) = (self.documents as f64, with as f64, f64::from(times));
+        let average = self.tokens as f64 / all;
+        let idf = ((all - with + 0.5) / (with + 0.5)).ln();
+        let idf = if idf <= 0.0 { 1e-6 } else { idf };
+        idf * ((times * (k1 + 1.0)) / (times + k1 * (1.0 - b + b * tokens as f64 / average)))
     }
 }
 
@@ -467,51 +551,52 @@ fn scoped_corpus(
     data_version: u64,
 ) -> Result<ScopedCorpus> {
     // A WHERE filter on global bm25 is NOT enough: its corpus statistics disclose excluded
-    // documents. Build an ephemeral FTS corpus from the final allow-list BEFORE MATCH/rank/LIMIT.
-    // It never reaches disk and includes even allowed non-matching documents in the statistics.
-    let connection = Connection::open_in_memory()?;
-    connection.execute_batch(
-        r#"PRAGMA temp_store=MEMORY; BEGIN;
-         CREATE VIRTUAL TABLE scoped_fts USING fts5(tokens, tokenize="unicode61 tokenchars '_'" );"#,
-    )?;
+    // documents. So the documents come from the final allow-list, and the statistics count only them,
+    // even the allowed documents that do not match. FTS5 already counted the tokens of each document.
     let mut select = tx.prepare(
-        "SELECT talks.id,talk_fts.tokens,talks.provider || ':' || talks.source_id,COALESCE(talks.said_at,talks.seen_at) FROM talks JOIN talk_fts ON talk_fts.rowid=talks.id
-         WHERE talks.project_id IN (SELECT value FROM json_each(?1))
-         ORDER BY talks.project_id,talks.provider,talks.source_id,talks.item_id",
+        "SELECT talks.id,project_id,provider || ':' || source_id,COALESCE(said_at,seen_at),sz
+         FROM talks JOIN talk_fts_docsize ON talk_fts_docsize.id=talks.id
+         WHERE project_id IN (SELECT value FROM json_each(?1))
+         ORDER BY project_id,provider,source_id,item_id",
     )?;
     let mut rows = select.query([serde_json::to_string(&allowed)?])?;
-    let mut insert = connection.prepare("INSERT INTO scoped_fts(rowid,tokens) VALUES (?1,?2)")?;
-    let mut documents = Vec::new();
-    // One talk belongs to one project, so its documents are next to each other.
-    let mut talks = 0;
-    let mut last = String::new();
-    while let Some(row) = rows.next()? {
-        let source: String = row.get(2)?;
-        if documents.is_empty() || source != last {
-            talks += 1;
-            last = source;
-        }
-        documents.push(Document {
-            id: row.get(0)?,
-            talk: talks,
-            at: row.get(3)?,
-        });
-        insert.execute(params![documents.len(), row.get::<_, String>(1)?])?;
-    }
-    drop(insert);
-    connection.execute_batch("COMMIT;")?;
-    Ok(ScopedCorpus {
+    let mut corpus = ScopedCorpus {
         allowed,
         data_version,
-        connection,
-        documents,
-        talks,
-    })
+        documents: Vec::new(),
+        places: HashMap::new(),
+        projects: Vec::new(),
+        terms: BTreeMap::new(),
+    };
+    // One talk belongs to one project, so its documents are next to each other.
+    let mut talk = 0;
+    let mut last = String::new();
+    while let Some(row) = rows.next()? {
+        let place = corpus.documents.len();
+        let (id, project, source): (i64, String, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
+        match corpus.projects.last_mut() {
+            Some((same, range)) if *same == project => range.end += 1,
+            _ => corpus.projects.push((project, place..place + 1)),
+        }
+        if source != last {
+            talk += 1;
+            last = source;
+        }
+        corpus.places.insert(id, place);
+        corpus.documents.push(Document {
+            id,
+            talk,
+            at: row.get(3)?,
+            tokens: varint(row.get_ref(4)?.as_blob()?),
+        });
+    }
+    Ok(corpus)
 }
 
-/// Tokens contain only letters, digits, or underscore; quoting still keeps FTS syntax literal.
-fn phrase(term: &str) -> String {
-    format!("\"{term}\"")
+/// FTS5 keeps the number of tokens of a document as one variable-length integer of 7 bits in each byte.
+fn varint(bytes: &[u8]) -> u64 {
+    let bits = bytes.iter().map(|byte| u64::from(byte & 0x7f));
+    bits.fold(0, |number, bits| (number << 7) | bits)
 }
 
 /// One word is one piece of evidence. Its Korean bigrams divide it, so a long word does not count many times.
@@ -544,39 +629,44 @@ fn rarity(with: usize, all: usize) -> f64 {
 /// a topic is in few. So each term also has its rarity among the talks.
 fn search(
     tx: &Transaction<'_>,
-    corpus: &ScopedCorpus,
+    scope: &Scope<'_>,
     request: &TalkSearch,
     shares: &BTreeMap<String, f64>,
 ) -> Result<Vec<TalkMatch>> {
-    let mut matches = corpus
-        .connection
-        .prepare("SELECT rowid,-bm25(scoped_fts) FROM scoped_fts WHERE scoped_fts MATCH ?1")?;
-    let mut scores = vec![0.0; corpus.documents.len()];
+    let documents = &scope.corpus.documents;
+    let mut scores = vec![0.0; documents.len()];
     for (term, share) in shares {
-        let found: Vec<(usize, f64)> = matches
-            .query_map([phrase(term)], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        let talks = corpus.talks_of(found.iter().map(|(row, _)| *row));
-        let weight = share * rarity(talks, corpus.talks);
-        for (row, score) in found {
-            scores[row - 1] += weight * score;
+        let found = scope.with(term);
+        let weight = share * rarity(scope.talks_of(&found), scope.talks);
+        for (place, times) in &found {
+            let score = scope.bm25(found.len(), *times, documents[*place].tokens);
+            scores[*place] += weight * score;
         }
     }
-    let mut ranked: Vec<_> = std::iter::zip(&corpus.documents, scores)
+    let mut ranked: Vec<_> = std::iter::zip(documents, scores)
         .filter(|(_, score)| *score > 0.0)
         .collect();
     // Of equal scores the latest words are first, and then the order of the documents stays.
     ranked.sort_by(|(one, a), (other, b)| b.total_cmp(a).then(other.at.cmp(&one.at)));
     ranked.truncate(request.limit);
+    let mut read = tx.prepare(
+        "SELECT project_id,provider,source_id,item_id,text,source_version,seen_at,said_at FROM talks WHERE id=?1",
+    )?;
     let mut result = Vec::new();
     for (document, score) in ranked {
         ensure!(score.is_finite(), "non-finite talk index score");
-        let mut excerpt = tx.query_row(
-            "SELECT project_id,provider,source_id,item_id,text,source_version,seen_at,said_at FROM talks WHERE id=?1",
-            [document.id], |row| Ok(TalkExcerpt { project_id: row.get(0)?,
-                provider: read_provider(&row.get::<_, String>(1)?)?, source_id: row.get(2)?,
-                item_id: row.get(3)?, text: row.get(4)?, source_version: row.get(5)?, seen_at: row.get(6)?, said_at: row.get(7)? }),
-        )?;
+        let mut excerpt = read.query_row([document.id], |row| {
+            Ok(TalkExcerpt {
+                project_id: row.get(0)?,
+                provider: read_provider(&row.get::<_, String>(1)?)?,
+                source_id: row.get(2)?,
+                item_id: row.get(3)?,
+                text: row.get(4)?,
+                source_version: row.get(5)?,
+                seen_at: row.get(6)?,
+                said_at: row.get(7)?,
+            })
+        })?;
         excerpt.text = densest_excerpt(&excerpt.text, shares, request.excerpt_chars.min(400));
         result.push(TalkMatch { excerpt, score });
     }
