@@ -21,9 +21,9 @@ const profile = await mkdtemp(join(tmpdir(), "akra-context-settings-"));
 const GROUPS = { ko: ["달여울", "솔구름", "유리산"], en: ["Moonford", "Pinecloud", "Glasshill"] };
 const NAMES = { ko: ["그림 일기", "산책 지도", "가계부", "꽃집 예약"], en: ["Sketchbook", "Walking map", "Budget", "Flower orders"] };
 const listed = (id, name, talks, extra = {}) => ({ project: { id, name, aliases: [], places: [{ kind: "folder", path: `/fixture/${id}` }], locked: false, generation: 1, ...extra }, talks });
-/** 300개이다. 끝의 둘은 폴더의 이름이 같고, 셋째는 전에 잠갔다. */
+/** 300개이다. 끝의 둘은 폴더의 이름이 같고, 셋째는 어느 저장소의 것인지 몰라 처음부터 잠겨 있다. */
 const sampleProjects = (language) => [
-  ...Array.from({ length: 298 }, (_, index) => listed(`p-${index}`, `${GROUPS[language][Math.floor(index / 100)]} ${NAMES[language][index % 4]} ${index}`, index % 5 + 1, { locked: index === 2 })),
+  ...Array.from({ length: 298 }, (_, index) => listed(`p-${index}`, `${GROUPS[language][Math.floor(index / 100)]} ${NAMES[language][index % 4]} ${index}`, index % 5 + 1, { locked: index === 2 })).map((each, index) => index === 2 ? { ...each, repositoryUnclear: true } : each),
   listed("p-same-1", "workshop", 2), listed("p-same-2", "workshop", 2),
 ];
 const totalOf = (projects) => projects.reduce((sum, each) => sum + each.talks, 0);
@@ -101,6 +101,8 @@ const passed = (name) => console.log("PASS " + name);
 const at = (id) => page.getByTestId(id);
 const until = async (condition, what) => { for (let i = 0; i < 200 && !await condition(); i += 1) await page.waitForTimeout(25); assert.ok(await condition(), what); };
 const place = () => at("settings-row-project-context");
+/** 까닭이 함께 보이는 줄의 이름이다. */
+const unclear = () => at("context-project").filter({ hasText: "어느 저장소의 대화인지 알 수 없어서 잠가 두었습니다." }).locator(".context-name").evaluateAll((names) => names.map((name) => name.firstChild.textContent));
 const stateIs = (text) => at("context-state").filter({ hasText: text }).waitFor();
 const focused = (id) => until(() => page.evaluate((id) => document.activeElement?.dataset.testid === id, id), `focus on ${id}`);
 const open = async () => { await at("settings-open").click(); await at("settings-nav-chat").click(); };
@@ -189,6 +191,7 @@ try {
   await focused("context-search");
   assert.equal(await at("context-lock-p-2").isDisabled(), true);
   await place().getByText("이미 잠긴 프로젝트는 맥락을 켠 뒤에 풀 수 있습니다.").waitFor();
+  assert.deepEqual(await unclear(), ["달여울 가계부 2"]);
   await at("context-search").fill("유리산꽃집 예약 203");
   assert.equal(await at("context-project").count(), 1);
   await at("context-lock-p-203").check();
@@ -283,9 +286,12 @@ try {
   await at("context-lock-p-0").press("Enter");
   await at("context-lock-p-0").waitFor({ state: "detached" });
   await focused("context-lock-p-2");
+  assert.deepEqual(await unclear(), ["달여울 가계부 2"]);
   await at("context-lock-p-2").press("Enter");
   await until(() => projects[2].project.locked === false, "a project that was locked before can be unlocked here");
   await at("context-all").click();
+  await at("context-lock-p-2").waitFor();
+  assert.deepEqual(await unclear(), []);
   refuse = stale;
   await at("context-lock-p-1").click();
   await at("context-note").getByText("바꾸지 않았습니다").waitFor();

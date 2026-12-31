@@ -70,7 +70,12 @@ export interface Piece {
   readonly coveredBy: string | null;
   readonly pinned: boolean;
 }
-export interface ListedProject { readonly project: Project; readonly talks: number }
+export interface ListedProject {
+  readonly project: Project;
+  readonly talks: number;
+  /** 지운 worktree 의 대화인데 주소가 같은 저장소가 둘 이상이라, 처음 볼 때 잠근 채로 더했다. */
+  readonly repositoryUnclear?: boolean;
+}
 export interface ListedPiece { readonly piece: Piece; readonly status: PieceStatus }
 export interface PieceRef { readonly pieceId: string; readonly projectId: string }
 export interface ReadPiece extends PieceRef {

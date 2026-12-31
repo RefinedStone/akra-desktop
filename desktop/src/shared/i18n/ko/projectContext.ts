@@ -43,6 +43,7 @@ export const projectContext = {
   "projectContext.model.failed.space": "디스크의 빈 공간이 모자라서 검색 모델을 받지 못했습니다. {needed}MB 이상 비워 주세요.",
   "projectContext.model.failed.mismatch": "받은 파일이 정해진 검색 모델과 달라서 지웠습니다.",
   "projectContext.model.failed.files": "검색 모델을 이 컴퓨터에 저장하지 못했습니다.",
+  "projectContext.repositoryUnclear": "어느 저장소의 대화인지 알 수 없어서 잠가 두었습니다.",
   "projectContext.lockedHint": "이미 잠긴 프로젝트는 맥락을 켠 뒤에 풀 수 있습니다.",
   "projectContext.picked": "잠글 프로젝트 {count}개",
   "projectContext.turnOn": "맥락 켜기",

@@ -373,6 +373,7 @@ fn rejected_project_is_omitted_without_blocking_valid_projects() {
                 project: project("bad", "/fixture/bad"),
                 folders: vec!["/fixture/bad".into()],
                 old_ids: Vec::new(),
+                candidates: Vec::new(),
             },
         );
         d.reject.insert("bad".into());
@@ -610,6 +611,7 @@ fn clearing_one_project_keeps_other_projects_failed_counts() {
                 project: project("other", "/fixture/other"),
                 folders: vec!["/fixture/other".into()],
                 old_ids: Vec::new(),
+                candidates: Vec::new(),
             },
         );
         d.errors.insert("codex:bad".into());

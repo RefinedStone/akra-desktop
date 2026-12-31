@@ -221,8 +221,8 @@ function Projects({ source, view: { projects: read, picks, status: { enabled }, 
     {read && <ul key={query + String(onlyLocked)} aria-label={t("projectContext.list")}>
       {rows.length === 0 && <li className="empty-row">{query ? t("projectContext.noMatch") : t("projectContext.none")}</li>}
       {rows.map((each) => {
-        const { project, talks } = each, locked = isLocked(each), name = nameOf(project);
-        const text = <span className="context-name">{project.name}<small>{t("projectContext.talks", { count: talks })}{pathShown(project) && ` · ${pathShown(project)}`}</small></span>;
+        const { project, talks, repositoryUnclear } = each, locked = isLocked(each), name = nameOf(project);
+        const text = <span className="context-name">{project.name}<small>{t("projectContext.talks", { count: talks })}{pathShown(project) && ` · ${pathShown(project)}`}</small>{project.locked && repositoryUnclear && <small>{t("projectContext.repositoryUnclear")}</small>}</span>;
         const id = `context-lock-${project.id}`;
         return <li key={project.id} data-locked={locked} data-testid="context-project">
           {enabled ? <>

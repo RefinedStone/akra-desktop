@@ -31,9 +31,14 @@ impl ProjectPlacesPort for ProjectPlacesAdapter {
         }
         let mut found: Vec<(FoundProject, bool)> = Vec::new();
         for folder in &folders {
-            let gone = folder.located.kind == Kind::Gone;
-            let joined = gone.then(|| only_repository(&folder.addresses, &repositories));
-            let located = joined.flatten().unwrap_or(&folder.located);
+            let mut same = Vec::new();
+            if folder.located.kind == Kind::Gone {
+                same = same_address(&folder.addresses, &repositories);
+            }
+            let (located, candidates) = match &*same {
+                [only] => (*only, &[][..]),
+                candidates => (&folder.located, candidates),
+            };
             let place = located.place.clone();
             let id = project_id(&located.key);
             let index = found.iter().position(|(known, _)| known.project.id == id);
@@ -50,6 +55,7 @@ impl ProjectPlacesPort for ProjectPlacesAdapter {
                     project,
                     folders: Vec::new(),
                     old_ids: Vec::new(),
+                    candidates: candidates.iter().flat_map(|it| it.ids()).collect(),
                 };
                 found.push((project, false));
                 found.len() - 1
@@ -159,17 +165,22 @@ fn folders(talks: &[Talk]) -> Vec<Folder<'_>> {
     folders
 }
 
-/// 주소가 같은 저장소의 프로젝트가 꼭 하나이면 그 자리이다.
-fn only_repository<'a>(
+/// 주소가 같은 저장소의 자리이다. 프로젝트마다 하나이다.
+fn same_address<'a>(
     addresses: &HashSet<&RepositoryAddress>,
     repositories: &HashMap<&RepositoryAddress, Vec<&'a Located>>,
-) -> Option<&'a Located> {
-    let mut same = addresses
+) -> Vec<&'a Located> {
+    let mut same: Vec<&Located> = Vec::new();
+    for located in addresses
         .iter()
-        .filter_map(|address| repositories.get(address))
-        .flatten();
-    let first = same.next()?;
-    same.all(|other| other.key == first.key).then_some(first)
+        .filter_map(|it| repositories.get(it))
+        .flatten()
+    {
+        if same.iter().all(|known| known.key != located.key) {
+            same.push(located);
+        }
+    }
+    same
 }
 
 fn path_of(place: &ProjectPlace) -> &str {
@@ -200,14 +211,22 @@ struct Located {
     kind: Kind,
 }
 
+impl Located {
+    fn ids(&self) -> impl Iterator<Item = String> {
+        let keys = [Some(&self.key), self.old_key.as_ref()];
+        keys.into_iter().flatten().map(|key| project_id(key))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     /// 남아 있는 폴더이고, 읽을 수 있는 저장소의 안이다.
     Repository,
-    /// 주소를 쓰지 않는 나머지이다. 저장소가 아닌 폴더, 읽지 못한 저장소, 저장소 안의 없어진 폴더이다. 마지막 것은 다른
-    /// 저장소의 worktree 였을 수 있어 그 주소가 바깥 저장소의 것이 아니다.
+    /// 주소를 쓰지 않는 나머지이다. 읽지 못한 저장소, 저장소 안의 없어진 폴더이다. 뒤의 것은 다른 저장소의 worktree 였을 수
+    /// 있어 그 주소가 바깥 저장소의 것이 아니다.
     Other,
-    /// 폴더가 없고, 남은 상위 폴더도 저장소가 아니다.
+    /// 상위 폴더까지 저장소가 아니거나, 지워진 저장소를 가리키는 `.git` 파일이 있다. 대화에 주소가 적혀 있으면 그때는 저장소였다:
+    /// 지운 worktree 이다. 폴더가 남아 있을 수 있다. Windows 의 git 은 열린 파일이 있는 worktree 의 폴더를 다 지우지 못한다.
     Gone,
 }
 
@@ -218,19 +237,22 @@ fn locate(folder: &Path) -> Located {
     }
     let folder = real(folder);
     let Some(top) = folder.ancestors().find(|folder| is_top(folder)) else {
-        let kind = if is_missing(&folder) {
-            Kind::Gone
-        } else {
-            Kind::Other
-        };
         return Located {
-            kind,
+            kind: Kind::Gone,
             ..folder_place(&folder, &folder)
         };
     };
     let top = real(top);
     let Some((checkout, common_dir)) = repository(&top) else {
-        return folder_place(&top, &top);
+        let pointer = line(&top.join(".git"));
+        let git_dir = pointer
+            .as_deref()
+            .and_then(|it| it.strip_prefix("gitdir: "));
+        let is_removed = git_dir.is_some_and(|git_dir| is_missing(&top.join(git_dir)));
+        return Located {
+            kind: if is_removed { Kind::Gone } else { Kind::Other },
+            ..folder_place(&top, &top)
+        };
     };
     // 읽지 못한 식별자는 없는 것으로 본다. 경로가 남으므로 다음에 읽었을 때 이을 수 있다.
     let identity = SqlitePlanningAuthorityAdapter::existing_repository_identity(&common_dir);

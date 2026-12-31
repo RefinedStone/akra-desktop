@@ -114,7 +114,8 @@ fn off_only_previews_projects_and_never_opens_the_store_or_index() {
         ListResponse {
             projects: vec![ListedProject {
                 project: project("a", false),
-                talks: 7
+                talks: 7,
+                repository_unclear: false,
             }],
             ..ListResponse::default()
         }

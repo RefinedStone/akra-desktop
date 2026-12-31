@@ -12,6 +12,8 @@ pub struct FoundProject {
     pub folders: Vec<String>,
     /// 저장소에 식별자가 없던 때의 id 이다. 그때 잊은 표식에는 이 id 가 있다.
     pub old_ids: Vec<String>,
+    /// 지운 worktree 의 폴더인데 주소가 같은 저장소가 둘 이상이다: 그 저장소들의 `id` 와 `old_ids` 이다. 어느 것의 말인지 모른다.
+    pub candidates: Vec<String>,
 }
 
 /// 폴더 하나의 저장소이다.
