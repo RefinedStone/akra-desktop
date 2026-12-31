@@ -75,6 +75,33 @@ fn waits_for_dot(attempt: &Attempt) -> bool {
             || usize::from(seen) < DOT_DEADLINES.len())
 }
 
+/// 사람의 중단 요청과 별개로, 이 시도가 실제로 끝났는지에 대한 증거이다.
+/// kernel 에 시도 id 가 보이지 않는 것만으로는 미전송을 확정할 수 없다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Execution {
+    NotSent,
+    Unknown,
+    Running,
+    Finished,
+}
+
+/// 일은 즉시 Stopped 가 된다. 이와 함께 써도 되는 시도의 변경만 돌려준다.
+/// 아직 끝나지 않았으면 기존 시도 id 와 상태를 그대로 장부에 남긴다. 다시 켜도
+/// held_by 가 같은 자리를 센다. 끝을 확인한 바로 그 id 에만 Finished 를 적용한다.
+pub fn stop_change(attempt: &Attempt, execution: Execution) -> Option<Attempt> {
+    if attempt.state.is_closed() {
+        return None;
+    }
+    if matches!(Place::held_by(attempt), Some(Place::Codex | Place::Kernel))
+        && matches!(execution, Execution::Running | Execution::Unknown)
+    {
+        return None;
+    }
+    let mut closed = attempt.clone();
+    closed.state = AttemptState::Dropped;
+    Some(closed)
+}
+
 /// 사람에게 보이는 이름으로 옛 일을 다른 프로젝트에 붙이지 않는다.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Owner {
@@ -360,6 +387,42 @@ mod tests {
             a.state = state;
             assert_eq!(Place::held_by(&a), None);
         }
+    }
+
+    #[test]
+    fn stopping_work_cannot_free_the_last_place_without_evidence_for_its_attempt() {
+        let mut a = Fixture::new().attempt;
+        a.engine = Engine::Codex;
+        a.throw = None;
+        let limits = Limits {
+            kernel: 1,
+            codex: 1,
+            dot: 1,
+        };
+        for (role, place) in [(Role::Build, Place::Kernel), (Role::Plan, Place::Codex)] {
+            a.role = role;
+            let queue = [wait("b", 0, 2, place)];
+            for (state, evidence) in [
+                (AttemptState::Sending, Execution::Unknown),
+                (AttemptState::Thrown, Execution::Running),
+            ] {
+                a.state = state;
+                // 일만 멈춘 뒤 장부를 다시 연다. 시도는 바꾸지 않는다.
+                assert!(stop_change(&a, evidence).is_none());
+                let held = busy("a", Place::held_by(&a).unwrap());
+                assert!(choose(&queue, &[held], limits).is_empty());
+                let ended = stop_change(&a, Execution::Finished).unwrap();
+                assert_eq!(ended.id, a.id);
+                assert_eq!(Place::held_by(&ended), None);
+                assert_eq!(choose(&queue, &[], limits), [&queue[0]]);
+            }
+            a.state = AttemptState::Sending;
+            let unsent = stop_change(&a, Execution::NotSent).unwrap();
+            assert_eq!(Place::held_by(&unsent), None);
+        }
+        let dot = Fixture::new().attempt;
+        let stopped = stop_change(&dot, Execution::Unknown).unwrap();
+        assert_eq!(Place::held_by(&stopped), None);
     }
 
     #[test]
