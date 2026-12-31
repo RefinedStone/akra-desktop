@@ -47,9 +47,8 @@ pub(super) fn prepare(
         );
     }
     let materials = match input {
-        ReviewPull { .. } | ReviewIntegrated { .. } | DotAsks { .. } => {
-            super::cycle::review_materials(work)?
-        }
+        ReviewPull { .. } | ReviewIntegrated { .. } => super::cycle::review_materials(work, true)?,
+        DotAsks { .. } => super::cycle::review_materials(work, false)?,
         _ => None,
     };
     // 기획 쪽은 부르는 곳이 이미 뺐다. 순환 쪽은 검토의 키도 여기서 만들므로 여기서 뺀다.

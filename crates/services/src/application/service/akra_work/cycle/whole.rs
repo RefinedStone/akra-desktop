@@ -6,14 +6,15 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 
 use super::{
-    Act, CycleService, Now, REVIEW_TIMEOUT, REVIEW_TIMEOUT_MS, cancelled, dropped, findings,
-    is_asked,
+    Act, CycleService, LOCKED_CHANGE, Now, REVIEW_TIMEOUT, REVIEW_TIMEOUT_MS, cancelled, dropped,
+    findings, is_asked,
 };
 use crate::application::port::outbound::akra_work_store_port::WorkChange;
 use crate::application::port::outbound::github_pr_validation_port::GithubPrMergeState;
 use crate::application::service::akra_work::give_back::{
     GiveBackService, may_read, project_of, read_id, reader,
 };
+use crate::application::service::akra_work::prompt::{ProtectedInput, prepare};
 use crate::application::service::akra_work::review::facts::is_complete;
 use crate::application::service::akra_work::unclean::{Locks, Unclean};
 use crate::application::service::akra_work::{SpecialistInput, SpecialistRequest};
@@ -78,6 +79,12 @@ impl CycleService<'_> {
             findings: Vec::new(),
             observation: None,
         };
+        let input = SpecialistInput::ReviewIntegrated { sha, diff: &files };
+        // 보낼 수 없는 것이면 시도를 적지 않고 까닭을 말한다. 풀거나 맥락을 켜면 다시 본다.
+        let refused = prepare(&work, &review, &input, &[]).err();
+        if refused.is_some_and(|it| it.is::<ProtectedInput>()) {
+            return Ok(Act::Ask(LOCKED_CHANGE.into()));
+        }
         let change = WorkChange {
             attempts: std::slice::from_ref(&review),
             ..WorkChange::default()
@@ -88,7 +95,7 @@ impl CycleService<'_> {
         let request = SpecialistRequest {
             work_id: &work.id,
             attempt_id: &review.id,
-            input: SpecialistInput::ReviewIntegrated { sha, diff: &files },
+            input,
             models: &[],
         };
         let specialist = &self.review.specialist;

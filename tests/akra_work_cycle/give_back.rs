@@ -625,7 +625,7 @@ fn the_words_of_a_dot_are_not_read_after_its_material_is_locked_or_forgotten() {
     let lock: Change = |state| state.listed.projects[1].project.locked = true;
     let forget: Change = |state| {
         state.listed.projects.truncate(1);
-        state.lends.clear();
+        state.lends.retain(|it| it.piece.project_id != "p-other");
     };
     let other = Some(("p-other", "piece-1"));
     // 이 프로젝트의 조각이지만 쓴 봇이 그 프로젝트를 보았다.
@@ -674,6 +674,14 @@ fn the_words_of_a_dot_are_not_read_after_its_material_is_locked_or_forgotten() {
         let noted = !world.builder("c-1").findings.is_empty();
         assert_eq!(noted, lent == marked, "{lent:?}");
         after(&mut context.state.lock().unwrap());
+        let lends = context.state.lock().unwrap().lends.len();
+        if lends < usize::from(lent.is_some()) {
+            // 빌림의 기록이 지워졌으므로 그 앞의 검토부터 멈춘다 (#4732).
+            world.dot_done("c-1", 40);
+            assert_eq!(world.run(), Step::AskPerson);
+            assert_eq!((world.asked(), world.extractions()), (0, 0));
+            continue;
+        }
         world.finish();
         assert_eq!(world.extractions(), read, "lent: {lent:?}");
         assert_eq!(rows(&context).len(), 1 + read, "lent: {lent:?}");

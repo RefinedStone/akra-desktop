@@ -17,7 +17,7 @@ use crate::domain::akra_work::{Chunk, Decision, Question, Work};
 use crate::domain::project_context::rules::{
     is_open, is_project, may_send, seen_by_writer, short_id,
 };
-use crate::domain::project_context::{PieceRef, Project, ReadPiece};
+use crate::domain::project_context::{Lend, PieceRef, Project, ReadPiece};
 
 /// 앞의 봇이 쓴 글을 받지 않고 다시 시작한 기획의 옛 id 이다. 새 id 는 `f3/12` 처럼 짧다: 결정의 id 가 이것으로 시작하고, 듣는 봇의
 /// 카드에는 물음 셋이 겨우 들어간다.
@@ -31,6 +31,10 @@ pub(super) const ASKS: &str = "/asks/";
 const WROTE: &str = "/wrote/";
 /// 듣는 봇이 사람의 말과 다른 글을 답으로 적은 것이다. 본 프로젝트를 모두 적어 둔다.
 const HEARD: &str = "heard/";
+/// Codex 에게 준 조각의 프로젝트와, 그 조각을 쓴 봇이 본 다른 프로젝트이다. 보낸 글이 시도에 없으므로 따로 적는다. Codex 의 말은 다른
+/// 봇에게 가지 않으므로 `Origins` 는 읽지 않는다.
+const LENT: &str = "/lent/project";
+const LENT_SAW: &str = "/lent/saw";
 const HIDDEN: &str = "이미 만들고 있거나 합쳤습니다. 잠기거나 잊은 프로젝트의 답을 보고 쓴 글이라 보이지 않습니다. 이 조각이 지킬 결정에도 보이지 않는 것이 있을 수 있습니다.";
 
 pub(super) type Projects = BTreeSet<String>;
@@ -242,16 +246,37 @@ fn offered(attempt: &Attempt) -> Projects {
     let past = format!("{}/past/", attempt.id);
     let seen = attempt.findings.iter();
     let seen = seen.filter(|it| it.id.starts_with(&past));
-    // 읽을 수 없는 기록은 목록에 없는 프로젝트로 본다.
+    seen.flat_map(noted).collect()
+}
+
+/// 시도에 적은 프로젝트이다. 읽을 수 없는 기록은 목록에 없는 프로젝트로 본다.
+fn noted(finding: &Finding) -> Projects {
+    let pieces = serde_json::from_str::<Vec<PieceRef>>(&finding.source);
     let unknown = |_| Projects::from([String::new()]);
-    seen.flat_map(|it| {
-        let pieces = serde_json::from_str::<Vec<PieceRef>>(&it.source);
-        pieces.map_or_else(unknown, |it| {
-            let shown = it.iter().map(|it| shown_by(&it.project_id, &it.piece_id));
-            shown.flatten().collect()
-        })
+    pieces.map_or_else(unknown, |it| {
+        let shown = it.iter().map(|it| shown_by(&it.project_id, &it.piece_id));
+        shown.flatten().collect()
     })
-    .collect()
+}
+
+/// 만드는 봇에게 준 조각의 프로젝트와, 거기에 조각을 쓴 봇이 본 프로젝트를 더한 것이다. 잊은 것도 있다.
+fn given_to(attempt: &Attempt) -> (Projects, Projects) {
+    let noted_as = |kind: &str| -> Projects {
+        let id = format!("{}{kind}", attempt.id);
+        let findings = attempt.findings.iter().filter(|it| it.id == id);
+        findings.flat_map(noted).collect()
+    };
+    let mut pieces = lent(attempt);
+    pieces.append(&mut noted_as(LENT));
+    let mut all = pieces.clone();
+    all.append(&mut offered(attempt));
+    all.append(&mut noted_as(LENT_SAW));
+    (pieces, all)
+}
+
+/// 만든 코드에 이 프로젝트들의 글이 있을 수 있다.
+pub(super) fn may_hold(attempt: &Attempt) -> Projects {
+    given_to(attempt).1
 }
 
 /// dot 에게 붙여 보낸 자료의 프로젝트이다. 그 글을 쓴 봇이 본 것은 `marks` 가 적는다. 빌림의 기록은 잊으면 지워지므로 보낸 글에서 읽는다.
@@ -326,12 +351,16 @@ pub(super) fn said_again(mut attempts: Vec<Attempt>, said: &[&String]) -> Vec<At
 
 /// 준 조각을 하나씩 적지 않는 때에 본 프로젝트만 적는다. `offered` 가 읽는다.
 fn sight(attempt_id: &str, saw: Projects) -> Finding {
+    note(format!("{attempt_id}/past/seen"), saw)
+}
+
+fn note(id: String, saw: Projects) -> Finding {
     let pieces = saw.into_iter().map(|project_id| PieceRef {
         project_id,
         piece_id: String::new(),
     });
     Finding {
-        id: format!("{attempt_id}/past/seen"),
+        id,
         text: String::new(),
         source: serde_json::json!(pieces.collect::<Vec<_>>()).to_string(),
     }
@@ -342,6 +371,15 @@ pub(super) fn marks(attempt_id: &str, pieces: &[ReadPiece]) -> Option<Finding> {
     let seen = pieces.iter().flat_map(|it| seen_by_writer(&it.piece_id));
     let seen: Projects = seen.map(str::to_owned).collect();
     (!seen.is_empty()).then(|| sight(attempt_id, seen))
+}
+
+/// 잊은 뒤에도 Codex 에게 무엇을 주었는지 알 수 있게, 글 없이 프로젝트의 id 만 적는다.
+pub(super) fn given(attempt_id: &str, pieces: Projects, writers_saw: Projects) -> Vec<Finding> {
+    let notes = [(LENT, pieces), (LENT_SAW, writers_saw)].into_iter();
+    let notes = notes.filter(|(_, projects)| !projects.is_empty());
+    notes
+        .map(|(kind, projects)| note(format!("{attempt_id}{kind}"), projects))
+        .collect()
 }
 
 /// 봇이 적은 것이다. 무엇을 보았는지는 봇의 글이 아니다.
@@ -404,6 +442,27 @@ impl<'a> Locks<'a> {
     pub(super) fn hides(&self, seen: &Projects) -> bool {
         let hidden = self.hidden(seen.clone());
         hidden.map_or(true, |hidden| !hidden.is_empty())
+    }
+
+    /// 만드는 봇에게 준 글 가운데 지금 보일 수 없는 것이 있는데, 그것을 `lends` 에서 읽을 수 없다. 맥락이 꺼졌거나, 잊어서 지웠다.
+    /// 그 글이 변경에 있는지 확인할 수 없다.
+    pub(super) fn lost(
+        &self,
+        attempt: &Attempt,
+        lends: &[Lend],
+    ) -> Result<bool, ProjectContextError> {
+        let (pieces, given) = given_to(attempt);
+        let hidden = self.hidden(given)?;
+        let kept = |id: &String| {
+            let mut lends = lends.iter().filter(|it| it.attempt_id == attempt.id);
+            lends.any(|it| {
+                // 준 조각의 프로젝트이면 그 프로젝트의 기록이 있어야 한다. 다른 조각에 남은 표시로는 그 글을 알 수 없다.
+                let mut writer_saw = seen_by_writer(&it.piece.piece_id);
+                it.piece.project_id == *id
+                    || !pieces.contains(id) && writer_saw.any(|seen| is_project(seen, id))
+            })
+        };
+        Ok(!hidden.iter().all(kept))
     }
 
     /// `rules::may_send` 이다. 아무것도 보지 않은 글이면 목록을 읽지 않는다.

@@ -297,10 +297,13 @@ impl ProjectContextPort for FakeProjectContext {
         let project = find_project(&mut state, &request.project_id, request.expected_generation)?;
         project.generation += 1;
         let generation = project.generation;
-        state
-            .listed
+        let listed = &mut state.listed;
+        listed
+            .projects
+            .retain(|it| it.project.id != request.project_id);
+        listed
             .pieces
-            .retain(|p| p.piece.project_id != request.project_id);
+            .retain(|it| it.piece.project_id != request.project_id);
         state
             .lends
             .retain(|lend| lend.piece.project_id != request.project_id);
