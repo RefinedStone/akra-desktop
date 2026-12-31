@@ -1355,14 +1355,15 @@ fn the_mark_of_a_past_answer_is_not_sent_and_comes_back_to_the_decision() {
         {
             let mut state = context.state.lock().unwrap();
             let mut other = state.listed.projects[0].clone();
-            (other.project.id, other.project.places) = ("p-other".into(), vec![]);
+            // 표시에는 프로젝트 id 의 끝 여덟 자만 있다.
+            (other.project.id, other.project.places) = ("project-of-the-other".into(), vec![]);
             state.listed.projects.push(other);
             // 표시만 다른 같은 글도 있다. 본 것이 많은 쪽을 빌린 것으로 적는다.
             let mut marked = state.listed.pieces[0].clone();
-            marked.piece.id = "piece-1/saw/p-other".into();
+            marked.piece.id = "piece-1/saw/he-other".into();
             state.listed.pieces.insert(0, marked);
             let mut marked = state.found.pieces[0].clone();
-            marked.piece_id = "piece-1/saw/p-other".into();
+            marked.piece_id = "piece-1/saw/he-other".into();
             state.found.pieces.insert(0, marked);
         }
         world.during(move |_| {
@@ -1381,7 +1382,7 @@ fn the_mark_of_a_past_answer_is_not_sent_and_comes_back_to_the_decision() {
         assert_eq!(decisions.is_empty(), locked);
         for decision in decisions {
             let borrowed = decision.borrowed.unwrap();
-            assert_eq!(borrowed.piece_id, "piece-1/saw/p-other");
+            assert_eq!(borrowed.piece_id, "piece-1/saw/he-other");
         }
     }
 }
