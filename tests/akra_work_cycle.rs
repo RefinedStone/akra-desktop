@@ -365,6 +365,8 @@ struct Bot {
     stop_in_review: Mutex<Option<Arc<Ledger>>>,
     /// 다음 검토들의 답이다. 비면 통과이다.
     answers: Mutex<VecDeque<&'static str>>,
+    /// 걸렸다고 할 때 변경에서 옮겨 적는 글이다.
+    quote: Mutex<Option<&'static str>>,
     asked: Mutex<Vec<String>>,
     /// dot 의 말을 읽은 자료와, 다음 읽기들의 답이다. 비면 물음이 없다고 답하고, `null` 이면 답하지 못한다.
     read: Mutex<Vec<Value>>,
@@ -427,7 +429,8 @@ impl AkraWorkBotPort for Bot {
         let findings = if result == "pass" {
             json!([])
         } else {
-            json!([{"text": "취소한 사람도 쓴다", "source": "src/write.rs:7"}])
+            let text = self.quote.lock().unwrap().unwrap_or("취소한 사람도 쓴다");
+            json!([{"text": text, "source": "src/write.rs:7"}])
         };
         Ok(
             json!({"result": result, "line": "검토함", "artifact": {"findings": findings}})
@@ -539,6 +542,7 @@ impl World {
                 crash: crash.clone(),
                 stop_in_review: Mutex::default(),
                 answers: Mutex::default(),
+                quote: Mutex::default(),
                 asked: Mutex::default(),
                 read: Mutex::default(),
                 replies: Mutex::default(),

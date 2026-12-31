@@ -24,7 +24,8 @@ pub struct HandedWorkTerms {
     /// 할 일의 글을 쓴 봇이 본 프로젝트이다. 기다리는 사이에 하나라도 잠기면 시작하지 않는다 (#4704).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seen_projects: Vec<String>,
-    /// 사람이 이번만 보내기로 허락한 잠긴 프로젝트이다. 기다리는 사이에 하나라도 잊으면 시작하지 않는다.
+    /// 잠겨 있어도 보내는 프로젝트이다: 사람이 이번만 허락했거나, 할 일에 그 글이 있는 이 저장소의 프로젝트이다. 기다리는 사이에
+    /// 하나라도 잊으면 시작하지 않는다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub granted_projects: Vec<String>,
 }

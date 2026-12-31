@@ -1,7 +1,7 @@
 use super::SpecialistInput;
 use super::answer::{split::owed, told};
 use super::dot_throw::{contains_text, past_piece, protected_text};
-use super::unclean::Unclean;
+use super::unclean::{Unclean, is_repair};
 use crate::domain::akra_work::attempt::Attempt;
 use crate::domain::akra_work::engine::ModelChoice;
 use crate::domain::akra_work::{ChunkState, DecidedBy, Work, WorkStage};
@@ -48,7 +48,12 @@ pub(super) fn prepare(
     }
     let materials = match input {
         ReviewPull { .. } | ReviewIntegrated { .. } => super::cycle::review_materials(work, true)?,
-        DotAsks { .. } => super::cycle::review_materials(work, false)?,
+        // 합친 것을 고치는 조각의 할 일에는 검토한 봇이 변경에서 옮겨 적은 글이 있을 수 있다 (#4740).
+        DotAsks { .. } => {
+            let mut repairs = work.chunks.iter().filter(|it| is_repair(it));
+            let of_change = repairs.any(|it| Some(&it.id) == attempt.chunk_id.as_ref());
+            super::cycle::review_materials(work, of_change)?
+        }
         _ => None,
     };
     // 기획 쪽은 부르는 곳이 이미 뺐다. 순환 쪽은 검토의 키도 여기서 만들므로 여기서 뺀다.

@@ -792,6 +792,25 @@ fn a_fix_that_was_not_started_begins_again_at_the_same_commit() {
     assert_eq!(world.chunk("c-1").state, ChunkState::Fixing);
 }
 
+/// 할 일을 쓴 봇이 이 저장소의 프로젝트를 보았다. 빌려준 조각이 없거나 맥락이 꺼졌어도, 기다리는 사이에 잊었는지는 kernel 이
+/// 본다 (#4740).
+#[test]
+fn a_task_whose_writer_saw_its_own_project_names_it_too() {
+    for enabled in [true, false] {
+        let (answer, copy, _) = COPIES[3];
+        let (world, context) = World::planned(Engine::Codex, answer, copy);
+        let path = world.work().repository.unwrap().workspace;
+        {
+            let mut state = context.state.lock().unwrap();
+            state.listed.projects[0].project.places = vec![ProjectPlace::Folder { path }];
+            state.status.enabled = enabled;
+        }
+        world.run();
+        assert!(world.kernel.seen.lock().unwrap()[0].is_empty());
+        assert_eq!(world.kernel.granted.lock().unwrap()[0], ["p-example"]);
+    }
+}
+
 /// 할 일의 글이 잠긴 프로젝트에서 나왔으면 사람에게 묻고, 풀면 새 시도로 이어 간다.
 #[test]
 fn work_whose_own_text_was_locked_while_it_waited_asks_and_goes_on_after_unlocking() {

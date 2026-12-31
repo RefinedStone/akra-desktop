@@ -16,7 +16,7 @@ use crate::application::service::akra_work::give_back::{
 };
 use crate::application::service::akra_work::prompt::{ProtectedInput, prepare};
 use crate::application::service::akra_work::review::facts::is_complete;
-use crate::application::service::akra_work::unclean::{Locks, Unclean};
+use crate::application::service::akra_work::unclean::{Locks, REPAIR, Unclean};
 use crate::application::service::akra_work::{SpecialistInput, SpecialistRequest};
 use crate::domain::akra_work::attempt::{
     Attempt, AttemptState, ReceiptResult, ReceiptTarget, Role,
@@ -144,7 +144,7 @@ impl CycleService<'_> {
             target: Some(&target),
             ..Progress::default()
         };
-        let repair_id = format!("{}/repair/{sha}{}", work.id, unclean.without());
+        let repair_id = format!("{}{REPAIR}{sha}{}", work.id, unclean.without());
         let known = work.chunks.iter().any(|chunk| chunk.id == repair_id);
         match next(work, review, Some(receipt), &progress) {
             Next::AddRepair if !known => self.repair(work, repair_id, unclean, &findings(review)),

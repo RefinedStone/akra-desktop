@@ -21,7 +21,8 @@ pub struct AkraWorkHandOver<'a> {
     pub start_commit_sha: Option<&'a str>,
     /// `task` 의 글을 쓴 봇이 본 프로젝트이다. 슬롯을 기다리는 사이에 하나라도 잠기면 kernel 이 시작하지 않는다.
     pub seen_projects: &'a [String],
-    /// 사람이 이번만 보내기로 허락한 잠긴 프로젝트이다. 그 사이에 하나라도 잊으면 kernel 이 시작하지 않는다.
+    /// 잠겨 있어도 보내는 프로젝트이다: 사람이 이번만 허락했거나 이 저장소의 것이다. 그 사이에 하나라도 잊으면 kernel 이 시작하지
+    /// 않는다.
     pub granted_projects: &'a [String],
 }
 
