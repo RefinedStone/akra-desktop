@@ -34,6 +34,32 @@ export type ChunkState = (typeof CHUNK_STATES)[number];
 export type RowMark = (typeof ROW_MARKS)[number];
 export type Engine = (typeof ENGINES)[number];
 
+export interface ProjectKey { readonly id: string; readonly generation: number }
+export interface PartId { readonly number: number; readonly order: number }
+export interface SpeechPart {
+  readonly id: PartId;
+  readonly version: number;
+  readonly text: string;
+  readonly occurrence: number;
+  readonly project: ProjectKey | null;
+  readonly state: "assigned" | "answered" | "asking" | "unheard" | "stopped";
+  readonly workId: string | null;
+  readonly candidates?: readonly ProjectCandidate[];
+}
+export interface ProjectView extends ProjectKey {
+  readonly name: string | null;
+  readonly state: "deciding" | "working" | "idle";
+  readonly reason: "place" | "answer" | "budget" | "repository" | "cycleOff" | "notStarted" | "unreadable" | null;
+  readonly workIds: readonly string[];
+}
+export interface AssignPart {
+  readonly partId: PartId;
+  readonly version: number;
+  readonly project: ProjectKey;
+  readonly previous: StopParams | null;
+}
+
+export interface AssignmentParams extends SayParams { readonly assignment: AssignPart }
 export interface SayParams {
   readonly text: string;
   readonly workspace: string | null;
@@ -50,6 +76,11 @@ export interface SayResult { readonly number: number }
 /** `after` 뒤의 말만 받는다. 처음에는 0 이다. 일은 늘 모두 받는다. */
 export interface ReadParams { readonly after: number }
 export interface ReadResult {
+  /** V3 에서만 함께 보낸다. 빈 탭과 옛 Gateway 를 구별한다. */
+  readonly projects?: readonly ProjectView[];
+  readonly others?: { readonly count: number; readonly working: number };
+  readonly lockChanges?: number;
+  readonly parts?: readonly SpeechPart[];
   readonly said: readonly Said[];
   readonly works: readonly WorkView[];
   /** 이 Gateway 가 말을 듣고 답한다. 없으면 (옛 Gateway 도) 말을 적기만 한다. */
@@ -99,6 +130,7 @@ export interface Work {
   readonly id: string;
   readonly version: number;
   readonly project: string;
+  readonly projectId?: ProjectKey;
   readonly repository: { readonly id: string; readonly workspace: string; readonly baseBranch: string } | null;
   readonly goal: string;
   readonly check: string | null;

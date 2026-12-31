@@ -1,3 +1,4 @@
+import type { ReadResult } from "../../src/shared/akraWork.ts";
 import type { ContextStatus } from "../../src/shared/projectContext.ts";
 import { projectContextReplies } from "./projectContext.ts";
 // 가짜 Gateway: Gateway 녹화 파일(JSONL, P1 §4.6)을 읽어 요청 method 에 맞는 응답을 재생한다.
@@ -226,6 +227,8 @@ export async function startFakeGateway(
     projectContext?: boolean | ContextStatus;
     /** `projectContext` 보다 먼저 답한다. undefined 를 돌려주면 공용 본보기로 답한다. */
     projectReply?(method: string, params: Record<string, unknown>): FakeKernelReply | undefined;
+    /** 여러 창에서 같은 말 조각을 읽는다. after 는 말에만 적용한다. */
+    workSnapshot?(): ReadResult;
     work?(method: string, params: Record<string, unknown>): FakeKernelReply;
     onRequest?(method: string, params: Record<string, unknown>, host: string): void;
     /** Synthetic native-owner provider responses; never calls a real provider or credential store. */
@@ -393,6 +396,13 @@ export async function startFakeGateway(
           : { error: { code: -32601, message: "project fixture unsupported" } };
         const { replyAfter, ...answer } = reply;
         void Promise.resolve(replyAfter).then(() => { if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...answer })); });
+        return;
+      }
+      if (hasId && !remote && options.workSnapshot && message.method === "akra/work/read") {
+        const snapshot = options.workSnapshot();
+        const after = Number(message.params?.after ?? 0);
+        const result = { ...snapshot, said: snapshot.said.filter((said) => said.number > after) };
+        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
         return;
       }
       if (hasId && !remote && options.work && message.method.startsWith("akra/work/")) {

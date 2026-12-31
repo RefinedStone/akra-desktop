@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::domain::akra_work::attempt::{Attempt, AttemptState, Receipt, Role};
 use crate::domain::akra_work::engine::{Engine, EngineSettings, ModelChoice};
+use crate::domain::akra_work::speech::{PartId, SpeechPart};
 use crate::domain::akra_work::{Said, Work};
 
 /// `SayRequest` -> `SayResponse`. 말을 적고 바로 답한다. 모델을 기다리지 않는다.
@@ -73,6 +74,18 @@ pub struct SayRequest {
     /// 그 단추로 물은 말의 번호 (`Said::number`) 이다. 단추로 고른 말에만 보낸다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question_number: Option<u64>,
+    /// 조각의 프로젝트를 고른다. 이미 맡긴 일은 화면에 보인 판을 함께 보내야 고칠 수 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignment: Option<AssignPart>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AssignPart {
+    pub part_id: PartId,
+    pub version: u64,
+    pub project: crate::domain::akra_work::speech::ProjectKey,
+    pub previous: Option<StopRequest>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,6 +137,54 @@ pub struct ReadResponse {
     pub said: Vec<Said>,
     /// 짧은 물음은 일을 만들지 않는다. 그러면 화면은 한 장을 열지 않는다.
     pub works: Vec<WorkView>,
+    /// V3 에서만 네 칸을 함께 보낸다. 빈 목록은 지원하지 않는 것과 다르다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects: Option<Vec<ProjectView>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub others: Option<OtherProjects>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_changes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<Vec<SpeechPart>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectView {
+    pub id: String,
+    pub generation: u64,
+    /// 잠겼거나 지금 잠금을 확인할 수 없으면 없다.
+    pub name: Option<String>,
+    pub state: ProjectState,
+    pub reason: Option<WaitReason>,
+    pub work_ids: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OtherProjects {
+    pub count: usize,
+    pub working: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProjectState {
+    Deciding,
+    Working,
+    Idle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WaitReason {
+    Place,
+    Answer,
+    Budget,
+    Repository,
+    CycleOff,
+    NotStarted,
+    Unreadable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,6 +328,7 @@ mod tests {
         "result",
         "linkedBy",
         "listening",
+        "reason",
     ];
 
     fn contract() -> Value {
@@ -379,11 +441,20 @@ mod tests {
             workspace: None,
             project_id: None,
             question_number: None,
+            assignment: None,
         };
         assert_eq!(
             serde_json::to_string(&say).unwrap(),
             r#"{"text":"말","workspace":null}"#
         );
+    }
+
+    #[test]
+    fn many_projects_and_one_assignment_are_closed() {
+        let sample = &contract()["manyProjects"];
+        assert_closed::<ReadResponse>(&sample["read"]);
+        assert_closed::<SayRequest>(&sample["pick"]);
+        assert_closed::<SayRequest>(&sample["correct"]);
     }
 
     #[test]

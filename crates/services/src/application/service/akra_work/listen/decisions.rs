@@ -1,6 +1,7 @@
 //! Apply one utterance as a single work revision. A delegation is scoped to
 //! outstanding questions, never to budget extensions or previously made choices.
 use super::super::unclean;
+use super::repository::Guidance;
 use super::{ListenContext, ListenService, reply, retire_chunks};
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, WorkChange,

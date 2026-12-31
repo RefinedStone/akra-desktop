@@ -1,4 +1,148 @@
 {
+  "manyProjects": {
+    "read": {
+      "said": [
+        {
+          "number": 1,
+          "who": "me",
+          "text": "파랑에 환불을 넣어 줘. 버튼도 고쳐 줘.",
+          "at": 10,
+          "workId": null,
+          "workspace": null,
+          "answers": []
+        },
+        {
+          "number": 2,
+          "who": "akra",
+          "text": "환불을 맡겼습니다. 어느 버튼인가요?",
+          "at": 11,
+          "workId": null,
+          "workspace": null,
+          "answers": [
+            1
+          ]
+        }
+      ],
+      "works": [
+        {
+          "work": {
+            "id": "said-1-1-1",
+            "version": 1,
+            "project": "sample/blue",
+            "projectId": {
+              "id": "p1",
+              "generation": 2
+            },
+            "repository": {
+              "id": "R_1",
+              "workspace": "/sample/blue",
+              "baseBranch": "dev"
+            },
+            "goal": "파랑에 환불을 넣어 줘.",
+            "check": null,
+            "revision": 1,
+            "stage": "deciding",
+            "decisions": [],
+            "chunks": [],
+            "questions": [],
+            "sheet": [],
+            "budget": {
+              "sendsLeft": 60,
+              "until": 3000
+            }
+          },
+          "dotRoom": null
+        }
+      ],
+      "projects": [
+        {
+          "id": "p1",
+          "generation": 2,
+          "name": "파랑",
+          "state": "working",
+          "reason": "place",
+          "workIds": [
+            "said-1-1-1"
+          ]
+        }
+      ],
+      "others": {
+        "count": 4,
+        "working": 1
+      },
+      "lockChanges": 5,
+      "parts": [
+        {
+          "id": {
+            "number": 1,
+            "order": 1
+          },
+          "version": 1,
+          "text": "파랑에 환불을 넣어 줘.",
+          "occurrence": 1,
+          "project": {
+            "id": "p1",
+            "generation": 2
+          },
+          "state": "assigned",
+          "workId": "said-1-1-1"
+        },
+        {
+          "id": {
+            "number": 1,
+            "order": 2
+          },
+          "version": 1,
+          "text": "버튼도 고쳐 줘.",
+          "occurrence": 1,
+          "project": null,
+          "state": "asking",
+          "workId": null,
+          "candidates": [
+            {
+              "projectId": "p2",
+              "name": "노랑"
+            }
+          ]
+        }
+      ]
+    },
+    "pick": {
+      "text": "노랑",
+      "workspace": null,
+      "assignment": {
+        "partId": {
+          "number": 1,
+          "order": 2
+        },
+        "version": 1,
+        "project": {
+          "id": "p2",
+          "generation": 1
+        },
+        "previous": null
+      }
+    },
+    "correct": {
+      "text": "아니, 노랑이야",
+      "workspace": null,
+      "assignment": {
+        "partId": {
+          "number": 1,
+          "order": 1
+        },
+        "version": 1,
+        "project": {
+          "id": "p2",
+          "generation": 1
+        },
+        "previous": {
+          "workId": "said-1-1-1",
+          "revision": 1
+        }
+      }
+    }
+  },
   "methods": {
     "say": {
       "method": "akra/work/say",

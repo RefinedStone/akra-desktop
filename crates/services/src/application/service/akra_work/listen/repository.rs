@@ -1,35 +1,17 @@
-//! Only stable error categories cross the host boundary. Neither provider
-//! output nor the user's credentials belong in the conversation or prompt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RepositoryIssue {
-    NoFolder,
-    NotGit,
-    NotGitHub,
-    CliUnavailable,
-    LoginRequired,
-    ReadFailed,
-    BranchUnreadable,
+pub use crate::application::port::outbound::akra_work_project_port::RepositoryIssue;
+
+pub(super) trait Guidance {
+    fn guidance(self) -> &'static str;
 }
 
-impl std::fmt::Display for RepositoryIssue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::NoFolder => "akra_workspace_missing",
-            Self::NotGit => "akra_workspace_not_git",
-            Self::NotGitHub => "akra_repository_not_github",
-            Self::CliUnavailable => "akra_github_cli_unavailable",
-            Self::LoginRequired => "akra_github_login_required",
-            Self::ReadFailed => "akra_repository_unreadable",
-            Self::BranchUnreadable => "akra_base_branch_unreadable",
-        })
-    }
-}
-
-impl std::error::Error for RepositoryIssue {}
-
-impl RepositoryIssue {
-    pub(super) fn guidance(self) -> &'static str {
+impl Guidance for RepositoryIssue {
+    fn guidance(self) -> &'static str {
         match self {
+            Self::Ambiguous => "원래 저장소가 여러 곳입니다. 사용할 폴더를 하나만 남겨 주세요.",
+            Self::Changed => {
+                "저장소나 합칠 브랜치가 바뀌었습니다. 원래 저장소와 브랜치를 확인해 주세요."
+            }
+            Self::ProjectUnavailable => "프로젝트를 다시 확인하고 선택해 주세요.",
             Self::NoFolder => "프로젝트 폴더를 선택한 뒤 다시 말씀해 주세요.",
             Self::NotGit => {
                 "선택한 폴더에서 Git 저장소를 찾지 못했습니다. 작업할 저장소의 폴더를 열어 주세요."

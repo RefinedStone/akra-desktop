@@ -29,6 +29,7 @@ use crate::application::port::inbound::akra_work_host_port::{
 };
 use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotPort;
+use crate::application::port::outbound::akra_work_project_port::AkraWorkProjectPort;
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, EngineSettingsPort,
 };
@@ -51,6 +52,7 @@ type RepositoryReader = Box<dyn Fn(&str) -> anyhow::Result<(String, WorkReposito
 
 pub struct AkraWorkHost {
     project_context: OnceLock<Arc<dyn ProjectContextPort>>,
+    many_projects: OnceLock<Arc<dyn AkraWorkProjectPort>>,
     store: Arc<dyn AkraWorkStorePort>,
     throws: Arc<DotThrowService>,
     look: LookService,
@@ -71,6 +73,35 @@ pub struct AkraWorkHost {
 }
 
 impl AkraWorkHost {
+    /// Gateway 가 시작할 때만 연결한다. 저장소 검증이나 원자적 쓰기 없이 일부만 켜지 않는다.
+    pub fn connect_many_projects(
+        &self,
+        enabled: bool,
+        projects: Option<Arc<dyn AkraWorkProjectPort>>,
+    ) -> anyhow::Result<()> {
+        if !enabled {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            self.project_context().is_some() && self.store.many().is_some(),
+            "akra_many_projects_not_connected"
+        );
+        let projects = projects.ok_or_else(|| anyhow::anyhow!("akra_project_resolver_missing"))?;
+        self.many_projects
+            .set(projects)
+            .map_err(|_| anyhow::anyhow!("akra_many_projects_already_connected"))
+    }
+
+    /// 스위치는 고정이지만 맥락 동의는 실행 중에도 바뀐다.
+    pub fn many_projects(&self) -> Option<&Arc<dyn AkraWorkProjectPort>> {
+        let projects = self.many_projects.get()?;
+        self.project_context()?
+            .status()
+            .ok()?
+            .enabled
+            .then_some(projects)
+    }
+
     /// M18 이 시작 전에 한 번 꽂는다. M1 은 port 를 부르거나 동작을 켜지 않는다.
     pub fn connect_project_context(
         &self,
@@ -95,6 +126,7 @@ impl AkraWorkHost {
     ) -> Arc<Self> {
         Arc::new(Self {
             project_context: OnceLock::new(),
+            many_projects: OnceLock::new(),
             store,
             throws,
             look,

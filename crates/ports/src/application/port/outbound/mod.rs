@@ -8,6 +8,7 @@ pub mod agent_backend_port;
 pub mod akra_work_bot_port;
 pub mod akra_work_code_port;
 pub mod akra_work_kernel_port;
+pub mod akra_work_project_port;
 pub mod akra_work_store_port;
 pub mod app_server_prompt_log_port;
 pub mod auxiliary_model_port;
