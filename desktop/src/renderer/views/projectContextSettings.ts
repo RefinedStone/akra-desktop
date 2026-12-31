@@ -4,7 +4,7 @@ import { create } from "zustand";
 
 import { t, type Key } from "../../shared/i18n";
 import {
-  PROJECT_CHANGED, PROJECT_DISABLED, PROJECT_METHODS as methods, READ_STATES, type ClearIndexParams, type ConfigureParams, type ContextStatus,
+  PROJECT_CHANGED, PROJECT_DISABLED, PROJECT_LIST_UNAVAILABLE, PROJECT_METHODS as methods, READ_STATES, type ClearIndexParams, type ConfigureParams, type ContextStatus,
   type ForgetProjectParams, type ListContextResult, type ListedProject, type LockProjectParams, type Project, type SetClaudeParams, type SetReadingParams,
 } from "../../shared/projectContext";
 import { JsonRpcError, type JsonRpcClient } from "../rpc/jsonRpcClient";
@@ -90,6 +90,7 @@ function failureOf(error: unknown, doing: Doing, now: ContextView): ContextView[
   const reason = error instanceof JsonRpcError ? error.message : null;
   if (reason === "project_context_stale") return failure(doing === "turnOn" ? "projectContext.failed.listChanged" : "projectContext.failed.projectChanged");
   if (reason === PROJECT_DISABLED) return failure("projectContext.failed.off");
+  if (reason === PROJECT_LIST_UNAVAILABLE) return failure("projectContext.failed.noList");
   return failure(doing === "turnOn" && !now.unread ? "projectContext.failed.turnOn" : "projectContext.failed.unknown");
 }
 

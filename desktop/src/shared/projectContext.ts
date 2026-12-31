@@ -18,6 +18,8 @@ export const PROJECT_METHODS = {
 } as const;
 export const PROJECT_CHANGED = "akra/project/changed";
 export const PROJECT_DISABLED = "project_context_disabled";
+/** 대화의 목록을 읽지 못해서 켜거나 동의를 받지 않았다. */
+export const PROJECT_LIST_UNAVAILABLE = "project_list_unavailable";
 export const PIECE_KINDS = ["decision", "fact", "method", "state"] as const;
 export const PIECE_STATUSES = ["unchecked", "current", "needsReview", "checking", "sourceMissing"] as const;
 export const SOURCE_KINDS = ["said", "talk", "commit", "pull_request", "file", "document", "web"] as const;

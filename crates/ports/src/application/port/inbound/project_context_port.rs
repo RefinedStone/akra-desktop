@@ -22,6 +22,8 @@ pub const PROJECT_CLEAR_INDEX_METHOD: &str = "akra/project/index/clear";
 /// 알림이다. params 는 `{}` 이다. 설정, 목록, 읽은 만큼이 바뀌었으므로 다시 읽는다. 로컬 접속에만 보낸다.
 pub const PROJECT_CHANGED_NOTIFICATION: &str = "akra/project/changed";
 pub const PROJECT_DISABLED_CODE: &str = "project_context_disabled";
+/// 대화의 목록을 주는 쪽이 답하지 않아서 바꾸지 않았다. 장부와 색인의 오류가 아니다.
+pub const PROJECT_LIST_UNAVAILABLE_CODE: &str = "project_list_unavailable";
 
 pub const PROJECT_METHODS: &[&str] = &[
     PROJECT_STATUS_METHOD,

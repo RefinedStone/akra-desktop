@@ -1,6 +1,7 @@
 import raw from "../../../../tests/fixtures/project_context_contract_v1.json?raw";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { t } from "../../shared/i18n";
 import { PROJECT_CHANGED, PROJECT_DISABLED, PROJECT_METHODS as methods, type ContextStatus, type ListedProject, type ReadProgress } from "../../shared/projectContext";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { type ContextSettings, linkContextSettings, openContextSettings, phaseOf, stopClaudeTalks, useContextLink } from "./projectContextSettings";
@@ -90,6 +91,19 @@ it("reads only the status while off, shows the projects first, and turns on once
   expect(g.sent(methods.configure)).toEqual([{ enabled: true, lockedProjects: ["a"] }]);
   expect(g.view()).toMatchObject({ status: { enabled: true }, picks: null, doing: null, note: null });
   expect(g.view().projects!.map((each) => each.project.locked)).toEqual([true, false, true]);
+});
+
+it("says that the list could not be read when the Gateway refuses to turn on, also when the next list fails", async () => {
+  const g = setup();
+  await settle();
+  g.source.begin();
+  await settle();
+  g.source.pick(["a"], true);
+  const { code, message } = contract.listUnavailable.error;
+  g.answer((method) => { if (method === methods.configure || method === methods.list) throw new JsonRpcError(code, message); });
+  await g.source.turnOn();
+  expect(g.view()).toMatchObject({ status: { enabled: false }, doing: null, note: { failed: true, text: t("projectContext.failed.noList") } });
+  expect([...g.view().picks!]).toEqual(["a"]);
 });
 
 it("asks for Claude Code conversations while choosing, reads the list again, and takes the answer back on cancel", async () => {

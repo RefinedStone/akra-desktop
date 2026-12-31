@@ -1939,7 +1939,10 @@ the Claude Code conversations of this computer after the user agrees to that. Co
 - `akra/project/forget` deletes the pieces and the index of a project. Its conversations are not collected again,
   also after the switch is turned off and on. The conversation with Akra stays, with the text that each answer read.
 - Limits: a ledger or index that cannot be read is an error (`project storage error`), not "off" or an empty list;
-  the Gateway and conversations continue. Archived conversations and `codex exec` runs are not in the list.
+  the Gateway and conversations continue. The list, and so turning context on, needs the Codex server. Just after a
+  Gateway start these requests wait at most 5 seconds for it. If it does not answer, they are refused with
+  `project_list_unavailable` and change nothing. Turning context off does not need it.
+  Archived conversations and `codex exec` runs are not in the list.
   A conversation that the Codex server cannot page (`thread/items/list`) is counted as failed.
   Text that another app, or a turn after its last client left, adds to a conversation that was already read is
   collected when a client opens that conversation again or when the Gateway starts again. Claude Code does not tell the

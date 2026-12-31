@@ -316,6 +316,10 @@ impl ProjectContextPort for ProjectContext {
 
     fn configure(&self, request: ConfigureRequest) -> ContextResult<ContextStatus> {
         let service = self.service()?;
+        // 끄기는 목록을 읽지 않으므로 Codex 가 없어도 곧바로 된다.
+        if request.enabled {
+            self.wait_for_codex();
+        }
         // 바꾸는 동안에는 새 쪽을 읽거나 찾은 프로젝트를 적지 않는다.
         let change = || service.configure(request);
         let answer = self.collect.with_configuration_change(change);
@@ -329,6 +333,10 @@ impl ProjectContextPort for ProjectContext {
 
     fn set_claude(&self, read: bool) -> ContextResult<ContextStatus> {
         let service = self.service()?;
+        // 켜기 전의 답과 거두기는 목록을 읽지 않는다.
+        if read && service.status()?.enabled {
+            self.wait_for_codex();
+        }
         // 그만 읽을 때 읽던 쪽은 버린다.
         let change = || service.set_claude(read);
         let answer = self.collect.with_configuration_change(change);

@@ -443,6 +443,12 @@
       "message": "project_context_stale"
     }
   },
+  "listUnavailable": {
+    "error": {
+      "code": -32000,
+      "message": "project_list_unavailable"
+    }
+  },
   "values": {
     "pieceKind": [
       "decision",

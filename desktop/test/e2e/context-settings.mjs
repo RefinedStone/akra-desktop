@@ -218,6 +218,10 @@ try {
   assert.equal(await at("context-picked").innerText(), `잠글 프로젝트 ${Number(chosen.match(/\d+/)[0]) - 1}개`);
   assert.equal(await at("context-lock-p-same-1").isChecked(), true);
   await shot("ko-wide-light-3-list-changed");
+  refuse = { error: { code: -32000, message: "project_list_unavailable" } };
+  await at("context-turn-on").click();
+  await at("context-note").getByText("대화 목록을 읽지 못해서 바꾸지 않았습니다.").waitFor();
+  await stateIs("꺼짐");
   refuse = { error: { code: -32603, message: "project storage error" } };
   await at("context-turn-on").click();
   await at("context-note").getByText("맥락을 켜지 못했습니다. 아직 꺼져 있습니다.").waitFor();
