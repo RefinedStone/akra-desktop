@@ -293,6 +293,14 @@ const bridge: AkraBridge = {
     onChanged: (listener) => listen<[ZoomFactors, ZoomScope, boolean]>(IPC_CHANNELS.zoomChanged, listener),
     onCommand: (listener) => listen<[ZoomDirection]>(IPC_CHANNELS.zoomCommand, listener),
   },
+  searchModel: {
+    get: () => invoke(IPC_CHANNELS.searchModelGet),
+    download: () => ipcRenderer.send(IPC_CHANNELS.searchModelDownload),
+    stop: () => ipcRenderer.send(IPC_CHANNELS.searchModelStop),
+    discard: () => invoke(IPC_CHANNELS.searchModelDiscard),
+    remove: () => invoke(IPC_CHANNELS.searchModelRemove),
+    onChanged: (listener) => listen(IPC_CHANNELS.searchModelChanged, listener),
+  },
   settings: {
     get: () => invoke(IPC_CHANNELS.settingsGet),
     set: (settings) => invoke(IPC_CHANNELS.settingsSet, settings),

@@ -194,6 +194,7 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     notion: { openExternal: () => undefined },
     dots: { getEnabled: () => Promise.resolve(false), setEnabled: () => Promise.resolve(false), openWindow: () => Promise.resolve(true), takeDraft: () => Promise.resolve(null), reportSeen: () => undefined, onSeen: () => () => undefined, hasWindow: () => Promise.resolve(false), dock: () => undefined, onDock: () => () => undefined, isSendAllowed: () => Promise.resolve(false), allowSend: () => undefined },
     remote: { open: () => undefined, close: () => undefined, send: () => undefined, onMessage: () => () => undefined, onConnectionState: () => () => undefined },
+    searchModel: { get: () => Promise.resolve({ state: "absent", received: 0, total: 0, needed: 0, failure: null }), download: () => undefined, stop: () => undefined, discard: () => Promise.resolve(), remove: () => Promise.resolve(), onChanged: () => () => undefined },
     zoom: { get: () => Promise.resolve({}), step: () => undefined, onChanged: () => () => undefined, onCommand: () => () => undefined },
     isAppFocused: () => Promise.resolve(false),
     settings: { get: () => Promise.resolve(DEFAULT_SETTINGS), set: () => Promise.resolve(DEFAULT_SETTINGS), editors: () => Promise.resolve([]), onChanged: () => () => undefined, onOpen: () => () => undefined, reportWorking: () => undefined, reportTheme: () => undefined, reportReservations: () => undefined, reportUnsaved: () => undefined, reportAttention: () => undefined },

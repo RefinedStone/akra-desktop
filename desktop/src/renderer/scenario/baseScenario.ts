@@ -50,6 +50,7 @@ export const BASE_SCENARIO: ScenarioBase = {
     folderExists: true,
     freeSpace: null,
     "dots.getEnabled": false,
+    "searchModel.get": { state: "absent", received: 0, total: 135_429_554, needed: 335_429_554, failure: null },
     "delegatedChat.state": { enabled: false, active: false, reason: "disabled", revision: 0 },
     "delegatedChat.enabled": false,
     "browser.agent.setActiveThread": undefined,

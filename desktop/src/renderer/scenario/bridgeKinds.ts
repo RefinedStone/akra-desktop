@@ -169,6 +169,7 @@ export const BRIDGE_KINDS = {
     allowSend: "notify",
   },
   zoom: { get: "call", step: "notify", onChanged: "subscribe", onCommand: "subscribe" },
+  searchModel: { get: "call", download: "notify", stop: "notify", discard: "call", remove: "call", onChanged: "subscribe" },
   isAppFocused: "call",
   settings: {
     get: "call",

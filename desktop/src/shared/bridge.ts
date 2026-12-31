@@ -48,6 +48,12 @@ export const IPC_CHANNELS = {
   chooseFolder: "akra:choose-folder",
   folderExists: "akra:folder-exists",
   freeSpace: "akra:free-space",
+  searchModelGet: "akra:search-model-get",
+  searchModelDownload: "akra:search-model-download",
+  searchModelStop: "akra:search-model-stop",
+  searchModelDiscard: "akra:search-model-discard",
+  searchModelRemove: "akra:search-model-remove",
+  searchModelChanged: "akra:search-model-changed",
   openFolder: "akra:open-folder",
   codexAppKnows: "akra:codex-app-knows",
   openCodexThread: "akra:open-codex-thread",
@@ -639,6 +645,30 @@ export type GatewayRestart = "restarted" | "busy" | "external";
 /** 드라이브 하나의 남은 공간(바이트)이다. `drive` 는 Windows 에서 "C:" 이고 다른 운영체제에서는 빈 글이다. */
 export interface FreeSpace { drive: string; free: number }
 
+/** 받지 못한 까닭이다: 연결, 디스크의 자리, 정한 것과 다른 파일, 파일을 적거나 지우지 못함. */
+export type SearchModelFailure = "network" | "space" | "mismatch" | "files";
+/** 이 PC 에 받은 검색 모델이다 (#4664). 수는 바이트이다. */
+export interface SearchModelState {
+  /** `removing` 은 지우기로 했지만 아직 남아 있는 것이다. */
+  readonly state: "absent" | "downloading" | "ready" | "removing";
+  readonly received: number;
+  readonly total: number;
+  /** 받으려면 비어 있어야 하는 디스크이다. */
+  readonly needed: number;
+  readonly failure: SearchModelFailure | null;
+}
+interface SearchModelBridge {
+  get(): Promise<SearchModelState>;
+  /** 정해진 곳에서 정해진 파일만 받는다. 사람이 받겠다고 답한 뒤에만 부른다. 결과는 `onChanged` 로 온다. */
+  download(): void;
+  /** 받던 것을 지운다. */
+  stop(): void;
+  /** 지우기로 했다고 적는다. Gateway 가 모델을 놓으면 `remove` 를 부른다. */
+  discard(): Promise<void>;
+  remove(): Promise<void>;
+  onChanged(listener: (state: SearchModelState) => void): () => void;
+}
+
 export interface AkraBridge {
   readonly diagnostics: DiagnosticsBridge;
   revealStoragePath(request: { path: string; host: "local" }): Promise<void>;
@@ -759,6 +789,7 @@ export interface AkraBridge {
   providerCredentials: ProviderCredentialBridge;
   notion: NotionBridge;
   dots: DotsBridge;
+  searchModel: SearchModelBridge;
   zoom: ZoomBridge;
   /** 이 앱의 창 가운데 하나에 포커스가 있는지 묻는다. 브라우저 패널에 포커스가 있어도 true 이다. */
   isAppFocused(scope?: "window"): Promise<boolean>;
