@@ -103,6 +103,11 @@ pub trait ProjectContextPort: Send + Sync {
     /// 장부에 적힌 프로젝트이다. 잠금과 세대는 지금 값이다. 원본의 목록을 읽지 않으므로 답을 기다리는 사람이 있을 때 쓴다.
     /// 새로 생긴 프로젝트는 `list` 나 모으기가 장부에 적은 뒤에 나온다.
     fn known(&self) -> ContextResult<Vec<Project>>;
+    /// 화면에서 가리는 이름과 폴더이다. 지금 프로젝트라도 잠겼으면 가린다. 꺼져 있어도 답한다: 켜져 있을 때 받은 답에 이름이
+    /// 남아 있다. 기본 구현은 켜져 있을 때만 답하므로 장부가 있는 곳은 다시 쓴다.
+    fn locked_names(&self) -> ContextResult<LockedNames> {
+        Ok(LockedNames::new(&self.known()?, None, &[]))
+    }
     /// 잠금은 M7 이 M4 의 규칙으로 여기와 `lend` 에서만 계산한다. 부르는 쪽은 허용 목록을 만들지 않고 사람이 이번에
     /// 허락한 것만 전한다. 잠기지 않은 프로젝트와 `current_project` 는 허락이 없어도 찾는다.
     /// 찾지 못하는 잠긴 프로젝트의 이름과 폴더는 다른 프로젝트의 글에서도 가려서 준다 (#4692). `find_more` 와 `lend` 도 같다.

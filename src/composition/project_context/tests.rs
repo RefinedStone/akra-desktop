@@ -926,6 +926,24 @@ fn turning_on_waits_for_codex_to_start_and_turning_off_never_does() {
     assert!(!context.status().unwrap().enabled);
 }
 
+/// 끈 뒤에도 앞의 답은 화면에 있다. 가릴 이름은 장부에 남아 있다 (#4705).
+#[test]
+fn a_locked_name_is_still_known_after_context_is_turned_off() {
+    let world = World::new();
+    world.turn_on();
+    world.collected(3);
+    let booking = world.project("sample-booking");
+    let lock = LockRequest {
+        project_id: booking.id,
+        locked: true,
+        expected_generation: booking.generation,
+    };
+    world.context().lock(lock).unwrap();
+    world.context().configure(configure(false)).unwrap();
+    let names = world.context().locked_names().unwrap();
+    assert_eq!(names.mask("sample-booking 의 일"), "(잠긴 프로젝트) 의 일");
+}
+
 /// 물음이 부르는 것이다. 장부만 읽어 바로 답하고, 밖에서 생긴 대화는 그 뒤에 찾는다. 턴이 도는 동안에도 찾는다.
 #[test]
 fn a_question_does_not_wait_for_the_sources_and_new_talks_from_outside_are_found_after_it() {

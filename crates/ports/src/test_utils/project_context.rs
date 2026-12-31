@@ -1,6 +1,6 @@
 //! 후속 봇 이슈가 함께 쓰는 가짜 맥락이다. 운영의 순위, 잠금, 저장 규칙을 대신하지 않는다.
 use crate::application::port::inbound::project_context_port::*;
-use crate::domain::project_context::*;
+use crate::domain::project_context::{locked_names::LockedNames, *};
 use std::sync::Mutex;
 
 #[derive(Default)]
@@ -143,6 +143,11 @@ impl ProjectContextPort for FakeProjectContext {
             .iter()
             .map(|it| it.project.clone())
             .collect())
+    }
+    fn locked_names(&self) -> ContextResult<LockedNames> {
+        let state = self.state.lock().unwrap();
+        state.reads("known")?;
+        Ok(state.listed.locked_names(None, &[]))
     }
     fn find_more(&self, request: FindRequest) -> ContextResult<FindResponse> {
         let found = self.find(request)?;
