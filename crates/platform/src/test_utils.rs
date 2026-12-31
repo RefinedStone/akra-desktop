@@ -224,7 +224,7 @@ mod tests {
         };
         let select = crate::configuration::akra_home_dir;
         let own = user.join("own");
-        let is_own = std::env::var_os("AKRA_HOME").is_some_and(|home| own == PathBuf::from(home));
+        let is_own = std::env::var_os("AKRA_HOME").is_some_and(|home| own == home);
         assert_eq!(select().ok(), is_own.then(|| own.clone()));
         install_test_runtime_roots();
         let test_home = unit_test_user_home().unwrap().unwrap();
