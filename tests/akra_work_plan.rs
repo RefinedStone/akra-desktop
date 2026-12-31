@@ -1934,6 +1934,7 @@ fn heard_as(world: &World, speech: &str, answer: Option<(&str, &str)>) -> String
         repository: Ok(repository),
         budget,
         past: past.map(|context| context as Arc<dyn ProjectContextPort>),
+        later: Arc::new(|| ()),
     };
     ListenService::new(db, ears.clone(), ears.clone())
         .drain(

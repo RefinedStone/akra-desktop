@@ -311,6 +311,7 @@ fn decide(past: &ProjectContextService, id: &str, ask: &str, text: &str) {
     past.put_piece(PutPieceRequest {
         piece,
         covers: None,
+        current_project: None,
         expected_generation: 4,
     })
     .unwrap();

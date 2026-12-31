@@ -97,6 +97,7 @@ fn put(piece: Piece) -> PutPieceRequest {
     PutPieceRequest {
         piece,
         covers: None,
+        current_project: None,
         expected_generation: 3,
     }
 }

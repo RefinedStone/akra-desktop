@@ -1112,6 +1112,16 @@ fn real<const TALKS: usize>(
     projects: impl Fn() -> Vec<ListedProject> + Send + Sync + 'static,
     talks: [(&'static str, &'static str, String); TALKS],
 ) -> Arc<ProjectContextService> {
+    real_read(home, projects, talks, || ())
+}
+
+/// 원본을 읽을 때마다 `reads` 를 먼저 한다.
+fn real_read<const TALKS: usize>(
+    home: &std::path::Path,
+    projects: impl Fn() -> Vec<ListedProject> + Send + Sync + 'static,
+    talks: [(&'static str, &'static str, String); TALKS],
+    reads: impl Fn() + Send + Sync + 'static,
+) -> Arc<ProjectContextService> {
     let index = Arc::new(SqliteTalkIndex::open(home).unwrap());
     let originals = talks.clone();
     let past = Arc::new(ProjectContextService::new(
@@ -1121,6 +1131,7 @@ fn real<const TALKS: usize>(
         ContextInputs {
             now_ms: Box::new(|| SEEN),
             source: Box::new(move |project, kind, address| {
+                reads();
                 if kind == SourceKind::Said {
                     let (text, version) = (None, None);
                     return Ok(Some(Source { text, version }));
@@ -1544,6 +1555,85 @@ fn a_question_does_not_wait_for_a_list_that_is_being_read() {
         assert_eq!(listing.join().unwrap().unwrap().projects.len(), 3);
         std::fs::remove_dir_all(home).unwrap();
     });
+}
+
+/// 인용한 말의 원본이 아주 길다. 확인이 늦어도 다음 물음은 기록을 받고, 출처는 답의 뒤에 온다 (#4720). 확인하는 사이에
+/// 잠그거나 잊으면 적지 않는다.
+#[test]
+fn a_slow_source_neither_stops_the_next_question_nor_gets_lost() {
+    type Change = fn(&ProjectContextService);
+    let changes: [Option<Change>; 3] = [
+        None,
+        Some(|past| lock_keycap(past, true)),
+        Some(|past| hide_keycap(past, true)),
+    ];
+    for change in changes {
+        setup(|db, bot| {
+            let home = std::env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(format!("listen-slow-{:x}", rand::random::<u64>()));
+            std::fs::create_dir(&home).unwrap();
+            let quote = "키캡 결제는 주문서를 먼저 저장하기로 했다";
+            let talks = [(KEYCAP, "talk-1", format!("{quote}. 끊겨도 남는다."))];
+            let (release, held) = channel::<()>();
+            let held = Mutex::new(held);
+            // 놓을 때까지 원본의 모든 읽기가 멈춘다.
+            let past = real_read(&home, projects, talks, move || {
+                let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(20));
+            });
+            let service = ListenService::new(db.clone(), bot.clone(), bot.clone());
+            let (told_later, later) = channel();
+            let told_later = Mutex::new(told_later);
+            let mut context = context(Some(past.clone()));
+            context.later = Arc::new(move || told_later.lock().unwrap().send(()).unwrap());
+            for number in [1, 4] {
+                say(&db, "결제 저장은 어떻게 하기로 했지?");
+                let keep = kept("fact", "", quote, "t1", "");
+                *bot.outputs.lock().unwrap() =
+                    vec![json!([told(&[number], "reply", &["t1"], "p2", keep)])];
+                let wait = Duration::from_secs(1);
+                let quiet = AtomicBool::new(false);
+                service.drain(&context, &quiet, wait, || 2, || ()).unwrap();
+            }
+            let answers = akra(&db).0;
+            assert_eq!(answers.len(), 2);
+            for answer in &answers {
+                assert_eq!(
+                    answer.text,
+                    "들었습니다\n답의 출처는 아직 확인하고 있습니다. 끝나면 이어서 알립니다."
+                );
+                assert!(answer.read_pieces.is_empty());
+            }
+            assert!(bot.requests.lock().unwrap()[1].contains("끊겨도 남는다"));
+            if let Some(change) = change {
+                change(&past);
+            }
+            drop(release);
+            for _ in 0..2 {
+                later.recv_timeout(Duration::from_secs(20)).unwrap();
+            }
+            let notes = akra(&db).1.into_iter();
+            let notes: Vec<_> = notes.filter(|it| it.text.starts_with("앞의 답")).collect();
+            assert_eq!(notes.len(), 2);
+            let pieces = past.list().unwrap().pieces;
+            for note in notes {
+                if change.is_some() {
+                    assert_eq!(note.text, "앞의 답의 출처를 확인하지 못했습니다.");
+                    assert!(note.read_pieces.is_empty() && pieces.is_empty());
+                    continue;
+                }
+                assert_eq!(note.text, "앞의 답의 출처를 확인했습니다.");
+                assert_eq!(note.read_pieces.len(), 1);
+                assert_eq!(note.read_pieces[0].text, quote);
+                // 같은 문장을 두 번 인용해도 조각은 하나이다.
+                assert_eq!(note.read_pieces[0].piece_id, pieces[0].piece.id);
+                assert_eq!(pieces.len(), 1);
+            }
+            drop((context, service, past));
+            let _ = std::fs::remove_dir_all(home);
+        });
+    }
 }
 
 /// 사람의 말 전체와 같지 않은 답에는 그 봇이 본 프로젝트를 모두 남긴다. 인용했는지는 묻지 않는다 (#4637). 지금 프로젝트의 이름만 받았으면

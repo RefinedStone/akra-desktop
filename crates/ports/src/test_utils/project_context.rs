@@ -369,6 +369,7 @@ mod tests {
         let put = PutPieceRequest {
             piece,
             covers: Some(reference.piece_id.clone()),
+            current_project: None,
             expected_generation: 0,
         };
         let pin = |pinned| {

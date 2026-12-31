@@ -214,6 +214,10 @@ impl AkraWorkHost {
             repository,
             budget: self.work_budget(),
             past: self.project_context().cloned(),
+            later: {
+                let changes = self.changes.clone();
+                Arc::new(move || changes.send_replace(()))
+            },
         }
     }
 }

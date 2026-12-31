@@ -7,13 +7,15 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
+use std::ops::RangeFrom;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    AppServerThreadTranscript, MAX_PAGES, PAGE_LIMIT, connect_for, fragment_from_item, request,
+    AppServerThreadTranscript, MAX_PAGES, PAGE_LIMIT, Upstream, connect_for, fragment_from_item,
+    request,
 };
 use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPort;
 use crate::application::port::outbound::thread_transcript_port::{
@@ -53,6 +55,16 @@ impl TalkSourcePort for AppServerThreadTranscript {
 
     fn talk_after(&self, talk_id: &str, position: Option<&str>) -> Result<TalkPage> {
         block_on(read_talk_after(self.upstream.as_ref(), talk_id, position))
+    }
+
+    /// 긴 대화에서도 쪽을 넘기지 않는다.
+    fn item_text(
+        &self,
+        talk_id: &str,
+        item_id: &str,
+        _go_on: &dyn Fn() -> bool,
+    ) -> Result<Option<String>> {
+        block_on(read_item(self.upstream.as_ref(), talk_id, item_id))
     }
 }
 
@@ -197,6 +209,69 @@ async fn read_talk_after(
             .transpose()?,
         more,
     })
+}
+
+/// 아이템의 id 에 턴의 id 가 있으므로 그 턴에서 바로 읽는다. 맡긴 일의 대화는 `read_talk_after` 처럼 주지 않는다.
+async fn read_item(
+    upstream: &dyn GatewayUpstreamPort,
+    talk_id: &str,
+    id: &str,
+) -> Result<Option<String>> {
+    let [turn, item]: [String; 2] = serde_json::from_str(id).context("invalid talk item id")?;
+    let mut websocket = connect_for(upstream, CLIENT, true).await?;
+    let mut calls = 2..;
+    let is_it = |entry: &Value| item_id(entry).is_ok_and(|it| it == id);
+    // 사람의 말이 없는 대화도 있다. 그때는 찾는 말까지만 본다.
+    let first_or_it = |entry: &Value| is_message_of_user(entry) || is_it(entry);
+    let first = find_entry(&mut websocket, &mut calls, talk_id, None, first_or_it).await?;
+    let Some(first) = first.filter(|it| !starts_with_handed_work(it)) else {
+        return Ok(None);
+    };
+    if is_it(&first) {
+        return Ok(said(&first, id).map(|it| it.text));
+    }
+    let params = json!({
+        "threadId": talk_id, "turnId": turn, "itemIds": [item], "deferImages": true
+    });
+    let call = calls.next().context("no request id is left")?;
+    let entry = match request(&mut websocket, call, "thread/items/read", params).await {
+        Ok(read) => read["data"].get(0).cloned(),
+        // 옛 Codex 에는 이 요청이 없다. 그 턴의 쪽만 넘긴다.
+        Err(_) => find_entry(&mut websocket, &mut calls, talk_id, Some(&turn), is_it).await?,
+    };
+    let _ = websocket.close(None).await;
+    Ok(entry.and_then(|entry| said(&entry, id)).map(|it| it.text))
+}
+
+/// 오래된 것부터 보다가 찾으면 멈춘다. `turn` 이 있으면 그 턴만 본다.
+async fn find_entry(
+    websocket: &mut Upstream,
+    calls: &mut RangeFrom<u64>,
+    talk_id: &str,
+    turn: Option<&str>,
+    wanted: impl Fn(&Value) -> bool,
+) -> Result<Option<Value>> {
+    let mut cursor: Option<String> = None;
+    for call in calls {
+        let params = json!({
+            "threadId": talk_id, "turnId": turn, "limit": PAGE_LIMIT, "sortDirection": "asc", "deferImages": true, "cursor": cursor
+        });
+        let page = request(websocket, call, "thread/items/list", params).await?;
+        let mut entries = page["data"]
+            .as_array()
+            .context("invalid talk item list")?
+            .iter();
+        if let Some(entry) = entries.find(|entry| wanted(entry)) {
+            return Ok(Some(entry.clone()));
+        }
+        let next = text_of(&page["nextCursor"]);
+        ensure!(next.is_none() || next != cursor, "repeated talk cursor");
+        if next.is_none() {
+            break;
+        }
+        cursor = next;
+    }
+    Ok(None)
 }
 
 fn is_message_of_user(entry: &Value) -> bool {

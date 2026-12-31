@@ -279,6 +279,7 @@
           "pinned": false
         },
         "covers": "piece-0",
+        "currentProject": "p-example",
         "expectedGeneration": 0
       },
       "result": {

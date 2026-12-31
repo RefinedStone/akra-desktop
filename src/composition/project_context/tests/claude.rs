@@ -19,6 +19,7 @@ pub(super) struct Claude {
     opened: AtomicUsize,
     opening: Gate,
     reads: AtomicUsize,
+    reading: Gate,
 }
 
 impl Claude {
@@ -34,6 +35,7 @@ impl Claude {
             opened: AtomicUsize::default(),
             opening: Gate::default(),
             reads: AtomicUsize::default(),
+            reading: Gate::default(),
         }
     }
 
@@ -77,7 +79,9 @@ impl TalkSourcePort for Claude {
 
     fn talk_after(&self, talk_id: &str, position: Option<&str>) -> Result<TalkPage> {
         self.reads.fetch_add(1, Ordering::SeqCst);
-        self.talks.talk_after(talk_id, position)
+        let page = self.talks.talk_after(talk_id, position);
+        pass(&self.reading);
+        page
     }
 }
 
@@ -158,6 +162,29 @@ fn an_answer_before_turning_on_shows_the_projects_first_and_reads_them_after() {
     // 답이 가리킨 원본을 연다.
     let put = world.context().put_piece(quote(&world)).unwrap();
     assert_eq!(put.text, TERRACE);
+}
+
+/// 인용을 확인하는 사이에 동의를 거두면 이미 읽은 글도 적지 않는다.
+#[test]
+fn a_quote_is_dropped_when_the_person_stops_the_reading_meanwhile() {
+    let world = world();
+    world.context().set_claude(true).unwrap();
+    world.turn_on();
+    world.collected(5);
+    let request = quote(&world);
+    let (reading, release) = hold(&world.claude.reading);
+    let context = world.context();
+    let putting = std::thread::spawn(move || context.put_piece(request));
+    reading.recv_timeout(LONG).unwrap();
+    let asked = Instant::now();
+    assert!(!world.context().set_claude(false).unwrap().claude_talks);
+    assert!(asked.elapsed() < PROMPT);
+    drop(release);
+    assert_eq!(
+        putting.join().unwrap().unwrap_err(),
+        ProjectContextError::Stale
+    );
+    assert!(world.context().list().unwrap().pieces.is_empty());
 }
 
 #[test]
