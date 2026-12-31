@@ -42,9 +42,9 @@ export function connectContext(client: Pick<JsonRpcClient, "requestBounded" | "o
     if (!snapshot?.stale) publish(snapshot ? { ...snapshot, stale: true } : undefined);
   }
   async function read(): Promise<void> {
-    clearTimeout(again);
     while (dirty && !stopped) {
       dirty = false;
+      clearTimeout(again);
       try {
         const { enabled } = await request<ContextStatus>(methods.status, {});
         publish(enabled ? await request<ListContextResult>(methods.list, {}) : null);
