@@ -6,7 +6,7 @@ use crate::application::port::inbound::project_context_port::{
 use crate::application::port::outbound::project_context_store_port::{
     ProjectContextStoreError, ProjectContextStorePort,
 };
-use crate::application::port::outbound::project_places_port::ProjectPlacesPort;
+use crate::application::port::outbound::project_places_port::{FoundProject, ProjectPlacesPort};
 use crate::application::port::outbound::talk_index_port::TalkIndexPort;
 use crate::application::port::outbound::thread_transcript_port::{Talk, TalkPage, TalkSourcePort};
 use crate::domain::issue_masking::IssueTextField;
@@ -749,18 +749,25 @@ impl ProjectContextCollectService {
         let markers = self.store.forgotten().map_err(storage)?;
         // A folder or an identity that was forgotten wins over every project that has it.
         let found = found.into_iter().map(|it| {
-            let is_it =
-                |id| it.old_ids.contains(id) || it.candidates.contains(id) || it.project.id == *id;
+            let is_it = |id: &String| it.old_ids.contains(id) || it.project.id == *id;
             let gone = markers.iter().any(|marker| is_it(&marker.project_id));
-            // Locked from the start: nobody can say later which lock of the candidates it had to follow.
-            let new = || Project {
-                locked: !it.candidates.is_empty(),
-                ..it.project.clone()
-            };
-            let project = known(&saved, &it.project).cloned().unwrap_or_else(new);
-            let project = (!gone).then_some(project);
+            // The marker has no path. When the repository is gone, its forgotten talks still tell the folder.
+            let mut here = talks
+                .iter()
+                .filter(|(_, talk)| it.candidates.is_some() && it.folders.contains(&talk.cwd));
+            let gone = gone
+                || here.any(|(source, talk)| {
+                    let key = source_key(self.sources[*source].provider, &talk.id);
+                    markers
+                        .iter()
+                        .any(|marker| marker.source_ids.contains(&key))
+                });
+            let project = known(&saved, &it.project).unwrap_or(&it.project);
+            let project = (!gone).then(|| project.clone());
             (it, project)
         });
+        let own: Vec<_> = found.collect();
+        let found = own.iter().map(|it| (&it.0, owner(&saved, &own, it)));
         let found: Vec<_> = found.collect();
         let checkpoints = self.index.checkpoints().map_err(storage)?;
         let mut checkpoints: BTreeMap<_, _> = checkpoints
@@ -791,7 +798,9 @@ impl ProjectContextCollectService {
             }
             let here = here.filter(|_| owner.is_some_and(|owner| owner.id == project.id));
             let places = here.map_or_else(Vec::new, |(it, _)| learned(&project, &it.project));
-            let unclear = here.is_some_and(|(it, _)| !it.candidates.is_empty());
+            let here = here.filter(|(it, _)| it.project.id == project.id);
+            let candidates = here.and_then(|(it, _)| it.candidates.as_ref());
+            let unclear = candidates.is_some_and(|same| same.len() > 1);
             entries.push(Entry {
                 source,
                 talk,
@@ -915,6 +924,53 @@ fn known<'a>(saved: &'a [Project], found: &Project) -> Option<&'a Project> {
     let first = first.or_else(|| saved.iter().find(same_id));
     let first = first.or_else(|| saved.iter().find(moved));
     first.or_else(|| saved.iter().find(same_path))
+}
+
+/// Who has the talks of a folder. `own` pairs each found project with the project of its folder itself, or with nothing when a
+/// person forgot that folder. A folder that is no longer a repository may be the rest of a removed worktree. The lock of the
+/// folder itself comes first. Then it follows the repositories with its address: a forgotten one, then a locked one. With two
+/// or more nobody knows which one it was, so it is locked from the start.
+fn owner(
+    saved: &[Project],
+    own: &[(FoundProject, Option<Project>)],
+    (it, project): &(FoundProject, Option<Project>),
+) -> Option<Project> {
+    let mut project = project.as_ref()?;
+    let candidates = it.candidates.as_ref().filter(|_| !project.locked);
+    let Some(candidates) = candidates else {
+        return Some(project.clone());
+    };
+    // What the person already sees in the list keeps its talks, but not when the other one is locked.
+    let is_saved = |project: &Project| saved.iter().any(|old| old.id == project.id);
+    let wins = |other: &Project, project: &Project| other.locked || !is_saved(project);
+    // A folder inside a repository that the ledger knows and that is gone too.
+    let inside = |place: &ProjectPlace| match place {
+        ProjectPlace::Repository { workspace, .. } => {
+            let mut places = it.project.places.iter();
+            places.any(|own| Path::new(place_path(own)).starts_with(workspace))
+        }
+        ProjectPlace::Folder { .. } => false,
+    };
+    let around = saved.iter().filter(|old| old.places.iter().any(inside));
+    if let Some(around) = around.max_by_key(|old| old.locked)
+        && wins(around, project)
+    {
+        project = around;
+    }
+    if project.locked || candidates.is_empty() {
+        return Some(project.clone());
+    }
+    let is_same = |other: &Project| candidates.contains(&other.id);
+    let same = own.iter().filter(|(other, _)| is_same(&other.project));
+    let same: Option<Vec<_>> = same.map(|(_, project)| project.as_ref()).collect();
+    match &*same? {
+        [only] if wins(only, project) => Some((*only).clone()),
+        [_] => Some(project.clone()),
+        _ => Some(Project {
+            locked: !is_saved(project),
+            ..project.clone()
+        }),
+    }
 }
 
 /// The identity of a repository that was known by its path only, or another path of a known identity. Another repository at a
