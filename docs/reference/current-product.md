@@ -1294,10 +1294,12 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   then waits for a person. When the version cannot be read, the call goes on, and an older Codex refuses the settings
   that Akra sends. Ordinary conversations have no such minimum.
 - The bots of Akra do not get the user's global `AGENTS.md` or `AGENTS.override.md`, or `instructions` and
-  `model_instructions_file` of the Codex config. They get the base text that the installed Codex has for the answering
-  model (`codex debug models`) and today's local date. If Akra cannot read that text, it sends its own short one. Codex
-  can leave out the two global files from 0.179.0. With an older Codex and such a file that is not empty, the bots wait,
-  and the screen asks for 0.179.0. The read-only delegation and the issue arbiter still get the global files.
+  `model_instructions_file` of the Codex config. When one of the four is set, or Akra cannot tell, the bots start
+  isolated: they get the base text that the installed Codex has for the answering model (`codex debug models`) and
+  today's local date. If Akra cannot read that text, it sends its own short one. Isolated bots can ask the person more
+  questions in planning (#4691). When none of the four is set, the request stays as it is. Codex can leave out the two
+  global files from 0.179.0. With an older Codex and such a file that is not empty, the bots wait, and the screen asks
+  for 0.179.0. The read-only delegation and the issue arbiter still get the global files.
 - Planning (plan 65 C6, #4451): a work that the listener starts from speech is planned by Codex. It only reads, so it
   runs when Codex is on in the engine settings and needs no `cycle-enabled` file. The plan writes the decisions, the
   questions and the sheet. What the code can answer is explored in the base branch of the work, also while a question
