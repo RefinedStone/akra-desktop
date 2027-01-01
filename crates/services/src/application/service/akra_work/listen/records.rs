@@ -1,6 +1,8 @@
 //! 듣는 봇에게 지난 기록을 함께 준다 (plan 65 §4.4, #4568). 무엇을 찾고 무엇이 잠겼는지는 `ProjectContextPort` 가 정하고
 //! 여기서 계산하지 않는다. 봇은 준 것만 인용하고, port 가 받은 문장만 출처로 남는다.
 mod evidence;
+#[cfg(test)]
+mod late_tests;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
@@ -745,16 +747,35 @@ impl Late {
         self.pending.is_some()
     }
 
-    pub(super) fn defer(&mut self, said: &mut Said, mut shown: Projects) {
-        // 이미 있던 같은 문장을 돌려받으면 그 문장을 쓴 봇의 다른 출처도 있다.
-        for piece in &said.read_pieces {
-            shown.extend(shown_by(&piece.project_id, &piece.piece_id));
-        }
+    pub(super) fn defer(&mut self, said: &mut Said, shown: Projects) {
         self.pending = Some(PendingReply {
             text: std::mem::replace(&mut said.text, WAITING.into()),
             read: std::mem::take(&mut said.read_pieces),
             shown,
         });
+    }
+
+    /// 봇의 종합 답은 본 프로젝트를 모두 확인해야 한다. 먼저 적힌 인용은 늦은 인용과 똑같이
+    /// 조각마다 따로 검사한다. 같은 문장이 이미 있으면 그 조각의 작성자가 본 곳도 검사한다.
+    fn restore(
+        &mut self,
+        known: &[Project],
+        now: Option<&String>,
+        kept: &mut Kept,
+    ) -> Option<String> {
+        let pending = self.pending.take()?;
+        if !self.visible(known, pending.shown, now) {
+            kept.refused_quote = true;
+        }
+        for piece in pending.read {
+            let seen = shown_by(&piece.project_id, &piece.piece_id).collect();
+            if self.visible(known, seen, now) {
+                kept.read.push(piece);
+            } else {
+                kept.refused_quote = true;
+            }
+        }
+        Some(pending.text)
     }
 
     fn visible(&self, known: &[Project], seen: Projects, now: Option<&String>) -> bool {
@@ -1006,15 +1027,7 @@ impl Reader {
                 refused_quote: late.refused_quote,
                 ..Kept::default()
             };
-            let mut reply = None;
-            if let Some(pending) = late.pending.take() {
-                if late.visible(&known, pending.shown, now.as_ref()) {
-                    kept.read = pending.read;
-                    reply = Some(pending.text);
-                } else {
-                    kept.refused_quote = true;
-                }
-            }
+            let reply = late.restore(&known, now.as_ref(), &mut kept);
             for (asked, put) in late.asked.iter().zip(puts) {
                 let told = match &put {
                     Ok(it) if asked.quoted => shown_by(&it.project_id, &it.id).collect(),
