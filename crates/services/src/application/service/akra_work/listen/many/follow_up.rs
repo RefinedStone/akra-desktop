@@ -11,6 +11,7 @@ pub(in super::super) struct Question {
     pub(super) owner: ProjectKey,
     speech: String,
     answer: String,
+    proposed: bool,
     saw: Projects,
     generations: BTreeSet<ProjectKey>,
 }
@@ -74,7 +75,7 @@ impl Question {
         let original = &self.original.text;
         !clauses::asks_status(&original.to_lowercase())
             && (clauses::request(original) || !original.trim_end().ends_with(['?', '？']))
-            && proposal(&self.answer)
+            && self.proposed
     }
 
     pub(super) fn accepts(&self, turn: &Turn, input: &Input) -> bool {
@@ -122,31 +123,84 @@ impl Question {
     }
 }
 
-/// 기록을 더 볼지 묻는 말에도 "네"라고 답할 수 있다. 변경을 제안한 물음만 기획으로 잇는다.
+/// 짧은 동의로 시작할 수 있는 것은 실제로 물은 변경 하나뿐이다.
+/// "기획을 시작하기 전에 기록을 검색할까요?"에서 앞부분은 동의할 대상이 아니다.
 pub(super) fn proposal(question: &str) -> bool {
-    let text = question.trim_end().to_lowercase();
-    text.ends_with(['?', '？'])
-        && [
-            "기획할까",
-            "기획해 드릴까",
-            "기획해드릴까",
-            "기획해도 될까",
-            "기획을 진행할까",
-            "기획해 볼까",
-            "기획해볼까",
-            "기획을 시작",
-            "넣을까",
-            "추가할까",
-            "만들까",
-            "바꿀까",
-            "고칠까",
-            "구현할까",
-            "shall i plan ",
-            "should i plan ",
-            "to plan ",
-        ]
-        .iter()
-        .any(|phrase| text.contains(phrase))
+    let text = question.trim().to_lowercase();
+    let Some(action) = text.strip_suffix(['?', '？']).map(str::trim_end) else {
+        return false;
+    };
+    if action.contains(['?', '？'])
+        || clauses::negative(action)
+        || clauses::conditional(action)
+        || action
+            .split_whitespace()
+            .any(|word| matches!(word, "or" | "instead"))
+    {
+        return false;
+    }
+    if let Some(stem) = action
+        .strip_suffix("까요")
+        .or_else(|| action.strip_suffix("까"))
+    {
+        return korean_proposal(stem);
+    }
+    let last = action
+        .rsplit(['.', '。', '!', '！'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    [
+        "shall i plan ",
+        "should i plan ",
+        "would you like me to plan ",
+        "do you want me to plan ",
+    ]
+    .iter()
+    .any(|opening| last.starts_with(opening))
+}
+
+// "찾아볼까요, 기획할까요?"처럼 둘 중에 고르거나 내용을 더 물으면 "네"만으로는 부족하다.
+fn korean_proposal(stem: &str) -> bool {
+    if [
+        "까요",
+        "까,",
+        "아니면",
+        "또는",
+        "혹은",
+        "어떤",
+        "어느",
+        "어떻게",
+        "어디",
+        "언제",
+        "무엇",
+        "뭘",
+        "몇 ",
+    ]
+    .iter()
+    .any(|marker| stem.contains(marker))
+    {
+        return false;
+    }
+    [
+        "기획할",
+        "기획해 드릴",
+        "기획해드릴",
+        "기획해도 될",
+        "기획을 진행할",
+        "기획해 볼",
+        "기획해볼",
+        "기획을 시작할",
+        "기획을 시작해도 될",
+        "넣을",
+        "추가할",
+        "만들",
+        "바꿀",
+        "고칠",
+        "구현할",
+    ]
+    .iter()
+    .any(|ending| stem.ends_with(ending))
 }
 
 // 확인에 새 부탁이나 부정이 섞이면 모델의 continues만으로 앞의 일을 시작하지 않는다.
@@ -218,14 +272,13 @@ fn separate(clauses: &[Clause], part: &SpeechPart, owner: &str) -> bool {
 }
 
 impl Hearing<'_> {
-    /// 일 없이 되물은 것에 대한 "네"는 카드에 우연히 같은 보기가 있어도 그 결정의 답이 아니다.
+    /// 검색 동의도 다른 카드의 결정에 쓸 수 없다. 모델이 연결을 놓쳤을 때도 같다.
     pub(super) fn confirms_question(&self, part: &SpeechPart, turn: &Turn, input: &Input) -> bool {
         turn.continues
             || (input.before.is_some()
                 && part.id.number == self.numbers[0]
                 && part.id.order == 1
-                && confirmation(&turn.text)
-                && self.question.as_ref().is_some_and(Question::offers_change))
+                && confirmation(&turn.text))
     }
 
     pub(super) fn valid_plan(
@@ -379,6 +432,8 @@ impl Hearing<'_> {
             return None;
         }
         let answer = asked_text(original, clause, turn, owner)?;
+        // Asking에서 남기는 물음은 confirm의 고정 문구다. 프로젝트 이름은 해석하지 않는다.
+        let proposed = original.state == PartState::Asking || proposal(&answer);
         let mut saw = heard.input.shown();
         saw.insert(owner.id.clone());
         for c in clauses
@@ -405,6 +460,7 @@ impl Hearing<'_> {
             owner: key(owner),
             speech,
             answer,
+            proposed,
             saw,
             generations,
         })
