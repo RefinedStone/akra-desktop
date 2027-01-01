@@ -63,14 +63,19 @@ impl EngineSettingsHostPort for EngineSettingsService {
     fn read(&self) -> anyhow::Result<EnginesResponse> {
         let (mut settings, generation) = self.current()?;
         let before = settings.clone();
-        if let Some(choice) = settings.plan.as_ref()
-            && matches!(self.models.supports(choice), Ok(false))
+        let choices: Vec<_> = settings
+            .plan
+            .iter()
+            .chain(settings.stages.values())
+            .collect();
+        if !choices.is_empty()
+            && let Ok(missing) = self.models.unsupported(&choices)
         {
-            settings.plan = None;
+            settings.plan = settings.plan.filter(|choice| !missing.contains(choice));
+            settings
+                .stages
+                .retain(|_, choice| !missing.contains(choice));
         }
-        settings
-            .stages
-            .retain(|_, choice| !matches!(self.models.supports(choice), Ok(false)));
         if settings != before {
             // A confirmed missing choice reverts to Auto. A temporary catalog
             // failure retains the saved choice so revocation never needs a model read.
@@ -126,16 +131,18 @@ impl EngineSettingsHostPort for EngineSettingsService {
         let changed = settings.stages.iter().filter_map(|(role, choice)| {
             (before.stages.get(role) != Some(choice)).then_some(choice)
         });
-        for choice in settings
+        let choices: Vec<_> = settings
             .plan
             .iter()
             .filter(|_| settings.plan != before.plan)
             .chain(changed)
-        {
+            .collect();
+        if !choices.is_empty() {
             anyhow::ensure!(
                 self.models
-                    .supports(choice)
-                    .map_err(|_| anyhow::anyhow!("model catalog unavailable"))?,
+                    .unsupported(&choices)
+                    .map_err(|_| anyhow::anyhow!("model catalog unavailable"))?
+                    .is_empty(),
                 "model or effort is unavailable"
             );
         }
@@ -188,6 +195,45 @@ mod tests {
             Ok(())
         }
     }
+    #[test]
+    fn a_catalog_outage_uses_one_request_and_does_not_block_revocation() {
+        use crate::domain::akra_work::attempt::Role;
+        struct Outage(std::sync::atomic::AtomicUsize);
+        impl EngineModelCatalogPort for Outage {
+            fn supports(&self, _: &ModelChoice) -> anyhow::Result<bool> {
+                panic!("must not open a session for each choice")
+            }
+            fn unsupported(&self, choices: &[&ModelChoice]) -> anyhow::Result<Vec<ModelChoice>> {
+                assert_eq!(choices.len(), 5);
+                self.0.fetch_add(1, Ordering::SeqCst);
+                anyhow::bail!("catalog timeout")
+            }
+        }
+        let catalog = Arc::new(Outage(Default::default()));
+        let store = Arc::new(Memory::default());
+        let choice = ModelChoice {
+            model: "model".into(),
+            effort: "high".into(),
+        };
+        let saved = EngineSettings {
+            on: vec![Engine::Codex],
+            plan: Some(choice.clone()),
+            stages: [Role::Build, Role::Review, Role::Split, Role::Explore]
+                .into_iter()
+                .map(|role| (role, choice.clone()))
+                .collect(),
+            ..Default::default()
+        };
+        store.save(&saved).unwrap();
+        let service = EngineSettingsService::new(store.clone(), catalog.clone(), None);
+        assert_eq!(service.read().unwrap().settings, saved);
+        let mut off = saved.clone();
+        off.on.clear();
+        service.update(request(off.clone(), Some(saved))).unwrap();
+        assert_eq!(store.load(), off);
+        assert_eq!(catalog.0.load(Ordering::SeqCst), 1);
+    }
+
     #[test]
     fn stage_retirement_is_selective_and_persistent() {
         use crate::domain::akra_work::attempt::Role;

@@ -152,6 +152,20 @@ pub trait EngineModelCatalogPort: Send + Sync {
         &self,
         choice: &crate::domain::akra_work::engine::ModelChoice,
     ) -> anyhow::Result<bool>;
+
+    /// Check all settings against one catalog. Remote adapters must share one deadline.
+    fn unsupported(
+        &self,
+        choices: &[&crate::domain::akra_work::engine::ModelChoice],
+    ) -> anyhow::Result<Vec<crate::domain::akra_work::engine::ModelChoice>> {
+        let mut missing = Vec::new();
+        for &choice in choices {
+            if !self.supports(choice)? {
+                missing.push(choice.clone());
+            }
+        }
+        Ok(missing)
+    }
 }
 
 #[cfg(test)]
