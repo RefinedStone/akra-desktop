@@ -82,6 +82,45 @@ fn slices(text: &str) -> Vec<&str> {
     result
 }
 
+/// 분명한 대상 정정만 안내로 바꾼다. 문장 전체를 맞춰서 인용, 물음, 금지, 새 부탁은 끌어오지 않는다.
+fn corrects_project(text: &str) -> bool {
+    let words = text
+        .trim_end_matches(['.', '!', '。', '！', ','])
+        .trim_end();
+    let words = words.strip_prefix("아니 ").unwrap_or(words);
+    let Some(rest) = ["그건 ", "그거 ", "그 일은 ", "그것은 "]
+        .iter()
+        .find_map(|prefix| words.strip_prefix(prefix))
+        .and_then(|it| it.trim_start().strip_prefix("다른 프로젝트"))
+    else {
+        return false;
+    };
+    matches!(
+        rest,
+        "" | "야" | "예요" | "입니다" | "의 일이야" | "의 일입니다"
+    )
+}
+
+/// 같은 입력에서 원문과 번호를 대조한 절들이다. 쉼표 앞의 ‘아니’도 바로 뒤가 정정일 때만 함께 안내한다.
+/// 후속 ‘네’가 화면에 나오지도 않은 기록 선택 물음으로 이어지지 않도록 기억하기 전에 처리한다.
+pub(super) fn corrections(turns: &mut BTreeMap<PartId, Turn>) {
+    let mut prefix: Option<(&PartId, &mut Turn)> = None;
+    for (id, turn) in turns {
+        if turn.action == Action::Correct && (quoted(&turn.text) || negative(&turn.text)) {
+            turn.action = Action::Skip;
+        } else if corrects_project(&turn.text) {
+            turn.action = Action::Correct;
+            if let Some((before, no)) = prefix.take()
+                && before.number == id.number
+                && before.order + 1 == id.order
+            {
+                no.action = Action::Correct;
+            }
+        }
+        prefix = matches!(turn.text.as_str(), "아니," | "아니요,").then_some((id, turn));
+    }
+}
+
 pub(super) fn shared(text: &str) -> bool {
     let lower = text.to_lowercase();
     [

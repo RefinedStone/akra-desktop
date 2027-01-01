@@ -187,6 +187,7 @@ impl Hearing<'_> {
                 }
                 turns.insert(part.id, turn);
             }
+            clauses::corrections(&mut turns);
             return Ok(Some(Heard { turns, input }));
         }
         Ok(None)
