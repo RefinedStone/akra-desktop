@@ -133,3 +133,104 @@ fn a_repeated_choice_cannot_supersede_a_lock_or_a_different_snapshot() {
         assert_eq!(world.calls().len(), 4, "{change}");
     }
 }
+
+#[test]
+fn only_new_choices_count_when_the_response_also_repeats_an_existing_one() {
+    let mut again = after_lookup("저장 위치 location", "저장 위치");
+    again["artifact"]["coverage"]
+        .as_array_mut()
+        .unwrap()
+        .push(super::coverage(1, "색상", ""));
+    let world = repeated(again);
+    world.step().unwrap();
+    {
+        let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+        let mut other = state.listed.pieces[0].clone();
+        other.piece.id = "piece-2".into();
+        other.piece.ask = Some("인쇄 색상은?".into());
+        other.piece.text = "초록".into();
+        let mut read = super::ReadPiece::from(&other.piece);
+        read.status = super::PieceStatus::Current;
+        state.listed.pieces.push(other);
+        state.found.pieces.push(read);
+    }
+    world.run();
+    let work = world.work();
+    let sheet = serde_json::to_string(&work.sheet).unwrap();
+    assert!(sheet.contains("찾은 물음 1개") && sheet.contains("이번에는 아님 0개"));
+    assert_eq!(work.questions.len(), 1);
+    assert_eq!(work.questions[0].options[0].label, "초록");
+    assert_eq!(work.decisions.len(), 3);
+}
+
+#[test]
+fn repeating_a_marked_choice_still_checks_the_source_when_the_reply_arrives() {
+    for lock in [false, true] {
+        let world = repeated(after_lookup("저장 위치 location", "저장 위치"));
+        let context = world.context.clone().unwrap();
+        let marked = "piece-1/saw/he-other";
+        {
+            let mut state = context.state.lock().unwrap();
+            let mut source = state.listed.projects[0].clone();
+            source.project.id = "project-of-the-other".into();
+            source.project.places.clear();
+            state.listed.projects.push(source);
+            state.listed.pieces[0].piece.id = marked.into();
+            state.found.pieces[0].piece_id = marked.into();
+        }
+        run_through_call(&world, 2);
+        let saved = world.work().decisions;
+        assert_eq!(saved[0].borrowed.as_ref().unwrap().piece_id, marked);
+        world.during(move |_| {
+            context.state.lock().unwrap().listed.projects[1]
+                .project
+                .locked = lock;
+        });
+        run_through_call(&world, 3);
+        let third = &world.calls()[2];
+        assert!(!third.to_string().contains("/saw/"));
+        assert_eq!(
+            third["pastQuestions"][0]["answers"][0]["piece"]["pieceId"],
+            "piece-1"
+        );
+        let decisions = world.work().decisions;
+        assert_eq!(decisions[0], saved[0]);
+        if lock {
+            assert_eq!(decisions, saved);
+        } else {
+            assert_eq!(decisions.len(), 3);
+            assert_eq!(decisions[1].answer.as_deref(), Some("남는다"));
+        }
+    }
+}
+
+fn run_through_call(world: &World, number: usize) {
+    for _ in 0..10 {
+        world.step().unwrap();
+        if world.calls().len() == number {
+            return;
+        }
+    }
+    panic!("missing call {number}");
+}
+
+#[test]
+fn a_second_name_cannot_reuse_one_offered_piece_twice_in_a_response() {
+    let mut again = borrowed_plan();
+    let mut alias = again["artifact"]["plan"]["decisions"][0].clone();
+    alias["ask"] = json!("저장 장소");
+    again["artifact"]["plan"]["decisions"]
+        .as_array_mut()
+        .unwrap()
+        .push(alias);
+    let mut coverage = again["artifact"]["coverage"][0].clone();
+    coverage["decision"] = json!("저장 장소");
+    again["artifact"]["coverage"]
+        .as_array_mut()
+        .unwrap()
+        .push(coverage);
+    let world = super::with_context(again);
+    world.step().unwrap();
+    assert!(world.work().decisions.is_empty());
+    assert!(world.db.receipts("said-1").unwrap().is_empty());
+}
