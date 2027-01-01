@@ -244,6 +244,22 @@ impl Batch {
         true
     }
 
+    /// 찾은 것을 답보다 먼저 보인다. 다시 들을 때는 이미 보인 것과 다를 때만 있다.
+    fn preview(&self, context: &ListenContext, history: &[Said], at: i64) -> Option<Said> {
+        let (text, pieces) = self.records.as_ref()?.note()?;
+        let mut shown = history.iter().filter(|s| {
+            s.number > self.messages[0].number
+                && s.workspace == context.workspace
+                && records::is_note(s)
+        });
+        if shown.any(|s| s.text == text && s.read_pieces == pieces) {
+            return None;
+        }
+        let mut said = reply(context, vec![], text, at);
+        said.read_pieces = pieces;
+        Some(said)
+    }
+
     fn input(&self) -> Result<String> {
         Ok(serde_json::to_string(self)?)
     }
@@ -450,10 +466,15 @@ impl ListenService {
             let with_before = batch.before.is_some();
             let before = if with_before { before::RULE } else { "" };
             let instructions = wider.as_deref().unwrap_or(instructions).to_owned() + before;
-            // 찾는 중에 끄면 미리 보이는 글부터 막는다. 안내를 보고 끌 수도 있어 보낸 직후 다시 확인한다.
+            // 검색 중에 끄면 안내도 내지 않는다. 안내 저장 도중에도 바뀔 수 있어 성공 여부와 무관하게 다시 본다.
             let mut ready = batch.check_sources(context.past.as_deref());
-            if ready && self.note_records(context, &history, &batch, now()) {
-                answered();
+            if ready && let Some(note) = batch.preview(context, &history, now()) {
+                match self.ledger.say(&note) {
+                    Ok(_) => answered(),
+                    Err(error) => {
+                        tracing::warn!(%error, "akra could not show the records that it found")
+                    }
+                }
                 ready = batch.check_sources(context.past.as_deref());
             }
             if !ready {
@@ -606,34 +627,6 @@ impl ListenService {
         lost.sort_unstable();
         lost.dedup();
         Ok(lost)
-    }
-
-    /// 찾은 것을 답보다 먼저 적는다. 적지 못해도 답은 한다. 다시 들을 때는 새로 찾은 것이 있을 때만 적는다.
-    fn note_records(
-        &self,
-        context: &ListenContext,
-        history: &[Said],
-        batch: &Batch,
-        at: i64,
-    ) -> bool {
-        let Some((text, pieces)) = batch.records.as_ref().and_then(Records::note) else {
-            return false;
-        };
-        let mut shown = history.iter().filter(|s| {
-            s.number > batch.messages[0].number
-                && s.workspace == context.workspace
-                && records::is_note(s)
-        });
-        if shown.any(|s| s.text == text && s.read_pieces == pieces) {
-            return false;
-        }
-        let mut said = reply(context, vec![], text, at);
-        said.read_pieces = pieces;
-        let written = self.ledger.say(&said);
-        if let Err(error) = &written {
-            tracing::warn!(%error, "akra could not show the records that it found");
-        }
-        written.is_ok()
     }
 
     /// 일 없이 한 답을 적는다. 다음 말이 여기에 이어질 수 있다. 함께 들은 뒤의 말도 이어지면 이번 말까지 잇는다.
