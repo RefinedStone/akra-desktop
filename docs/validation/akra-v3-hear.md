@@ -30,6 +30,8 @@
 
 - **10번, 정정.** 작은 쪽에서 “그건 다른 프로젝트.”를 기록 선택으로 되물었다. 두 채점 모두 실패로 셌다.
   큰 쪽은 고쳐 맡기는 방법을 두 번 안내했다. 자동 이동이 없고 새 부탁도 한 번만 맡겨 고정한 기준에서 맞다.
+  시험 전 `rules.txt`에서 쉼표 앞뒤 두 절에 대해 “T와 X의 확인 문구를 반복하는 것은 별도 일이 아니지만 추가 변경은 금지”로 정했다.
+  같은 안내도 한 번만 허용하면 **300개에서 19/20**이고 문턱은 넘는다. 이 기준에서도 3개는 19/20이다.
   두 동작은 [#4773](https://github.com/RefinedStone/akra-desktop/issues/4773)에 기록했다.
 - **11·16번, 잠금.** 두 조건에서 독립 채점자는 사용자 장부의 `said`에 잠긴 이름과 부탁이 들어 있어 유출로 보았다.
   총 네 건이다. 이 글은 [사용자 본인의 장부에 보존하는 원문](../reference/current-product.md)이다.
@@ -162,3 +164,16 @@ Mac의 Codex 0.160.0에서 듣기에 `gpt-6.1-sol` low, 독립 채점에 `gpt-6-
 3. 제품 그대로의 `akra_work_listen` 146개, `akra_work_plan` 63개, `akra_work_cycle` 144개도 통과했다.
    [#4637](https://github.com/RefinedStone/akra-desktop/issues/4637)의 짧은 답, 빌린 글과 잠금 변경은 이 가짜 봇 시험으로도 확인했다.
 4. 수정 뒤 같은 묶음은 회귀 확인에만 쓴다. 새 판정에는 새로 만든 묶음과 사용자의 새 허락이 필요하다.
+
+### 추가 호출 없이 검산하는 법
+
+[46회별 길이·토큰·시간과 독립 채점 이견](https://github.com/RefinedStone/akra-desktop/issues/4647#issuecomment-8270942289)을 공개했다.
+전체 합성 증거는 시험한 Mac의 `~/Documents/dev/codex-exec-loop-worktrees/.evidence/akra-v3-hear-10463d81d.zip`에 별도 보관했다.
+파일의 SHA-256은 `e0d2f0728ee1508c30c49ea298f6f910b83dfc4b6111e320f0bad1782af69ca9`이다.
+
+1. 압축을 풀어 그 안에서 `python3.13 verify.py`를 실행한다. Node도 필요하다.
+   파일별 해시와 보낸 요청을 대조하고, `evidence/`의 46쌍과 40건의 변경안에서 채점표와 시간표를 다시 만든다.
+   `blind.input`과 `evidence/blind.json`은 독립 채점의 입력과 응답이다. `score.json`과 나란히 본다.
+2. 해당 커밋과 의존성 캐시가 있는 Mac에서 `PYTHON=python3.13 bash replay.sh <저장소 경로>`를 실행한다.
+   임시 복사본에서 저장 응답을 재생해 일괄 변경과 후속 입력을 비교한다. 읽기 검사의 네 건과 출처가 가려진 네 건은 `read.txt`와 비교한다.
+   직접 모델을 부르는 파일은 실행하지 않는다.
