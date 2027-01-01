@@ -310,8 +310,13 @@ try {
   assert.doesNotMatch(JSON.stringify(picked.heard.records), /키캡/);
   // 일반 대화로 보낸 잘못된 결론에는 확인할 출처가 없다. 프로젝트 이름을 가려도 남을 말이다.
   const unsupported = "사흘 전으로 정했습니다.";
-  await picked.reply({ reply: `체험 예약에서 ${unsupported}`, action: "talk" }, "물으신 내용과 일치하는 기록을 확인하지 못했습니다. (출처 없음)");
+  const noSource = "물으신 내용과 일치하는 기록을 확인하지 못했습니다. (출처 없음)";
+  await picked.reply({ reply: `체험 예약에서 ${unsupported}`, action: "talk" }, noSource);
   assert.ok(!(await page.content()).includes(unsupported), "the picked answer requires a source");
+  const beforeLock = await other.ask("akra/work/read", { after: 0 });
+  const answer = beforeLock.said.find((line) => line.answers?.includes(picked.heard.messages[0].number));
+  assert.ok(answer?.text.startsWith(noSource), "another client receives the refusal for this choice");
+  assert.ok(!JSON.stringify(beforeLock.said).includes(unsupported), "the unmasked answer omits the unsupported claim");
   assert.ok(await newer.getByRole("button", { name: "키캡 가게" }).isDisabled(), "an answered question is closed");
   passed("a picked project answers the newest question");
 
@@ -360,7 +365,7 @@ try {
   try {
     const locked = await reader.ask("akra/work/read", { after: 0 });
     assert.ok(!JSON.stringify(locked.said).includes(REFUND), "the Gateway no longer sends the quote");
-    assert.ok(!JSON.stringify(locked.said).includes(unsupported), "the Gateway never saved the unsupported answer");
+    assert.ok(!JSON.stringify(locked.said).includes(unsupported), "the Gateway does not send the unsupported answer after locking");
   } finally { reader.close(); }
   await shot("19-after-lock");
   const fifth = await ask("체험 환불은 며칠 전까지였지?");
