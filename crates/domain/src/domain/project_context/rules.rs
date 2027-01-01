@@ -43,11 +43,12 @@ pub struct AllowedProjects<'a> {
 }
 
 impl AllowedProjects<'_> {
-    /// 물음에 이름이나 별명으로 나온 프로젝트만 돌려준다. 언급이 없을 때 검색에 쓰는 현재 프로젝트와 점수는 제외한다.
-    pub fn mentioned(&self, query: &str) -> Vec<String> {
-        named_projects(self, &query.to_lowercase())
+    /// 인용할 때는 잠긴 이름도 포함해 가장 긴 이름의 주인을 먼저 가린다.
+    /// 하나라도 볼 수 없으면 어느 이름이었는지 돌려주지 않는다. 이름이 없는 물음은 빈 목록이다.
+    pub fn answer_projects(&self, projects: &[Project], query: &str) -> Option<Vec<String>> {
+        named_projects(projects.iter(), &query.to_lowercase(), NameUse::Evidence)
             .into_iter()
-            .map(str::to_owned)
+            .map(|id| self.contains(id).then(|| id.to_owned()))
             .collect()
     }
 
@@ -210,7 +211,11 @@ impl RankedProjects {
 /// 없으면 현재 프로젝트와 색인 점수가 높은 두 곳이다. 같은 프로젝트의 여러
 /// 검색 결과 중 가장 높은 유한 점수를 쓰며, 동점은 ID 순으로 고정한다.
 pub fn rank(allowed: &AllowedProjects<'_>, query: &str, scores: &[(&str, f64)]) -> RankedProjects {
-    let mut ids = named_projects(allowed, &query.to_lowercase());
+    let mut ids = named_projects(
+        allowed.projects.values().copied(),
+        &query.to_lowercase(),
+        NameUse::Search,
+    );
     if ids.is_empty() {
         ids = by_score(allowed, scores);
     }
@@ -227,12 +232,25 @@ pub fn rank(allowed: &AllowedProjects<'_>, query: &str, scores: &[(&str, f64)]) 
     )
 }
 
-fn named_projects<'a>(allowed: &AllowedProjects<'a>, query: &str) -> Vec<&'a str> {
+#[derive(Clone, Copy)]
+enum NameUse {
+    Search,
+    Evidence,
+}
+
+fn named_projects<'a>(
+    projects: impl Iterator<Item = &'a Project>,
+    query: &str,
+    purpose: NameUse,
+) -> Vec<&'a str> {
     let mut mentions = Vec::new();
-    for project in allowed.projects.values() {
+    for project in projects {
         for name in std::iter::once(&project.name).chain(&project.aliases) {
             let name = name.trim().to_lowercase();
-            for (start, end) in name_positions(query, &name) {
+            if name.is_empty() {
+                continue;
+            }
+            for (start, end) in name_positions(query, &name, purpose) {
                 mentions.push((start, Reverse(end), project.id.as_str()));
             }
         }
@@ -249,7 +267,7 @@ fn named_projects<'a>(allowed: &AllowedProjects<'a>, query: &str) -> Vec<&'a str
         }
         if span == (start..end) && !ids.contains(&id) {
             ids.push(id);
-            if ids.len() == MAX_PROJECTS {
+            if matches!(purpose, NameUse::Search) && ids.len() == MAX_PROJECTS {
                 break;
             }
         }
@@ -259,17 +277,26 @@ fn named_projects<'a>(allowed: &AllowedProjects<'a>, query: &str) -> Vec<&'a str
 
 /// 앱 이름도 프로젝트 이름과 같은 낱말 경계와 조사 규칙으로 확인한다.
 pub fn mentions_name(text: &str, name: &str) -> bool {
-    name_positions(&text.to_lowercase(), &name.trim().to_lowercase())
-        .next()
-        .is_some()
+    name_positions(
+        &text.to_lowercase(),
+        &name.trim().to_lowercase(),
+        NameUse::Evidence,
+    )
+    .next()
+    .is_some()
 }
 
-fn name_positions<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = (usize, usize)> + 'a {
-    text.match_indices(name).filter_map(|(start, matched)| {
-        let end = start + matched.len();
-        (!matched.is_empty() && is_mention(&text[..start], matched, &text[end..]))
-            .then_some((start, end))
-    })
+fn name_positions<'a>(
+    text: &'a str,
+    name: &'a str,
+    purpose: NameUse,
+) -> impl Iterator<Item = (usize, usize)> + 'a {
+    text.match_indices(name)
+        .filter_map(move |(start, matched)| {
+            let end = start + matched.len();
+            (!matched.is_empty() && is_mention(&text[..start], matched, &text[end..], purpose))
+                .then_some((start, end))
+        })
 }
 
 const PARTICLES: &[&str] = &[
@@ -300,7 +327,7 @@ const PARTICLES: &[&str] = &[
 
 /// 다른 낱말 안에 든 이름은 건너뛴다. 이름 바로 뒤에 붙은 조사는
 /// 그 뒤에서 낱말이 끝날 때만 인정한다.
-fn is_mention(before: &str, name: &str, after: &str) -> bool {
+fn is_mention(before: &str, name: &str, after: &str, purpose: NameUse) -> bool {
     let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
     if name.starts_with(word) && before.ends_with(word) {
         return false;
@@ -308,10 +335,13 @@ fn is_mention(before: &str, name: &str, after: &str) -> bool {
     if !name.ends_with(word) || !after.starts_with(word) {
         return true;
     }
-    after
-        .split(|c| !word(c))
-        .next()
-        .is_some_and(|suffix| PARTICLES.contains(&suffix))
+    after.split(|c| !word(c)).next().is_some_and(|suffix| {
+        PARTICLES.contains(&suffix)
+            // 검색 후보와 순위는 바꾸지 않는다. 인용 검증에서는 줄인 조사와 구어체의 ‘요’도 인정한다.
+            || (matches!(purpose, NameUse::Evidence)
+                && (matches!(suffix, "에선" | "엔" | "에선요" | "엔요")
+                    || suffix.strip_suffix('요').is_some_and(|it| PARTICLES.contains(&it))))
+    })
 }
 
 fn by_score<'a>(allowed: &AllowedProjects<'a>, scores: &[(&str, f64)]) -> Vec<&'a str> {
