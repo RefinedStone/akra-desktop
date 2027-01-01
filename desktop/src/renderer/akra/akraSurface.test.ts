@@ -27,18 +27,23 @@ describe("Akra sheet contract", () => {
     const chunk = { ...work.chunks[0]!, state: "building" as const, attemptId: "build1", pull: null };
     const workspace = "C:\\work\\project";
     const repository = { ...work.repository!, workspace: "C:/work/project" };
-    const render = (enabled: boolean, folder = workspace, engine: "codex" | "dot" = "codex", pending = false) => {
+    const render = (enabled: boolean, folder = workspace, engine: "codex" | "dot" = "codex", mode = "ready") => {
       const view = { work: { ...work, repository, chunks: [chunk] }, dotRoom: null,
-        bots: [{ engine, role: "build" as const, state: "thrown" as const, attemptId: "build1", chunkId: chunk.id }] };
+        bots: [{ engine, role: "build" as const, state: "thrown" as const, attemptId: mode === "stale" ? "old" : "build1", chunkId: chunk.id }] };
       const kernel = { ...EMPTY_KERNEL_VIEW, workspace: folder, phase: "attached" as const, parallel: { enabled },
-        parallelControl: { ...EMPTY_KERNEL_VIEW.parallelControl, pending: pending ? "enable" as const : null } };
+        parallelControl: { ...EMPTY_KERNEL_VIEW.parallelControl, uncertain: mode === "unknown", pending: mode === "pending" ? "enable" as const : null } };
       return renderToStaticMarkup(createElement(AkraWorkspace, {
-        source: source({ ...snapshot, works: [view] }), workspace, parallel: { kernel, start: vi.fn(), refresh: vi.fn() },
+        source: source({ ...snapshot, works: [view], ...(mode === "many" ? { projects: [] } : {}) }), workspace, parallel: { kernel, start: vi.fn(), refresh: vi.fn() },
       }));
     };
     expect(render(false)).toContain("병렬 실행 대기 중");
     expect(render(false)).toContain("병렬 실행 켜기");
-    expect(render(false, workspace, "codex", true)).toMatch(/<button type="button" disabled=""/);
+    expect(render(false, workspace, "codex", "stale")).not.toContain("akra-parallel-wait");
+    expect(render(false, workspace, "codex", "many")).not.toContain("akra-parallel-wait");
+    const unknown = render(false, workspace, "codex", "unknown");
+    expect(unknown).toContain("새로 고침");
+    expect(unknown).not.toContain("병렬 실행 켜기");
+    expect(render(false, workspace, "codex", "pending")).toMatch(/<button type="button" disabled=""/);
     expect(render(true)).not.toContain("akra-parallel-wait");
     expect(render(false, "/other")).not.toContain("akra-parallel-wait");
     expect(render(false, workspace, "dot")).not.toContain("akra-parallel-wait");

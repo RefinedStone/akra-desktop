@@ -40,4 +40,4 @@ export function parallelNotice(notice: string): ParallelNotice {
 
 /** 커널의 상태 글은 영어 한 줄이다. 잘 도는 때의 글은 화면의 다른 값과 같은 말이므로 보이지 않고, 막힌 것만 그대로 보인다. */
 export const parallelTrouble = (status: string | null | undefined): string | null =>
-  status && /\b(blocked|failed|withheld|deferred)\b/.test(status) ? status : null;
+  status && /\b(blocked|failed|withheld|deferred|requires parent opt-in)\b/.test(status) ? status : null;
