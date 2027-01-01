@@ -308,7 +308,10 @@ try {
   const picked = await hearing();
   assert.equal(picked.heard.messages[0].picked.question, unsure[1]);
   assert.doesNotMatch(JSON.stringify(picked.heard.records), /키캡/);
-  await picked.reply({ reply: "체험 예약에서 사흘 전으로 정했습니다.", action: "talk" });
+  // 일반 대화로 보낸 잘못된 결론에는 확인할 출처가 없다. 프로젝트 이름을 가려도 남을 말이다.
+  const unsupported = "사흘 전으로 정했습니다.";
+  await picked.reply({ reply: `체험 예약에서 ${unsupported}`, action: "talk" }, "물으신 내용과 일치하는 기록을 확인하지 못했습니다. (출처 없음)");
+  assert.ok(!(await page.content()).includes(unsupported), "the picked answer requires a source");
   assert.ok(await newer.getByRole("button", { name: "키캡 가게" }).isDisabled(), "an answered question is closed");
   passed("a picked project answers the newest question");
 
@@ -352,10 +355,12 @@ try {
   await closeSettings();
   await until(async () => (await lines()).some((each) => each.includes("이 답을 가렸습니다.")), "the locked answer is covered");
   assert.ok(!(await page.content()).includes(REFUND), "a locked text is not on the page");
+  assert.ok(!(await page.content()).includes(unsupported), "the unsupported answer did not return");
   const reader = await world.second();
   try {
     const locked = await reader.ask("akra/work/read", { after: 0 });
     assert.ok(!JSON.stringify(locked.said).includes(REFUND), "the Gateway no longer sends the quote");
+    assert.ok(!JSON.stringify(locked.said).includes(unsupported), "the Gateway never saved the unsupported answer");
   } finally { reader.close(); }
   await shot("19-after-lock");
   const fifth = await ask("체험 환불은 며칠 전까지였지?");

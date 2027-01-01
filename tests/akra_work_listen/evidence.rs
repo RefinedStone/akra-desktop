@@ -40,6 +40,50 @@ fn ask(past: Arc<FakeProjectContext>, question: &str, reply: Value) -> Said {
 }
 
 #[test]
+fn a_project_choice_cannot_be_answered_as_small_talk_or_another_project_question() {
+    for action in ["talk", "ask", "reply"] {
+        setup(|db, bot| {
+            let past = knows(found(&[HERE, KEYCAP], vec![], vec![]));
+            say(&db, "환불 기한은 며칠 전까지로 정했지?");
+            let ask = told(&[1], "ask", &[], "", json!([]));
+            bot.outputs.lock().unwrap().push(json!([ask]));
+            hear(&db, &bot, past.clone()).unwrap();
+            let question = &akra(&db).0[0];
+            assert_eq!(question.project_candidates.len(), 2);
+
+            pick_of(&db, "말랭이 체험", HERE, Some(question.number));
+            say(&db, "안녕");
+            let fact = "환불은 이틀 전까지로 정했다.";
+            past.state.lock().unwrap().found.pieces = vec![piece("refund", HERE, fact)];
+            let falsehood = "사흘 전으로 정했습니다.";
+            let mut picked = if action == "reply" {
+                told(&[3], action, &["k1"], "p1", json!([]))
+            } else {
+                told(&[3], action, &[], "", kept("fact", "", falsehood, "3", ""))
+            };
+            picked["reply"] = json!(falsehood);
+            let hello = told(&[4], "talk", &[], "", json!([]));
+            bot.outputs.lock().unwrap().push(json!([picked, hello]));
+            hear(&db, &bot, past.clone()).unwrap();
+            let (answers, _) = akra(&db);
+            assert_eq!(answers[2].text, "들었습니다");
+            let answer = &answers[1];
+            assert_eq!(answer.answers, [3]);
+            assert!(answer.project_candidates.is_empty());
+            if action == "reply" {
+                assert_eq!(answer.read_pieces[0].text, fact);
+                assert!(answer.text.contains(fact));
+            } else {
+                assert_eq!(answer.text, NO_EVIDENCE, "{action}");
+                assert!(answer.read_pieces.is_empty());
+            }
+            assert!(!json!(db.said(0).unwrap()).to_string().contains(falsehood));
+            assert!(past.state.lock().unwrap().puts.is_empty());
+        });
+    }
+}
+
+#[test]
 fn a_similar_answer_is_not_kept_or_shown_as_the_fact_that_was_asked_for() {
     let question = "말랭이 체험 사진을 언제 받기로 했지?";
     for (source, owner, word) in [

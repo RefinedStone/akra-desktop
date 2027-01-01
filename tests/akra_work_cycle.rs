@@ -2673,7 +2673,7 @@ async fn a_granted_piece_is_sent_without_the_name_of_another_locked_project() {
     assert!(!said.contains("sample-secret"), "{said}");
 }
 
-/// 답한 뒤에 잠갔다. 장부의 답과 출처는 그대로이고 화면에만 가려서 준다 (#4692). 출처가 없는 답도 같고, 맥락을 꺼도 같다 (#4705).
+/// 답한 뒤에 잠갔다. 그 출처를 쓴 답은 본문까지 가리고 (#4792), 다른 안내는 잠긴 이름만 가린다 (#4705).
 #[tokio::test]
 async fn an_earlier_answer_is_read_without_the_name_that_was_locked_later() {
     let mut world = World::one();
@@ -2724,11 +2724,12 @@ async fn an_earlier_answer_is_read_without_the_name_that_was_locked_later() {
     for enabled in [true, false] {
         context.state.lock().unwrap().status.enabled = enabled;
         let hidden = read().await;
-        assert_eq!(hidden[0]["text"], "(잠긴 프로젝트) 처럼 하기로 했습니다.");
         assert_eq!(
-            hidden[0]["readPieces"][0]["text"],
-            "(잠긴 프로젝트) 처럼 한다"
+            hidden[0]["text"],
+            "프로젝트가 잠겼거나 출처를 확인할 수 없어 이 답을 가렸습니다."
         );
+        assert!(hidden[0].get("readPieces").is_none());
+        assert!(hidden[0].get("projectCandidates").is_none());
         assert_eq!(
             hidden[1]["text"],
             "찾은 지난 기록은 2개입니다 ((잠긴 프로젝트)). 아직 답이 아닙니다."
@@ -2751,7 +2752,13 @@ async fn an_earlier_answer_is_read_without_the_name_that_was_locked_later() {
     context.state.lock().unwrap().listed.projects[0]
         .project
         .locked = false;
+    // 잠금을 풀어도 맥락을 끈 동안은 출처를 확인할 수 없다. 다시 켰을 때 원문은 그대로다.
+    let off = read().await;
+    assert!(off[0].get("readPieces").is_none());
+    assert!(!off[0].to_string().contains("sample-secret"));
+    context.state.lock().unwrap().status.enabled = true;
     let shown = read().await;
+    assert_eq!(shown[0]["text"], answer);
     assert_eq!(shown[0]["readPieces"][0]["text"], "sample-secret 처럼 한다");
     assert_eq!(shown[1]["text"], note);
     assert_eq!(shown[1]["projectCandidates"][0]["name"], "sample-secret");
