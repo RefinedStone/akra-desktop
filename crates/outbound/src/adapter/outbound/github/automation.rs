@@ -837,7 +837,24 @@ fn parse_frozen_remote_branch_names(output: &str, branch_prefix: &str) -> Result
     Ok(branch_names.into_iter().collect())
 }
 
+#[cfg(windows)]
+fn windows_system_root() -> Result<OsString> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+
+    let mut buffer = [0u16; 32768];
+    // SAFETY: the API writes at most the supplied number of UTF-16 units.
+    let length =
+        unsafe { GetSystemWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if length == 0 || length >= buffer.len() {
+        bail!("Windows system directory is unavailable for GitHub commands");
+    }
+    Ok(OsString::from_wide(&buffer[..length]))
+}
+
 struct TrustedGithubExecutables {
+    #[cfg(windows)]
+    system_root: OsString,
     git: PathBuf,
     gh: Option<PathBuf>,
     path: OsString,
@@ -867,6 +884,8 @@ impl TrustedGithubExecutables {
             gh,
             path,
             source_repo_root: PathBuf::from(repo_root),
+            #[cfg(windows)]
+            system_root: windows_system_root()?,
         })
     }
 
@@ -889,6 +908,9 @@ impl TrustedGithubExecutables {
     }
 
     fn configure_minimal_environment(&self, command: &mut Command) {
+        // Git for Windows needs SystemRoot for DNS after env_clear().
+        #[cfg(windows)]
+        command.env("SystemRoot", &self.system_root);
         command
             .env("PATH", &self.path)
             .env_remove("BASH_ENV")
