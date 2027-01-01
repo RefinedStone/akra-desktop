@@ -13,6 +13,7 @@ import { hidesText, type KnownContext, projectOf, saidNumber, talkedProjects, ta
 import { displayProjects, label, owner, projectContext } from "./manyProjects";
 import { ProjectTabs } from "./ProjectTabs";
 import { Correction, DecisionLinks, DecisionRows, projectQuestions, type Decision } from "./ProjectQuestions";
+import { parallelNotice, parallelTrouble } from "../kernel/parallelNotice";
 import type { KernelView } from "../kernel/kernelConnection";
 import { SheetBody } from "./SheetBody";
 import "./akra.css";
@@ -75,6 +76,9 @@ function StopWork({ view, source }: { view: WorkView; source: AkraSurfaceSource 
 function Sheet({ view, source, context, name, children, parallel }: { parallel?: ParallelRun; view: WorkView; source: AkraSurfaceSource; context: KnownContext; name?: string; children?: ReactNode }) {
   const [refreshing, setRefreshing] = useState(false);
   const control = parallel?.kernel.parallelControl;
+  const state = parallel?.kernel.parallel;
+  const notice = state?.supervisor?.notice ? parallelNotice(state.supervisor.notice) : null;
+  const detail = notice ? notice.detail : parallelTrouble(state?.status);
   const folds = useAkraSurface((state) => state.folds);
   const [opening, setOpening] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -97,13 +101,15 @@ function Sheet({ view, source, context, name, children, parallel }: { parallel?:
       </div>
       {parallel && control && <div data-testid="akra-parallel-wait">
         {!control.uncertain && !control.pending && <p>{t("akra.parallelScope")}</p>}
+        {!control.uncertain && (notice || detail) && <p role="status">{notice?.text ?? t("kernel.parallelBlocked")}</p>}
+        {!control.uncertain && detail && <details><summary>{t("kernel.kernelReason")}</summary><p>{detail}</p></details>}
         {control.error && <p role="alert">{control.error}</p>}
         {control.uncertain && <p role="status">{t("kernel.refreshToRead", { notice: control.notice ?? "" })}</p>}
         {control.uncertain ? <button type="button" disabled={refreshing || control.pending !== null} onClick={() => {
           setRefreshing(true);
           void parallel.refresh().finally(() => setRefreshing(false));
         }}>{refreshing ? t("common.loading") : t("common.refresh")}</button>
-          : <button type="button" disabled={control.pending !== null}
+          : !notice?.outsideRepository && <button type="button" disabled={control.pending !== null}
           onClick={() => void parallel.start(parallel.kernel.workspace!)}>
           {control.pending ? t("kernel.startRequested") : t("akra.startParallel")}
         </button>}

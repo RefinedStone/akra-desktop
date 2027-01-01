@@ -29,7 +29,7 @@ const kernel = {
   onRequest(method, params) {
     if (method === "akra/kernel/command" && params.command?.type === "enable_parallel") {
       starts++;
-      kernel.queries.parallel.enabled = true;
+      kernel.queries.parallel.status = "public repository requires parent opt-in";
       return { result: { processed: true } };
     }
   },
@@ -225,6 +225,15 @@ try {
   await wait.waitFor();
   assert.equal(starts, 0);
   await wait.getByRole("button", { name: "병렬 실행 켜기" }).click();
+  await wait.getByText("커널이 알린 이유").click();
+  await wait.getByText("public repository requires parent opt-in").waitFor();
+  gateway.sendKernelEvent({ type: "parallel", enabled: false, supervisor: {
+    state: "prepare", agents: [], merge_head: "", merge_queue: [], notice: "push: blocked / cause: no remote",
+    pool: { configured: 3, idle: 0, leased: 0, running: 0, awaiting_cleanup: 0, blocked: 0, missing: 0, unavailable: 0, exhausted: false },
+  } });
+  await wait.getByText(/브랜치를 push 할 GitHub 원격/).waitFor();
+  kernel.queries.parallel = { type: "parallel", enabled: true };
+  gateway.sendKernelEvent(kernel.queries.parallel);
   await wait.waitFor({ state: "hidden" });
   assert.equal(starts, 1);
   await clickTool(page, "issues-toggle");
