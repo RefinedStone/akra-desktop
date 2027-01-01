@@ -164,8 +164,17 @@ mod tests {
         let [plain, wider, _] = schemas.map(|schema| schema["$defs"].clone());
         assert_eq!(
             wider["Action"]["enum"],
-            json!(["reply", "talk", "ask", "decide", "plan"])
+            json!([
+                "reply", "partial", "unknown", "talk", "ask", "decide", "plan"
+            ])
         );
+        assert!(
+            wider["Turn"]["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("subject"))
+        );
+        assert!(plain["Turn"]["properties"].get("subject").is_none());
         let keep = &wider["Keep"]["properties"];
         assert_eq!(
             (&keep["text"]["minLength"], &keep["text"]["maxLength"]),

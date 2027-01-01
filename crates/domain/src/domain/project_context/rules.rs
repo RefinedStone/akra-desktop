@@ -43,6 +43,14 @@ pub struct AllowedProjects<'a> {
 }
 
 impl AllowedProjects<'_> {
+    /// 물음에 이름이나 별명으로 나온 프로젝트만 돌려준다. 언급이 없을 때 검색에 쓰는 현재 프로젝트와 점수는 제외한다.
+    pub fn mentioned(&self, query: &str) -> Vec<String> {
+        named_projects(self, &query.to_lowercase())
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// 장부와 색인의 검색 조건이다. 계산한 결과가 비어 있으면 아무것도 찾지 않는다.
     pub fn ids(&self) -> Vec<String> {
         self.projects.keys().map(|id| (*id).to_owned()).collect()
@@ -224,14 +232,8 @@ fn named_projects<'a>(allowed: &AllowedProjects<'a>, query: &str) -> Vec<&'a str
     for project in allowed.projects.values() {
         for name in std::iter::once(&project.name).chain(&project.aliases) {
             let name = name.trim().to_lowercase();
-            if name.is_empty() {
-                continue;
-            }
-            for (start, matched) in query.match_indices(&name) {
-                let end = start + matched.len();
-                if is_mention(&query[..start], matched, &query[end..]) {
-                    mentions.push((start, Reverse(end), project.id.as_str()));
-                }
+            for (start, end) in name_positions(query, &name) {
+                mentions.push((start, Reverse(end), project.id.as_str()));
             }
         }
     }
@@ -253,6 +255,21 @@ fn named_projects<'a>(allowed: &AllowedProjects<'a>, query: &str) -> Vec<&'a str
         }
     }
     ids
+}
+
+/// 앱 이름도 프로젝트 이름과 같은 낱말 경계와 조사 규칙으로 확인한다.
+pub fn mentions_name(text: &str, name: &str) -> bool {
+    name_positions(&text.to_lowercase(), &name.trim().to_lowercase())
+        .next()
+        .is_some()
+}
+
+fn name_positions<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = (usize, usize)> + 'a {
+    text.match_indices(name).filter_map(|(start, matched)| {
+        let end = start + matched.len();
+        (!matched.is_empty() && is_mention(&text[..start], matched, &text[end..]))
+            .then_some((start, end))
+    })
 }
 
 const PARTICLES: &[&str] = &[
