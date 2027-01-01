@@ -258,6 +258,37 @@ fn turning_on_only_adds_locks_and_refuses_an_unknown_project() {
 }
 
 #[test]
+fn first_use_enables_only_codex_and_never_overwrites_an_earlier_writer() {
+    let home = Home::new();
+    let late = home.open();
+    let first = home.open();
+    first.enable_on_first_use().unwrap();
+    assert_eq!(
+        home.open().status().unwrap(),
+        ContextStatus {
+            enabled: true,
+            ..ContextStatus::default()
+        }
+    );
+    first
+        .save_progress(&ReadProgress {
+            state: ReadState::Stopped,
+            ..ReadProgress::default()
+        })
+        .unwrap();
+    let off = first.configure(false, &[], false).unwrap();
+    late.enable_on_first_use().unwrap();
+    assert_eq!(home.open().status().unwrap(), off);
+    assert!(!off.enabled);
+    assert_eq!(off.progress.state, ReadState::Stopped);
+
+    let existing = Home::new();
+    existing.open().add_projects(&[project("a")]).unwrap();
+    existing.open().enable_on_first_use().unwrap();
+    assert!(!existing.open().status().unwrap().enabled);
+}
+
+#[test]
 fn progress_never_changes_whether_it_is_on() {
     let home = Home::new();
     let store = home.enabled();

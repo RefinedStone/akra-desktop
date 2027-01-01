@@ -220,6 +220,10 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         GatewayCommand::Run => {}
     }
     let akra_home = crate::configuration::akra_home_dir()?;
+    // 실행 폴더를 만들기 전까지만 새 홈과 맥락을 한 번도 켜지 않은 기존 홈을 구별할 수 있다.
+    if crate::configuration::current_process_config().is_some() {
+        crate::composition::project_context::initialize_new_home(&akra_home);
+    }
     let run_dir = akra_home.join(crate::gateway_endpoint::RUN_DIRECTORY_NAME);
     crate::private_directory::ensure_private_directory(&run_dir)?;
     let instance_lock = acquire_instance_lock(&run_dir)?;

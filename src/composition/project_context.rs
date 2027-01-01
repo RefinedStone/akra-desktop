@@ -1,5 +1,5 @@
 //! 프로젝트의 맥락을 조립한다 (plan 65-D1, #4590): 장부, 색인, Codex 와 Claude 의 말, 찾기, 모으기. Gateway 마다 하나이다.
-//! 켜기 전에는 `$AKRA_HOME/context/` 를 만들지 않고 대화의 본문을 읽지 않는다. Claude Code 의 기록은 사람이 동의한
+//! 새 홈은 Codex 만 켜고 기존 홈은 설정을 그대로 따른다 (#4788). Claude Code 의 기록은 사람이 동의한
 //! 동안에만 연다 (#4585).
 //!
 //! 잠금은 찾기 (M7) 의 상태, 모으기 (M16) 의 상태, 색인, 장부의 순서로만 잡는다. 모으기, 원본의 확인, 사건은 찾기를
@@ -62,6 +62,18 @@ use crate::domain::project_context::{locked_names::LockedNames, *};
 use crate::domain::work_context::ExternalResourceRef;
 
 type Idle = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// 설정을 읽은 Gateway 가 처음 실행되는 빈 홈에서만 쓴다. 장부가 없다는 것만으로는 새 설치가 아니다.
+pub(crate) fn initialize_new_home(home: &Path) {
+    if std::fs::symlink_metadata(home).is_ok_and(|entry| entry.is_dir())
+        && std::fs::read_dir(home).is_ok_and(|mut entries| entries.next().is_none())
+        && SqliteProjectContextStore::new(home)
+            .enable_on_first_use()
+            .is_err()
+    {
+        tracing::warn!("akra_project_context_initialization_failed");
+    }
+}
 
 /// 장부를 열지 않으므로 장부가 손상되어도 Gateway 는 시작한다.
 pub(crate) fn build(

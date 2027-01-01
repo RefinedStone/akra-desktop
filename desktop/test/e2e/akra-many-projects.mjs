@@ -444,6 +444,8 @@ async function scenario(label, test) {
   s.world = world;
   const finish = observe(s);
   try {
+    // 맥락을 켜기 전후의 스위치를 검증한다. 빈 홈의 자동 켜기는 akra-context-gateway에서 따로 본다.
+    writeFileSync(world.at("akra", "previous-install"), "", { mode: 0o600 });
     s.repos = seed(world, label === "borrow");
     if (label !== "switches") await configure(s);
     await test(s);
