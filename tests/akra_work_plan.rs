@@ -1660,6 +1660,184 @@ fn conflicting_answers_cannot_be_automatically_filled_and_ids_are_project_scoped
 }
 
 #[test]
+fn an_omitted_unrelated_question_does_not_hide_a_verified_answer() {
+    let world = with_context(borrowed_plan());
+    {
+        let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+        let mut hidden = state.listed.pieces[0].clone();
+        hidden.piece.id = "not-sent".into();
+        hidden.piece.ask = Some("인쇄할 크기는?".into());
+        hidden.piece.text = "전지에 인쇄한다.".into();
+        state.listed.pieces.push(hidden);
+        state.found.omitted = 1;
+    }
+    world.step().unwrap();
+    let work = world.work();
+    assert_eq!(work.decisions.len(), 1);
+    assert_eq!(work.decisions[0].by, DecidedBy::Past);
+    assert_eq!(
+        work.decisions[0].answer.as_deref(),
+        Some("샘플은 로컬에 둔다.")
+    );
+    assert_eq!(
+        work.decisions[0].source.as_deref(),
+        Some("codex:thread-example:item-1")
+    );
+    let sent = world.calls();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["pastComplete"], false);
+    assert_eq!(sent[0]["pastQuestions"][0]["allAnswersShown"], true);
+    assert!(!sent[0].to_string().contains("인쇄"));
+    assert_eq!(
+        world
+            .context
+            .as_ref()
+            .unwrap()
+            .state
+            .lock()
+            .unwrap()
+            .lends
+            .len(),
+        1
+    );
+    let sheet = serde_json::to_string(&work.sheet).unwrap();
+    assert!(sheet.contains("찾은 물음 1개") && sheet.contains("이번에는 아님 0개"));
+    // 채움과 고침은 화면을 읽을 때 현재 결정으로 센다. 글로 저장하지 않는다.
+    assert!(work.decisions[0].borrowed.is_some() && !sheet.contains("채움 1개"));
+}
+
+#[test]
+fn a_clipped_or_unclear_question_stays_with_the_person() {
+    for ask in [
+        None,
+        Some("  "),
+        Some("샘플저장위치는？"),
+        Some("샘플을 어디에 저장할까?"),
+    ] {
+        let world = with_context(borrowed_plan());
+        world.then(contextual(
+            "person",
+            json!([person("저장 위치", &["새로 정하기"])]),
+            json!([coverage(0, "저장 위치", "")]),
+        ));
+        {
+            let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+            let mut hidden = state.listed.pieces[0].clone();
+            hidden.piece.id = "missed".into();
+            hidden.piece.ask = ask.map(str::to_owned);
+            hidden.piece.text = "꺼내 볼 수 없는 다른 답".into();
+            state.listed.pieces.push(hidden);
+            state.found.omitted = 1;
+        }
+        world.run();
+        let sent = world.calls();
+        assert_eq!(
+            sent[0]["pastQuestions"][0]["allAnswersShown"], false,
+            "{ask:?}"
+        );
+        assert_eq!(sent.len(), 2);
+        assert!(
+            sent.iter()
+                .all(|call| !call.to_string().contains("꺼내 볼 수 없는"))
+        );
+        let work = world.work();
+        assert_eq!(work.questions.len(), 1);
+        assert_eq!(work.decisions[0].by, DecidedBy::Person);
+        assert!(work.decisions[0].borrowed.is_none());
+    }
+}
+
+#[test]
+fn only_the_question_with_an_unseen_alternative_is_blocked() {
+    let mut answer = borrowed_plan();
+    answer["artifact"]["coverage"]
+        .as_array_mut()
+        .unwrap()
+        .push(coverage(1, "", "이번에는 인쇄하지 않음"));
+    let world = with_context(answer);
+    {
+        let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+        let mut print = state.listed.pieces[0].clone();
+        print.piece.id = "size".into();
+        print.piece.ask = Some("크기는?".into());
+        print.piece.text = "용지 한 장".into();
+        let mut read = ReadPiece::from(&print.piece);
+        read.status = PieceStatus::Current;
+        state.found.pieces.push(read);
+        state.listed.pieces.push(print.clone());
+        print.piece.id = "size-2".into();
+        print.piece.text = "용지 절반".into();
+        state.listed.pieces.push(print);
+        state.found.omitted = 1;
+    }
+    world.step().unwrap();
+    let sent = &world.calls()[0];
+    assert_eq!(sent["pastComplete"], false);
+    assert_eq!(sent["pastQuestions"][0]["allAnswersShown"], true);
+    assert_eq!(sent["pastQuestions"][1]["allAnswersShown"], false);
+    assert!(!sent.to_string().contains("용지 절반"));
+    let work = world.work();
+    assert_eq!(work.decisions.len(), 1);
+    assert_eq!(work.decisions[0].by, DecidedBy::Past);
+    assert!(work.questions.is_empty());
+    let sheet = serde_json::to_string(&work.sheet).unwrap();
+    assert!(sheet.contains("찾은 물음 1개") && sheet.contains("이번에는 아님 1개"));
+}
+
+#[test]
+fn the_completeness_flag_does_not_disclose_a_locked_or_forgotten_answer() {
+    for (owner, id) in [
+        ("private", "answer"),
+        ("p-example", "answer/saw/private"),
+        ("p-example", "answer/saw/forgotten"),
+    ] {
+        let world = with_context(borrowed_plan());
+        {
+            let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+            let mut closed = state.listed.projects[0].clone();
+            closed.project.id = "private".into();
+            closed.project.name = "잠근 인쇄소".into();
+            closed.project.locked = true;
+            state.listed.projects.push(closed);
+            let mut hidden = state.listed.pieces[0].clone();
+            hidden.piece.id = id.into();
+            hidden.piece.project_id = owner.into();
+            hidden.piece.text = "닫힌 기록의 답".into();
+            state.listed.pieces.push(hidden);
+        }
+        world.step().unwrap();
+        let sent = world.calls();
+        assert_eq!(sent[0]["pastQuestions"][0]["allAnswersShown"], true);
+        assert!(!sent[0].to_string().contains("닫힌 기록"));
+        assert_eq!(world.work().decisions[0].by, DecidedBy::Past);
+    }
+}
+
+#[test]
+fn a_new_conflict_during_planning_invalidates_the_proof_even_after_a_complete_search() {
+    for omitted in [0, 1] {
+        let world = with_context(borrowed_plan());
+        let context = world.context.clone().unwrap();
+        context.state.lock().unwrap().found.omitted = omitted;
+        world.during(move |_| {
+            let mut state = context.state.lock().unwrap();
+            let mut hidden = state.listed.pieces[0].clone();
+            hidden.piece.id = "added-while-planning".into();
+            hidden.piece.ask = Some("  샘플   저장 위치는？ ".into());
+            hidden.piece.text = "샘플은 서버에 둔다.".into();
+            state.listed.pieces.push(hidden);
+        });
+        world.step().unwrap();
+        assert!(world.work().decisions.is_empty());
+        assert!(world.db.receipts("said-1").unwrap().is_empty());
+        assert_eq!(
+            world.calls()[0]["pastQuestions"][0]["allAnswersShown"],
+            true
+        );
+    }
+}
+
+#[test]
 fn truncated_search_cannot_claim_that_the_hidden_eleventh_answer_agrees() {
     let question = contextual(
         "person",
@@ -1680,6 +1858,11 @@ fn truncated_search_cannot_claim_that_the_hidden_eleventh_answer_agrees() {
     world.run();
     assert_eq!(world.calls().len(), 2);
     assert_eq!(world.calls()[0]["pastComplete"], false);
+    assert_eq!(
+        world.calls()[0]["pastQuestions"][0]["allAnswersShown"],
+        false
+    );
+    assert!(!world.calls()[0].to_string().contains("샘플은 서버에 둔다."));
     let work = world.work();
     assert_eq!(work.decisions[0].by, DecidedBy::Person);
     assert!(work.decisions[0].answer.is_none());

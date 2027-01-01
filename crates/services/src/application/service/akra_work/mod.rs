@@ -8,6 +8,7 @@ pub mod host;
 pub mod listen;
 pub mod look;
 mod output_schema;
+mod past;
 pub mod plan;
 mod prompt;
 pub mod review;
@@ -286,6 +287,9 @@ pub struct PastQuestion {
     pub number: usize,
     pub ask: String,
     pub answers: Vec<PastAnswer>,
+    /// 기획에 쓰는 권한으로 확인한 이 물음의 답이 모두 입력에 있는가.
+    #[serde(rename = "allAnswersShown")]
+    pub all_answers_shown: bool,
 }
 
 /// 봇의 출력을 적기 전에도 세대와 잠금을 확인한다. 잊거나 끈 뒤 돌아온 답은 버린다.
@@ -426,6 +430,8 @@ impl<'a> PastContext<'a> {
                     number,
                     ask: ask.clone(),
                     answers: Vec::new(),
+                    // false가 true보다 길다. 상한 검사 뒤 참으로 바꿔도 넘치지 않는다.
+                    all_answers_shown: false,
                 });
             }
             questions[number].answers.push(PastAnswer {
@@ -497,18 +503,30 @@ impl<'a> PastContext<'a> {
             })
             .collect();
         let left_out = asked - selected.len();
-        let past = Self {
+        let mut past = Self {
             port,
             projects,
             questions: selected,
             complete: found.omitted == 0 && left_out == 0,
             left_out,
         };
-        past.revalidate()?;
+        let shown = past.check_answers()?;
+        for (question, complete) in past.questions.iter_mut().zip(shown) {
+            question.all_answers_shown = complete;
+        }
         Ok(Some(past))
     }
 
     pub(super) fn revalidate(&self) -> Result<()> {
+        let shown = self.check_answers()?;
+        for (question, complete) in self.questions.iter().zip(shown) {
+            // 빌린 뒤에 다른 답이 생겼으면 그 사이에 내린 판단을 쓰지 않는다.
+            ensure!(!question.all_answers_shown || complete, "akra_past_changed");
+        }
+        Ok(())
+    }
+
+    fn check_answers(&self) -> Result<Vec<bool>> {
         ensure!(self.port.status()?.enabled, "akra_past_changed");
         let listed = self.port.list()?;
         for before in &self.projects {
@@ -517,9 +535,15 @@ impl<'a> PastContext<'a> {
                 "akra_past_changed"
             );
         }
+        let projects: Vec<_> = listed.projects.iter().map(|p| p.project.clone()).collect();
+        let allowed = crate::domain::project_context::rules::may_lend(&projects, None, &[]);
         let names = listed.locked_names(None, &[]);
         for answer in self.questions.iter().flat_map(|question| &question.answers) {
             let piece = &answer.piece;
+            ensure!(
+                allowed.shows(&piece.project_id, &piece.piece_id),
+                "akra_past_changed"
+            );
             ensure!(
                 listed.pieces.iter().any(|listed| {
                     if listed.piece.id != piece.piece_id {
@@ -535,13 +559,19 @@ impl<'a> PastContext<'a> {
                         && current.source_ref == piece.source_ref
                         && current.source_version == piece.source_version
                         && current.seen_at == piece.seen_at
+                        && current.said_at == piece.said_at
                         && current.source_kind == piece.source_kind
                         && current.kind == piece.kind
                 }),
                 "akra_past_changed"
             );
         }
-        Ok(())
+        Ok(past::all_answers_shown(
+            &self.questions,
+            &listed,
+            &allowed,
+            &names,
+        ))
     }
 }
 

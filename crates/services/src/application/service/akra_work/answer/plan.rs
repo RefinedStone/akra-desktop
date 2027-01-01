@@ -399,7 +399,7 @@ impl ContextPlan {
                     .iter_mut()
                     .find(|proposal| proposal.ask.trim() == coverage.decision);
                 if let Some(proposal) = proposal {
-                    let conflicting = !past.complete
+                    let conflicting = !question.all_answers_shown
                         || question
                             .answers
                             .iter()
