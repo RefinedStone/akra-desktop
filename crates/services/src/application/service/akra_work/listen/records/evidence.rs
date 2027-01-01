@@ -1,7 +1,7 @@
 //! 지난 일을 물은 대상과 봇이 고른 근거가 어긋나면 답도 인용도 남기지 않는다 (#4750).
 use super::super::{Card, Turn};
-use super::{Action, GivenExcerpt, Records};
-use crate::domain::project_context::rules::mentions_name;
+use super::{Action, GivenExcerpt, Project, Projects, Records};
+use crate::domain::project_context::rules::{is_project, mentions_name};
 use std::collections::BTreeSet;
 
 const LOCKED: &str = "잠긴 프로젝트는 확인하지 않았습니다.";
@@ -109,4 +109,52 @@ impl GivenExcerpt {
                 !text.is_empty() && self.text.contains(text) && matches(text)
             })
     }
+}
+
+/// 기다리는 동안 잊고 다시 등록한 프로젝트는 열려 있어도 원래의 출처가 아니다.
+/// 짧은 표지가 여럿을 가리킬 수 있어 대조 전후에 가리키는 모든 프로젝트와 세대가 같아야 한다.
+pub(super) fn same_sources(
+    generations: &[(String, u64)],
+    known: &[Project],
+    seen: &Projects,
+) -> bool {
+    if seen.is_empty() {
+        return true;
+    }
+    let relevant = |id: &str| seen.iter().any(|mark| is_project(mark, id));
+    let original = generations.iter().filter(|(id, _)| relevant(id));
+    let current = known.iter().filter(|p| relevant(&p.id));
+    let before: BTreeSet<_> = original.map(|(id, generation)| (id, *generation)).collect();
+    let after: BTreeSet<_> = current.map(|p| (&p.id, p.generation)).collect();
+    before == after
+}
+
+#[test]
+fn a_reused_id_cannot_supply_a_late_source_even_with_a_shared_short_id() {
+    let project = |id: &str| Project {
+        id: id.into(),
+        name: id.into(),
+        aliases: vec![],
+        places: vec![],
+        locked: false,
+        generation: 4,
+    };
+    let mut known = [
+        project("left-12345678"),
+        project("right-12345678"),
+        project("unrelated"),
+    ];
+    let before: Vec<_> = known
+        .iter()
+        .map(|it| (it.id.clone(), it.generation))
+        .collect();
+    let seen = Projects::from(["12345678".to_owned()]);
+    known[2].generation += 1;
+    assert!(same_sources(&before, &known, &seen));
+    assert!(!same_sources(&before, &known[..1], &seen));
+    assert!(!same_sources(&before[..1], &known, &seen));
+    known[1].generation += 1;
+    assert!(!same_sources(&before, &known, &seen));
+    let just_one = Projects::from([known[0].id.clone()]);
+    assert!(same_sources(&before, &known, &just_one));
 }

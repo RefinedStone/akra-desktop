@@ -18,6 +18,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 mod before;
 mod evidence;
+mod late;
 mod search;
 
 const NO_EVIDENCE: &str = "물으신 내용과 일치하는 기록을 확인하지 못했습니다. (출처 없음)";
@@ -1128,8 +1129,17 @@ fn real_read<const TALKS: usize>(
     talks: [(&'static str, &'static str, String); TALKS],
     reads: impl Fn(&str) + Send + Sync + 'static,
 ) -> Arc<ProjectContextService> {
+    real_originals(home, projects, talks.clone(), talks, reads)
+}
+
+fn real_originals<const TALKS: usize>(
+    home: &std::path::Path,
+    projects: impl Fn() -> Vec<ListedProject> + Send + Sync + 'static,
+    talks: [(&'static str, &'static str, String); TALKS],
+    originals: [(&'static str, &'static str, String); TALKS],
+    reads: impl Fn(&str) + Send + Sync + 'static,
+) -> Arc<ProjectContextService> {
     let index = Arc::new(SqliteTalkIndex::open(home).unwrap());
-    let originals = talks.clone();
     let past = Arc::new(ProjectContextService::new(
         Arc::new(SqliteProjectContextStore::new(home)),
         index.clone(),
@@ -1610,11 +1620,13 @@ fn a_slow_source_neither_stops_the_next_question_nor_gets_lost() {
             for answer in &answers {
                 assert_eq!(
                     answer.text,
-                    "들었습니다\n답의 출처는 아직 확인하고 있습니다. 끝나면 이어서 알립니다."
+                    "기록의 원문을 확인하고 있습니다. 확인을 마치면 이어서 답하겠습니다."
                 );
                 assert!(answer.read_pieces.is_empty());
             }
             assert!(bot.requests.lock().unwrap()[1].contains("주문서를 먼저"));
+            let earlier = &bot.inputs.lock().unwrap()[1]["before"]["akra"];
+            assert_eq!(*earlier, answers[0].text);
             if let Some(change) = change {
                 change(&past);
             }
@@ -1633,12 +1645,12 @@ fn a_slow_source_neither_stops_the_next_question_nor_gets_lost() {
                 if change.is_some() {
                     assert_eq!(
                         note.text,
-                        format!("앞의 답의 출처를 확인하지 못했습니다.{LOCKED_NOTICE}")
+                        format!("물으신 내용의 출처를 확인하지 못했습니다.{LOCKED_NOTICE}")
                     );
                     assert!(note.read_pieces.is_empty());
                     continue;
                 }
-                assert_eq!(note.text, "앞의 답의 출처를 확인했습니다.");
+                assert_eq!(note.text, "들었습니다");
                 assert_eq!(note.read_pieces.len(), 1);
                 assert_eq!(note.read_pieces[0].text, quote);
             }
@@ -1727,13 +1739,15 @@ fn a_late_source_of_a_project_that_was_closed_meanwhile_is_not_told() {
             if kind == "fact" {
                 assert_eq!(
                     note.text,
-                    format!("앞의 답의 출처를 일부만 확인했습니다.{LOCKED_NOTICE}")
+                    format!(
+                        "출처를 일부만 확인해 원문과 일치하는 기록만 첨부했습니다.{LOCKED_NOTICE}"
+                    )
                 );
                 assert_eq!(shown, [open]);
             } else {
                 assert_eq!(
                     note.text,
-                    format!("앞의 답의 출처를 확인하지 못했습니다.{LOCKED_NOTICE}")
+                    format!("물으신 내용의 출처를 확인하지 못했습니다.{LOCKED_NOTICE}")
                 );
                 assert!(shown.is_empty(), "{shown:?}");
             }

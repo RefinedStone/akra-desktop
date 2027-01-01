@@ -37,7 +37,9 @@ pub(super) const PICK_UNKNOWN: &str =
 /// 늦은 저장은 뒤에 끝날 수 있다. 저장하지 못했다고 말하지 않는다.
 const UNSURE: &str = "\n이번에 정하신 것을 적어 두었는지 아직 확인하지 못했습니다.";
 const LOST: &str = "\n이번에 정하신 것 가운데 적어 두지 못한 것이 있습니다. 다시 말씀해 주세요.";
-/// 인용한 글을 원본에서 확인하지 못한 채 답했다. 끝나면 `Kept::later` 가 이어서 말한다.
+/// 답이 원문 대조를 기다린다. 아직 장부에 답을 적거나 다음 물음에 건네면 안 된다.
+const WAITING: &str = "기록의 원문을 확인하고 있습니다. 확인을 마치면 이어서 답하겠습니다.";
+/// 일을 시작한 알림 등은 인용을 기다리지 않는다.
 const CHECKING: &str = "\n답의 출처는 아직 확인하고 있습니다. 끝나면 이어서 알립니다.";
 const UNSOURCED: &str = "\n답의 출처를 적어 두지 못했습니다.";
 const FOUND: &str = "찾은 지난 기록은";
@@ -723,11 +725,40 @@ pub(super) struct Late {
     puts: Receiver<ContextResult<Piece>>,
     refused_quote: bool,
     locked: bool,
+    generations: Vec<(String, u64)>,
+    pending: Option<PendingReply>,
+}
+
+/// 먼저 확인된 인용도 답과 함께 한 번만 보인다.
+struct PendingReply {
+    text: String,
+    read: Vec<ReadPiece>,
+    shown: Projects,
 }
 
 impl Late {
     pub(super) fn has_source(&self) -> bool {
         self.asked.iter().any(|it| it.quoted)
+    }
+
+    pub(super) fn waiting(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub(super) fn defer(&mut self, said: &mut Said, mut shown: Projects) {
+        // 이미 있던 같은 문장을 돌려받으면 그 문장을 쓴 봇의 다른 출처도 있다.
+        for piece in &said.read_pieces {
+            shown.extend(shown_by(&piece.project_id, &piece.piece_id));
+        }
+        self.pending = Some(PendingReply {
+            text: std::mem::replace(&mut said.text, WAITING.into()),
+            read: std::mem::take(&mut said.read_pieces),
+            shown,
+        });
+    }
+
+    fn visible(&self, known: &[Project], seen: Projects, now: Option<&String>) -> bool {
+        evidence::same_sources(&self.generations, known, &seen) && may_show(known, seen, now)
     }
 }
 
@@ -764,14 +795,16 @@ impl Kept {
 
     /// 늦게 끝난 것을 답의 뒤에 이어서 하는 말이다. 사람이 정한 것을 다 적었으면 할 말이 없다.
     fn later(&self, has_source: bool) -> Option<String> {
-        let source = match (has_source, self.read.is_empty()) {
-            (true, false) if self.refused_quote => "의 출처를 일부만 확인했습니다.",
-            (true, false) => "의 출처를 확인했습니다.",
-            (true, true) => "의 출처를 확인하지 못했습니다.",
+        let text = match (has_source, self.read.is_empty()) {
+            (true, false) if self.refused_quote => {
+                "출처를 일부만 확인해 원문과 일치하는 기록만 첨부했습니다."
+            }
+            (true, false) => "앞의 답의 출처를 확인했습니다.",
+            (true, true) => "물으신 내용의 출처를 확인하지 못했습니다.",
             (false, _) if self.notice.is_empty() => return None,
-            (false, _) => "에 덧붙입니다.",
+            (false, _) => "앞의 답에 덧붙입니다.",
         };
-        Some(format!("앞의 답{source}{}", self.notice))
+        Some(format!("{text}{}", self.notice))
     }
 }
 
@@ -936,8 +969,10 @@ impl Reader {
                         puts,
                         refused_quote: kept.refused_quote,
                         locked: records.locked,
+                        generations: records.generations.clone(),
+                        pending: None,
                     };
-                    if late.has_source() {
+                    if late.has_source() && !matches!(turn.action, super::Action::Reply) {
                         kept.tell(CHECKING);
                     }
                     if late.asked.iter().any(|it| !it.quoted) {
@@ -955,7 +990,7 @@ impl Reader {
         &self,
         port: &Arc<dyn ProjectContextPort>,
         now: Option<String>,
-        late: Late,
+        mut late: Late,
         say: impl FnOnce(Vec<ReadPiece>, String) + Send + 'static,
     ) {
         let port = port.clone();
@@ -971,20 +1006,31 @@ impl Reader {
                 refused_quote: late.refused_quote,
                 ..Kept::default()
             };
+            let mut reply = None;
+            if let Some(pending) = late.pending.take() {
+                if late.visible(&known, pending.shown, now.as_ref()) {
+                    kept.read = pending.read;
+                    reply = Some(pending.text);
+                } else {
+                    kept.refused_quote = true;
+                }
+            }
             for (asked, put) in late.asked.iter().zip(puts) {
                 let told = match &put {
                     Ok(it) if asked.quoted => shown_by(&it.project_id, &it.id).collect(),
                     Err(ProjectContextError::AskPerson) => asked.seen.clone(),
                     _ => Projects::new(),
                 };
-                let put = if !may_show(&known, told, now.as_ref()) {
+                let put = if !late.visible(&known, told, now.as_ref()) {
                     Err(ProjectContextError::Stale)
                 } else {
                     put
                 };
                 kept.add(asked, put);
             }
-            if let Some(mut text) = kept.later(late.has_source()) {
+            if let Some(text) = reply.filter(|_| !kept.refused_quote) {
+                say(kept.read, text + &kept.notice);
+            } else if let Some(mut text) = kept.later(late.has_source()) {
                 if late.locked && kept.refused_quote && late.has_source() {
                     evidence::note_locked(&mut text);
                 }
