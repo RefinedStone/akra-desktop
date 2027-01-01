@@ -34,6 +34,11 @@ pub(super) fn visible<'a>(
     let allowed = may_lend(known, locked, &[]);
     move |r| {
         allowed.shows(&r.project_id, &r.piece_id)
+            // 출처 자체는 잊을 때 지워진다. 다른 프로젝트에 남은 옛 글의 짧은 표지에는
+            // 그 글을 쓴 때의 세대가 없어, 다시 등록된 프로젝트와 이어서는 안 된다.
+            && seen_by_writer(&r.piece_id).all(|seen| {
+                known.iter().all(|p| p.generation == 0 || !is_project(seen, &p.id))
+            })
             && locked.is_none_or(|id| {
                 r.project_id == id && seen_by_writer(&r.piece_id).all(|seen| is_project(seen, id))
             })
