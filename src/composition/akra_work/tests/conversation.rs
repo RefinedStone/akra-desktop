@@ -575,7 +575,10 @@ mod many {
             _: &ProjectKey,
             expected: Option<&WorkRepository>,
         ) -> Result<(String, WorkRepository), RepositoryIssue> {
-            Ok(("sample/booking".into(), expected.unwrap().clone()))
+            let repo = expected
+                .cloned()
+                .unwrap_or_else(|| task(1).repository.unwrap());
+            Ok(("sample/booking".into(), repo))
         }
     }
 

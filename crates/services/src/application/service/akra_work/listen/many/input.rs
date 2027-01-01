@@ -27,6 +27,16 @@ pub(super) fn source_projects(
         .collect()
 }
 
+/// 앞에서 빌린 글에는 그때의 프로젝트 세대가 없다. 일의 소속 자체는 장부가 세대를 보장한다.
+/// 짧은 ID가 겹치면 모든 후보를 확인하고, 사라진 프로젝트는 허용하지 않는다.
+fn traceable(known: &[Project], seen: &str, owner: Option<&ProjectKey>) -> bool {
+    let mut matching = known.iter().filter(|p| is_project(seen, &p.id)).peekable();
+    matching.peek().is_some()
+        && matching.all(|p| {
+            p.generation == 0 || owner.is_some_and(|k| k.id == p.id && k.generation == p.generation)
+        })
+}
+
 pub(super) fn visible<'a>(
     known: &'a [Project],
     locked: Option<&'a str>,
@@ -36,9 +46,7 @@ pub(super) fn visible<'a>(
         allowed.shows(&r.project_id, &r.piece_id)
             // 출처 자체는 잊을 때 지워진다. 다른 프로젝트에 남은 옛 글의 짧은 표지에는
             // 그 글을 쓴 때의 세대가 없어, 다시 등록된 프로젝트와 이어서는 안 된다.
-            && seen_by_writer(&r.piece_id).all(|seen| {
-                known.iter().all(|p| p.generation == 0 || !is_project(seen, &p.id))
-            })
+            && seen_by_writer(&r.piece_id).all(|seen| traceable(known, seen, None))
             && locked.is_none_or(|id| {
                 r.project_id == id && seen_by_writer(&r.piece_id).all(|seen| is_project(seen, id))
             })
@@ -322,7 +330,17 @@ impl Hearing<'_> {
             let Some(card) = listener.work_card(work, &locks, &speech)? else {
                 continue;
             };
-            let project = work.project_id.as_ref().unwrap().id.clone();
+            let owner = work.project_id.as_ref().unwrap();
+            // 옛 카드가 인용하거나 검토한 글을 현재 목록의 새 세대와 연결하지 않는다.
+            if !card
+                .saw
+                .iter()
+                .chain(&card.reviewed)
+                .all(|seen| traceable(&self.known, seen, Some(owner)))
+            {
+                continue;
+            }
+            let project = owner.id.clone();
             // 잠금 뒤 읽지 못하는 문장이 든 카드는 통째로 빼고 짐작하지 않는다.
             let raw = serde_json::to_string(&card)?;
             if hidden.mask(&raw) != raw
