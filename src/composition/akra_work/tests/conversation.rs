@@ -537,6 +537,8 @@ async fn stopping_keeps_the_already_merged_chunk_and_unmerged_pull_reference() {
 }
 
 mod many {
+    mod sources;
+
     use super::*;
     use crate::application::port::inbound::akra_work_host_port::{
         OtherProjects, ProjectState, WaitReason, delivery_proof,

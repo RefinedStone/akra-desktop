@@ -16,6 +16,7 @@ impl ManyProjectStore for Fake {
     fn snapshot(&self, after: u64) -> StoreResult<WorkSnapshot> {
         let mut snapshot = self.0.lock().unwrap().snapshot.clone();
         snapshot.said.retain(|s| s.number > after);
+        snapshot.source_projects.retain(|number, _| *number > after);
         Ok(snapshot)
     }
 
@@ -44,6 +45,10 @@ impl ManyProjectStore for Fake {
                 number,
                 ..reply.clone()
             });
+            if !reply.read_pieces.is_empty() && !batch.source_projects.is_empty() {
+                next.source_projects
+                    .insert(number, batch.source_projects.clone());
+            }
             result.numbers.push(number);
         }
         next.parts.extend(batch.parts.clone());

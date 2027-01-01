@@ -299,8 +299,7 @@ impl AkraWorkHost {
                 .unwrap_or(Catalog::Unavailable);
             if matches!(catalog, Catalog::Off) && before == port.lock_changes() {
                 view.said.retain(|s| s.number > request.after);
-                self.hide_locked_names(&mut view.said);
-                return Ok(self.response(view, listening));
+                return Ok(self.without_catalog(view, listening));
             }
             let mut response = self.tabs(view, listening, request.after, catalog, before);
             let after = port.lock_changes();
@@ -310,6 +309,10 @@ impl AkraWorkHost {
                 response = self.tabs(view, listening, request.after, Catalog::Unavailable, after);
             }
             return Ok(response);
+        }
+        if let Some(store) = self.store.many() {
+            let view = store.conversation(request.after).map_err(store_error)?;
+            return Ok(self.without_catalog(view, listening));
         }
         // 옛 Gateway의 장부는 말부터 읽는다. 새 말에 앞선 물음이 붙지 않는다.
         let mut said = self.store.said(request.after).map_err(store_error)?;
@@ -321,6 +324,23 @@ impl AkraWorkHost {
             ..WorkSnapshot::default()
         };
         Ok(self.response(view, listening))
+    }
+
+    fn without_catalog(
+        &self,
+        mut view: WorkSnapshot,
+        listening: Option<Listening>,
+    ) -> ReadResponse {
+        // 맥락을 껐거나 아직 연결하지 않았다. 이름만으로 새 답의 세대를 확인할 수 없다.
+        for said in &mut view.said {
+            if view.source_projects.contains_key(&said.number) && said.who == Speaker::Akra {
+                said.text = UNCHECKED.into();
+                said.read_pieces.clear();
+                said.project_candidates.clear();
+            }
+        }
+        self.hide_locked_names(&mut view.said);
+        self.response(view, listening)
     }
 
     fn response(&self, view: WorkSnapshot, listening: Option<Listening>) -> ReadResponse {
@@ -401,6 +421,7 @@ impl AkraWorkHost {
     ) -> ReadResponse {
         let names = Names::for_view(&catalog, &view);
         let mut parts = std::mem::take(&mut view.parts);
+        let sources = std::mem::take(&mut view.source_projects);
         let mut tabs: BTreeMap<ProjectKey, Tab> = BTreeMap::new();
         let owners: BTreeMap<_, _> = view
             .works
@@ -457,7 +478,12 @@ impl AkraWorkHost {
         for s in &mut response.said {
             let stale = hidden.contains(&s.number)
                 || s.work_id.as_ref().is_some_and(|id| unverified.contains(id));
-            names.hide_said(s, stale, &mut response.delivery_proofs);
+            names.hide_said(
+                s,
+                stale,
+                sources.get(&s.number),
+                &mut response.delivery_proofs,
+            );
         }
         for part in &mut parts {
             part.candidates.retain_mut(|candidate| {
@@ -740,7 +766,7 @@ impl<'a> Names<'a> {
             .map(|p| self.hidden.mask(&p.name))
     }
 
-    // 조각의 출처에는 세대가 없다. 잊은 뒤 같은 id가 다시 생겨도 옛 글을 새 출처로 보지 않는다.
+    // 답을 쓸 때의 세대를 모르면 잊은 뒤 되살아난 같은 id를 믿지 않는다.
     fn source(&self, id: &str) -> bool {
         let mut matching = self
             .projects
@@ -750,7 +776,41 @@ impl<'a> Names<'a> {
         matching.peek().is_some() && matching.all(|p| p.generation == 0)
     }
 
-    fn hide_said(&self, s: &mut Said, stale: bool, proofs: &mut BTreeMap<u64, String>) {
+    /// 새 답에 딸린 프로젝트는 모두 같은 세대로 열려 있어야 한다. 현재 목록으로 옛 답을 인증하지 않는다.
+    fn verified(&self, s: &Said, sources: Option<&BTreeSet<ProjectKey>>) -> bool {
+        if let Some(keys) = sources
+            && keys
+                .iter()
+                .any(|k| self.project(k).is_none_or(|p| p.locked))
+        {
+            return false;
+        }
+        let known = |id: &str| match sources {
+            Some(keys) => keys.iter().any(|k| is_project(id, &k.id)),
+            None => {
+                self.source(id)
+                    && self
+                        .projects
+                        .values()
+                        .all(|p| !is_project(id, &p.id) || !p.locked)
+            }
+        };
+        s.read_pieces.iter().all(|piece| {
+            let owner = match sources {
+                Some(keys) => keys.iter().any(|k| k.id == piece.project_id),
+                None => known(&piece.project_id),
+            };
+            owner && seen_by_writer(&piece.piece_id).all(known)
+        })
+    }
+
+    fn hide_said(
+        &self,
+        s: &mut Said,
+        stale: bool,
+        sources: Option<&BTreeSet<ProjectKey>>,
+        proofs: &mut BTreeMap<u64, String>,
+    ) {
         if let Some(path) = &s.workspace
             && (!self.checked || self.hidden.mask(path) != *path)
         {
@@ -761,10 +821,7 @@ impl<'a> Names<'a> {
         }
         let unknown = !self.checked
             || stale
-            || s.read_pieces.iter().any(|p| {
-                !self.source(&p.project_id)
-                    || seen_by_writer(&p.piece_id).any(|id| !self.source(id))
-            })
+            || !self.verified(s, sources)
             || s.project_candidates
                 .iter()
                 .any(|c| !self.source(&c.project_id));

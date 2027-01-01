@@ -176,6 +176,7 @@ pub fn assign(
         part.project = Some(key(project));
         part.candidates.clear();
         batch.parts.push(part);
+        batch.source_projects = input::source_projects(&known, &spoken, Projects::new());
         batch.said.push(spoken);
         ensure!(env.current(locks), "akra_project_changed");
         store.commit(&batch, Default::default())?;

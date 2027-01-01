@@ -95,6 +95,7 @@ fn batch(number: u64) -> WorkBatch {
         parts: vec![first, second],
         said: vec![answer],
         pieces: vec![PendingPiece { id, request }],
+        source_projects: Default::default(),
     }
 }
 
@@ -385,4 +386,56 @@ fn the_button_that_assigned_a_part_is_not_another_unheard_task() {
     assert_eq!(part.state, PartState::Answered);
     assert_eq!(part.project, picked.works[0].project_id);
     assert_eq!(part.work_id.as_ref(), Some(&picked.works[0].id));
+}
+
+#[test]
+fn the_first_source_and_its_generation_are_atomic_and_do_not_rewrite_older_speech() {
+    use crate::domain::project_context::ReadPiece;
+    let home = Home::new();
+    let db = home.open();
+    let number = say(&db, "하나. 둘.");
+    assert!(db.reserve_listen(&[number]).unwrap());
+    let original = db.snapshot(0).unwrap();
+    assert_eq!(db.read(schema_version).unwrap(), many::VERSION);
+
+    let mut change = batch(number);
+    let piece = ReadPiece::from(&change.pieces[0].request.piece);
+    change.said[0].read_pieces.push(piece);
+    change.source_projects.insert(ProjectKey {
+        id: "other".into(),
+        generation: 4,
+    });
+    assert!(matches!(
+        db.commit(&change, Limits::default()),
+        Err(AkraWorkStoreError::Stale)
+    ));
+    assert_eq!(db.read(schema_version).unwrap(), many::VERSION);
+    assert_eq!(db.snapshot(0).unwrap(), original);
+
+    let key = change.parts[0].project.clone().unwrap();
+    change.source_projects.insert(key.clone());
+    let result = db.commit(&change, Limits::default()).unwrap();
+    assert_eq!(db.read(schema_version).unwrap(), many::WITH_SOURCES);
+    assert_eq!(result.numbers, [number + 1]);
+    drop(db);
+    let db = home.open();
+    let view = db.snapshot(0).unwrap();
+    assert_eq!(view.said[0], original.said[0]);
+    assert_eq!(view.parts, change.parts);
+    assert_eq!(view.source_projects.len(), 1);
+    assert_eq!(view.source_projects[&(number + 1)], change.source_projects);
+    assert!(db.snapshot(number + 1).unwrap().source_projects.is_empty());
+    assert_eq!(db.commit(&change, Limits::default()).unwrap(), result);
+    db.finish_piece(&change.pieces[0].id).unwrap();
+    assert!(db.pending_pieces().unwrap().is_empty());
+    change.source_projects.remove(&key);
+    change.source_projects.insert(ProjectKey {
+        generation: key.generation + 1,
+        ..key
+    });
+    assert!(matches!(
+        db.commit(&change, Limits::default()),
+        Err(AkraWorkStoreError::Stale)
+    ));
+    assert_eq!(db.snapshot(0).unwrap(), view);
 }

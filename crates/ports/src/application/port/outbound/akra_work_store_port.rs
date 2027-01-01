@@ -3,8 +3,9 @@ use crate::application::port::inbound::project_context_port::PutPieceRequest;
 use crate::domain::akra_work::attempt::{Attempt, Receipt};
 use crate::domain::akra_work::engine::EngineSettings;
 use crate::domain::akra_work::share::{Limits, Place};
-use crate::domain::akra_work::speech::SpeechPart;
+use crate::domain::akra_work::speech::{ProjectKey, SpeechPart};
 use crate::domain::akra_work::{Said, Work};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// 일, 시도, 영수증, 말의 장부이다 (#4439). 보내거나 부르기 전에 먼저 적는다.
 pub trait AkraWorkStorePort: Send + Sync {
@@ -38,8 +39,13 @@ pub trait AkraWorkStorePort: Send + Sync {
 
 /// 같은 장부의 여러 프로젝트 기능이다. 하나라도 빠진 구현으로 시작하지 않는다.
 pub trait ManyProjectStore: Send + Sync {
-    /// 네 목록을 같은 시점에서 읽는다. 말만 after 로 거른다. 예전 말은 legacy_part 로 읽는다.
+    /// 말, 말의 출처 세대와 일의 상태를 같은 시점에서 읽는다. 말과 그 출처 세대만 after 로 거른다. 예전 말은 legacy_part 로 읽는다.
     fn snapshot(&self, after: u64) -> StoreResult<WorkSnapshot>;
+
+    /// 프로젝트 목록을 연결하지 않은 화면도 답과 출처 정보를 함께 읽는다. 말의 조각은 필요 없다.
+    fn conversation(&self, after: u64) -> StoreResult<WorkSnapshot> {
+        self.snapshot(after)
+    }
 
     /// 각 조각의 (id, version) 이 중복 방지 키이다. 같은 거래를 다시 보내면 처음 결과를 돌려준다.
     /// 앞선 판과 내용이 다르거나 일부만 겹치면 Stale. 저장한 판의 바로 다음 판만 받는다.
@@ -61,6 +67,8 @@ pub type StoreResult<T> = Result<T, AkraWorkStoreError>;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkSnapshot {
     pub said: Vec<Said>,
+    /// 출처가 달린 답 번호와 그 답을 쓸 때 본 프로젝트의 세대이다. 옛 답의 세대를 지금 목록으로 채우지 않는다.
+    pub source_projects: BTreeMap<u64, BTreeSet<ProjectKey>>,
     pub works: Vec<Work>,
     pub attempts: Vec<Attempt>,
     pub parts: Vec<SpeechPart>,
@@ -80,6 +88,8 @@ pub struct WorkBatch {
     pub parts: Vec<SpeechPart>,
     pub said: Vec<Said>,
     pub pieces: Vec<PendingPiece>,
+    /// 이 거래에서 출처가 달린 답과 함께 적는다. 화면에 보내는 Said의 일부가 아니다.
+    pub source_projects: BTreeSet<ProjectKey>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

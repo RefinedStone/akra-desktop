@@ -328,6 +328,13 @@ impl Hearing<'_> {
             batch.works.push(work);
         }
         spoken.text = lines.join("\n");
+        if !spoken.read_pieces.is_empty() {
+            let shown = replies
+                .iter()
+                .flat_map(|heard| heard.input.shown())
+                .collect();
+            batch.source_projects = input::source_projects(&self.known, &spoken, shown);
+        }
         batch.said.push(spoken);
         Ok(batch)
     }

@@ -7,6 +7,26 @@ use crate::domain::project_context::{
     rules::{is_project, may_lend, seen_by_writer},
 };
 
+/// 답을 적는 시점에 알고 있던 세대를 연결한다. 이전 봇이 남긴 짧은 id가 여럿을 가리키면 모두 기억한다.
+pub(super) fn source_projects(
+    known: &[Project],
+    answer: &Said,
+    mut shown: Projects,
+) -> BTreeSet<ProjectKey> {
+    if answer.read_pieces.is_empty() {
+        return BTreeSet::new();
+    }
+    for piece in &answer.read_pieces {
+        shown.insert(piece.project_id.clone());
+        shown.extend(seen_by_writer(&piece.piece_id).map(str::to_owned));
+    }
+    known
+        .iter()
+        .filter(|p| shown.iter().any(|id| is_project(id, &p.id)))
+        .map(key)
+        .collect()
+}
+
 pub(super) fn visible<'a>(
     known: &'a [Project],
     locked: Option<&'a str>,

@@ -8,9 +8,11 @@ use crate::application::port::outbound::akra_work_store_port::{
     CommitResult, PendingPiece, StoreResult, WorkBatch, WorkSnapshot,
 };
 use crate::domain::akra_work::share::{Limits, Place};
-use crate::domain::akra_work::speech::{PartState, SpeechPart, legacy_part};
+use crate::domain::akra_work::speech::{PartState, ProjectKey, SpeechPart, legacy_part};
 
 pub(super) const VERSION: i64 = 2;
+pub(super) const WITH_SOURCES: i64 = 3;
+pub(super) const SOURCES: &str = "CREATE TABLE work_source (number INTEGER PRIMARY KEY REFERENCES said(number), payload TEXT NOT NULL)";
 // 이름 순서로 첫 판의 표 뒤에 이어진다. 앞 버전의 데이터를 고쳐 쓰지 않는다.
 pub(super) const TABLES: [&str; 4] = [
     "CREATE TABLE work_batch (digest TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL)",
@@ -32,17 +34,16 @@ pub(super) fn prepare(tx: &Transaction<'_>) -> Result<()> {
 impl ManyProjectStore for SqliteAkraWorkStore {
     fn snapshot(&self, after: u64) -> StoreResult<WorkSnapshot> {
         self.read(|tx| {
-            let mut said = read_said(tx, 0)?;
-            let works = rows(tx, "SELECT payload FROM work ORDER BY rowid", [])?;
-            let parts = parts(tx, &said, &works)?;
-            said.retain(|s| s.number > after);
-            Ok(WorkSnapshot {
-                said,
-                parts,
-                works,
-                attempts: attempts_with_messages(tx)?,
-            })
+            let mut view = conversation(tx, 0)?;
+            view.parts = parts(tx, &view.said, &view.works)?;
+            view.said.retain(|s| s.number > after);
+            view.source_projects.retain(|number, _| *number > after);
+            Ok(view)
         })
+    }
+
+    fn conversation(&self, after: u64) -> StoreResult<WorkSnapshot> {
+        self.read(|tx| conversation(tx, after))
     }
 
     fn commit(&self, batch: &WorkBatch, limits: Limits) -> StoreResult<CommitResult> {
@@ -111,7 +112,7 @@ impl ManyProjectStore for SqliteAkraWorkStore {
 
     fn finish_piece(&self, id: &str) -> StoreResult<()> {
         self.write(|tx| {
-            if schema_version(tx)? == VERSION {
+            if schema_version(tx)? >= VERSION {
                 // 중복 방지에 쓰는 표지만 두고 맥락에 옮긴 글은 남기지 않는다.
                 tx.execute("UPDATE work_piece SET payload=NULL WHERE id=?1", [id])?;
             }
@@ -121,7 +122,7 @@ impl ManyProjectStore for SqliteAkraWorkStore {
 }
 
 fn parts(tx: &Transaction<'_>, said: &[Said], works: &[Work]) -> Result<Vec<SpeechPart>> {
-    let mut parts: Vec<SpeechPart> = if schema_version(tx)? == VERSION {
+    let mut parts: Vec<SpeechPart> = if schema_version(tx)? >= VERSION {
         rows(
             tx,
             "SELECT payload FROM work_part ORDER BY number,ordinal",
@@ -164,6 +165,16 @@ fn parts(tx: &Transaction<'_>, said: &[Said], works: &[Work]) -> Result<Vec<Spee
 }
 
 /// 시도마다 메시지 표 전체를 다시 읽지 않는다.
+fn conversation(tx: &Transaction<'_>, after: u64) -> Result<WorkSnapshot> {
+    Ok(WorkSnapshot {
+        said: read_said(tx, after)?,
+        source_projects: source_projects(tx, after)?,
+        works: rows(tx, "SELECT payload FROM work ORDER BY rowid", [])?,
+        attempts: attempts_with_messages(tx)?,
+        parts: Vec::new(),
+    })
+}
+
 fn attempts_with_messages(tx: &Transaction<'_>) -> Result<Vec<Attempt>> {
     let mut attempts: Vec<Attempt> = rows(tx, "SELECT payload FROM attempt ORDER BY rowid", [])?;
     let mut by_id: BTreeMap<_, _> = attempts
@@ -187,7 +198,7 @@ fn attempts_with_messages(tx: &Transaction<'_>) -> Result<Vec<Attempt>> {
 /// 중복 확인을 위해 다른 장부의 원문과 결정 한 벌을 더 남기지 않는다.
 fn batch_digest(batch: &WorkBatch) -> Result<String> {
     let pieces: Vec<_> = batch.pieces.iter().map(|p| (&p.id, &p.request)).collect();
-    let bytes = serde_json::to_vec(&(
+    let mut bytes = serde_json::to_vec(&(
         &batch.works,
         &batch.attempts,
         &batch.receipts,
@@ -195,6 +206,10 @@ fn batch_digest(batch: &WorkBatch) -> Result<String> {
         &batch.said,
         pieces,
     ))?;
+    // 옛 거래를 재전송할 때의 키는 그대로이다. 새 출처의 세대가 다르면 같은 거래가 아니다.
+    if !batch.source_projects.is_empty() {
+        serde_json::to_writer(&mut bytes, &batch.source_projects)?;
+    }
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
@@ -234,12 +249,61 @@ fn commit(tx: &Transaction<'_>, batch: &WorkBatch, limits: Limits) -> Result<Com
         write_part(tx, part)?;
     }
     for said in &batch.said {
-        result.numbers.push(write_said(tx, said)?);
+        let number = write_said(tx, said)?;
+        if !said.read_pieces.is_empty() && !batch.source_projects.is_empty() {
+            write_sources(tx, number, said, &batch.source_projects)?;
+        }
+        result.numbers.push(number);
     }
     for piece in &batch.pieces {
         reserve_piece(tx, piece)?;
     }
     Ok(result)
+}
+
+/// 새 답의 출처 세대를 처음 적는 거래에서만 표를 더한다. 기존 말과 출처는 다시 쓰지 않는다.
+fn write_sources(
+    tx: &Transaction<'_>,
+    number: u64,
+    said: &Said,
+    projects: &BTreeSet<ProjectKey>,
+) -> Result<()> {
+    if schema_version(tx)? == VERSION {
+        tx.execute_batch(SOURCES)?;
+        tx.pragma_update(None, "user_version", WITH_SOURCES)?;
+        ensure_known_schema(tx)?;
+    }
+    let ids: BTreeSet<_> = projects.iter().map(|project| &project.id).collect();
+    ensure!(
+        said.who == Speaker::Akra
+            && ids.len() == projects.len()
+            && said
+                .read_pieces
+                .iter()
+                .all(|piece| ids.contains(&piece.project_id)),
+        AkraWorkStoreError::Stale
+    );
+    tx.execute(
+        "INSERT INTO work_source VALUES(?1,?2)",
+        params![number, payload(projects)?],
+    )?;
+    Ok(())
+}
+
+fn source_projects(
+    tx: &Transaction<'_>,
+    after: u64,
+) -> Result<BTreeMap<u64, BTreeSet<ProjectKey>>> {
+    if schema_version(tx)? < WITH_SOURCES {
+        return Ok(BTreeMap::new());
+    }
+    tx.prepare("SELECT number,payload FROM work_source WHERE number>?1")?
+        .query_map([after], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?
+        .map(|row| {
+            let (number, payload) = row?;
+            Ok((number, serde_json::from_str(&payload)?))
+        })
+        .collect()
 }
 
 fn original(tx: &Transaction<'_>, number: u64) -> Result<Said> {
