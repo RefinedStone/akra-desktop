@@ -619,9 +619,17 @@ impl ListenService {
     }
 
     /// 일 없이 한 답을 적는다. 다음 말이 여기에 이어질 수 있다. 함께 들은 뒤의 말도 이어지면 이번 말까지 잇는다.
-    fn tell(&self, said: &Said, turn: &Turn, speech: String, batch: &mut Batch) -> Result<()> {
+    fn tell(
+        &self,
+        said: &Said,
+        turn: &Turn,
+        speech: String,
+        batch: &mut Batch,
+        late: Option<&Late>,
+    ) -> Result<()> {
         let told = Told {
             number: self.ledger.say(said)?,
+            waiting: late.is_some_and(Late::waiting),
             speech: speech.clone(),
             saw: batch.shown(),
         };
@@ -811,7 +819,7 @@ impl ListenService {
             && !records.supports(turn, &batch.cards, &speech)
         {
             let said = reply(context, turn.heard.clone(), records.unknown(), at);
-            self.tell(&said, turn, speech, batch)?;
+            self.tell(&said, turn, speech, batch, None)?;
             return Ok(true);
         }
         let mut said = reply(context, turn.heard.clone(), turn.reply.clone(), at);
@@ -833,7 +841,7 @@ impl ListenService {
                 said.project_candidates = records.candidates(&turn.heard);
             }
             let late = self.cite(context, batch, turn, &mut said, wait, at);
-            self.tell(&said, turn, speech, batch)?;
+            self.tell(&said, turn, speech, batch, late.as_ref())?;
             self.cite_later(context, batch, said, late);
             return Ok(true);
         }
@@ -859,7 +867,7 @@ impl ListenService {
         if let Some(guidance) = guidance {
             said.text = guidance;
             let late = self.cite(context, batch, turn, &mut said, wait, at);
-            self.tell(&said, turn, speech, batch)?;
+            self.tell(&said, turn, speech, batch, late.as_ref())?;
             self.cite_later(context, batch, said, late);
             return Ok(true);
         }
@@ -955,7 +963,7 @@ impl ListenService {
             if !settings.allows(Engine::Codex, None) || !work.budget.reserve_send(at) {
                 let text = "기획을 시작할 수 없습니다. 설정과 예산을 확인해 주세요.";
                 let said = reply(context, turn.heard.clone(), text.to_owned(), at);
-                return self.tell(&said, turn, goal, batch).map(|_| true);
+                return self.tell(&said, turn, goal, batch, None).map(|_| true);
             }
             if work.version > 0 {
                 work.revision = work
@@ -1039,6 +1047,11 @@ impl ListenService {
             }
         } else if let Some(records) = &batch.records {
             records.note_limits(turn, &mut said.text);
+            if matches!(turn.action, Action::Reply)
+                && let Some(waiting) = late.as_mut().filter(|it| it.has_source())
+            {
+                waiting.defer(said, batch.shown());
+            }
         }
         said.text.push_str(&notice);
         if batch.unread {
@@ -1047,7 +1060,7 @@ impl ListenService {
         late
     }
 
-    /// 답을 붙잡지 않고, 늦게 적은 출처를 답의 다음 말로 붙인다. 화면은 앞에서 받은 말을 다시 읽지 않는다.
+    /// 다음 물음을 막지 않고, 원문을 대조한 뒤 확인 결과를 앞의 말에 잇는다. 화면은 앞에서 받은 말을 다시 읽지 않는다.
     fn cite_later(&self, context: &ListenContext, batch: &Batch, answer: Said, late: Option<Late>) {
         let (Some(late), Some(port)) = (late, &context.past) else {
             return;

@@ -23,6 +23,8 @@ pub(super) const RULE: &str = " before는 messages의 첫 말 바로 앞에서 �
 /// shortcut: Gateway 를 다시 켜면 잃는다. 그때는 Akra 의 답을 빼고 사람의 말만 준다. 자주 나면 `Said` 에 적는다.
 pub(super) struct Told {
     pub number: u64,
+    /// 먼저 대기 안내만 적어서 같은 번호를 가리키는 다음 말에 답이 온다.
+    pub waiting: bool,
     /// 그 답이 들은 사람의 말이다. 앞의 말에 이어진 말이었으면 그 앞의 말도 있다: 두 번 되물어도 처음의 부탁이 남는다.
     pub speech: String,
     /// 그 답을 쓴 봇이 받은 글의 프로젝트이다.
@@ -123,7 +125,20 @@ impl ListenService {
         let told = told.filter(|it| it.number == answer.number);
         let speech = told.map_or_else(|| asked(history, answer), |it| it.speech.clone());
         let shown = told.and_then(|it| Some((it.saw.clone(), self.names(context, &it.saw, wait)?)));
-        Before::new(speech, &answer.text, shown)
+        // 출처가 늦은 답은 먼저 대기 안내로 질문을 닫는다. 이번 말보다 먼저 확인된 그 답만 잇는다.
+        let mut text = &answer.text;
+        if told.is_some_and(|it| it.waiting)
+            && let Some(note) = history.iter().find(|it| {
+                it.number > answer.number
+                    && it.number < first.number
+                    && it.workspace == first.workspace
+                    && it.question_number == Some(answer.number)
+                    && records::is_note(it)
+            })
+        {
+            text = &note.text;
+        }
+        Before::new(speech, text, shown)
     }
 
     /// 본 프로젝트가 모두 열려 있으면 Akra 의 답에서 가릴 이름이다. 말하기만 한 프로젝트는 화면처럼 이름만 가린다. 장부가 답하지
