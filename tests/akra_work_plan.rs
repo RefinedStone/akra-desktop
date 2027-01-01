@@ -1768,6 +1768,76 @@ fn a_file_answer_found_on_the_second_search_can_veto_but_not_silently_replace_th
 }
 
 #[test]
+fn a_failed_or_partial_file_lookup_keeps_only_the_original_input_and_budget() {
+    let mut original = None;
+    for case in ["no-extra-search", "failed", "partial"] {
+        let world = file_choices();
+        let context = world.context.as_ref().unwrap();
+        {
+            let mut state = context.state.lock().unwrap();
+            let mut third = state.listed.pieces[1].clone();
+            third.piece.id = "third".into();
+            third.piece.ask = Some("인쇄물 색".into());
+            third.piece.text = "초록".into();
+            state.listed.pieces.push(third);
+            match case {
+                "no-extra-search" => state.listed.pieces[0].piece.pinned = true,
+                "failed" => state.after = Some(("find", |s| s.fails = Some("find"))),
+                "partial" => {
+                    state.after = Some(("find", |s| {
+                        let mut one = ReadPiece::from(&s.listed.pieces[1].piece);
+                        one.status = PieceStatus::Current;
+                        s.found.pieces = vec![one];
+                    }))
+                }
+                _ => unreachable!(),
+            }
+        }
+        world.step().unwrap();
+        let state = context.state.lock().unwrap();
+        assert!(state.after.is_none());
+        if case == "partial" {
+            assert_eq!(state.finds.len(), 2);
+            assert_eq!(state.finds[1].terms.len(), 2);
+        }
+        assert_eq!(state.lends.len(), 1);
+        assert_eq!(state.lends[0].piece.piece_id, "piece-1");
+        let calls = world.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["pastQuestions"][0]["allAnswersShown"], false);
+        assert!(world.work().decisions.is_empty());
+        let actual = (
+            world.outbound.lock().unwrap().clone(),
+            world.work().budget.sends_left,
+        );
+        assert_eq!(
+            &actual,
+            original.get_or_insert_with(|| actual.clone()),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn locking_or_turning_off_between_file_searches_prevents_sending_the_first_answer_too() {
+    for locked in [true, false] {
+        let world = file_choices();
+        let context = world.context.as_ref().unwrap();
+        let change: fn(&mut FakeContextState) = if locked {
+            |s| s.listed.projects[0].project.locked = true
+        } else {
+            |s| s.status.enabled = false
+        };
+        context.state.lock().unwrap().after = Some(("find", change));
+        world.step().unwrap();
+        assert!(context.state.lock().unwrap().after.is_none());
+        assert!(world.outbound.lock().unwrap().is_empty());
+        assert!(world.work().decisions.is_empty());
+        assert!(world.db.receipts("said-1").unwrap().is_empty());
+    }
+}
+
+#[test]
 fn an_extra_file_search_requires_space_and_a_match_in_the_same_open_project() {
     for case in ["pinned", "other", "locked", "limit", "truncated"] {
         let world = file_choices();
