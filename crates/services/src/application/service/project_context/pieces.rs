@@ -189,11 +189,58 @@ impl ProjectContextService {
 
     /// 봇은 잠긴 이름을 가린 글을 인용한다. 원문의 그 자리를 적는다: 장부의 글은 가리지 않고, 줄 때마다 지금의 잠금으로
     /// 가린다. 되돌린 글이 상한을 넘으면 가린 채로 적는다.
-    fn verify(piece: &mut Piece, source: &Source, names: &LockedNames) -> ContextResult<()> {
+    /// 원본은 상태를 놓고 읽는다: 긴 대화를 읽는 동안에도 찾기와 잠그기가 답한다. 적기 바로 앞에서 상태를 다시 본다.
+    fn verify_and_put(&self, request: PutPieceRequest, statement: bool) -> ContextResult<Piece> {
+        let piece = &request.piece;
+        let look = || {
+            let state = self.readable()?;
+            let project = self.project(&piece.project_id, request.expected_generation)?;
+            if project.locked && request.current_project.as_ref() != Some(&project.id) {
+                return Err(ProjectContextError::Stale);
+            }
+            Ok(state)
+        };
+        drop(look()?);
+        if piece.id.trim().is_empty() || piece.covered_by.is_some() {
+            return Err(refused("invalid_piece"));
+        }
+        rules::validate_piece(piece).map_err(|_| refused("invalid_piece"))?;
+        let source = (self.inputs.source)(&piece.project_id, piece.source_kind, &piece.source_ref)?
+            .ok_or_else(|| refused("source_missing"))?;
+        let _putting = self.putting.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = look()?;
+        // 읽는 사이에 Claude 의 동의를 거두었다. 다른 출처는 그 동의와 상관없다.
+        let of_claude =
+            piece.source_kind == SourceKind::Talk && piece.source_ref.starts_with("claude:");
+        if of_claude && !state.claude_talks {
+            return Err(ProjectContextError::Stale);
+        }
+        let projects = self.store.projects().map_err(storage)?;
+        // 봇은 이 프로젝트의 글을 받았으므로 그 이름은 가리지 않는다.
+        let names = LockedNames::new(&projects, Some(&request.piece.project_id), &[]);
+        let mut piece = self.put(request, &source, &names, statement)?;
+        // 답은 화면과 일 장부에 출처로 남는다.
+        names.hide_quote(&mut piece);
+        Ok(piece)
+    }
+
+    fn verify(
+        piece: &mut Piece,
+        source: &Source,
+        names: &LockedNames,
+        statement: bool,
+    ) -> ContextResult<()> {
         if piece.source_kind == SourceKind::Talk {
-            let text = source.text.as_deref();
-            let quoted = text.and_then(|text| names.quoted(text, &piece.text));
-            let quoted = quoted.ok_or_else(|| refused("quote_missing"))?;
+            let text = source
+                .text
+                .as_deref()
+                .ok_or_else(|| refused("quote_missing"))?;
+            let quoted = names
+                .quoted(text, &piece.text)
+                .ok_or_else(|| refused("quote_missing"))?;
+            if statement && !rules::contains_statement(text, quoted) {
+                return Err(refused("incomplete_quote"));
+            }
             if quoted.chars().count() <= rules::MAX_PIECE_CHARS {
                 piece.text = quoted.to_owned();
             }
@@ -206,6 +253,7 @@ impl ProjectContextService {
         request: PutPieceRequest,
         source: &Source,
         names: &LockedNames,
+        statement: bool,
     ) -> ContextResult<Piece> {
         let PutPieceRequest {
             mut piece,
@@ -213,7 +261,7 @@ impl ProjectContextService {
             expected_generation,
             current_project: _,
         } = request;
-        Self::verify(&mut piece, source, names)?;
+        Self::verify(&mut piece, source, names, statement)?;
         let current = self
             .store
             .pieces(std::slice::from_ref(&piece.project_id))
@@ -395,39 +443,15 @@ impl ProjectContextPort for ProjectContextService {
         Ok(LendResponse { lends })
     }
 
-    /// 원본은 상태를 놓고 읽는다: 긴 대화를 읽는 동안에도 찾기와 잠그기가 답한다. 적기 바로 앞에서 상태를 다시 본다.
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece> {
-        let piece = &request.piece;
-        let look = || {
-            let state = self.readable()?;
-            let project = self.project(&piece.project_id, request.expected_generation)?;
-            if project.locked && request.current_project.as_ref() != Some(&project.id) {
-                return Err(ProjectContextError::Stale);
-            }
-            Ok(state)
-        };
-        drop(look()?);
-        if piece.id.trim().is_empty() || piece.covered_by.is_some() {
-            return Err(refused("invalid_piece"));
+        self.verify_and_put(request, false)
+    }
+
+    fn put_statement(&self, request: PutPieceRequest) -> ContextResult<Piece> {
+        if request.piece.source_kind != SourceKind::Talk {
+            return Err(refused("not_a_talk"));
         }
-        rules::validate_piece(piece).map_err(|_| refused("invalid_piece"))?;
-        let source = (self.inputs.source)(&piece.project_id, piece.source_kind, &piece.source_ref)?
-            .ok_or_else(|| refused("source_missing"))?;
-        let _putting = self.putting.lock().unwrap_or_else(PoisonError::into_inner);
-        let state = look()?;
-        // 읽는 사이에 Claude 의 동의를 거두었다. 다른 출처는 그 동의와 상관없다.
-        let of_claude =
-            piece.source_kind == SourceKind::Talk && piece.source_ref.starts_with("claude:");
-        if of_claude && !state.claude_talks {
-            return Err(ProjectContextError::Stale);
-        }
-        let projects = self.store.projects().map_err(storage)?;
-        // 봇은 이 프로젝트의 글을 받았으므로 그 이름은 가리지 않는다.
-        let names = LockedNames::new(&projects, Some(&request.piece.project_id), &[]);
-        let mut piece = self.put(request, &source, &names)?;
-        // 답은 화면과 일 장부에 출처로 남는다.
-        names.hide_quote(&mut piece);
-        Ok(piece)
+        self.verify_and_put(request, true)
     }
 
     fn edit_piece(&self, request: EditPieceRequest) -> ContextResult<Piece> {

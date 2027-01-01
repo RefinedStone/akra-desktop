@@ -322,10 +322,10 @@ fn the_bot_gets_the_time_of_the_talk_or_else_the_day_it_was_read() {
 
 #[test]
 fn a_quote_is_a_source_only_after_the_port_keeps_it() {
-    let quote = "레이저는 표면이 녹아 번졌다";
+    let quote = "시험해 보니 레이저는 표면이 녹아 번졌다";
     for refused in [false, true] {
         setup(|db, bot| {
-            let text = format!("시험해 보니 {quote}. 그래서 바꿨다.");
+            let text = format!("{quote}. 그래서 바꿨다.");
             let past = knows(found(&[KEYCAP], vec![], vec![excerpt(KEYCAP, &text)]));
             say(&db, "키캡 각인을 왜 바꿨지?");
             let keep = kept("fact", "", quote, "t1", "");
@@ -459,6 +459,9 @@ impl ProjectContextPort for Between {
     }
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece> {
         self.0.put_piece(request)
+    }
+    fn put_statement(&self, request: PutPieceRequest) -> ContextResult<Piece> {
+        self.0.put_statement(request)
     }
     /// 원본을 모두 읽는다. 대화가 많으면 듣기가 기다리는 시간을 넘긴다.
     fn list(&self) -> ContextResult<ListResponse> {

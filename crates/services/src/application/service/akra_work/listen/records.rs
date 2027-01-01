@@ -993,6 +993,7 @@ impl Reader {
         self.write(move || {
             for request in requests {
                 let put = match request {
+                    Some(it) if it.piece.source_kind == SourceKind::Talk => port.put_statement(it),
                     Some(it) => port.put_piece(it),
                     None => Err(ProjectContextError::Refused("not_given".into())),
                 };

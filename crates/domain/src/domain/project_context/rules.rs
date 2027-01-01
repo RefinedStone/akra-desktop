@@ -604,5 +604,40 @@ impl Budget {
     }
 }
 
+/// 인용한 글이 온전한 문장으로 나오는가. '계약이 체결되면 …'에서 조건을
+/// 자르거나 '3만원이 아니다'에서 부정을 자른 것을 사실로 보여 주면 안 된다.
+/// 검색 창 안팎의 경계가 다를 수 있어 원문에서도 같은 검사를 한다.
+pub fn contains_statement(source: &str, quote: &str) -> bool {
+    if quote.trim().is_empty() {
+        return false;
+    }
+    source.match_indices(quote).any(|(start, _)| {
+        let before = &source[..start];
+        let after = &source[start + quote.len()..];
+        starts_sentence(before, quote) && ends_sentence(quote, after)
+    })
+}
+
+fn starts_sentence(before: &str, text: &str) -> bool {
+    let prefix = before.trim_end_matches([' ', '\t']);
+    if prefix.is_empty() || prefix.ends_with(['\n', '\r', '!', '?', '。', '！', '？']) {
+        return true;
+    }
+    prefix.ends_with('.') && prefix.len() < before.len() && !text.starts_with('.')
+}
+
+fn ends_sentence(text: &str, after: &str) -> bool {
+    if text.ends_with('.') {
+        return after.is_empty() || after.starts_with(char::is_whitespace);
+    }
+    let rest = after.trim_start_matches([' ', '\t']);
+    rest.is_empty()
+        || text.ends_with(['!', '?', '。', '！', '？'])
+        || rest.starts_with(['\n', '\r', '!', '?', '。', '！', '？'])
+        || rest
+            .strip_prefix('.')
+            .is_some_and(|s| s.is_empty() || s.starts_with(char::is_whitespace))
+}
+
 #[cfg(test)]
 mod tests;

@@ -1063,9 +1063,15 @@ impl ListenService {
             && matches!(turn.action, Action::Reply)
         {
             if let Some(waiting) = late.as_mut().filter(|it| it.has_source()) {
-                waiting.defer(said, batch.shown(), records.source_reply(turn));
+                waiting.defer(
+                    said,
+                    batch.shown(),
+                    records.source_reply(turn, &batch.cards),
+                );
             } else if !said.read_pieces.is_empty() {
-                said.text = records.source_reply(turn).render(&said.read_pieces);
+                said.text = records
+                    .source_reply(turn, &batch.cards)
+                    .render(&said.read_pieces);
             } else {
                 records.note_limits(turn, &mut said.text);
             }

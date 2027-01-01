@@ -2,7 +2,7 @@
 use super::super::{Card, Turn};
 use super::calendar::{Period, Periods};
 use super::{Action, GivenExcerpt, Project, Projects, Records};
-use crate::domain::project_context::rules::{is_project, mentions_name};
+use crate::domain::project_context::rules::{contains_statement, is_project, mentions_name};
 use std::collections::BTreeSet;
 
 const LOCKED: &str = "잠긴 프로젝트는 확인하지 않았습니다.";
@@ -122,28 +122,8 @@ impl GivenExcerpt {
         quotes.peek().is_some()
             && quotes.all(|quote| {
                 let text = quote.text.trim();
-                !text.is_empty() && self.contains_statement(text) && matches(text)
+                !text.is_empty() && contains_statement(&self.text, text) && matches(text)
             })
-    }
-
-    /// 30만원 중 '3'이나 '3만원이 아니다' 중 '3만원'처럼 잘라 답하지 않는다.
-    fn contains_statement(&self, text: &str) -> bool {
-        self.text.match_indices(text).any(|(start, _)| {
-            let before = &self.text[..start];
-            let after = &self.text[start + text.len()..];
-            if before.ends_with(char::is_alphanumeric) && text.starts_with(char::is_alphanumeric) {
-                return false;
-            }
-            if text.ends_with(['.', '!', '?', '。', '！', '？']) {
-                return !after.starts_with(|c: char| c.is_ascii_digit());
-            }
-            let rest = after.trim_start_matches([' ', '\t']);
-            rest.is_empty()
-                || rest.starts_with(['\n', '\r', '!', '?', '。', '！', '？'])
-                || rest
-                    .strip_prefix('.')
-                    .is_some_and(|tail| tail.is_empty() || tail.starts_with(char::is_whitespace))
-        })
     }
 }
 

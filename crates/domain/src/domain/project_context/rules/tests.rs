@@ -1,6 +1,28 @@
 use super::*;
 use crate::domain::project_context::{SourceKind, TalkProvider};
 
+#[test]
+fn a_statement_has_both_edges_even_at_a_decimal_or_a_line_break() {
+    for (source, quote, complete) in [
+        ("보증금은 3.5만원이다.", "보증금은 3", false),
+        ("보증금은 3.5만원이다.", "보증금은 3.", false),
+        ("보증금은 3.5만원이다.", "5만원이다.", false),
+        ("보증금은 3.5만원이다.", "보증금은 3.5만원이다", true),
+        ("12월에는 받지 않는다.", "받지 않는다.", false),
+        ("계약하면 받는다.", "받는다.", false),
+        ("계약하면 받는다. 다음 날 보낸다.", "다음 날 보낸다.", true),
+        ("배송\r\n  받는다.\r\n끝", "받는다", true),
+        ("완료。返金する。", "返金する。", true),
+        (" ", "", false),
+    ] {
+        assert_eq!(
+            contains_statement(source, quote),
+            complete,
+            "{source} / {quote}"
+        );
+    }
+}
+
 fn project(id: &str, locked: bool) -> Project {
     Project {
         id: id.into(),

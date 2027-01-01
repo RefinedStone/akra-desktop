@@ -17,6 +17,38 @@ pub(super) struct Progress {
 }
 
 impl Card {
+    /// 지난 기록과 섞인 답에서도 봇의 종합 문장 대신 실제로 보낸 카드의 상태만 보인다.
+    /// 원문 대조가 늦을 수 있으므로 지금의 진행 상황이라고 하지 않는다.
+    pub(super) fn at_question(&self) -> String {
+        let mut lines = vec![format!("물었을 때의 작업 · {}", self.goal)];
+        match self.closed {
+            Some(WorkStage::Done) => lines.push("완료한 작업입니다.".into()),
+            Some(WorkStage::Stopped) => lines.push("중단한 작업입니다.".into()),
+            _ => (),
+        }
+        for chunk in &self.chunks {
+            let status = match chunk.state {
+                ChunkState::Waiting => "대기 중",
+                ChunkState::Building => "만드는 중",
+                ChunkState::Checking => "검토 중",
+                ChunkState::Fixing => "수정 중",
+                ChunkState::Merged => "병합됨",
+                ChunkState::Dropped => "이번 작업에서 제외됨",
+            };
+            let pr = chunk.pr.map(|n| format!("PR #{n} · ")).unwrap_or_default();
+            lines.push(format!("{pr}{status} · {}", chunk.title));
+        }
+        for (_, ask, open) in &self.decisions {
+            if *open {
+                lines.push(format!("정할 것 · {ask}"));
+            }
+        }
+        if !self.receipt.is_empty() {
+            lines.push(format!("최근 기록 · {}", self.receipt));
+        }
+        lines.join("\n")
+    }
+
     pub(super) fn mentions(&self, name: &str) -> bool {
         let found = |text: &str| crate::domain::project_context::rules::mentions_name(text, name);
         found(&self.goal)
