@@ -2009,6 +2009,12 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   Only this second call gets up to 20 more excerpts and 16,000 characters. Each excerpt names its project.
   When the folder of the question is a known project, the second call also gets up to 5 more excerpts of that project.
   They are the first to go when the input is too long.
+  For V2 answers about past work, Akra compares each cited project with the projects identified in
+  that question. A quote from a conversation must appear in the supplied excerpt. When the bot
+  identifies an app by name, that name must appear in the question and in the evidence.
+  If the check fails, Akra withholds the answer and its citations. When a project is locked, partial
+  and unverified answers say that locked projects were skipped. The notice gives no project name or
+  indication of whether a locked project holds the answer.
   It gives matching pieces to the bots that build a work, records what each attempt read, and asks before it gives a
   piece of a locked project.
 - When a work is done, its decisions go into the project with the question, the answer, who decided, and the source.
@@ -2109,6 +2115,12 @@ checks the folder, remote and base branch before work leaves the Gateway.
   sheet. It hides a question based on a source that is no longer available, even if the source had no tab.
   A mixed acknowledgement is hidden as a whole when one of its assignments can no longer be verified.
   Locking or forgetting a project cannot recall text already sent.
+- When a new multi-project reply includes a quoted record, the ledger saves the project generations
+  behind the reply. If any of them is missing, locked or has changed, the reader hides the reply and
+  its quotes. Forgetting a project and registering it again allows fresh quotes from the new generation.
+  An old work card that refers to another project without a verifiable generation can be left out of
+  the listener's input. The first write of these source generations upgrades the work ledger to schema 3.
+  Older versions that only understand schemas 1 and 2 can no longer open that ledger.
 
 ### Verification and limits
 
@@ -2125,9 +2137,15 @@ Build Desktop with `npm run build` in `desktop/`. From the repository root, run
 `node desktop/test/e2e/akra-many-projects.mjs`. The three-repository case waits through two real
 five-minute observation intervals. The CLI reads only synthetic conversation history.
 
-These checks measure behavior with scripted answers. Real-model routing (#4647) and the end-to-end V3
-verdict (#4649) are pending. The [V2 evaluation](../validation/akra-v2-verdict.md) found 25 correct answers
-in 30 against a target of 28 and two incorrect sources against a target of zero.
+The [real-model routing test](../validation/akra-v3-hear.md) (#4647) used synthetic requests. It passed
+19 of 20 groups with three projects and 20 of 20 with 300. The first [V2 evaluation](../validation/akra-v2-verdict.md)
+found 25 correct answers in 30 against a target of 28. Two answers had five incorrect citations in total.
+
+The [V2 reassessment](../validation/akra-v2-reassessment.md) used different questions and scored 23 of 30.
+All 21 citations supported part of an answer. For 10 of 18 factual answers, the visible quotes did not
+support every claim. All six planning runs continued the original request. None filled a decision from
+a previous plan, so the human correction rate could not be measured. Context remains off by default.
+The end-to-end V3 evaluation (#4649) requires a passing V2 result and separate permission to use real repositories.
 
 ## Recovery and Limits
 
