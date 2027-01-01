@@ -464,6 +464,35 @@ it("reads every line again when a lock changes, because the Gateway then hides o
   expect(g.reads).toHaveLength(reads);
 });
 
+it("drops a V2 quote and its source immediately, including while an older read is still pending", async () => {
+  const g = setup();
+  const text = "좌석은 여덟 개로 합니다";
+  const visible: ReadResult = { ...empty, answering: false, said: [
+    { ...feature.said[0]!, number: 1, who: "me", text: "좌석은?" },
+    { ...feature.said[0]!, number: 2, who: "akra", text, readPieces: [{
+      pieceId: "one", projectId: "booking", status: "current", kind: "decision", ask: "좌석은?",
+      text, sourceKind: "talk", sourceRef: "talk-1", sourceVersion: null, seenAt: 1,
+    }] },
+    { ...feature.said[0]!, number: 3, who: "akra", text: "다른 대화" },
+  ] };
+  g.api.read = async () => visible;
+  g.start();
+  await vi.waitFor(() => expect(state().source?.getSnapshot()).toEqual(visible));
+  const source = state().source!;
+  const seen: ReadResult[] = [];
+  source.subscribe(() => seen.push(source.getSnapshot()));
+  let release!: (value: ReadResult) => void;
+  g.api.read = () => new Promise(resolve => { release = resolve; });
+  g.change();
+  g.lockChanged(1);
+  expect(source.getSnapshot().said.map(s => s.text)).toEqual(["좌석은?", "다른 대화"]);
+  g.api.read = async () => { throw new Error("lost"); };
+  release(visible);
+  await vi.waitFor(() => expect(g.reads).toEqual([0, 3, 0]));
+  expect(JSON.stringify(source.getSnapshot())).not.toContain(text);
+  expect(JSON.stringify(seen)).not.toContain(text);
+});
+
 function multiple(lockChanges: number): ReadResult {
   const project = { id: "first", generation: 3 };
   const name = lockChanges ? null : "민트 서점";

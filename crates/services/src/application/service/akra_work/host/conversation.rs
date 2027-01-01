@@ -252,27 +252,42 @@ impl AkraWorkHost {
         }
     }
 
-    /// Akra 의 말과 그 출처는 그때의 글이다. 그 뒤에 잠근 프로젝트의 이름을 가린다. 출처가 없는 말에도 이름이 있다: 찾은 기록의
-    /// 이름들, 다른 폴더를 열라는 안내, 옛 대화만 인용한 답이다. 사람의 말은 바꾸지 않는다.
-    fn hide_locked_names(&self, said: &mut [Said]) {
-        let answers = said.iter_mut().filter(|it| it.who == Speaker::Akra);
-        let mut answers = answers.peekable();
-        let Some(port) = self.project_context().filter(|_| answers.peek().is_some()) else {
+    /// V2의 답변 본문에도 지난 대화 원문이 있다. 한 출처라도 가려지면 본문과 인용을 함께 가린다.
+    /// 그때 읽은 글은 일 장부에 그대로 두고 사람의 말은 바꾸지 않는다.
+    fn hide_locked_answers(&self, view: &mut WorkSnapshot) {
+        if !view.said.iter().any(|s| s.who == Speaker::Akra) {
             return;
-        };
-        let Ok(names) = port.locked_names() else {
-            tracing::warn!("the locked projects are not known; the sourced answers are left out");
-            // 맥락의 장부가 상해도 다른 답은 읽을 수 있어야 한다.
-            for said in answers {
+        }
+        let port = self.project_context();
+        let sourced = view
+            .said
+            .iter()
+            .any(|s| s.who == Speaker::Akra && !s.read_pieces.is_empty());
+        // 원본 목록은 기다리지 않는다. 잠금과 세대, 가릴 이름은 같은 장부에서 읽는다.
+        let catalog = port
+            .filter(|p| sourced && p.status().is_ok_and(|s| s.enabled))
+            .and_then(|p| p.known().ok())
+            .map(Catalog::Known);
+        let known = catalog.as_ref().map(|c| Names::for_view(c, view));
+        let fallback = port
+            .filter(|_| known.is_none())
+            .and_then(|p| p.locked_names().ok());
+        let names = known.as_ref().map(|n| &n.hidden).or(fallback.as_ref());
+        for said in view.said.iter_mut().filter(|s| s.who == Speaker::Akra) {
+            if !said.read_pieces.is_empty()
+                && !known.as_ref().is_some_and(|n| n.verified(said, None))
+            {
+                said.text = "프로젝트가 잠겼거나 출처를 확인할 수 없어 이 답을 가렸습니다.".into();
+                said.read_pieces.clear();
                 said.project_candidates.clear();
-                if !said.read_pieces.is_empty() {
-                    said.text = UNCHECKED.to_owned();
-                    said.read_pieces.clear();
-                }
+                continue;
             }
-            return;
-        };
-        for said in answers {
+            let Some(names) = names else {
+                if port.is_some() {
+                    said.project_candidates.clear();
+                }
+                continue;
+            };
             said.text = names.mask(&said.text);
             said.read_pieces.iter_mut().for_each(|it| names.hide(it));
             let candidates = said.project_candidates.iter_mut();
@@ -315,15 +330,14 @@ impl AkraWorkHost {
             return Ok(self.without_catalog(view, listening));
         }
         // 옛 Gateway의 장부는 말부터 읽는다. 새 말에 앞선 물음이 붙지 않는다.
-        let mut said = self.store.said(request.after).map_err(store_error)?;
-        self.hide_locked_names(&mut said);
+        let said = self.store.said(request.after).map_err(store_error)?;
         let view = WorkSnapshot {
             said,
             works: self.store.works().map_err(store_error)?,
             attempts: self.store.attempts(None).map_err(store_error)?,
             ..WorkSnapshot::default()
         };
-        Ok(self.response(view, listening))
+        Ok(self.without_catalog(view, listening))
     }
 
     fn without_catalog(
@@ -339,7 +353,7 @@ impl AkraWorkHost {
                 said.project_candidates.clear();
             }
         }
-        self.hide_locked_names(&mut view.said);
+        self.hide_locked_answers(&mut view);
         self.response(view, listening)
     }
 

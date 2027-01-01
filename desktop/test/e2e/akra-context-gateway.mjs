@@ -100,10 +100,12 @@ async function ask(text) {
 }
 async function hearing() {
   const number = asked += 1, heard = await world.heard(number);
-  return { heard, async reply(turn) {
+  return { heard, async reply(turn, expected = turn.reply) {
     const count = (await lines()).length;
     world.answer(number, { turns: [{ heard: heard.messages.map((each) => each.number), cites: [], action: "reply", workId: "", answers: [], ...(heard.records && { project: "", keep: [] }), ...turn }] });
-    await until(async () => (await lines()).slice(count).some((line) => line.startsWith(turn.reply)), `the answer “${turn.reply}”`);
+    const shown = async () => (await lines()).slice(count).find((line) => line.startsWith(expected));
+    await until(shown, `the answer “${expected}”`);
+    return shown();
   } };
 }
 /** 기획하거나 나누는 봇이 받은 것이다. 답은 대화에 적히지 않는다. */
@@ -112,9 +114,11 @@ async function called() {
   return { given, answer: (artifact) => world.answer(number, { result: "ready", line: "지어낸 답", artifact }) };
 }
 /** 지난 대화의 글로 답하고, 그 글을 결정으로 남긴다. */
-async function answerFrom({ heard, reply }, text, question, answer) {
+async function answerFrom({ heard, reply }, text, question, answer, expected) {
   const { id, project } = heard.records.excerpts.find((each) => each.text === text);
-  await reply({ reply: answer, cites: [id], project, keep: [{ kind: "decision", ask: question, text, source: id, covers: "" }] });
+  const owner = heard.records.projects.find((p) => p.id === project);
+  const quote = owner.now || text.includes(owner.name) ? text : `${owner.name} · ${text}`;
+  return reply({ reply: answer, cites: [id], project, keep: [{ kind: "decision", ask: question, text, source: id, covers: "" }] }, expected ?? quote);
 }
 
 /** `field` 에 `ms` 동안 글자를 하나씩 친다. 누른 때부터 그 글자를 그린 프레임까지와, 프레임 사이의 가장 긴 시간을 잰다. */
@@ -225,16 +229,19 @@ try {
   await until(async () => (await lines()).at(-1).startsWith("찾은 지난 기록은"), "what the code found comes before the answer");
   await until(async () => await at("akra-note").innerText() === "Akra가 듣는 중입니다…", "Akra still listens");
   await shot("09-found-first");
-  await answerFrom(first, ENGRAVE, "각인 방식", "염료 승화로 하기로 했습니다.");
+  const firstReply = await answerFrom(first, ENGRAVE, "각인 방식", "염료 승화로 하기로 했습니다.");
   await talkedOf("키캡 가게 맥락");
   await row(ENGRAVE).waitFor();
   await plain();
   await shot("10-answer");
   const second = await ask("체험 환불은 언제까지 되지? 급식 알림은?");
   assert.equal(second.heard.records.locked, true);
-  assert.equal(second.heard.before.akra, "염료 승화로 하기로 했습니다.");
+  assert.equal(second.heard.before.akra, firstReply);
   for (const { heard } of [first, second]) assert.doesNotMatch(JSON.stringify(heard.records), /급식/);
-  await answerFrom(second, REFUND, "환불 규정", "사흘 전까지 전액 환불입니다.");
+  // 잠긴 대상을 함께 물은 답은 보류한다. 따로 물으면 원문으로만 답한다 (#4750, #4780).
+  const held = await answerFrom(second, REFUND, "환불 규정", "사흘 전까지 전액 환불입니다.", "물으신 내용과 일치하는 기록을 확인하지 못했습니다.");
+  assert.ok(held.includes("잠긴 프로젝트는 확인하지 않았습니다.") && !held.includes(REFUND));
+  await answerFrom(await ask("체험 예약 환불은 언제까지 되지?"), REFUND, "환불 규정", "사흘 전까지 전액 환불입니다.");
   await talkedOf("체험 예약 맥락");
   await row(REFUND).waitFor();
   assert.equal(await row(ENGRAVE).count(), 0);
@@ -266,7 +273,7 @@ try {
   const third = await ask("키캡 각인 방식은 지금 어떻지?");
   const [piece] = third.heard.records.pieces;
   assert.deepEqual(third.heard.records.pieces.map((each) => each.text), [LASER]);
-  await third.reply({ reply: "레이저로만 합니다.", cites: [piece.id], project: piece.project });
+  await third.reply({ reply: "레이저로만 합니다.", cites: [piece.id], project: piece.project }, LASER);
   await until(async () => (await reads()).at(-1).includes(LASER), "the new answer read the new text");
   assert.ok((await reads())[0].includes(ENGRAVE) && !(await reads())[0].includes(LASER), "the earlier answer keeps the text it read");
   // 다른 접속에서 바꾼 것은 이 창이 알림을 듣고 다시 읽는다.
@@ -343,8 +350,13 @@ try {
   await project("체험 예약").getByRole("button", { name: /잠금 풀기/ }).waitFor();
   await shot("18-locked");
   await closeSettings();
-  await until(async () => (await reads()).some((each) => each.includes("잠긴 프로젝트의 맥락입니다.")), "the locked text is covered");
+  await until(async () => (await lines()).some((each) => each.includes("이 답을 가렸습니다.")), "the locked answer is covered");
   assert.ok(!(await page.content()).includes(REFUND), "a locked text is not on the page");
+  const reader = await world.second();
+  try {
+    const locked = await reader.ask("akra/work/read", { after: 0 });
+    assert.ok(!JSON.stringify(locked.said).includes(REFUND), "the Gateway no longer sends the quote");
+  } finally { reader.close(); }
   await shot("19-after-lock");
   const fifth = await ask("체험 환불은 며칠 전까지였지?");
   assert.equal(fifth.heard.records.locked, true);
@@ -369,6 +381,7 @@ try {
   await shot("22-forgot");
   await closeSettings();
   assert.ok(!world.stored("염료 승화"), "no file of the context has the forgotten text");
+  assert.ok(!(await page.content()).includes(ENGRAVE), "the old reply and its citation no longer show the forgotten text");
   const sixth = await ask("키캡 각인 방식은 어떻게 하기로 했지?");
   assert.doesNotMatch(JSON.stringify(sixth.heard.records), /각인|키캡/);
   await sixth.reply({ reply: "모릅니다.", action: "talk" });

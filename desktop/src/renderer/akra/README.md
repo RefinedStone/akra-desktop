@@ -32,7 +32,9 @@ focus, and after `akra/project/changed`.
 While it is off or unsupported its snapshot is null, and the screen is the one
 without context. Only an edit that could not be saved because of that is shown.
 
-- An answer shows its own `readPieces`: the text it read then, not the list now.
+- An answer shows the original text from its `readPieces`. On a lock change
+  the renderer drops the sourced answer immediately. The Gateway checks
+  access again before returning the text and its citations.
 - The list follows the project of the latest line with context. It stays on the
   project of an open edit. Edits survive navigation and reconnection to the same
   Gateway and account (`editOwner`). An edit of a locked project is kept but not
