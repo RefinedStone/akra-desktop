@@ -852,6 +852,9 @@ fn windows_system_root() -> Result<OsString> {
     Ok(OsString::from_wide(&buffer[..length]))
 }
 
+#[cfg(windows)]
+mod windows_python;
+
 struct TrustedGithubExecutables {
     #[cfg(windows)]
     system_root: OsString,
@@ -889,7 +892,7 @@ impl TrustedGithubExecutables {
         })
     }
 
-    fn require_helper_dependencies(&self) -> Result<PathBuf> {
+    fn require_helper_dependencies(&self) -> Result<(PathBuf, Option<PathBuf>)> {
         let directories = std::env::split_paths(&self.path).collect::<Vec<_>>();
         let repo_root = self
             .source_repo_root
@@ -899,12 +902,19 @@ impl TrustedGithubExecutables {
         // A Git-only context is never itself proof that the embedded helper is available.
         let bash = resolve_trusted_executable(&directories, "bash", repo_root)
             .context("trusted bash interpreter is unavailable")?;
+        #[cfg(windows)]
+        let python = windows_python::resolve(&self.source_repo_root)?;
+        #[cfg(not(windows))]
+        let python: Option<PathBuf> = None;
         for tool in REQUIRED_GITHUB_HELPER_TOOLS {
+            if *tool == "python3" && python.is_some() {
+                continue;
+            }
             resolve_trusted_executable(&directories, tool, repo_root).with_context(|| {
                 format!("trusted GitHub helper dependency `{tool}` is unavailable")
             })?;
         }
-        Ok(bash)
+        Ok((bash, python))
     }
 
     fn configure_minimal_environment(&self, command: &mut Command) {
@@ -1065,7 +1075,7 @@ fn run_github_script_command_in_network_context(
     args: &[&str],
     command_label: &str,
 ) -> Result<String> {
-    let bash = network_context.executables.require_helper_dependencies()?;
+    let (bash, python) = network_context.executables.require_helper_dependencies()?;
     let mut command = Command::new(bash);
     command.env_clear();
     network_context.configure_command(&mut command)?;
@@ -1079,9 +1089,14 @@ fn run_github_script_command_in_network_context(
         .args(["--noprofile", "--norc", "-s", "--"])
         .args(args)
         .env(AKRA_GITHUB_PUSH_REMOTE_ENV_VAR, FROZEN_GITHUB_REMOTE_NAME);
-    let output =
-        subprocess::command_output_with_input(&mut command, command_label, github_helper_source())
-            .with_context(|| format!("failed to run `{command_label}` for frozen GitHub target"))?;
+    let mut source = Vec::new();
+    if let Some(python) = python {
+        command.env("AKRA_HELPER_PYTHON", python);
+        source.extend_from_slice(b"python3() { \"$AKRA_HELPER_PYTHON\" -I -S -X utf8 \"$@\"; }\n");
+    }
+    source.extend_from_slice(github_helper_source());
+    let output = subprocess::command_output_with_input(&mut command, command_label, &source)
+        .with_context(|| format!("failed to run `{command_label}` for frozen GitHub target"))?;
     if !output.status.success() {
         bail!(
             "{command_label} failed for frozen GitHub target: {}",
@@ -2921,7 +2936,12 @@ printf '%s\n' 'trusted-helper-executed'
         git(&repo, &["branch", "-M", "main"]);
         git(
             &repo,
-            &["remote", "add", "origin", "/tmp/akra-missing-origin.git"],
+            &[
+                "remote",
+                "add",
+                "origin",
+                path_str(&repo.join("missing-origin.git")),
+            ],
         );
 
         let capability = GithubAutomationAdapter::inspect_push_remote(path_str(&repo));

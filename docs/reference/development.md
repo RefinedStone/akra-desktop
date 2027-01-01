@@ -285,6 +285,13 @@ On POSIX, verify API writes with `bash scripts/gh-akra.sh auth write-status`. On
 native `gh api user --jq .login` check when Git Bash cannot bridge the Windows credential helper.
 Both results must match `RefinedStone` before a remote write.
 
+On Windows the embedded GitHub helper can use a private Python installation. Extract the official
+Windows embeddable package for the host architecture into `%USERPROFILE%\.akra\tools\python` so
+`python.exe` sits directly in that folder. Keep the default isolated module search path. Only the user,
+administrators and SYSTEM should have write access. The helper reads the profile location from Windows
+and calls the checked interpreter directly without changing PATH. If the interpreter is absent, the
+existing trusted system `python3` lookup still applies. The standalone shell script uses its own PATH.
+
 Do not stop only because global `GITHUB_TOKEN`, connector identity, or `gh auth status` differs.
 Check the repo-local login and credential helper first. Never print credential values.
 
