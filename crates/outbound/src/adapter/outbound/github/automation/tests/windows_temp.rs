@@ -47,3 +47,22 @@ fn concurrent_git_only_contexts_keep_the_shared_temp_boundary_private() {
         }
     });
 }
+
+#[test]
+fn isolated_github_commands_restore_only_the_os_system_root_for_windows_dns() {
+    let fixture = GitFixture::new("windows-dns");
+    let _cleanup = OwnedRoot(fixture.repo.parent().unwrap().to_path_buf());
+    let tools =
+        super::super::TrustedGithubExecutables::resolve_for_git(path_str(&fixture.repo)).unwrap();
+    let mut command = std::process::Command::new(&tools.git);
+    command.env_clear().env("SystemRoot", &fixture.repo);
+    tools.configure_minimal_environment(&mut command);
+    let vars: std::collections::HashMap<_, _> = command
+        .get_envs()
+        .filter_map(|(key, value)| value.map(|value| (key, value)))
+        .collect();
+    let root = PathBuf::from(vars[std::ffi::OsStr::new("SystemRoot")]);
+    assert!(root.join("System32").join("kernel32.dll").is_file());
+    assert_ne!(root, fixture.repo);
+    assert!(!vars.contains_key(std::ffi::OsStr::new("GIT_CONFIG_GLOBAL")));
+}
