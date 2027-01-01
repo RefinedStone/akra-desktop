@@ -578,10 +578,10 @@ fn a_full_wider_search_leaves_room_for_the_original_date() {
         ..find("신청")
     };
     let first = records.service.find(request.clone()).unwrap();
-    let more = records.service.find_more(request).unwrap();
-    assert_eq!(&more.excerpts[..10], first.excerpts);
-    assert_eq!(more.excerpts[10].text, "신청은 화요일까지");
+    let mut more = records.service.find_more(request).unwrap();
     assert_eq!((more.excerpts.len(), more.omitted), (30, 1));
+    assert_eq!(more.excerpts.remove(1).text, "신청은 화요일까지");
+    assert_eq!(&more.excerpts[..10], first.excerpts);
 }
 
 /// 첫 물음의 날짜와 같은 말에 든 금액을 전체의 순위에서 뒤늦게 찾았다.

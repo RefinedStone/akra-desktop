@@ -532,6 +532,66 @@ fn a_full_second_call_drops_excerpts_and_keeps_every_piece() {
     });
 }
 
+/// 로컬의 12,000자보다 모델의 16,000자 제한이 먼저 걸릴 수 있다. 긴 물음과 인용 부호를
+/// 넣어 JSON까지 센다. 처음 찾은 두 토막이 들어갔는지는 실제로 보낸 입력에서 확인한다.
+#[test]
+fn the_final_input_counts_restored_excerpts_cut_by_the_json_limit() {
+    for padding in [2000, 5300] {
+        setup(|db, bot| {
+            let home = home("full-retry");
+            let talks: [_; 33] = std::array::from_fn(|at| {
+                let id: &'static str = format!("talk-{at}").leak();
+                let text = match at {
+                    0 => "별빛권 신청은 화요일까지".to_owned(),
+                    1 => "별빛권 발급은 목요일부터".to_owned(),
+                    2 => "영수증에 위약금을 표시한다".to_owned(),
+                    _ => format!("위약금 {at}. {}", "\"".repeat(395)),
+                };
+                (KEYCAP, id, text)
+            });
+            let past = real(&home, projects, talks);
+            for at in 0..10 {
+                let text = format!("위약금 {at}. {}", "\\".repeat(170));
+                let ask = format!("위약금 {at}번은 {}하나", "\"".repeat(110));
+                decide(&past, &format!("price-{at:02}"), &ask, &text);
+            }
+            let question = format!("별빛권 신청과 발급은 언제지{}", "?".repeat(padding));
+            let terms = ["위약금", "영수증"];
+            say(&db, &question);
+            *bot.outputs.lock().unwrap() = vec![unknown(&[1], &terms), talk(&[1])];
+            hear_real(&db, &bot, past.clone()).unwrap();
+            let found = past
+                .find_more(FindRequest {
+                    query: question,
+                    terms: terms.map(str::to_owned).to_vec(),
+                    current_project: Some(HERE.into()),
+                    granted_projects: vec![],
+                })
+                .unwrap();
+            let inputs = bot.inputs.lock().unwrap();
+            assert_eq!(inputs.len(), 2);
+            assert!(inputs[0].to_string().chars().count() <= 6_000);
+            let first = inputs[0]["records"]["excerpts"].as_array().unwrap();
+            assert_eq!(first.len(), 2);
+            let second = &inputs[1]["records"];
+            let given = second["excerpts"].as_array().unwrap();
+            let omitted = found.excerpts.len() - given.len();
+            assert!(omitted > 0 && !given.is_empty());
+            assert_eq!(second["omitted"], found.omitted + omitted as u64);
+            assert!(inputs[1].to_string().chars().count() <= 16_000);
+            assert!(given[0]["text"].as_str().unwrap().contains("영수증"));
+            assert_eq!(given[1]["text"], first[0]["text"]);
+            assert_eq!(given[3]["text"], first[1]["text"]);
+            assert_eq!(second["pieces"].as_array().unwrap().len(), 10);
+            for (row, source) in given.iter().zip(&found.excerpts) {
+                assert_eq!(row["text"], source.text);
+            }
+            drop((inputs, past));
+            std::fs::remove_dir_all(home).unwrap();
+        });
+    }
+}
+
 /// #4567 에서 잰 두 번째 입력에서 빠졌던 첫 토막 하나를 더한다. 그 밖에 순위나 글이 바뀌지 않았는지
 /// 조각을 다시 주기 전의 `0253551b5` 에서 잰 값으로 확인한다.
 #[test]
@@ -561,11 +621,11 @@ fn without_pieces_the_second_call_recovers_only_the_missing_excerpt() {
             assert_eq!(excerpt["id"], format!("t{}", at + 1));
         }
         // "승화"가 없는 0번은 첫 입력에만 있었다. 나머지 스무 개를 이전과 같은 번호로 대조한다.
-        let mut recovered = excerpts.remove(10);
+        let mut recovered = excerpts.remove(1);
         recovered["id"] = json!("t1");
         assert_eq!(recovered, inputs[0]["records"]["excerpts"][0]);
         assert_eq!(recovered["text"].as_str().unwrap().trim(), "각인 0.");
-        for (at, excerpt) in excerpts.iter_mut().enumerate().skip(10) {
+        for (at, excerpt) in excerpts.iter_mut().enumerate().skip(1) {
             excerpt["id"] = json!(format!("t{}", at + 1));
         }
         // 열린 프로젝트의 말은 열셋이고, 앞의 스무 개에 열이 이미 있다.

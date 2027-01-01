@@ -110,7 +110,7 @@ fn select(
     Ok(selected)
 }
 
-/// 다시 들을 때이다. 검색어로 찾은 답에 토막을 스무 개까지 더한다. 원래 물음의 근거부터 넣고
+/// 다시 들을 때이다. 검색어로 찾은 답에 토막을 스무 개까지 더한다. 원래 물음의 근거와 번갈아 놓고
 /// 전체와 찾은 대화 안의 순위를 따른다. 열린 프로젝트의 다섯은 따로 세고 맨 뒤에 둔다 (#4664, #4781).
 pub(super) fn find_more(
     service: &ProjectContextService,
@@ -141,12 +141,7 @@ pub(super) fn find_more(
         };
         let before = search(service, &asked, &meaning)?;
         add_pieces(service, &mut response, &chosen, &before)?;
-        for excerpt in before.limited(&before.excerpts).excerpts {
-            // 긴 말 하나에서 검색어에 따라 서로 다른 400자가 나올 수 있다.
-            if !response.excerpts.contains(excerpt) {
-                response.excerpts.push(excerpt.clone());
-            }
-        }
+        restore_excerpts(&mut response.excerpts, &before);
     }
     let mut search = TalkSearch {
         allowed_projects,
@@ -186,10 +181,7 @@ pub(super) fn find_more(
         used += it.text.chars().count() + 1;
         used <= rules::MAX_MORE_CHARS
     });
-    let kept = fits
-        .take(first + 2 * rules::MAX_EXCERPTS)
-        .count()
-        .max(first);
+    let kept = fits.take(first + 2 * rules::MAX_EXCERPTS).count();
     let left = found.split_off(kept);
     let current = request.current_project.filter(|id| scope.contains(id));
     if let Some(current) = current {
@@ -204,10 +196,10 @@ pub(super) fn find_more(
         .filter(|it| !counted.contains(it) && !response.from_current.contains(it));
     let back = counted
         .iter()
-        .filter(|it| found[first..].contains(it) || response.from_current.contains(it));
+        .filter(|it| found.contains(it) || response.from_current.contains(it));
     response.omitted = response.omitted + extra.count() as u64 - back.count() as u64;
     let of_pieces = response.pieces.iter().map(|it| &it.project_id);
-    let of_excerpts = found[first..].iter().map(|it| &it.project_id);
+    let of_excerpts = found.iter().map(|it| &it.project_id);
     for id in of_pieces.chain(of_excerpts) {
         let new = |it: &&Project| {
             it.id == *id && !(response.candidates.iter()).any(|old| old.project_id == it.id)
@@ -221,6 +213,19 @@ pub(super) fn find_more(
     }
     response.excerpts = found;
     Ok(response)
+}
+
+/// 최종 입력은 JSON의 글자 수로 한 번 더 자른다. 새 근거만 앞을 다 차지하지 않게
+/// 새 것 하나, 처음에만 찾은 것 하나 순으로 둔다. 양쪽은 각각 열 개까지이다.
+fn restore_excerpts(excerpts: &mut Vec<TalkExcerpt>, before: &Selection) {
+    let mut next = 1;
+    for earlier in before.limited(&before.excerpts).excerpts {
+        // 긴 말 하나에서 검색어에 따라 서로 다른 400자가 나올 수 있다.
+        if !excerpts.contains(earlier) {
+            excerpts.insert(next.min(excerpts.len()), earlier.clone());
+            next += 2;
+        }
+    }
 }
 
 /// 처음에 준 조각을 앞에 둔다. 글이 넘치면 뒤의 것부터 빠진다. 장부에서 다시 읽은 것이므로 그 사이에 잠근 것은 없다.
