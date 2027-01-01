@@ -21,6 +21,8 @@ struct Bot {
     called: Mutex<Vec<&'static str>>,
     small: bool,
     past_context: bool,
+    /// 합성 기획에서 지난 환불 규정과 무관한 인쇄 물음을 함께 받는다.
+    print_questions: Mutex<Vec<Value>>,
     /// 나누는 사이에 사람이 지금 프로젝트를 잠근다.
     locks_while_splitting: Option<Arc<PlanFixtureContext>>,
     /// 지난 답이 서로 다른 둘째 물음을 사람에게 묻는다.
@@ -103,6 +105,16 @@ impl AkraWorkBotPort for Bot {
                 )
             };
             let mut coverage = vec![link];
+            let questions = data["pastQuestions"].as_array().unwrap();
+            self.print_questions.lock().unwrap().push(data.clone());
+            for question in questions.iter().skip(1) {
+                if question["ask"].as_str().unwrap().starts_with("인쇄물 ") {
+                    coverage.push(json!({
+                        "number":question["number"],"decision":"","pieceId":"","projectId":"",
+                        "why":"인쇄하는 일이 아닙니다."
+                    }));
+                }
+            }
             if self.asks_second {
                 decisions.as_array_mut().unwrap().push(
                     json!({"ask":"이름", "personAsk":"샘플 이름은?", "answer":"",
@@ -995,6 +1007,12 @@ async fn the_sheet_follows_an_answer_changed_by_speech_and_one_chosen_by_a_butto
                 piece
             })
             .collect();
+        let mut unseen = state.listed.pieces[0].clone();
+        unseen.piece.id = "print".into();
+        unseen.piece.ask = Some("종이 크기는?".into());
+        unseen.piece.text = "전지에 인쇄한다.".into();
+        state.listed.pieces.push(unseen);
+        state.found.omitted = 1;
     }
     connect_context(&mut world, context);
     let bot = Arc::new(Bot {
@@ -1172,6 +1190,98 @@ async fn corrected_m10_plan_dot_does_not_send_the_rediscovered_previous_answer()
 #[tokio::test]
 async fn corrected_m10_plan_codex_does_not_send_the_rediscovered_previous_answer() {
     corrected_fixture_plan_sent_to(Engine::Codex, true).await;
+}
+
+/// 실제 검색 상한에서 일부가 빠진다. 원문·색인·조각을 다시 연 뒤에도 환불 결정을 쓸 수 있다.
+#[tokio::test]
+async fn a_full_search_of_unrelated_print_questions_can_still_supply_the_refund_rule() {
+    use crate::application::port::inbound::project_context_port::{
+        FindRequest, ProjectContextPort,
+    };
+    use crate::composition::project_context::tests::{World as ContextWorld, piece, talk_item};
+    use crate::domain::project_context::SourceKind;
+    const REFUND: &str = "체험 사흘 전까지 전액 환불로 정했습니다";
+    const GOAL: &str = "환불 규정 안내 화면을 만든다";
+    for count in [19, 21, 23] {
+        let mut source = ContextWorld::new();
+        let paper: Vec<_> = (1..count)
+            .map(|i| format!("안내 용지는 {i}장 쓴다."))
+            .collect();
+        source.say(
+            "paper",
+            "sample-booking",
+            &paper.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        source.turn_on();
+        source.collected(4);
+        let project = source.project("sample-booking");
+        let kept = source
+            .context()
+            .put_piece(piece(
+                &project,
+                SourceKind::Talk,
+                &talk_item("talk-refund", 1),
+                REFUND,
+            ))
+            .unwrap();
+        for (index, text) in paper.iter().enumerate() {
+            let mut request = piece(&project, SourceKind::Talk, &talk_item("paper", index), text);
+            request.piece.ask = Some(format!("인쇄물 {index}의 용지 수는?"));
+            source.context().put_piece(request).unwrap();
+        }
+        source.restart();
+        source.collected(4);
+        let context = source.context();
+        assert_eq!(context.list().unwrap().pieces.len(), count);
+        let found = context
+            .find(FindRequest {
+                query: GOAL.into(),
+                terms: vec![],
+                current_project: Some(project.id.clone()),
+                granted_projects: vec![],
+            })
+            .unwrap();
+        assert_eq!(found.pieces.len(), 10);
+        assert_eq!(found.omitted, (count - 10) as u64);
+        assert_eq!(found.pieces[0].piece_id, kept.id);
+        let mut world = World::cycling(vec![]);
+        world.cycle_on = false;
+        world.stop().await;
+        world.context = Some(context);
+        world.restart();
+        let bot = Arc::new(Bot {
+            past_context: true,
+            context_topic: Some(("환불 규정", GOAL)),
+            ..Default::default()
+        });
+        bot.will_hear(["plan", "", "", ""]);
+        open(&world, &bot);
+        say_in_folder(&world, GOAL, &source.folder("sample-booking")).await;
+        soon(|| {
+            planned(&world)
+                .is_some_and(|work| work.stage == WorkStage::Doing || !work.questions.is_empty())
+        })
+        .await;
+        let shown = read(&world).await.works.pop().unwrap().work;
+        assert_eq!(bot.calls("plan"), 1);
+        assert_eq!(shown.decisions.len(), 1);
+        assert_eq!(shown.decisions[0].answer.as_deref(), Some(REFUND));
+        assert_eq!(
+            shown.decisions[0].borrowed.as_ref().unwrap().piece_id,
+            kept.id
+        );
+        assert!(shown.questions.is_empty());
+        assert_eq!(past_counts(&shown), "채움 1개 · 고침 0개");
+        let sheet = serde_json::to_string(&shown.sheet).unwrap();
+        assert!(sheet.contains("찾은 물음 1개") && sheet.contains("이번에는 아님 9개"));
+        let sent = bot.print_questions.lock().unwrap().pop().unwrap();
+        assert_eq!(sent["pastComplete"], false);
+        assert_eq!(sent["pastQuestions"][0]["allAnswersShown"], true);
+        assert_eq!(sent["pastQuestions"].as_array().unwrap().len(), 10);
+        assert!(sent["pastQuestions"].to_string().chars().count() <= 6000);
+        world.assert_nothing_went_out();
+        world.stop().await;
+    }
 }
 
 /// M18 조립 이후 실제 조각/색인 장부와 Work 장부를 함께 시험한다. 원본 대화와 봇은 지어낸 값이다.
