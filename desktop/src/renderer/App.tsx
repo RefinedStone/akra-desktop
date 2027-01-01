@@ -140,7 +140,7 @@ import { useClaudeDocuments } from "./work/claudeDocuments";
 import { useWrittenDocuments } from "./work/writtenDocuments";
 import { changedCount, fetchThreadDocuments, markThreadDocumentRead, refreshThreadDocuments, type ThreadDocument, type ThreadDocumentsState } from "./work/threadDocuments";
 import { Slot } from "./slots";
-import { AkraMain } from "./akra/AkraEntry";
+import { AkraMain, useAkraBuild } from "./akra/AkraEntry";
 
 export const CLIENT_VERSION = "2.0.0";
 
@@ -1112,8 +1112,9 @@ export function App() {
     : panel === "issues" && issueAttentionTarget ? issueAttentionTarget.workspace
     : (panel === "delegation" || panel === "tunnel") && delegationEnabled ? delegationWorkspace
     : panel === "review" && reviewPr ? tree.cwd : defaultWorkspace;
+  const akraBuild = useAkraBuild(defaultWorkspace);
   const kernelInterest: KernelInterest = ((panel === "delegation" || panel === "tunnel") && delegationEnabled) || panel === "review" ? "delegation"
-    : panel === "issues" ? "issues" : panel === "kernel" ? "overview" : "issue_attention";
+    : panel === "issues" ? "issues" : panel === "kernel" || (akraBuild && kernelWorkspace === defaultWorkspace) ? "overview" : "issue_attention";
   const kernelPhase = useDesktopStore((state) => state.kernel.phase);
   const attachedWorkspace = useDesktopStore((state) => state.kernel.workspace);
   const openTaskEditor = useCallback((source?: TaskDraftSource, initialTaskId?: string) => {
@@ -1850,7 +1851,12 @@ export function App() {
           <main className="main">
             {/* 본문 보기만 확대한다. 터미널은 자기 배율을 글자 크기로 쓰므로 이 칸 밖에 둔다. */}
             <div className="main-view" style={zoomStyle(bodyZoom)} data-zoom-scope={view}>
-            <Slot name="main"><AkraMain workspace={defaultWorkspace} onChooseFolder={() => window.akra.chooseFolder()}>
+            <Slot name="main"><AkraMain workspace={defaultWorkspace} onRefresh={async () => session.current?.refreshKernel()} onStartParallel={async workspace => {
+              const current = useDesktopStore.getState().kernel;
+              if (current.phase === "attached" && current.workspace === workspace && current.parallel?.enabled === false) {
+                await session.current?.setParallelEnabled(true);
+              }
+            }} onChooseFolder={() => window.akra.chooseFolder()}>
             {view === "home" && <Home tree={tree} startChat={startChat} startClaude={claudeWritable ? (cwd) => startRemoteThread(CLAUDE_HOST, undefined, cwd) : undefined} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={resumeThread}
               onLogin={signIn}
               onStartIsolated={async (cwd, baseCommit, text, images, settings, { wanted, watched, started }) => {

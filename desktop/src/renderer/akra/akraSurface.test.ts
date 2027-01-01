@@ -10,6 +10,7 @@ import type { ListContextResult } from "../../shared/projectContext";
 import { activeWork, AkraWriteNotSent, answerQuestion, inTalkOrder, restoreDraft, sendDraft, setDraft, foldKey, installAkraSurface, pieceKey, saveEdit, setPartOpen, startEdit, typeEdit, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import type { ContextSource } from "./contextSource";
 import { SheetBody } from "./SheetBody";
+import { EMPTY_KERNEL_VIEW } from "../kernel/kernelConnection";
 import { AkraWorkspace } from "./AkraWorkspace";
 
 const fixture = JSON.parse(raw);
@@ -20,6 +21,28 @@ function source(snapshot: ReadResult): AkraSurfaceSource {
 afterEach(() => { setLanguage("ko"); useAkraSurface.setState({ source: null, openedAt: null, draft: "", sending: false, sendFailed: null, answers: {}, folds: {} }); });
 
 describe("Akra sheet contract", () => {
+  it("offers parallel execution only for a handed Codex build in the attached repository", () => {
+    const snapshot = samples.feature!;
+    const { work } = snapshot.works[0]!;
+    const chunk = { ...work.chunks[0]!, state: "building" as const, attemptId: "build1", pull: null };
+    const workspace = "C:\\work\\project";
+    const repository = { ...work.repository!, workspace: "C:/work/project" };
+    const render = (enabled: boolean, folder = workspace, engine: "codex" | "dot" = "codex", pending = false) => {
+      const view = { work: { ...work, repository, chunks: [chunk] }, dotRoom: null,
+        bots: [{ engine, role: "build" as const, state: "thrown" as const, attemptId: "build1", chunkId: chunk.id }] };
+      const kernel = { ...EMPTY_KERNEL_VIEW, workspace: folder, phase: "attached" as const, parallel: { enabled },
+        parallelControl: { ...EMPTY_KERNEL_VIEW.parallelControl, pending: pending ? "enable" as const : null } };
+      return renderToStaticMarkup(createElement(AkraWorkspace, {
+        source: source({ ...snapshot, works: [view] }), workspace, parallel: { kernel, start: vi.fn(), refresh: vi.fn() },
+      }));
+    };
+    expect(render(false)).toContain("병렬 실행 대기 중");
+    expect(render(false)).toContain("병렬 실행 켜기");
+    expect(render(false, workspace, "codex", true)).toMatch(/<button type="button" disabled=""/);
+    expect(render(true)).not.toContain("akra-parallel-wait");
+    expect(render(false, "/other")).not.toContain("akra-parallel-wait");
+    expect(render(false, workspace, "dot")).not.toContain("akra-parallel-wait");
+  });
   it.each(["feature", "research", "bug", "question"])("renders the shared %s fixture with one product renderer", (name) => {
     const snapshot = samples[name]!;
     const html = renderToStaticMarkup(createElement(AkraWorkspace, { source: source(snapshot), workspace: null }));
