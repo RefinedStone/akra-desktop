@@ -33,7 +33,11 @@ impl Records {
     pub(in super::super) fn supports(&self, turn: &mut Turn, cards: &[Card], speech: &str) -> bool {
         match turn.more.action {
             Action::Unknown => return false,
-            Action::Talk | Action::Ask => return turn.cites.is_empty(),
+            Action::Talk | Action::Ask => {
+                // 프로젝트 단추는 앞의 물음에 대한 선택이다. 인사나 프로젝트를 묻는 말로
+                // 근거 없는 결론을 남기면 나중에 출처가 잠겨도 그 답을 가릴 수 없다.
+                return turn.cites.is_empty() && self.picks(&turn.heard).next().is_none();
+            }
             Action::Plan | Action::Decide => return true,
             Action::Reply | Action::Partial => (),
         }
