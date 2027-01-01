@@ -233,7 +233,7 @@ impl Hearing<'_> {
                 || (clauses::shared(text) != (t.action == Action::Common))
                 || (t.action == Action::Common && (!c.named.is_empty() || clauses::quoted(text)))
                 || (t.action == Action::Skip && !clauses::negative(text) && !clauses::quoted(text))
-                || (t.action == Action::Decide && self.confirms_question(&c.part, t, input))
+                || (t.action == Action::Decide && self.ambiguous_decision(c, t))
                 || (t.action == Action::Plan && !self.valid_plan(clauses, &c.part, t, input))
             {
                 reject.insert(t.number);
@@ -362,7 +362,7 @@ impl Hearing<'_> {
                 return Ok(follow_up::confirm(owner));
             }
             // 프로젝트를 아는 상태에서 변경할지 물은 경우에는 기록을 고르는 단추를 만들지 않는다.
-            if follow_up::proposal(&turn.reply)
+            if follow_up::proposal(&turn.reply, owner)
                 && !clauses::negative(&part.text)
                 && !clauses::quoted(&part.text)
             {

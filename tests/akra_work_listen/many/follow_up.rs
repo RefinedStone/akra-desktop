@@ -422,6 +422,17 @@ fn a_matching_question_keeps_the_owner_on_both_passes_with_three_hundred_project
     });
 }
 
+fn renamed_catalog() -> Arc<FakeProjectContext> {
+    let context = catalog();
+    {
+        let mut state = context.state.lock().unwrap();
+        let p = &mut state.listed.projects[0].project;
+        p.name = "언제나파랑".into();
+        p.aliases.push("파랑".into());
+    }
+    context
+}
+
 #[test]
 fn a_yes_accepts_a_direct_proposal_in_korean_or_english() {
     for proposal in [
@@ -430,9 +441,11 @@ fn a_yes_accepts_a_direct_proposal_in_korean_or_english() {
         "별점을 추가할까?",
         "Shall I plan a rating feature?",
         "Would you like me to plan it?",
+        "언제나파랑에 별점 기능을 기획할까요?",
+        "Shall I plan a read-only mode?",
     ] {
         setup(|db, _| {
-            let (repos, context) = (Repos::default(), catalog());
+            let (repos, context) = (Repos::default(), renamed_catalog());
             let env = env(&repos, &context);
             let bot = Splitter::new(move |input, n| {
                 if n == 1 {
@@ -479,6 +492,14 @@ fn a_yes_does_not_answer_two_questions_or_authorize_an_informational_reply() {
         (WISH.to_owned(), "먼저 기록을 찾아볼까요,\n바로 기획할까요?"),
         (WISH.to_owned(), "어떤 기능을 추가할까요?"),
         (WISH.to_owned(), "별점을 어디에 넣을까요?"),
+        (WISH.to_owned(), "언제나파랑에 언제 별점을 넣을까요?"),
+        (WISH.to_owned(), "준비가 끝나면 기획할까요?"),
+        (
+            WISH.to_owned(),
+            "Would you like me to plan this once the API is ready?",
+        ),
+        (WISH.to_owned(), "Should I plan this when the API is ready?"),
+        (WISH.to_owned(), "먼저 기록을 찾아볼까\n바로 기획할까?"),
         (
             WISH.to_owned(),
             "Shall I plan the feature. Should I check the records?",
@@ -491,7 +512,7 @@ fn a_yes_does_not_answer_two_questions_or_authorize_an_informational_reply() {
         (format!("{WISH} 노랑에도 별점을 남기고 싶어요."), ASK),
     ] {
         setup(|db, _| {
-            let (repos, context) = (Repos::default(), catalog());
+            let (repos, context) = (Repos::default(), renamed_catalog());
             let env = env(&repos, &context);
             let bot = Splitter::new(move |input, n| {
                 if n > 1 {
@@ -636,12 +657,25 @@ fn a_borrowed_source_is_rechecked_on_the_second_search_even_when_not_cited() {
 fn a_yes_cannot_pick_an_identical_option_of_a_different_work() {
     for proposal in [ASK, "기록 검색을 진행할까요?"] {
         for continues in [true, false] {
-            same_choice(proposal, continues);
+            same_choice(proposal, continues, "네", false);
         }
     }
 }
 
-fn same_choice(proposal: &'static str, continues: bool) {
+#[test]
+fn a_search_reply_cannot_answer_a_card_even_when_split_at_a_comma() {
+    for speech in [
+        "네, 검색해 주세요",
+        "네,검색해 주세요",
+        "네 검색해 주세요",
+        "네. 검색해 주세요",
+    ] {
+        same_choice("기록 검색을 진행할까요?", false, speech, false);
+    }
+    same_choice("기록 검색을 진행할까요?", false, "노랑은 네", true);
+}
+
+fn same_choice(proposal: &'static str, continues: bool, speech: &str, named: bool) {
     use akra_domain::domain::akra_work::QuestionOption;
     setup(|db, _| {
         let mut open = asking(1);
@@ -662,9 +696,14 @@ fn same_choice(proposal: &'static str, continues: bool) {
                 response["turns"][0]["reply"] = json!(proposal);
                 return response;
             }
-            assert!(input.get("before").is_some());
-            let mut reply = continue_plan(input, "p2");
+            assert_eq!(input.get("before").is_none(), named);
+            let mut reply = script(input, n);
+            for t in reply["turns"].as_array_mut().unwrap() {
+                t["action"] = json!("talk");
+                t["continues"] = json!(false);
+            }
             let turn = &mut reply["turns"][0];
+            turn["project"] = json!("p2");
             turn["action"] = json!("decide");
             turn["continues"] = json!(continues);
             turn["workId"] = input["works"][0]["card"]["id"].clone();
@@ -672,11 +711,23 @@ fn same_choice(proposal: &'static str, continues: bool) {
             reply
         });
         let listener = service(&db, &bot);
-        for text in [WISH, "네"] {
+        for text in [WISH, speech] {
             say(&db, text);
             hear_next(&listener, &env);
         }
-        assert_eq!(db.works().unwrap()[0].questions.len(), 1);
+        let works = db.works().unwrap();
+        assert_eq!(works.len(), 1);
+        assert_eq!(works[0].questions.is_empty(), named, "{speech}");
+        if named {
+            let choice = works[0]
+                .decisions
+                .iter()
+                .find(|d| d.id == "choice-0")
+                .unwrap();
+            assert_eq!(choice.answer.as_deref(), Some("네"));
+        } else {
+            assert_eq!(works[0], open, "{speech}");
+        }
         assert!(repos.reads.lock().unwrap().is_empty());
     });
 }
