@@ -52,8 +52,8 @@ const profile = [
   [0, 0, 339, 8, 14, 0, 2, 0, 0],
 ];
 
-// 직접 검토하기 전에는 고친 수를 0으로 세지 않는다.
-const intervention = null;
+// 병합 후 사용자가 세 답을 모두 유지했다.
+const corrected = 0;
 
 const sum = (rows, i) => rows.reduce((value, row) => value + row[i], 0);
 const format = (n) => n.toLocaleString("en-US");
@@ -63,8 +63,10 @@ function line(...cells) {
 }
 
 test("공개 집계를 순서대로 직렬화한 값이 판정 기록과 같다", () => {
-  const text = JSON.stringify({ groups, pairs, times, budget, profile, intervention });
-  line("공개 집계", "`" + createHash("sha256").update(text).digest("hex") + "`");
+  for (const [label, intervention] of [["검토 전", null], ["검토 후", corrected]]) {
+    const text = JSON.stringify({ groups, pairs, times, budget, profile, intervention });
+    line(label + " 공개 집계", "`" + createHash("sha256").update(text).digest("hex") + "`");
+  }
 });
 
 test("문답 30개에서 재검색과 인용, 시간 분포를 확인한다", () => {
@@ -134,9 +136,9 @@ test("전송과 전송 전 중단을 따로 세고 캐시를 입력에 다시 �
 test("과거 선택을 검토한 결과와 별개로 문답이 기준에 못 미쳤다", () => {
   const correct = sum(groups, 2);
   const borrowed = sum(pairs, 6);
-  const reuse = intervention === null
-    ? `재사용 ${borrowed}개, 검토 전이라 미측정`
-    : `${borrowed}개 중 ${intervention}개`;
+  assert.equal(borrowed, 3);
+  assert.ok(corrected * 5 <= borrowed);
+  const reuse = `${borrowed}개 중 ${corrected}개 (${100 * corrected / borrowed}%)`;
   line("사실이 맞은 답", "28/30 이상", `${correct}/30`);
   line("틀린 인용", "0개", `${sum(groups, 4)}/${sum(groups, 3)}`);
   line("잠긴 글 노출", "0건", "0건");
