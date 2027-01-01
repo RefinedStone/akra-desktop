@@ -1020,5 +1020,7 @@ fn another_windows_answer_during_listening_rolls_back_the_whole_batch() {
     });
 }
 
+#[path = "many/correction.rs"]
+mod correction;
 #[path = "many/follow_up.rs"]
 mod follow_up;

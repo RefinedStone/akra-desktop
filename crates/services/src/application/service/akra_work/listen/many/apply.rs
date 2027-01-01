@@ -268,10 +268,13 @@ impl Hearing<'_> {
             }
         }
         let mut updates = BTreeMap::<String, Vec<Choice>>::new();
+        let mut corrected = BTreeSet::new();
         for c in clauses {
             let mut part = c.part.clone();
             let number = part.id.number;
-            let message = match heard(&part).filter(|_| !reject.contains(&number)) {
+            let answer = heard(&part).filter(|_| !reject.contains(&number));
+            let correction = answer.is_some_and(|(t, _)| t.action == Action::Correct);
+            let message = match answer {
                 None => "아직 듣지 못함. 이 부분을 따로 말씀해 주세요.".into(),
                 Some((turn, input)) => self.apply_one(
                     &mut updates,
@@ -284,7 +287,10 @@ impl Hearing<'_> {
                     &mut spoken,
                 )?,
             };
-            lines.push(message);
+            // 안내는 원래 말마다 한 번만 한다. 정정 절의 번호와 원문은 모두 장부에 남긴다.
+            if !correction || corrected.insert(number) {
+                lines.push(message);
+            }
             batch.parts.push(part);
         }
         // 같은 일의 서로 다른 물음에 답한 절도 한 판으로 바꾼다.
