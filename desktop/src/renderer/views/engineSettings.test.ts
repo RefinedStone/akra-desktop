@@ -10,6 +10,42 @@ const list = (method: string): unknown => method === "model/list" ? { data: [mod
   : method === "akra/dots/list" ? { dots: [{ id: "dot-a", displayName: "Dot A", messagingRoomId: "room-a", paused: false }] } : defaults();
 
 describe("engine settings", () => {
+  it("keeps overrides during a catalogue outage and accepts only Gateway resets on reconnect", async () => {
+    const choice = { model: model.model, effort: model.defaultReasoningEffort };
+    let saved: EnginesResult = { ...defaults(), settings: { ...defaults().settings, stages: { split: choice, build: choice } } };
+    const request = vi.fn(async (method: string) => {
+      if (method === "model/list") throw new Error("temporary");
+      return method === AKRA_WORK_METHODS.readEngines ? saved : list(method);
+    });
+    const source = new EngineSettingsController(request);
+    source.connectionChanged(true);
+    await source.refresh();
+    await vi.waitFor(() => expect(source.models.catalogSnapshot().phase).toBe("failed"));
+    expect(source.snapshot().value).toEqual(saved);
+    source.connectionChanged(false);
+    saved = { ...saved, settings: { ...saved.settings, stages: { build: choice } } };
+    source.connectionChanged(true);
+    await source.refresh();
+    expect(source.snapshot().value).toEqual(saved);
+    expect(request.mock.calls.some(([method]) => method === AKRA_WORK_METHODS.updateEngines)).toBe(false);
+  });
+  it.each([-32009, -32603])("does not repeat a stage write after error %i", async code => {
+    const request = vi.fn(async (method: string) => {
+      if (method === AKRA_WORK_METHODS.updateEngines) throw new JsonRpcError(code, "failed");
+      return list(method);
+    });
+    const source = new EngineSettingsController(request);
+    source.connectionChanged(true);
+    await source.refresh();
+    await vi.waitFor(() => expect(source.models.catalogSnapshot().phase).toBe("ready"));
+    await source.selectStage("review", { model: model.model, effort: "unsupported" });
+    expect(source.snapshot().phase).toBe("ready");
+    await source.selectStage("review", { model: model.model, effort: model.defaultReasoningEffort });
+    expect(source.snapshot().phase).toBe("failed");
+    await source.selectStage("review", null);
+    await source.refresh();
+    expect(request.mock.calls.filter(([method]) => method === AKRA_WORK_METHODS.updateEngines)).toHaveLength(1);
+  });
   it("isolates host choices by permission and drops revoked and late results", async () => {
     const dotOnly: EnginesResult = { ...defaults(), settings: { on: ["dot"], dotId: "dot-a", plan: null } };
     let permissions = defaults();

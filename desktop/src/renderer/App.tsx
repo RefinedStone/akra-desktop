@@ -1853,7 +1853,7 @@ export function App() {
           <main className="main">
             {/* 본문 보기만 확대한다. 터미널은 자기 배율을 글자 크기로 쓰므로 이 칸 밖에 둔다. */}
             <div className="main-view" style={zoomStyle(bodyZoom)} data-zoom-scope={view}>
-            <Slot name="main"><AkraMain workspace={defaultWorkspace} onRefresh={async () => session.current?.refreshKernel()} onStartParallel={async workspace => {
+            <Slot name="main"><AkraMain engineSettings={session.current?.engineSettings} workspace={defaultWorkspace} onRefresh={async () => session.current?.refreshKernel()} onStartParallel={async workspace => {
               const current = useDesktopStore.getState().kernel;
               if (current.phase === "attached" && current.workspace === workspace && current.parallel?.enabled === false) {
                 await session.current?.setParallelEnabled(true);

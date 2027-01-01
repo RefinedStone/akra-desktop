@@ -1,3 +1,4 @@
+import type { EngineSettingsController } from "../views/engineSettings";
 import { useSyncExternalStore, type ReactNode } from "react";
 
 import { t } from "../../shared/i18n";
@@ -37,10 +38,10 @@ export function AkraEntry() {
     }}><Icon name="message" /><span>{t("akra.name")}</span></button>;
 }
 
-export function AkraMain({ children, workspace, onChooseFolder, onStartParallel, onRefresh }: { onRefresh(): Promise<void>; onStartParallel(workspace: string): Promise<void>; children: ReactNode; workspace: string | null; onChooseFolder: () => Promise<string | null> }) {
+export function AkraMain({ children, engineSettings, workspace, onChooseFolder, onStartParallel, onRefresh }: { engineSettings?: EngineSettingsController; onRefresh(): Promise<void>; onStartParallel(workspace: string): Promise<void>; children: ReactNode; workspace: string | null; onChooseFolder: () => Promise<string | null> }) {
   const source = useAkraSurface((state) => state.source);
   const opened = useAkraOpened();
   const kernel = useDesktopStore(state => state.kernel);
-  return source && opened ? <AkraWorkspace source={source} workspace={workspace}
+  return source && opened ? <AkraWorkspace engineSettings={engineSettings} source={source} workspace={workspace}
     parallel={{ kernel, start: onStartParallel, refresh: onRefresh }} picker={<HomeFolderPicker cwd={workspace} onChooseFolder={onChooseFolder} />} /> : children;
 }

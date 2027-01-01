@@ -1,0 +1,52 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { t } from "../../shared/i18n";
+import { MODEL_STAGES, type EngineSettingsController, type ModelStage } from "../views/engineSettings";
+
+export function StageSettings({ source }: { source: EngineSettingsController }) {
+  const [stage, setStage] = useState<ModelStage>("plan");
+  const state = useSyncExternalStore(source.subscribe, source.snapshot);
+  const catalog = useSyncExternalStore(source.models.subscribe, source.models.catalogSnapshot);
+  useEffect(() => {
+    if (state.phase === "idle") void source.refresh();
+  }, [source, state.phase]);
+
+  const settings = state.value?.settings;
+  const choice = stage === "plan" ? settings?.plan : settings?.stages?.[stage];
+  const models = catalog.models.filter(model => model.efforts.length);
+  const selected = models.find(model => model.model === choice?.model);
+  const supported = selected?.efforts.some(effort => effort.value === choice?.effort);
+  const enabled = settings?.on.includes("codex") && !state.changing && catalog.phase === "ready";
+  const status = state.phase === "offline" ? t("engineSettings.offline")
+    : state.phase === "unavailable" ? t("engineSettings.unavailable")
+    : state.error ?? (!settings ? t("engineSettings.loading")
+      : !settings.on.includes("codex") ? t("engineSettings.codexRequired")
+      : catalog.phase === "failed" || catalog.phase === "ready" && !models.length ? t("engineSettings.modelsUnavailable")
+      : choice && catalog.phase === "ready" && !supported ? t("engineSettings.savedPlanUnavailable") : null);
+
+  return <div className="akra-stage-settings" data-testid="akra-stage-settings">
+    <select aria-label={t("engineSettings.stage")} data-testid="akra-stage" value={stage}
+      onChange={event => setStage(event.target.value as ModelStage)}>
+      {MODEL_STAGES.map(key => <option key={key} value={key}>{t(`engineSettings.${key}`)}</option>)}
+    </select>
+    <select aria-label={t("engineSettings.stageModel")} data-testid="akra-stage-model"
+      value={choice?.model ?? ""} disabled={!enabled || !models.length && !choice}
+      onChange={event => {
+        const model = models.find(each => each.model === event.target.value);
+        void source.selectStage(stage, model ? { model: model.model, effort: model.defaultEffort ?? model.efforts[0]!.value } : null);
+      }}>
+      <option value="">{t("engineSettings.stageModel")} · {settings ? t("engineSettings.auto") : "…"}</option>
+      {choice && !selected && <option value={choice.model} disabled>{choice.model}</option>}
+      {models.map(model => <option key={model.model} value={model.model}>{model.name}</option>)}
+    </select>
+    <select aria-label={t("engineSettings.stageEffort")} data-testid="akra-stage-effort"
+      value={choice?.effort ?? ""} disabled={!enabled || !selected}
+      onChange={event => choice && void source.selectStage(stage, event.target.value ? { ...choice, effort: event.target.value } : null)}>
+      <option value="">{t("engineSettings.stageEffort")} · {settings ? t("engineSettings.auto") : "…"}</option>
+      {choice && !supported && <option value={choice.effort} disabled>{choice.effort}</option>}
+      {selected?.efforts.map(effort => <option key={effort.value} value={effort.value}>{effort.value}</option>)}
+    </select>
+    {status && <span role={state.phase === "failed" ? "alert" : "status"}>{status}</span>}
+    {(state.phase === "failed" || settings?.on.includes("codex") && status) &&
+      <button type="button" disabled={state.changing} onClick={() => void source.refresh()}>{t("common.refresh")}</button>}
+  </div>;
+}

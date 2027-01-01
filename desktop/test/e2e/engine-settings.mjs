@@ -23,13 +23,13 @@ const read = () => {
   return { settings, ready: ["dot", "codex"] };
 };
 const endpoint = uniqueTestEndpoint();
-const gateway = await startFakeGateway(endpoint, BASIC_RECORDING, { hosts: [], appServer(method, params) {
+const gateway = await startFakeGateway(endpoint, BASIC_RECORDING, { hosts: [], workSnapshot: () => ({ works: [], said: [] }), appServer(method, params) {
   if (method === "akra/engines/read") return supported ? { result: read(), ...(readDelay ? { replyAfter: new Promise(done => setTimeout(done, readDelay)) } : {}) } : { error: { code: -32601, message: "unknown method" } };
   if (method === "akra/engines/update") {
     updates++;
     if (rejectWrite) return { error: { code: -32603, message: "uncertain" } };
     if (JSON.stringify(params.expected) !== JSON.stringify(settings)) return { error: { code: -32009, message: "stale" } };
-    settings = { on: params.on, dotId: params.dotId, plan: params.plan };
+    settings = { on: params.on, dotId: params.dotId, ...(params.stages && { stages: params.stages }), plan: params.plan };
     return { result: read() };
   }
   if (method === "model/list") return catalogFailed ? { error: { code: -32603, message: "catalog failed" } }
@@ -54,6 +54,26 @@ try {
     app = await electron.launch({ executablePath, args: [desktop, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
     const page = await app.firstWindow();
     await page.getByTestId("settings-open").waitFor({ timeout: 30_000 });
+    await page.getByTestId("akra-open").click();
+    const stage = page.getByTestId("akra-stage");
+    const model = page.getByTestId("akra-stage-model");
+    const effort = page.getByTestId("akra-stage-effort");
+    assert.equal(await stage.inputValue(), "plan");
+    assert.equal(await stage.locator("option").count(), 7);
+    for (const role of ["split", "build", "review", "explore", "research", "read"]) {
+      await stage.selectOption(role);
+      assert.equal(await model.inputValue(), "");
+      await model.selectOption("fixture-alpha");
+      await effort.selectOption("high");
+      await model.selectOption("fixture-beta");
+      await wait(() => settings.stages?.[role]?.model === "fixture-beta");
+      assert.equal(settings.stages[role].effort, "medium");
+    }
+    await model.selectOption("");
+    await wait(() => !settings.stages.read);
+    assert.equal(Object.keys(settings.stages).length, 5);
+    await stage.selectOption("plan");
+    assert.equal(await model.inputValue(), "");
     await open(page);
     await page.getByTestId("engine-codex").waitFor();
     await page.getByTestId("engine-dot-choice").locator('option[value="fixture-dot-a"]').waitFor({ state: "attached" });
@@ -78,7 +98,13 @@ try {
     await page.getByTestId("engine-model").selectOption("fixture-beta");
     await page.getByTestId("engine-effort").selectOption("high");
     await wait(() => settings.plan?.model === "fixture-beta" && settings.plan?.effort === "high");
-    await close(page); await open(page);
+    await close(page);
+    assert.equal(await model.inputValue(), "fixture-beta");
+    assert.equal(await effort.inputValue(), "high");
+    assert.equal(Object.keys(settings.stages).length, 5);
+    assert.equal(settings.dotId, "fixture-dot-b");
+    check(language + ": composer and settings share planning without changing other stages");
+    await open(page);
     await page.getByTestId("engine-model").waitFor();
     assert.equal(await page.getByTestId("engine-model").inputValue(), "fixture-beta");
     assert.equal(await page.getByTestId("engine-effort").inputValue(), "high");

@@ -1,3 +1,5 @@
+import { StageSettings } from "./StageSettings";
+import type { EngineSettingsController } from "../views/engineSettings";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 
 import type { Question, ReadResult, Said, WorkView } from "../../shared/akraWork";
@@ -185,7 +187,8 @@ function Line({ line, said, context, source, open, many }: { many: boolean; line
 const noContext = () => null;
 const noChanges = () => () => undefined;
 
-export function AkraWorkspace({ source, workspace, picker, parallel }: {
+export function AkraWorkspace({ source, engineSettings, workspace, picker, parallel }: {
+  engineSettings?: EngineSettingsController;
   parallel?: ParallelRun;
   source: AkraSurfaceSource;
   /** 한 저장소만 쓰는 화면에서 고른 폴더다. 여러 프로젝트의 말은 폴더 없이 보낸다. */
@@ -332,6 +335,7 @@ export function AkraWorkspace({ source, workspace, picker, parallel }: {
           {offer ? <button type="button" className="primary" disabled={!offer.submitted && !draft.trim()}
             onClick={() => void sendDraft(source, target, offer.id)}>{t("akra.resend")}</button>
             : <button type="submit" className="primary" title={t("akra.sendShortcut", { key: sendShortcut })} disabled={!draft.trim() || sending || failed === "unknown"} data-testid="akra-send">{t(sending ? "akra.sending" : "akra.say")}</button>}</div>
+        {engineSettings && <StageSettings source={engineSettings} />}
         <Note snapshot={snapshot} source={source} />
         {offer ? <p role="alert" className="akra-resend">{t("akra.notDelivered")} {offer.submitted
           ? offer.submitted.params.text !== draft && t("akra.previousMessage", { text: offer.submitted.params.text })
