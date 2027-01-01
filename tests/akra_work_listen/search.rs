@@ -97,7 +97,7 @@ fn wider_words_find_what_the_question_does_not_and_locks_still_hold() {
                 }
             } else {
                 assert_eq!(inputs[1]["records"]["excerpts"][0]["project"], "p2");
-                assert_eq!(answers[0].text, "들었습니다");
+                assert_eq!(answers[0].text, ENGRAVING);
                 assert_eq!(answers[0].read_pieces[0].text, ENGRAVING);
                 assert_eq!(answers[0].read_pieces[0].source_ref, "codex:talk-1:item");
                 assert!(!json!(said).to_string().contains(UNKNOWN));
@@ -155,7 +155,7 @@ fn a_new_term_keeps_the_first_deadline_and_its_source() {
         assert!(!bot.requests.lock().unwrap().join("").contains("비공개"));
         let (answers, _) = akra(&db);
         assert_eq!(answers.len(), 1);
-        assert_eq!(answers[0].text, format!("{first} {second}"));
+        assert_eq!(answers[0].text, format!("{second}\n{first}"));
         let sources: BTreeSet<_> = answers[0]
             .read_pieces
             .iter()
@@ -267,7 +267,7 @@ fn only_the_second_call_gets_more_records_and_they_name_their_project() {
                 let shown: Vec<_> = shown.iter().map(|it| it.name.as_str()).collect();
                 assert_eq!(shown, ["말랭이 체험", "키캡", "찻집"]);
             } else {
-                assert_eq!(answers[0].text, "들었습니다");
+                assert_eq!(answers[0].text, "키캡 · 각인 10.");
                 assert_eq!(state.puts[0].piece.project_id, KEYCAP);
             }
         });
@@ -326,11 +326,16 @@ fn an_answer_that_needs_no_more_records_is_one_call() {
             let piece = piece("piece-1", KEYCAP, ENGRAVING);
             let past = knows(found(&[HERE, KEYCAP], vec![piece], vec![]));
             say(&db, "키캡 각인은?");
+            let expected = if turn["action"] == "reply" {
+                ENGRAVING
+            } else {
+                "들었습니다"
+            };
             *bot.outputs.lock().unwrap() = vec![json!({"turns": [turn], "search": search})];
             hear(&db, &bot, past.clone()).unwrap();
             assert_eq!(calls(&bot), 1, "{search}");
             assert_eq!(past.state.lock().unwrap().finds.len(), 1);
-            assert_eq!(akra(&db).0[0].text, "들었습니다");
+            assert_eq!(akra(&db).0[0].text, expected);
         });
     }
 }
@@ -375,6 +380,8 @@ fn a_first_answer_that_cites_or_asks_is_dropped_when_it_gives_words() {
                 let texts: Vec<_> = answers.iter().map(|it| it.text.as_str()).collect();
                 let expected: &[&str] = if second == "fails" {
                     &[]
+                } else if second == "reply" {
+                    &[ENGRAVING]
                 } else {
                     &["뒤의 답"]
                 };

@@ -1,5 +1,6 @@
 //! 지난 일을 물은 대상과 봇이 고른 근거가 어긋나면 답도 인용도 남기지 않는다 (#4750).
 use super::super::{Card, Turn};
+use super::calendar::{Period, Periods};
 use super::{Action, GivenExcerpt, Project, Projects, Records};
 use crate::domain::project_context::rules::{is_project, mentions_name};
 use std::collections::BTreeSet;
@@ -29,7 +30,7 @@ impl Records {
     }
 
     /// 인용 id는 호출 전체에서 유효하다. 다른 말의 근거가 섞일 수 있어 이 답의 말 번호로 다시 좁힌다.
-    pub(in super::super) fn supports(&self, turn: &Turn, cards: &[Card], speech: &str) -> bool {
+    pub(in super::super) fn supports(&self, turn: &mut Turn, cards: &[Card], speech: &str) -> bool {
         match turn.more.action {
             Action::Unknown => return false,
             Action::Talk | Action::Ask => return turn.cites.is_empty(),
@@ -41,16 +42,31 @@ impl Records {
         if turn.cites.is_empty() || !matches(speech) {
             return false;
         }
+        turn.more.periods = Periods::asked(self, turn, speech);
+        let periods = &turn.more.periods;
 
         let mut owners = BTreeSet::new();
         for id in &turn.cites {
             if let Some(piece) = self.pieces.iter().find(|p| p.id == *id) {
-                if !matches(&piece.text) && !piece.ask.as_deref().is_some_and(matches) {
+                if (!matches(&piece.text) && !piece.ask.as_deref().is_some_and(matches))
+                    || !Period::matches(
+                        periods.for_project(&piece.read.project_id),
+                        &piece.text,
+                        piece.read.said_at,
+                    )
+                {
                     return false;
                 }
                 owners.insert(Some(piece.read.project_id.as_str()));
             } else if let Some(excerpt) = self.excerpts.iter().find(|e| e.id == *id) {
-                if !excerpt.quoted(turn, matches) {
+                if !excerpt.quoted(turn, |text| {
+                    matches(text)
+                        && Period::matches(
+                            periods.for_project(&excerpt.from.project_id),
+                            text,
+                            excerpt.from.said_at,
+                        )
+                }) {
                     return false;
                 }
                 owners.insert(Some(excerpt.from.project_id.as_str()));
@@ -106,8 +122,28 @@ impl GivenExcerpt {
         quotes.peek().is_some()
             && quotes.all(|quote| {
                 let text = quote.text.trim();
-                !text.is_empty() && self.text.contains(text) && matches(text)
+                !text.is_empty() && self.contains_statement(text) && matches(text)
             })
+    }
+
+    /// 30만원 중 '3'이나 '3만원이 아니다' 중 '3만원'처럼 잘라 답하지 않는다.
+    fn contains_statement(&self, text: &str) -> bool {
+        self.text.match_indices(text).any(|(start, _)| {
+            let before = &self.text[..start];
+            let after = &self.text[start + text.len()..];
+            if before.ends_with(char::is_alphanumeric) && text.starts_with(char::is_alphanumeric) {
+                return false;
+            }
+            if text.ends_with(['.', '!', '?', '。', '！', '？']) {
+                return !after.starts_with(|c: char| c.is_ascii_digit());
+            }
+            let rest = after.trim_start_matches([' ', '\t']);
+            rest.is_empty()
+                || rest.starts_with(['\n', '\r', '!', '?', '。', '！', '？'])
+                || rest
+                    .strip_prefix('.')
+                    .is_some_and(|tail| tail.is_empty() || tail.starts_with(char::is_whitespace))
+        })
     }
 }
 

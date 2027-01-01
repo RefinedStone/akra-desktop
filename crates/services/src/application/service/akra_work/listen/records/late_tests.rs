@@ -21,6 +21,7 @@ fn a_new_generation_or_unreadable_list_cannot_restore_either_source() {
         let late = Late {
             asked: vec![Asked {
                 quoted: true,
+                periods: vec![],
                 text: second.text.clone(),
                 old: String::new(),
                 seen: shown.clone(),
@@ -30,7 +31,7 @@ fn a_new_generation_or_unreadable_list_cannot_restore_either_source() {
             locked: false,
             generations: vec![(first.project_id.clone(), generation)],
             pending: Some(PendingReply {
-                text: "원문을 모두 확인한 답".into(),
+                answer: SourceReply::default(),
                 read: vec![first],
                 shown,
             }),
@@ -54,6 +55,10 @@ fn a_new_generation_or_unreadable_list_cannot_restore_either_source() {
         let (pieces, text) = heard.recv_timeout(Duration::from_secs(5)).unwrap();
         let visible = !replace && !fail;
         assert_eq!(pieces.len(), if visible { 2 } else { 0 });
-        assert_eq!(text.contains("원문을 모두 확인한 답"), visible);
+        if visible {
+            assert!(pieces.iter().all(|p| text.contains(&p.text)));
+        } else {
+            assert!(text.contains("출처를 확인하지 못했습니다"));
+        }
     }
 }

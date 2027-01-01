@@ -496,7 +496,7 @@ impl ListenService {
                 break;
             }
             let response: Answer = serde_json::from_str(&output)?;
-            let turns: Vec<_> = response
+            let mut turns: Vec<_> = response
                 .turns
                 .into_iter()
                 .filter_map(|v| read_turn(v, with_records))
@@ -505,7 +505,7 @@ impl ListenService {
             let mut remaining = numbers.as_slice();
             while let Some(&number) = remaining.first() {
                 let found = turns
-                    .iter()
+                    .iter_mut()
                     .find(|t| !t.heard.is_empty() && remaining.starts_with(&t.heard));
                 let Some(turn) = found else {
                     if last_try.insert(number) {
@@ -797,7 +797,7 @@ impl ListenService {
         &self,
         context: &ListenContext,
         batch: &mut Batch,
-        turn: &Turn,
+        turn: &mut Turn,
         wait: Duration,
         at: i64,
     ) -> Result<bool> {
@@ -828,12 +828,13 @@ impl ListenService {
         let before = batch.before.as_ref().filter(|_| turn.continues);
         let speech = before.map_or_else(|| words.clone(), |it| before::join(&it.speech, &words));
         // 어긋난 출처가 임시 인용이나 새 결정으로라도 남기 전에 거절한다.
-        if let Some(records) = records
-            && !records.supports(turn, &batch.cards, &speech)
-        {
-            let said = reply(context, turn.heard.clone(), records.unknown(), at);
-            self.tell(&said, turn, speech, batch, None)?;
-            return Ok(true);
+        if let Some(records) = records {
+            records.include_subject(turn);
+            if !records.supports(turn, &batch.cards, &speech) {
+                let said = reply(context, turn.heard.clone(), records.unknown(), at);
+                self.tell(&said, turn, speech, batch, None)?;
+                return Ok(true);
+            }
         }
         let mut said = reply(context, turn.heard.clone(), turn.reply.clone(), at);
         if !turn.work_id.is_empty() {
@@ -1058,12 +1059,15 @@ impl ListenService {
             } else {
                 said.text.push_str(" (출처 없음)");
             }
-        } else if let Some(records) = &batch.records {
-            records.note_limits(turn, &mut said.text);
-            if matches!(turn.action, Action::Reply)
-                && let Some(waiting) = late.as_mut().filter(|it| it.has_source())
-            {
-                waiting.defer(said, batch.shown());
+        } else if let Some(records) = &batch.records
+            && matches!(turn.action, Action::Reply)
+        {
+            if let Some(waiting) = late.as_mut().filter(|it| it.has_source()) {
+                waiting.defer(said, batch.shown(), records.source_reply(turn));
+            } else if !said.read_pieces.is_empty() {
+                said.text = records.source_reply(turn).render(&said.read_pieces);
+            } else {
+                records.note_limits(turn, &mut said.text);
             }
         }
         said.text.push_str(&notice);
