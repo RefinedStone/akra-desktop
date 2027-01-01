@@ -13,13 +13,37 @@ import { hidesText, type KnownContext, projectOf, saidNumber, talkedProjects, ta
 import { displayProjects, label, owner, projectContext } from "./manyProjects";
 import { ProjectTabs } from "./ProjectTabs";
 import { Correction, DecisionLinks, DecisionRows, projectQuestions, type Decision } from "./ProjectQuestions";
+import type { KernelView } from "../kernel/kernelConnection";
 import { SheetBody } from "./SheetBody";
 import "./akra.css";
 
 const MAX_INPUT_HEIGHT_PX = 220;
 const STAGE_LABEL = { deciding: "akra.stage.deciding", doing: "akra.stage.doing", checking: "akra.stage.checking", done: "akra.stage.done", stopped: "akra.stage.stopped" } as const;
 
-function stageLabel(view: WorkView): string {
+interface ParallelRun {
+  kernel: KernelView;
+  refresh(): Promise<void>;
+  start(workspace: string): Promise<void>;
+}
+
+function waitingForParallel(view: WorkView, workspace: string | null, run?: ParallelRun) {
+  const kernel = run?.kernel;
+  if (!workspace || !kernel || kernel.phase !== "attached" || kernel.workspace !== workspace ||
+      kernel.parallel?.enabled !== false) return false;
+  return hasHandedBuild(view, workspace);
+}
+
+export function hasHandedBuild({ work, bots, notStarted }: WorkView, workspace: string) {
+  if (work.stage !== "doing" || notStarted) return false;
+  const folder = /^[A-Za-z]:[\\/]/.test(workspace) ? workspace.replaceAll("\\", "/") : workspace;
+  if (work.repository?.workspace !== folder && work.repository?.workspace !== workspace) return false;
+  return bots?.some(bot => bot.engine === "codex" && bot.role === "build" && bot.state === "thrown" &&
+    work.chunks.some(chunk => chunk.id === bot.chunkId && chunk.attemptId === bot.attemptId &&
+      chunk.state === "building" && !chunk.pull)) ?? false;
+}
+
+function stageLabel(view: WorkView, waiting = false): string {
+  if (waiting) return t("akra.stage.parallelWait");
   return t(view.notStarted ? "akra.stage.notStarted" : STAGE_LABEL[view.work.stage]);
 }
 
@@ -48,7 +72,9 @@ function StopWork({ view, source }: { view: WorkView; source: AkraSurfaceSource 
     </div>;
 }
 
-function Sheet({ view, source, context, name, children }: { view: WorkView; source: AkraSurfaceSource; context: KnownContext; name?: string; children?: ReactNode }) {
+function Sheet({ view, source, context, name, children, parallel }: { parallel?: ParallelRun; view: WorkView; source: AkraSurfaceSource; context: KnownContext; name?: string; children?: ReactNode }) {
+  const [refreshing, setRefreshing] = useState(false);
+  const control = parallel?.kernel.parallelControl;
   const folds = useAkraSurface((state) => state.folds);
   const [opening, setOpening] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -66,9 +92,22 @@ function Sheet({ view, source, context, name, children }: { view: WorkView; sour
       </div>
       <p className="akra-dim">{name ?? workProjectName(context, work)}</p>
       <div className="akra-line">
-        <p className="akra-state akra-grow" data-testid="akra-stage" role="status">{stageLabel(view)}</p>
+        <p className="akra-state akra-grow" data-testid="akra-stage" role="status">{stageLabel(view, !!parallel)}</p>
         <StopWork key={JSON.stringify([work.id, work.revision])} view={view} source={source} />
       </div>
+      {parallel && control && <div data-testid="akra-parallel-wait">
+        {!control.uncertain && !control.pending && <p>{t("akra.parallelScope")}</p>}
+        {control.error && <p role="alert">{control.error}</p>}
+        {control.uncertain && <p role="status">{t("kernel.refreshToRead", { notice: control.notice ?? "" })}</p>}
+        {control.uncertain ? <button type="button" disabled={refreshing || control.pending !== null} onClick={() => {
+          setRefreshing(true);
+          void parallel.refresh().finally(() => setRefreshing(false));
+        }}>{refreshing ? t("common.loading") : t("common.refresh")}</button>
+          : <button type="button" disabled={control.pending !== null}
+          onClick={() => void parallel.start(parallel.kernel.workspace!)}>
+          {control.pending ? t("kernel.startRequested") : t("akra.startParallel")}
+        </button>}
+      </div>}
       {name !== undefined && work.stage === "stopped" && <p className="akra-dim">{t("akra.many.stopped")}</p>}
       {failed && <p role="alert">{t("akra.roomFailed")}</p>}
       {work.sheet.map((part) => {
@@ -140,7 +179,8 @@ function Line({ line, said, context, source, open, many }: { many: boolean; line
 const noContext = () => null;
 const noChanges = () => () => undefined;
 
-export function AkraWorkspace({ source, workspace, picker }: {
+export function AkraWorkspace({ source, workspace, picker, parallel }: {
+  parallel?: ParallelRun;
   source: AkraSurfaceSource;
   /** 한 저장소만 쓰는 화면에서 고른 폴더다. 여러 프로젝트의 말은 폴더 없이 보낸다. */
   workspace: string | null;
@@ -262,7 +302,7 @@ export function AkraWorkspace({ source, workspace, picker }: {
         <select className="akra-work-select" aria-label={t("akra.selectWork")} data-testid="akra-work-select"
           value={chosen?.work.id ?? ""} onChange={event => setSelected(event.target.value)}>
           <option value="">{t("akra.latest")}</option>
-          {choices.map(view => <option key={view.work.id} value={view.work.id}>{workProjectName(context, view.work)} · {view.work.goal} · {stageLabel(view)}</option>)}
+          {choices.map(view => <option key={view.work.id} value={view.work.id}>{workProjectName(context, view.work)} · {view.work.goal} · {stageLabel(view, waitingForParallel(view, target, parallel))}</option>)}
         </select>}
       <div className="akra-scroll akra-said" ref={talk} data-testid="akra-talk" onScroll={(event) => {
         const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
@@ -312,7 +352,7 @@ export function AkraWorkspace({ source, workspace, picker }: {
         </section>;
       }}
     </ProjectTabs> : map && source.context ? <ContextMap said={snapshot.said} works={snapshot.works} context={context} source={source.context} />
-      : sheet ? <Sheet key={sheet.work.id} view={sheet} source={source} context={context}>{pieces}</Sheet>
+      : sheet ? <Sheet parallel={waitingForParallel(sheet, target, parallel) ? parallel : undefined} key={sheet.work.id} view={sheet} source={source} context={context}>{pieces}</Sheet>
       : pieces && <section className="akra-column akra-sheet" aria-label={t("akra.context.title")}><div className="akra-scroll">{pieces}</div></section>}
   </section>;
 }
