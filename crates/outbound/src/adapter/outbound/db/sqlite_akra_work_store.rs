@@ -248,10 +248,13 @@ fn ensure_known_schema(tx: &Transaction<'_>) -> Result<()> {
     ensure!(
         match version {
             SCHEMA_VERSION => tables(tx)? == TABLES,
-            many::VERSION => tables(tx)?
-                .iter()
-                .map(String::as_str)
-                .eq(TABLES.into_iter().chain(many::TABLES)),
+            many::VERSION | many::WITH_SOURCES => {
+                let sources = (version == many::WITH_SOURCES).then_some(many::SOURCES);
+                tables(tx)?
+                    .iter()
+                    .map(String::as_str)
+                    .eq(TABLES.into_iter().chain(many::TABLES).chain(sources))
+            }
             _ => false,
         },
         "모르거나 손상된 일의 장부입니다 (schema {version}) · 읽거나 바꾸지 않습니다"

@@ -516,7 +516,31 @@ fn choosing_a_question_or_an_existing_option_never_opens_a_repository() {
         let part = store.snapshot(0).unwrap().parts.remove(0);
         assert_eq!(part.state, PartState::Asking);
         let button = pick(&part, 1, None);
+        let mut source = FakeProjectContext::from_fixture()
+            .state
+            .into_inner()
+            .unwrap()
+            .found
+            .pieces
+            .remove(0);
+        source.project_id = "p1".into();
+        source.piece_id =
+            akra_domain::domain::project_context::rules::mark_seen("date", "p1", ["p2"]);
+        ctx.state.lock().unwrap().found.pieces.push(source);
         let response = assign(db.as_ref(), &env, &button).unwrap();
+        let snapshot = store.snapshot(0).unwrap();
+        let reply = snapshot.said.last().unwrap();
+        assert_eq!(reply.read_pieces.len(), 1);
+        assert_eq!(
+            snapshot.source_projects[&reply.number],
+            ["p1", "p2"]
+                .into_iter()
+                .map(|id| ProjectKey {
+                    id: id.to_owned(),
+                    generation: 4
+                })
+                .collect()
+        );
         assert_eq!(assign(db.as_ref(), &env, &button).unwrap(), response);
         let mut option = db.said(0).unwrap().remove(0);
         option.work_id = Some("existing".into());
