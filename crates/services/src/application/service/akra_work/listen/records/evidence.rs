@@ -113,7 +113,7 @@ impl GivenExcerpt {
 
 /// 기다리는 동안 잊고 다시 등록한 프로젝트는 열려 있어도 원래의 출처가 아니다.
 /// 짧은 표지가 여럿을 가리킬 수 있어 대조 전후에 가리키는 모든 프로젝트와 세대가 같아야 한다.
-pub(super) fn same_sources(
+pub(in super::super) fn same_sources(
     generations: &[(String, u64)],
     known: &[Project],
     seen: &Projects,

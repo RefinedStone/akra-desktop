@@ -1,6 +1,7 @@
 //! 듣는 봇에게 지난 기록을 함께 준다 (plan 65 §4.4, #4568). 무엇을 찾고 무엇이 잠겼는지는 `ProjectContextPort` 가 정하고
 //! 여기서 계산하지 않는다. 봇은 준 것만 인용하고, port 가 받은 문장만 출처로 남는다.
 mod evidence;
+pub(super) use evidence::same_sources;
 #[cfg(test)]
 mod late_tests;
 
@@ -551,6 +552,11 @@ impl Records {
         let written = self.pieces.iter().map(|it| &it.read);
         let written = written.flat_map(|it| shown_by(&it.project_id, &it.piece_id));
         seen.map(|it| it.project_id.clone()).chain(written)
+    }
+
+    pub(super) fn may_send(&self, known: &[Project]) -> bool {
+        let seen = self.project_ids().collect();
+        same_sources(&self.generations, known, &seen) && may_show(known, seen, self.now.as_ref())
     }
 
     pub(super) fn gave(&self, id: &str) -> bool {
