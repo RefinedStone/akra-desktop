@@ -526,18 +526,22 @@ fn choosing_a_question_or_an_existing_option_never_opens_a_repository() {
         source.project_id = "p1".into();
         source.piece_id =
             akra_domain::domain::project_context::rules::mark_seen("date", "p1", ["p2"]);
-        ctx.state.lock().unwrap().found.pieces.push(source);
+        {
+            let mut state = ctx.state.lock().unwrap();
+            state.listed.projects[1].project.generation = 0;
+            state.found.pieces.push(source);
+        }
         let response = assign(db.as_ref(), &env, &button).unwrap();
         let snapshot = store.snapshot(0).unwrap();
         let reply = snapshot.said.last().unwrap();
         assert_eq!(reply.read_pieces.len(), 1);
         assert_eq!(
             snapshot.source_projects[&reply.number],
-            ["p1", "p2"]
+            [("p1", 4), ("p2", 0)]
                 .into_iter()
-                .map(|id| ProjectKey {
+                .map(|(id, generation)| ProjectKey {
                     id: id.to_owned(),
-                    generation: 4
+                    generation
                 })
                 .collect()
         );
@@ -752,7 +756,8 @@ fn inherited_and_forgotten_sources_are_not_evidence_even_if_search_returns_them(
             .remove(0);
         let mut state = ctx.state.lock().unwrap();
         piece.project_id = "p1".into();
-        for denied in ["p3", "forgotten"] {
+        // p2는 잊은 뒤 등록한 4세대다. 옛 글의 짧은 표지만으로는 당시의 p2와 같다고 할 수 없다.
+        for denied in ["p3", "forgotten", "p2"] {
             piece.piece_id = mark_seen("derived", "p1", [denied]);
             piece.text = "잠금에서 옮겨 적은 내용".into();
             state.found.pieces.push(piece.clone());

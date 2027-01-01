@@ -785,22 +785,24 @@ impl<'a> Names<'a> {
         {
             return false;
         }
-        let known = |id: &str| match sources {
-            Some(keys) => keys.iter().any(|k| is_project(id, &k.id)),
-            None => {
-                self.source(id)
-                    && self
-                        .projects
-                        .values()
-                        .all(|p| !is_project(id, &p.id) || !p.locked)
-            }
+        let covered = |p: &Project| {
+            !p.locked
+                && match sources {
+                    Some(keys) => keys.iter().any(|k| k.id == p.id),
+                    None => p.generation == 0,
+                }
         };
         s.read_pieces.iter().all(|piece| {
-            let owner = match sources {
-                Some(keys) => keys.iter().any(|k| k.id == piece.project_id),
-                None => known(&piece.project_id),
-            };
-            owner && seen_by_writer(&piece.piece_id).all(known)
+            self.projects
+                .get(piece.project_id.as_str())
+                .is_some_and(|p| covered(p))
+                && seen_by_writer(&piece.piece_id).all(|id| {
+                    self.source(id)
+                        && self
+                            .projects
+                            .values()
+                            .all(|p| !is_project(id, &p.id) || covered(p))
+                })
         })
     }
 
