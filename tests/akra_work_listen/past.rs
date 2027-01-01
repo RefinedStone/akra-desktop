@@ -17,8 +17,11 @@ use std::collections::BTreeSet;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 mod before;
+mod evidence;
 mod search;
 
+const NO_EVIDENCE: &str = "물으신 내용과 일치하는 기록을 확인하지 못했습니다. (출처 없음)";
+const LOCKED_NOTICE: &str = "\n잠긴 프로젝트는 확인하지 않았습니다.";
 const HERE: &str = "p-here";
 const KEYCAP: &str = "p-keycap";
 const SECRET: &str = "p-secret";
@@ -339,7 +342,7 @@ fn a_quote_is_a_source_only_after_the_port_keeps_it() {
             let puts = &past.state.lock().unwrap().puts;
             if refused {
                 assert!(puts.is_empty() && answers[0].read_pieces.is_empty());
-                assert_eq!(answers[0].text, "들었습니다 (출처 없음)");
+                assert_eq!(answers[0].text, NO_EVIDENCE);
                 assert!(!json!(answers).to_string().contains(quote));
                 return;
             }
@@ -1232,7 +1235,7 @@ fn the_real_store_answers_from_the_index_and_keeps_a_locked_project_out() {
         hear_real(&db, &bot, past.clone()).unwrap();
         let answers = akra(&db).0;
         assert_eq!(answers[0], answer);
-        assert_eq!(answers[1].text, "들었습니다 (출처 없음)");
+        assert_eq!(answers[1].text, format!("{NO_EVIDENCE}{LOCKED_NOTICE}"));
         assert!(answers[1].read_pieces.is_empty());
         assert!(past.list().unwrap().pieces.is_empty());
 
@@ -1628,7 +1631,10 @@ fn a_slow_source_neither_stops_the_next_question_nor_gets_lost() {
                 // 뒤의 답이 먼저 나왔어도 자기 답을 가리킨다.
                 assert_eq!(note.question_number, Some(answer.number));
                 if change.is_some() {
-                    assert_eq!(note.text, "앞의 답의 출처를 확인하지 못했습니다.");
+                    assert_eq!(
+                        note.text,
+                        format!("앞의 답의 출처를 확인하지 못했습니다.{LOCKED_NOTICE}")
+                    );
                     assert!(note.read_pieces.is_empty());
                     continue;
                 }
@@ -1719,10 +1725,16 @@ fn a_late_source_of_a_project_that_was_closed_meanwhile_is_not_told() {
             let note = db.said(0).unwrap().pop().unwrap();
             let shown: Vec<_> = note.read_pieces.iter().map(|it| it.text.as_str()).collect();
             if kind == "fact" {
-                assert_eq!(note.text, "앞의 답의 출처를 확인했습니다.");
+                assert_eq!(
+                    note.text,
+                    format!("앞의 답의 출처를 일부만 확인했습니다.{LOCKED_NOTICE}")
+                );
                 assert_eq!(shown, [open]);
             } else {
-                assert_eq!(note.text, "앞의 답의 출처를 확인하지 못했습니다.");
+                assert_eq!(
+                    note.text,
+                    format!("앞의 답의 출처를 확인하지 못했습니다.{LOCKED_NOTICE}")
+                );
                 assert!(shown.is_empty(), "{shown:?}");
             }
             drop((context, service, past));

@@ -8,7 +8,7 @@ const ENGRAVING: &str = "키캡 각인은 염료 승화로 바꿨다";
 
 /// 모른다고 하고 다시 찾을 낱말을 낸 답이다.
 fn unknown(heard: &[u64], terms: &[&str]) -> Value {
-    let mut turn = told(heard, "talk", &[], "", json!([]));
+    let mut turn = told(heard, "unknown", &[], "", json!([]));
     turn["reply"] = json!(UNKNOWN);
     json!({"turns": [turn], "search": [{"number": heard[0], "terms": terms}]})
 }
@@ -59,7 +59,7 @@ fn wider_words_find_what_the_question_does_not_and_locks_still_hold() {
                 if locked_meanwhile {
                     unknown(&[1], &["각인"])
                 } else {
-                    json!([told(&[1], "reply", &["t1"], "p1", keep)])
+                    json!([told(&[1], "reply", &["t1"], "p2", keep)])
                 },
             ];
             if locked_meanwhile {
@@ -90,12 +90,13 @@ fn wider_words_find_what_the_question_does_not_and_locks_still_hold() {
             }
             if locked_meanwhile {
                 // 넓힌 뒤에도 없으면 모른다고 한다. 세 번째는 없다.
-                assert_eq!(answers[0].text, UNKNOWN);
+                assert_eq!(answers[0].text, format!("{NO_EVIDENCE}{LOCKED_NOTICE}"));
                 assert!(answers[0].read_pieces.is_empty());
                 for hidden in ["키캡", KEYCAP, "염료", "talk-1"] {
                     assert!(!everything.contains(hidden), "{hidden}");
                 }
             } else {
+                assert_eq!(inputs[1]["records"]["excerpts"][0]["project"], "p2");
                 assert_eq!(answers[0].text, "들었습니다");
                 assert_eq!(answers[0].read_pieces[0].text, ENGRAVING);
                 assert_eq!(answers[0].read_pieces[0].source_ref, "codex:talk-1:item");
@@ -738,14 +739,14 @@ fn no_speech_is_called_three_times() {
         // 두 번째에도 모자라다고 하거나, 답을 빠뜨렸다.
         (
             [unknown(&[1, 2], &["각인"]), unknown(&[1, 2], &["승화"])],
-            vec![UNKNOWN],
+            vec![NO_EVIDENCE],
         ),
         (
             [unknown(&[1, 2], &["각인"]), json!([])],
             vec![missed, missed],
         ),
         // 빠뜨려서 다시 부른 말은 더 찾지 않는다.
-        ([json!([]), unknown(&[1, 2], &["각인"])], vec![UNKNOWN]),
+        ([json!([]), unknown(&[1, 2], &["각인"])], vec![NO_EVIDENCE]),
         // 앞의 말 때문에 함께 다시 부른 말을 이번에는 빠뜨렸다.
         (
             [talk(&[2]), json!([two("talk", "talk")[0]])],

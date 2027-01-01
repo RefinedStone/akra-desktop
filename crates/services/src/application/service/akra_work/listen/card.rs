@@ -16,6 +16,19 @@ pub(super) struct Progress {
     pr: Option<u64>,
 }
 
+impl Card {
+    pub(super) fn mentions(&self, name: &str) -> bool {
+        let found = |text: &str| crate::domain::project_context::rules::mentions_name(text, name);
+        found(&self.goal)
+            || found(&self.receipt)
+            || self
+                .decisions
+                .iter()
+                .any(|(_, question, _)| found(question))
+            || self.chunks.iter().any(|chunk| found(&chunk.title))
+    }
+}
+
 fn linked(work: &Work, chunk: &Chunk) -> Option<u64> {
     let pull = chunk.pull.as_ref()?;
     (pull.repository_id == work.repository.as_ref()?.id.0).then_some(pull.number)

@@ -806,6 +806,14 @@ impl ListenService {
         let words = words.join("\n");
         let before = batch.before.as_ref().filter(|_| turn.continues);
         let speech = before.map_or_else(|| words.clone(), |it| before::join(&it.speech, &words));
+        // 어긋난 출처가 임시 인용이나 새 결정으로라도 남기 전에 거절한다.
+        if let Some(records) = records
+            && !records.supports(turn, &batch.cards, &speech)
+        {
+            let said = reply(context, turn.heard.clone(), records.unknown(), at);
+            self.tell(&said, turn, speech, batch)?;
+            return Ok(true);
+        }
         let mut said = reply(context, turn.heard.clone(), turn.reply.clone(), at);
         if !turn.work_id.is_empty() {
             said.work_id = Some(turn.work_id.clone());
@@ -821,7 +829,7 @@ impl ListenService {
             said.work_id = Some(id.clone());
         }
         if matches!(turn.action, Action::Reply | Action::Talk) {
-            if let Some(records) = records.filter(|_| turn.more.asks) {
+            if let Some(records) = records.filter(|_| turn.more.asks()) {
                 said.project_candidates = records.candidates(&turn.heard);
             }
             let late = self.cite(context, batch, turn, &mut said, wait, at);
@@ -1004,6 +1012,7 @@ impl ListenService {
         at: i64,
     ) -> Option<Late> {
         let (mut notice, mut late) = (String::new(), None);
+        let mut refused_quote = false;
         if let (Some(port), Some(records)) = (&context.past, &batch.records) {
             let mut saw = batch.saw();
             // 일의 카드는 지금 프로젝트의 글이다.
@@ -1012,13 +1021,24 @@ impl ListenService {
             }
             let kept;
             (kept, late) = (self.records).keep(port, wait, records, turn, &saw, at);
+            refused_quote = kept.refused_quote;
             said.read_pieces = kept.read;
             notice = kept.notice;
         }
         let sourced = batch.cards.iter().any(|c| turn.cites.contains(&c.id))
             || late.as_ref().is_some_and(Late::has_source);
-        if matches!(turn.action, Action::Reply) && !sourced && said.read_pieces.is_empty() {
-            said.text.push_str(" (출처 없음)");
+        // 한 인용을 거절했으면 다른 출처가 있어도 이 답 전체의 근거로 삼을 수 없다.
+        if matches!(turn.action, Action::Reply)
+            && (refused_quote || (!sourced && said.read_pieces.is_empty()))
+        {
+            said.read_pieces.clear();
+            if let Some(records) = &batch.records {
+                said.text = records.unknown();
+            } else {
+                said.text.push_str(" (출처 없음)");
+            }
+        } else if let Some(records) = &batch.records {
+            records.note_limits(turn, &mut said.text);
         }
         said.text.push_str(&notice);
         if batch.unread {
