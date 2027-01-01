@@ -243,3 +243,117 @@ fn a_work_card_must_also_refer_to_the_named_app_and_project() {
         });
     }
 }
+
+#[test]
+fn a_single_reply_may_cite_the_right_projects_for_two_different_questions() {
+    for (second, sources, action, supported) in [
+        ("키캡 사진은 언제 받지?", vec!["k1", "k2"], "reply", true),
+        ("키캡 사진은 언제 받지?", vec!["k2"], "reply", false),
+        ("키캡 사진은 언제 받지?", vec!["k1"], "partial", true),
+        ("그리고 어디에서 받지?", vec!["k1", "k2"], "reply", false),
+        ("비밀 상점 사진도 알려 줘", vec!["k1", "k2"], "reply", false),
+    ] {
+        setup(|db, bot| {
+            let past = context_for_question(true);
+            say(&db, "말랭이 체험 사진은 언제 받지?");
+            say(&db, second);
+            let mut answer = told(&[1, 2], action, &sources, "", json!([]));
+            let text = if action == "partial" {
+                "체험은 오후입니다. 나머지는 확인하지 못했습니다."
+            } else {
+                "체험은 오후이고 키캡은 오전입니다."
+            };
+            answer["reply"] = json!(text);
+            *bot.outputs.lock().unwrap() = vec![json!([answer])];
+            hear(&db, &bot, past).unwrap();
+            let answers = akra(&db).0;
+            assert_eq!(answers.len(), 1);
+            let result = &answers[0];
+            assert_eq!(result.answers, [1, 2]);
+            assert_eq!(
+                result.text.starts_with(text),
+                supported,
+                "{second} {sources:?} {}",
+                result.text
+            );
+            assert_eq!(
+                result.text.contains("잠긴 프로젝트"),
+                !supported || action == "partial"
+            );
+            assert_eq!(
+                result.read_pieces.len(),
+                if supported { sources.len() } else { 0 }
+            );
+        });
+    }
+}
+
+#[test]
+fn the_longer_project_name_wins_even_when_one_name_is_locked() {
+    for (short, long, q) in [
+        ("숲", "푸른 숲", "푸른 숲의 결정은?"),
+        ("API", "api-server", "API-server의 결정은?"),
+    ] {
+        for shorter_locked in [false, true] {
+            let past = context_for_question(true);
+            let (open, hidden) = if shorter_locked {
+                (long, short)
+            } else {
+                (short, long)
+            };
+            {
+                let mut state = past.state.lock().unwrap();
+                state.listed.projects[0].project.name = open.into();
+                state.listed.projects[2].project.name = hidden.into();
+                state.found.candidates[0].name = open.into();
+            }
+            let answer = response("오후입니다.", "reply", "k1", "p1", "");
+            let result = ask(past, q, answer);
+            assert_eq!(
+                result.text == "오후입니다.",
+                shorter_locked,
+                "{q} {}",
+                result.text
+            );
+            assert_eq!(result.read_pieces.len(), usize::from(shorter_locked));
+        }
+    }
+}
+
+#[test]
+fn contractions_after_a_name_do_not_change_the_subject_or_the_owner() {
+    for suffix in ["에선", "엔", "은요", "는요"] {
+        let mut answer = response("화요일입니다.", "reply", "t1", "p2", "잉크병");
+        answer["keep"] = kept("fact", "", "잉크병 사진은 화요일에 받는다.", "t1", "");
+        let q = format!("잉크병{suffix} 사진을 언제 받지?");
+        assert_eq!(
+            ask(context_for_question(true), &q, answer).text,
+            "화요일입니다."
+        );
+        let q = format!("키캡{suffix} 사진을 언제 받지?");
+        let answer = response("오후입니다.", "reply", "k1", "p1", "");
+        assert_eq!(
+            ask(context_for_question(true), &q, answer).text,
+            format!("{NO_EVIDENCE}{LOCKED_NOTICE}")
+        );
+    }
+}
+
+#[test]
+fn a_locked_question_cannot_take_or_erase_the_other_questions_source() {
+    setup(|db, bot| {
+        let past = context_for_question(true);
+        say(&db, "말랭이 체험 사진은 언제 받지?");
+        say(&db, "비밀 상점 사진은 언제 받지?");
+        let first = response("오후입니다.", "reply", "k1", "p1", "");
+        let second = told(&[2], "partial", &["k1"], "p1", json!([]));
+        *bot.outputs.lock().unwrap() = vec![json!([first, second])];
+        hear(&db, &bot, past).unwrap();
+        let answers = akra(&db).0;
+        assert_eq!(answers.len(), 2);
+        assert_eq!(answers[0].text, "오후입니다.");
+        assert_eq!(answers[0].read_pieces.len(), 1);
+        assert_eq!(answers[1].text, format!("{NO_EVIDENCE}{LOCKED_NOTICE}"));
+        assert!(answers[1].read_pieces.is_empty());
+    });
+}
