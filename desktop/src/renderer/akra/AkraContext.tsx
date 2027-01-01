@@ -56,14 +56,14 @@ function PieceRow({ piece, status, project, open, children }: { piece: Piece | R
 }
 
 /** 답이 읽은 맥락이다. 목록이 그 뒤에 바뀌어도 답에 적힌 그때의 글을 보인다. */
-export function ReadContext({ pieces, context, open, strict }: { strict?: boolean; pieces: readonly ReadPiece[]; context: ListContextResult; open: OpenSource }) {
+export function ReadContext({ pieces, context, open }: { pieces: readonly ReadPiece[]; context: ListContextResult; open: OpenSource }) {
   const names = [...new Set(pieces.map((piece) => projectName(projectOf(context, piece.projectId))))].filter((name) => name !== null);
   return <details className="akra-read" data-testid="akra-read">
     <summary>{names.length ? t("akra.context.readOf", { projects: names.join(", "), count: pieces.length }) : t("akra.context.read", { count: pieces.length })}</summary>
     <ul>{pieces.map((piece) => {
       const project = projectOf(context, piece.projectId);
       const key = JSON.stringify([piece.projectId, piece.pieceId]);
-      return project?.locked || (strict && !project) ? <li key={key} className="akra-piece">{t("akra.context.lockedPiece")}</li>
+      return !project || project.locked ? <li key={key} className="akra-piece">{t("akra.context.lockedPiece")}</li>
         : <PieceRow key={key} piece={piece} status={piece.status} project={projectName(project)} open={open} />;
     })}</ul>
   </details>;
@@ -212,7 +212,7 @@ export function ContextMap({ said, works, context, source, projects }: { project
           <p>{bot.what}{DOING[bot.state] && <span className="akra-dim"> · {t(DOING[bot.state]!)}</span>}</p>
           <ul className="akra-lent" aria-label={t("akra.map.lent")}>{lent.filter((lend) => lend.attemptId === bot.attemptId).map(({ piece }) => {
             const project = projectOf(context, piece.projectId), other = piece.projectId !== bot.home, name = projectName(project);
-            const text = project?.locked || (projects && !project) ? null : wordsOf(piece);
+            const text = !project || project.locked ? null : wordsOf(piece);
             return <li key={JSON.stringify([piece.projectId, piece.pieceId])} data-other={other || undefined} title={text ?? undefined}>
               {other && name && <b>{t("akra.map.lentFrom", { project: name })} </b>}{text ?? (other ? null : t("akra.context.lockedPiece"))}</li>;
           })}</ul>

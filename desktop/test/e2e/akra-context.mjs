@@ -451,10 +451,20 @@ try {
   };
   // 옛 Gateway 의 알림은 무엇이 바뀌었는지 말하지 않는다. 지금의 Gateway 는 잠금이 바뀐 수를 말한다.
   for (const [locked, unlocked] of [[{}, {}], [{ lockChanges: 1 }, { lockChanges: 2 }]]) {
+    const quoted = "8명까지 받습니다.";
+    const borrowed = "키캡에서 정한 결제 방식도 함께 보고 시작했습니다.";
+    await page.locator('[data-said="12"]').filter({ hasText: quoted }).waitFor();
     const answerOld = await holdList(back);
     projects[1].project.locked = true;
     changed("project", locked);
     await named("프로젝트 확인 중");
+    const assertContextHidden = async () => {
+      const html = await workspace.evaluate((node) => node.outerHTML);
+      for (const secret of ["말랭이 체험 맥락", "예약 페이지까지 됨. 결제는 없음", quoted, borrowed]) {
+        assert.ok(!html.includes(secret), `a delayed list must hide the earlier quote and the context panel: ${secret}`);
+      }
+    };
+    await assertContextHidden();
     await page.evaluate(() => {
       globalThis.namedAgain = 0;
       globalThis.watching = new MutationObserver(() => { if (document.documentElement.outerHTML.includes("sample/mallang")) globalThis.namedAgain += 1; });
@@ -464,9 +474,11 @@ try {
     changed("project", locked);
     await page.waitForTimeout(200);
     await named("프로젝트 확인 중");
+    await assertContextHidden();
     listAfter = undefined;
     answerNew();
     await named("잠긴 프로젝트");
+    await assertContextHidden();
     assert.equal(await page.evaluate(() => { globalThis.watching.disconnect(); return globalThis.namedAgain; }), 0, "the late answer never names the work again");
     projects[1].project.locked = false;
     changed("project", unlocked);

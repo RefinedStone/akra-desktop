@@ -465,6 +465,10 @@ impl ProjectContextPort for ProjectContext {
         self.then_collect(Event::Asked, self.service()?.known())
     }
 
+    fn known_for_display(&self) -> ContextResult<Vec<Project>> {
+        self.service()?.known()
+    }
+
     fn locked_names(&self) -> ContextResult<LockedNames> {
         self.service()?.locked_names()
     }

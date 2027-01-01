@@ -4,7 +4,6 @@
 use crate::application::port::inbound::akra_work_host_port::{
     Listening, OtherProjects, ProjectState, ProjectView, WaitReason, delivery_proof,
 };
-use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_store_port::WorkSnapshot;
 use crate::domain::akra_work::{
     Work,
@@ -34,6 +33,7 @@ use crate::application::service::akra_work::unclean::Origins;
 use crate::domain::akra_work::attempt::AttemptState;
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::{ChunkState, Said, Speaker, WorkStage};
+use futures_util::{FutureExt, StreamExt};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -42,6 +42,7 @@ const UNCHECKED: &str =
     "잠긴 프로젝트를 확인하지 못해 이 답을 보이지 않습니다. Akra 를 다시 열면 다시 확인합니다.";
 /// Desktop cursors and acknowledgements are JavaScript safe integers.
 const MAX_CURSOR: u64 = 9_007_199_254_740_991;
+const CATALOG_WAIT: Duration = Duration::from_millis(25);
 
 impl AkraWorkHost {
     pub(super) fn say(
@@ -263,15 +264,31 @@ impl AkraWorkHost {
             .said
             .iter()
             .any(|s| s.who == Speaker::Akra && !s.read_pieces.is_empty());
-        // 원본 목록은 기다리지 않는다. 잠금과 세대, 가릴 이름은 같은 장부에서 읽는다.
-        let catalog = port
-            .filter(|p| sourced && p.status().is_ok_and(|s| s.enabled))
-            .and_then(|p| p.known().ok())
-            .map(Catalog::Known);
+        // 설정을 쓰는 동안 원본 조회가 멈출 수 있다. 인용의 검증 때문에 대화 전체가 기다리지는 않는다.
+        let mut changes = port.filter(|_| sourced).map(|p| p.changes());
+        let catalog = port.filter(|_| sourced).cloned().and_then(|p| {
+            start_read(move || {
+                if !p.status().is_ok_and(|s| s.enabled) {
+                    return None;
+                }
+                p.known_for_display().ok().map(Catalog::Known)
+            })
+            .recv_timeout(CATALOG_WAIT)
+            .ok()
+            .flatten()
+        });
         let known = catalog.as_ref().map(|c| Names::for_view(c, view));
-        let fallback = port
-            .filter(|_| known.is_none())
-            .and_then(|p| p.locked_names().ok());
+        // 목록을 읽는 사이 다른 창에서 잠갔거나 잊었다. 가릴 이름도 그 목록으로 정하지 않는다.
+        let changed = changes.as_mut().is_some_and(|stream| {
+            matches!(stream.next().now_or_never(), Some(Some(change)) if change.lock_changes > 0)
+        });
+        let known = known.filter(|_| !changed);
+        let fallback = port.filter(|_| known.is_none()).cloned().and_then(|p| {
+            start_read(move || p.locked_names().ok())
+                .recv_timeout(CATALOG_WAIT)
+                .ok()
+                .flatten()
+        });
         let names = known.as_ref().map(|n| &n.hidden).or(fallback.as_ref());
         for said in view.said.iter_mut().filter(|s| s.who == Speaker::Akra) {
             if !said.read_pieces.is_empty()
@@ -306,11 +323,16 @@ impl AkraWorkHost {
             self.store.many(),
         ) {
             let before = port.lock_changes();
-            let names = start_read(context.clone());
+            let context = context.clone();
+            let names = start_read(move || match context.status() {
+                Ok(s) if !s.enabled => Catalog::Off,
+                Ok(_) => context.known().map_or(Catalog::Unavailable, Catalog::Known),
+                Err(_) => Catalog::Unavailable,
+            });
             // 최근에 말한 순서와 여러 일의 소속은 증분 커서와 무관하다.
             let mut view = store.snapshot(0).map_err(store_error)?;
             let catalog = names
-                .recv_timeout(Duration::from_millis(25))
+                .recv_timeout(CATALOG_WAIT)
                 .unwrap_or(Catalog::Unavailable);
             if matches!(catalog, Catalog::Off) && before == port.lock_changes() {
                 view.said.retain(|s| s.number > request.after);
@@ -623,7 +645,9 @@ enum Catalog {
 
 /// 목록 읽기와 일 장부 읽기를 겹친다. 목록이 멈춰도 호출을 쌓지 않는다.
 /// list는 대화를 수집하므로 화면의 읽기에서 부르지 않는다.
-fn start_read(port: Arc<dyn ProjectContextPort>) -> std::sync::mpsc::Receiver<Catalog> {
+fn start_read<T: Send + 'static>(
+    read: impl FnOnce() -> T + Send + 'static,
+) -> std::sync::mpsc::Receiver<T> {
     static IN_FLIGHT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     if let Ok(permit) = IN_FLIGHT.try_acquire() {
@@ -631,12 +655,7 @@ fn start_read(port: Arc<dyn ProjectContextPort>) -> std::sync::mpsc::Receiver<Ca
             .name("akra-known".into())
             .spawn(move || {
                 let _permit = permit;
-                let result = match port.status() {
-                    Ok(s) if !s.enabled => Catalog::Off,
-                    Ok(_) => port.known().map_or(Catalog::Unavailable, Catalog::Known),
-                    Err(_) => Catalog::Unavailable,
-                };
-                let _ = send.send(result);
+                let _ = send.send(read());
             });
     }
     receive

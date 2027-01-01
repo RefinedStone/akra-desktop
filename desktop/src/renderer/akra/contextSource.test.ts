@@ -284,6 +284,13 @@ it("hides an edit while its project is locked, saves nothing, and shows the same
   startEdit(piece);
   typeEdit(pieceKey(piece), { text: "쓰던 글" });
   expect(shown()).toEqual(["쓰던 글"]);
+  g.notify(PROJECT_CHANGED, { lockChanges: 1 });
+  expect(g.source.getSnapshot()?.stale).toBe(true);
+  await saveEdit(g.source, pieceKey(piece));
+  expect([shown(), g.methods().includes(methods.editPiece)]).toEqual([[], false]);
+  g.replies[methods.list] = () => ({ projects: [], pieces: [] });
+  await g.source.refresh();
+  expect(shown()).toEqual([]);
   await lock(true);
   await saveEdit(g.source, pieceKey(piece));
   expect([shown(), g.methods().includes(methods.editPiece)]).toEqual([[], false]);

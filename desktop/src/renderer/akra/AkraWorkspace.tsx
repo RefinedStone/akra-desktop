@@ -3,7 +3,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import type { Question, ReadResult, Said, WorkView } from "../../shared/akraWork";
 import { t } from "../../shared/i18n";
 import { botCodexNote } from "../session/codexVersion";
-import type { ListContextResult } from "../../shared/projectContext";
 import { isNewLineKey, isSendKey } from "../conversation/composerKeys";
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
 import { useSettings } from "../session/settingsStore";
@@ -127,12 +126,14 @@ function Choice({ workId, question, hidden, source }: { workId: string; question
 }
 
 /** 말 하나이다. 맥락이 켜져 있을 때만 읽은 맥락과 고를 프로젝트가 붙는다. */
-function Line({ line, said, context, source, open, many }: { many: boolean; line: Said; said: readonly Said[]; context: ListContextResult | null | undefined; source: AkraSurfaceSource; open: OpenSource }) {
-  const text = <p className={line.who === "me" ? "akra-me" : "akra-reply"} data-said={line.number}>{line.text}</p>;
+function Line({ line, said, context, source, open, many }: { many: boolean; line: Said; said: readonly Said[]; context: KnownContext; source: AkraSurfaceSource; open: OpenSource }) {
+  // 대화와 목록은 따로 도착한다. 예전 Gateway가 본문에 인용을 남겨도 확인한 뒤에만 보인다.
+  const hide = !many && line.who === "akra" && line.readPieces?.some(piece => projectOf(context, piece.projectId)?.locked !== false);
+  const text = <p className={line.who === "me" ? "akra-me" : "akra-reply"} data-said={line.number}>{hide ? t("akra.pastHidden") : line.text}</p>;
   if (!context) return text;
   return <>
     {line.projectCandidates?.length ? <Candidates ask={line} said={said} context={context} source={source}>{text}</Candidates> : text}
-    {!!line.readPieces?.length && <ReadContext strict={many} pieces={line.readPieces} context={context} open={open} />}
+    {!!line.readPieces?.length && <ReadContext pieces={line.readPieces} context={context} open={open} />}
   </>;
 }
 
@@ -162,7 +163,11 @@ export function AkraWorkspace({ source, workspace, picker }: {
   const failed = useAkraSurface((state) => state.sendFailed);
   const offer = useAkraSurface(state => failed === "unknown" ? state.resends.say : undefined);
   const known = useSyncExternalStore(source.context?.subscribe ?? noChanges, source.context?.getSnapshot ?? noContext, source.context?.getSnapshot ?? noContext);
-  const context = useMemo(() => snapshot.projects ? projectContext(known, snapshot.projects) : known, [known, snapshot.projects]);
+  const context = useMemo<KnownContext>(() => {
+    if (snapshot.projects) return projectContext(known, snapshot.projects);
+    // 잠금 알림 뒤에는 목록을 확인할 때까지 맥락과 구조 보기에 앞의 이름이나 글을 남기지 않는다.
+    return known?.stale ? { stale: true, projects: [], pieces: [] } : known;
+  }, [known, snapshot.projects]);
   // 답이 새 맥락을 남기므로, 화면을 열 때와 맥락이 있는 말이 올 때 목록을 다시 읽는다.
   const contextLine = snapshot.said.findLast((line) => line.readPieces?.length || line.projectCandidates?.length || line.projectId)?.number;
   // 처음 보는 폴더의 일이면 그 폴더가 새 저장소인지 다시 묻는다.

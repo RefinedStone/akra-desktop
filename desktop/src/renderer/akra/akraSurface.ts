@@ -1,9 +1,9 @@
 import { create } from "zustand";
 
 import type { AnswerParams, AssignmentParams, ReadResult, SayParams, StopParams, WorkView } from "../../shared/akraWork";
-import { LOCKED_NAME, type ListContextResult, type Piece } from "../../shared/projectContext";
+import { LOCKED_NAME, type Piece } from "../../shared/projectContext";
 import type { ContextSource } from "./contextSource";
-import { contextFailure, type ContextFailure, projectOf } from "./contextView";
+import { contextFailure, type ContextFailure, type KnownContext, projectOf } from "./contextView";
 
 /** B7's UI seam. C7 supplies the live source; no production source is installed here. */
 /** Reject with AkraWriteNotSent only after proving no write was dispatched. Other failures are unknown.
@@ -174,8 +174,9 @@ export async function answerQuestion(source: AkraSurfaceSource, key: string, par
 export const pieceKey = ({ projectId, id }: Pick<Piece, "projectId" | "id">): string => JSON.stringify([projectId, id]);
 
 /** 화면에 보일 고치기이다. 잠긴 프로젝트의 것은 남겨 두고 보이지 않는다. 꺼졌으면 그 때문에 저장하지 못한 것만 보인다. */
-export function shownEdits(edits: Readonly<Record<string, PieceEdit>>, context: ListContextResult | null | undefined): PieceEdit[] {
-  return Object.values(edits).filter(({ piece, failure }) => context ? !projectOf(context, piece.projectId)?.locked : failure === "akra.context.failed.off");
+export function shownEdits(edits: Readonly<Record<string, PieceEdit>>, context: KnownContext): PieceEdit[] {
+  if (context === undefined || context?.stale) return [];
+  return Object.values(edits).filter(({ piece, failure }) => context ? projectOf(context, piece.projectId)?.locked === false : failure === "akra.context.failed.off");
 }
 
 function changeEdit(key: string, change: Partial<PieceEdit>): void {
@@ -200,7 +201,7 @@ export async function saveEdit(source: ContextSource, key: string): Promise<void
   if (!edit || edit.saving) return;
   const { id: pieceId, projectId, kind } = edit.piece;
   const context = source.getSnapshot(), project = projectOf(context, projectId);
-  if (project?.locked) return;
+  if (context?.stale || project?.locked) return;
   if (!project) return changeEdit(key, { failure: context ? "akra.context.failed.missing" : context === null ? "akra.context.failed.off" : "akra.context.failed.unknown" });
   const ask = kind === "decision" ? edit.ask.trim() : null, text = edit.text.trim();
   // 고치는 동안 다른 이름을 가렸으면 Gateway 는 표시가 어느 이름인지 모른다.
