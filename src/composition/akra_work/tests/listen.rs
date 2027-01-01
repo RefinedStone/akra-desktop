@@ -175,6 +175,7 @@ impl Talk {
                 on: if on { vec![Engine::Codex] } else { Vec::new() },
                 dot_id: None,
                 plan: None,
+                stages: Default::default(),
                 expected: None,
             })
             .unwrap();
@@ -314,6 +315,56 @@ async fn an_old_codex_is_named_and_the_speech_waits_for_the_upgrade() {
     let heard = talk.until(|read| read.listening.is_none()).await;
     assert_eq!(replies(&heard), [("들었습니다", &[1][..])]);
     assert_eq!(heard.old_codex, None);
+}
+
+#[tokio::test]
+async fn engine_settings_recovery_preserves_conversation_across_reopen() {
+    use crate::domain::akra_work::attempt::Role;
+    struct Catalog;
+    impl EngineModelCatalogPort for Catalog {
+        fn supports(&self, choice: &ModelChoice) -> Result<bool> {
+            Ok(choice.model == "available" && choice.effort == "medium")
+        }
+    }
+    let talk = Talk::new();
+    let choice = ModelChoice {
+        model: "available".into(),
+        effort: "medium".into(),
+    };
+    let settings = EngineSettings {
+        on: vec![],
+        plan: Some(choice.clone()),
+        stages: [(Role::Build, choice.clone())].into(),
+        ..Default::default()
+    };
+    talk.world.settings.save(&settings).unwrap();
+    talk.say("saved conversation", Some(FOLDER)).await;
+    let history = json!(talk.read().await);
+    assert!(history.to_string().contains("saved conversation"));
+    let reopen = || {
+        EngineSettingsService::new(
+            Arc::new(SqliteEngineSettingsStore::new(work_directory(
+                &talk.world.home.0,
+            ))),
+            Arc::new(Catalog),
+            None,
+        )
+    };
+    for (model, effort) in [("removed", "medium"), ("available", "removed")] {
+        let mut manual = settings.clone();
+        manual.stages.insert(
+            Role::Review,
+            ModelChoice {
+                model: model.into(),
+                effort: effort.into(),
+            },
+        );
+        talk.world.settings.save(&manual).unwrap();
+        assert_eq!(reopen().read().unwrap().settings, settings);
+        assert_eq!(talk.world.settings.try_load().unwrap(), settings);
+        assert_eq!(reopen().read().unwrap().settings, settings);
+        assert_eq!(json!(talk.read().await), history);
+    }
 }
 
 #[tokio::test]

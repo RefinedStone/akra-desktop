@@ -278,6 +278,7 @@ impl World {
                 on: if on { vec![Engine::Dot] } else { Vec::new() },
                 dot_id: Some("dot-1".into()),
                 plan: None,
+                stages: Default::default(),
                 expected: None,
             })
             .unwrap();

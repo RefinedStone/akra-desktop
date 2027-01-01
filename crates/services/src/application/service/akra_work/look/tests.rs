@@ -188,6 +188,7 @@ impl EngineSettingsPort for Settings {
             on: vec![Engine::Dot],
             dot_id: Some("dot".into()),
             plan: None,
+            stages: Default::default(),
         }
     }
     fn save(&self, _: &EngineSettings) -> Result<()> {

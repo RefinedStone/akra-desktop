@@ -81,10 +81,38 @@ mod tests {
     }
     struct Catalog;
     impl EngineModelCatalogPort for Catalog {
-        fn supports(&self, _: &ModelChoice) -> anyhow::Result<bool> {
-            Ok(false)
+        fn supports(&self, choice: &ModelChoice) -> anyhow::Result<bool> {
+            Ok(choice.model == "available" && choice.effort == "medium")
         }
     }
+    #[test]
+    fn engine_settings_gateway_round_trips_legacy_plan_and_stage_choices() {
+        let service =
+            EngineSettingsService::new(Arc::new(Store::default()), Arc::new(Catalog), None);
+        let choice = json!({"model":"available","effort":"medium"});
+        let mut settings = json!({"on":["codex"],"dotId":null,"plan":choice});
+        let save = |params: &Value| {
+            let text = json!({"params":params}).to_string();
+            serde_json::from_str::<Value>(&respond(
+                &service,
+                json!(1),
+                ENGINES_UPDATE_METHOD,
+                &text,
+            ))
+            .unwrap()
+        };
+        assert_eq!(save(&settings)["result"]["settings"], settings);
+        settings["stages"] = json!({"review":choice,"build":choice});
+        assert_eq!(save(&settings)["result"]["settings"], settings);
+        settings["stages"]["review"]["effort"] = json!("removed");
+        assert_eq!(save(&settings)["error"]["code"], -32000);
+        settings["stages"] = json!({});
+        assert_eq!(
+            save(&settings)["result"]["settings"],
+            json!({"on":["codex"],"dotId":null,"plan":choice})
+        );
+    }
+
     #[test]
     fn engine_settings_gateway_rejects_unready_and_stale_writes() {
         let service =

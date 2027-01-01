@@ -10,6 +10,13 @@ const list = (method: string): unknown => method === "model/list" ? { data: [mod
   : method === "akra/dots/list" ? { dots: [{ id: "dot-a", displayName: "Dot A", messagingRoomId: "room-a", paused: false }] } : defaults();
 
 describe("engine settings", () => {
+  it("preserves stage choices for compare-and-set and rejects malformed overrides", () => {
+    const stages = { review: { model: "fixture", effort: "high" } };
+    const read = (value: unknown) => parseEngineSettings({ ...defaults(), settings: { ...defaults().settings, stages: value } });
+    expect(read(stages).settings.stages).toEqual(stages);
+    expect(() => read({ review: { model: "fixture" } })).toThrow();
+    expect(() => read({ plan: stages.review })).toThrow();
+  });
   it("rejects malformed authorization and preserves exact valid settings", () => {
     expect(parseEngineSettings(defaults())).toEqual(defaults());
     for (const settings of [null, { ...defaults().settings, on: ["dot"] }, { ...defaults().settings, on: ["tunnel"] }, { ...defaults().settings, on: ["codex", "codex"] }, { ...defaults().settings, dotId: " " }, { ...defaults().settings, plan: { model: "x" } }]) {

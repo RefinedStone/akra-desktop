@@ -293,6 +293,10 @@ pub struct UpdateEnginesRequest {
     pub on: Vec<Engine>,
     pub dot_id: Option<String>,
     pub plan: Option<ModelChoice>,
+    /// Omission preserves overrides. An empty map clears them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stages:
+        Option<std::collections::BTreeMap<crate::domain::akra_work::attempt::Role, ModelChoice>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected: Option<EngineSettings>,
 }
@@ -303,6 +307,7 @@ impl UpdateEnginesRequest {
             on: self.on.clone(),
             dot_id: self.dot_id.clone(),
             plan: self.plan.clone(),
+            stages: self.stages.clone().unwrap_or_default(),
         }
     }
 }

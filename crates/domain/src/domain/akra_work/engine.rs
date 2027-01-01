@@ -80,6 +80,9 @@ pub struct EngineSettings {
     pub dot_id: Option<String>,
     /// 늘 이것으로 기획한다. 없으면 자동이다.
     pub plan: Option<ModelChoice>,
+    /// Manual overrides outside planning. Missing roles use Auto.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub stages: std::collections::BTreeMap<super::attempt::Role, ModelChoice>,
 }
 
 /// 저장한 것이 없을 때의 처음 값이다: dot 은 내 이름으로 말하므로 꺼져 있다.
@@ -89,6 +92,7 @@ impl Default for EngineSettings {
             on: vec![Engine::Codex],
             dot_id: None,
             plan: None,
+            stages: Default::default(),
         }
     }
 }
@@ -108,10 +112,12 @@ impl EngineSettings {
             .all(|(i, engine)| engine.traits().ready && !self.on[..i].contains(engine))
             && self.dot_id.as_deref().is_none_or(identifier)
             && (!self.on.contains(&Engine::Dot) || self.dot_id.is_some())
+            && !self.stages.contains_key(&super::attempt::Role::Plan)
             && self
                 .plan
-                .as_ref()
-                .is_none_or(|choice| identifier(&choice.model) && identifier(&choice.effort))
+                .iter()
+                .chain(self.stages.values())
+                .all(|choice| identifier(&choice.model) && identifier(&choice.effort))
     }
 
     /// The caller must supply the exact dot identity that it is about to address.

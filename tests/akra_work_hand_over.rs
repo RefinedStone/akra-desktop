@@ -338,6 +338,7 @@ impl World {
                 on: vec![Engine::Dot, Engine::Codex],
                 dot_id: Some("dot-1".into()),
                 plan: None,
+                stages: Default::default(),
             }))),
             kernel: Kernel {
                 context: None,

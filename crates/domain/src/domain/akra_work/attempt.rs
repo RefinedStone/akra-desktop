@@ -6,7 +6,7 @@ use super::engine::{Engine, ModelChoice};
 /// 영수증 한 줄의 한도이다. 넘으면 거절한다.
 pub const RECEIPT_LINE_MAX_CHARS: usize = 200;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Role {
     Plan,

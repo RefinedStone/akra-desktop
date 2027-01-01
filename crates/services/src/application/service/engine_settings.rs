@@ -62,9 +62,16 @@ impl EngineSettingsService {
 impl EngineSettingsHostPort for EngineSettingsService {
     fn read(&self) -> anyhow::Result<EnginesResponse> {
         let (mut settings, generation) = self.current()?;
+        let before = settings.clone();
         if let Some(choice) = settings.plan.as_ref()
             && matches!(self.models.supports(choice), Ok(false))
         {
+            settings.plan = None;
+        }
+        settings
+            .stages
+            .retain(|_, choice| !matches!(self.models.supports(choice), Ok(false)));
+        if settings != before {
             // A confirmed missing choice reverts to Auto. A temporary catalog
             // failure retains the saved choice so revocation never needs a model read.
             let mut guard = self
@@ -72,10 +79,9 @@ impl EngineSettingsHostPort for EngineSettingsService {
                 .lock()
                 .map_err(|_| anyhow::anyhow!("engine settings unavailable"))?;
             anyhow::ensure!(
-                *guard == generation && self.store.load() == settings,
+                *guard == generation && self.store.load() == before,
                 StaleEngineSettings
             );
-            settings.plan = None;
             let next = guard.checked_add(1).ok_or(StaleEngineSettings)?;
             self.store.save(&settings)?;
             *guard = next;
@@ -84,9 +90,12 @@ impl EngineSettingsHostPort for EngineSettingsService {
     }
 
     fn update(&self, request: UpdateEnginesRequest) -> anyhow::Result<EnginesResponse> {
-        let settings = request.settings();
+        let mut settings = request.settings();
         anyhow::ensure!(settings.valid(), "invalid or unavailable engine settings");
         let (before, generation) = self.current()?;
+        if request.stages.is_none() {
+            settings.stages.clone_from(&before.stages);
+        }
         if let Some(expected) = request.expected {
             anyhow::ensure!(expected == before, StaleEngineSettings);
         }
@@ -114,14 +123,20 @@ impl EngineSettingsHostPort for EngineSettingsService {
                 "selected dot is unavailable"
             );
         }
-        if settings.plan != before.plan
-            && let Some(plan) = settings.plan.as_ref()
+        let changed = settings.stages.iter().filter_map(|(role, choice)| {
+            (before.stages.get(role) != Some(choice)).then_some(choice)
+        });
+        for choice in settings
+            .plan
+            .iter()
+            .filter(|_| settings.plan != before.plan)
+            .chain(changed)
         {
             anyhow::ensure!(
                 self.models
-                    .supports(plan)
+                    .supports(choice)
                     .map_err(|_| anyhow::anyhow!("model catalog unavailable"))?,
-                "planning model or effort is unavailable"
+                "model or effort is unavailable"
             );
         }
         // A different request may revoke the grant while the provider is being
@@ -173,6 +188,51 @@ mod tests {
             Ok(())
         }
     }
+    #[test]
+    fn stage_retirement_is_selective_and_persistent() {
+        use crate::domain::akra_work::attempt::Role;
+        let supported = ModelChoice {
+            model: "advertised".into(),
+            effort: "advertised-effort".into(),
+        };
+        for retired in [
+            ModelChoice {
+                model: "removed".into(),
+                ..supported.clone()
+            },
+            ModelChoice {
+                effort: "removed".into(),
+                ..supported.clone()
+            },
+        ] {
+            let store = Arc::new(Memory::default());
+            let catalog = Arc::new(Catalog(AtomicBool::new(true), AtomicBool::new(true)));
+            let restart = || EngineSettingsService::new(store.clone(), catalog.clone(), None);
+            let mut saved = EngineSettings {
+                plan: Some(supported.clone()),
+                stages: [(Role::Review, retired), (Role::Build, supported.clone())].into(),
+                ..EngineSettings::default()
+            };
+            store.save(&saved).unwrap();
+            assert_eq!(restart().read().unwrap().settings, saved);
+            assert_eq!(store.load(), saved);
+            catalog.1.store(false, Ordering::SeqCst);
+            saved.stages.remove(&Role::Review);
+            assert_eq!(restart().read().unwrap().settings, saved);
+            catalog.1.store(true, Ordering::SeqCst);
+            assert_eq!(restart().read().unwrap().settings, saved);
+            let mut legacy = request(saved.clone(), None);
+            legacy.stages = None;
+            assert_eq!(restart().update(legacy).unwrap().settings, saved);
+            let mut auto = saved.clone();
+            auto.stages.clear();
+            restart()
+                .update(request(auto.clone(), Some(saved)))
+                .unwrap();
+            assert_eq!(store.load(), auto);
+        }
+    }
+
     struct Dots;
     impl DotsPort for Dots {
         fn list_dots(
@@ -254,6 +314,7 @@ mod tests {
             on: settings.on,
             dot_id: settings.dot_id,
             plan: settings.plan,
+            stages: Some(settings.stages),
             expected,
         }
     }
@@ -312,6 +373,7 @@ mod tests {
             on: vec![Engine::Dot, Engine::Codex],
             dot_id: Some("chosen".into()),
             plan: None,
+            stages: Default::default(),
         };
         assert!(
             service
@@ -359,6 +421,7 @@ mod tests {
                 model: "advertised".into(),
                 effort: "advertised-effort".into(),
             }),
+            stages: Default::default(),
         };
         service
             .update(request(enabled.clone(), Some(EngineSettings::default())))
@@ -412,6 +475,7 @@ mod tests {
             on: vec![Engine::Dot, Engine::Codex],
             dot_id: Some("chosen".into()),
             plan: None,
+            stages: Default::default(),
         };
         service.update(request(enabled.clone(), None)).unwrap();
         let worker = service.clone();
@@ -487,6 +551,7 @@ mod tests {
                         model: "advertised".into(),
                         effort: "advertised-effort".into(),
                     }),
+                    stages: Default::default(),
                 },
                 expected,
             ))
