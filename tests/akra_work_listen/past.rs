@@ -19,6 +19,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 mod before;
 mod evidence;
 mod late;
+mod preview;
 mod search;
 
 const NO_EVIDENCE: &str = "물으신 내용과 일치하는 기록을 확인하지 못했습니다. (출처 없음)";
@@ -1453,37 +1454,6 @@ fn a_project_locked_or_forgotten_after_the_search_is_left_out_before_the_bot_is_
         turn(&[1], "talk"),
     );
     assert!(!unread.contains("records"), "{unread}");
-}
-
-/// 찾으면서 끄면 찾은 글을 미리 보이지도 않는다. 찾았다는 안내를 받고 끄면 그 글을 봇에게 보내지 않는다.
-#[test]
-fn switching_off_before_or_after_the_preview_keeps_the_records_out_of_the_call() {
-    for after_preview in [false, true] {
-        setup(|db, bot| {
-            let other = piece("piece-1", KEYCAP, "주문서를 먼저 저장한다");
-            let past = knows(found(&[KEYCAP], vec![other], vec![]));
-            if !after_preview {
-                past.state.lock().unwrap().after = Some(("find", |s| s.status.enabled = false));
-            }
-            say(&db, "결제 저장은 어떻게 하지?");
-            *bot.outputs.lock().unwrap() = vec![json!([turn(&[1], "talk")])];
-            ListenService::new(db.clone(), bot.clone(), bot.clone())
-                .drain(
-                    &context(Some(past.clone())),
-                    &AtomicBool::new(false),
-                    Duration::from_secs(5),
-                    || 2,
-                    || past.state.lock().unwrap().status.enabled = false,
-                )
-                .unwrap();
-            let (_, notes) = akra(&db);
-            assert_eq!(notes.len(), usize::from(after_preview));
-            let inputs = bot.inputs.lock().unwrap();
-            assert_eq!(inputs.len(), 1);
-            assert!(inputs[0].get("records").is_none());
-            assert!(!inputs[0].to_string().contains("주문서"));
-        });
-    }
 }
 
 /// 지금 프로젝트와 다른 프로젝트의 여덟 자가 같고, 열린 프로젝트의 조각이 그 여덟 자를 적었다. 지금 프로젝트만 잠겨도 된다.
