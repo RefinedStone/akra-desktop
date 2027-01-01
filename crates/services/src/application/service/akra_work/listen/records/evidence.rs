@@ -86,7 +86,7 @@ impl Records {
         self.matches_projects(turn, &owners)
     }
 
-    fn matches_projects(&self, turn: &Turn, owners: &BTreeSet<Option<&str>>) -> bool {
+    pub(super) fn matches_projects(&self, turn: &Turn, owners: &BTreeSet<Option<&str>>) -> bool {
         let mut named = BTreeSet::new();
         for (q, _) in self
             .questions
@@ -126,7 +126,9 @@ impl GivenExcerpt {
         quotes.peek().is_some()
             && quotes.all(|quote| {
                 let text = quote.text.trim();
-                !text.is_empty() && contains_statement(&self.text, text) && matches(text)
+                (!matches!(quote.kind, super::Kind::Decision) || !quote.ask.trim().is_empty())
+                    && contains_statement(&self.text, text)
+                    && matches(text)
             })
     }
 }
