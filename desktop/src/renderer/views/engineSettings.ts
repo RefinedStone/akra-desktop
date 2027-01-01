@@ -74,20 +74,21 @@ export class EngineSettingsController {
     if (expectedEpoch !== undefined && this.epoch !== expectedEpoch) return this.epoch;
     this.epoch++;
     this.generation++;
-    this.models.connectionChanged(connected);
+    this.models.connectionChanged(false);
     this.set({ ...EMPTY_ENGINE_SETTINGS, phase: connected ? "idle" : "offline" });
     return this.epoch;
   }
   async refresh(): Promise<void> {
     if (this.state.phase === "offline" || this.state.changing) return;
     const generation = ++this.generation;
-    this.set({ phase: "loading", error: null, value: null });
+    this.models.connectionChanged(false);
+    this.set({ phase: "loading", error: null, value: null, dots: [], dotsUnavailable: true });
     try {
       const value = parseEngineSettings(await this.request(AKRA_WORK_METHODS.readEngines, {}));
       if (generation !== this.generation) return;
       this.set({ phase: "ready", value });
       // The catalogue's independent failure disables only the corresponding picker.
-      void this.models.refresh();
+      this.refreshModels(value);
       try {
         const dots = parseDots(await this.request("akra/dots/list", {}));
         if (generation === this.generation) this.set({ dots, dotsUnavailable: false });
@@ -100,18 +101,34 @@ export class EngineSettingsController {
         value: null, error: t("engineSettings.readFailed") });
     }
   }
+  private refreshModels(value: EnginesResult): void {
+    // Only Codex accepts host model overrides. A dot owns its own model.
+    const allowed = value.settings.on.includes("codex");
+    this.models.connectionChanged(allowed);
+    if (allowed) void this.models.refresh();
+  }
   async update(change: Partial<EngineSettings>): Promise<void> {
     const current = this.state.value;
     if (this.state.phase !== "ready" || !current || this.state.changing) return;
+    const plan = change.plan;
+    if (plan) {
+      const catalog = this.models.catalogSnapshot();
+      if (!current.settings.on.includes("codex") || change.on || change.dotId !== undefined
+          || catalog.phase !== "ready" || !catalog.models.some(model => model.model === plan.model
+            && model.efforts.some(effort => effort.value === plan.effort))) return;
+    }
     const epoch = this.epoch;
     this.set({ changing: true, error: null });
     const params: UpdateEnginesParams = { ...current.settings, ...change, expected: current.settings };
     try {
       const value = parseEngineSettings(await this.request(AKRA_WORK_METHODS.updateEngines, params));
-      if (epoch === this.epoch) this.set({ value, changing: false });
+      if (epoch !== this.epoch) return;
+      if (current.settings.on.includes("codex") !== value.settings.on.includes("codex")) this.refreshModels(value);
+      this.set({ value, changing: false });
     } catch (error) {
       if (epoch !== this.epoch) return;
       // A lost answer might have saved. Disable edits until a fresh read, never auto-retry a write.
+      this.models.connectionChanged(false);
       this.set({ changing: false, value: null,
         phase: error instanceof JsonRpcError && error.code === -32601 ? "unavailable" : "failed",
         error: t(error instanceof JsonRpcError && error.code === -32009 ? "engineSettings.conflict" : "engineSettings.saveFailed") });

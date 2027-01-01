@@ -26,4 +26,5 @@ export const engineSettings = {
   "engineSettings.saveFailed": "저장 결과를 확인하지 못했습니다. 새로 고침으로 현재 값을 확인한 뒤 변경하세요.",
   "engineSettings.conflict": "다른 창에서 설정이 바뀌었습니다. 새로 고침으로 현재 값을 확인한 뒤 변경하세요.",
   "engineSettings.invalid": "엔진 설정의 응답 형식을 확인하지 못했습니다.",
+  "engineSettings.codexRequired": "모델을 직접 선택하려면 먼저 Codex 실행을 허용하세요.",
 } as const;

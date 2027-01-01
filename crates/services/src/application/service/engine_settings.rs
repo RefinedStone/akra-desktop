@@ -139,6 +139,10 @@ impl EngineSettingsHostPort for EngineSettingsService {
             .collect();
         if !choices.is_empty() {
             anyhow::ensure!(
+                before.allows(Engine::Codex, None) && settings.allows(Engine::Codex, None),
+                "Codex model selection is disabled"
+            );
+            anyhow::ensure!(
                 self.models
                     .unsupported(&choices)
                     .map_err(|_| anyhow::anyhow!("model catalog unavailable"))?
@@ -158,6 +162,13 @@ impl EngineSettingsHostPort for EngineSettingsService {
             *guard == generation && self.store.load() == before,
             StaleEngineSettings
         );
+        // Check against the validated snapshot before committing any new grant.
+        if !choices.is_empty() {
+            anyhow::ensure!(
+                settings.on == before.on && settings.dot_id == before.dot_id,
+                "change execution permissions separately"
+            );
+        }
         let next = guard.checked_add(1).ok_or(StaleEngineSettings)?;
         self.store.save(&settings)?;
         *guard = next;
@@ -366,6 +377,35 @@ mod tests {
     }
 
     #[test]
+    fn model_selection_cannot_grant_execution_or_use_dot_as_codex() {
+        let store = Arc::new(Memory::default());
+        let catalog = Arc::new(Catalog(AtomicBool::new(true), AtomicBool::new(false)));
+        let service = EngineSettingsService::new(store.clone(), catalog, Some(Arc::new(Dots)));
+        let mut settings = EngineSettings {
+            on: vec![Engine::Dot, Engine::Codex],
+            dot_id: Some("chosen".into()),
+            ..EngineSettings::default()
+        };
+        let choice = ModelChoice {
+            model: "advertised".into(),
+            effort: "advertised-effort".into(),
+        };
+        settings.plan = Some(choice.clone());
+        assert!(service.update(request(settings.clone(), None)).is_err());
+        assert_eq!(store.load(), EngineSettings::default());
+
+        settings.plan = None;
+        settings.on = vec![Engine::Dot];
+        service.update(request(settings.clone(), None)).unwrap();
+        settings.plan = Some(choice);
+        assert!(service.update(request(settings.clone(), None)).is_err());
+        settings.on.push(Engine::Codex);
+        assert!(service.update(request(settings, None)).is_err());
+        assert!(!service.allows_send(Engine::Codex, None));
+        assert!(store.load().plan.is_none());
+    }
+
+    #[test]
     fn settings_read_and_update_validate_models_engines_and_live_permission() {
         let store = Arc::new(Memory::default());
         let catalog = Arc::new(Catalog(AtomicBool::new(true), AtomicBool::new(false)));
@@ -469,8 +509,13 @@ mod tests {
             }),
             stages: Default::default(),
         };
+        let granted = EngineSettings {
+            plan: None,
+            ..enabled.clone()
+        };
+        service.update(request(granted.clone(), None)).unwrap();
         service
-            .update(request(enabled.clone(), Some(EngineSettings::default())))
+            .update(request(enabled.clone(), Some(granted)))
             .unwrap();
         catalog.1.store(true, Ordering::SeqCst);
         assert_eq!(service.read().unwrap().settings, enabled);

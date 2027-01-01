@@ -1,4 +1,5 @@
 export const engineSettings = {
+  "engineSettings.codexRequired": "Enable Codex before selecting a model manually.",
   "engineSettings.title": "Where Akra delegates work",
   "engineSettings.hint": "Akra picks an enabled engine that can do the work. Disabled engines receive no assignments.",
   "engineSettings.dotHint": "Assign building through opening a PR and research. Akra speaks in your name in the selected dot's room.",

@@ -10,6 +10,52 @@ const list = (method: string): unknown => method === "model/list" ? { data: [mod
   : method === "akra/dots/list" ? { dots: [{ id: "dot-a", displayName: "Dot A", messagingRoomId: "room-a", paused: false }] } : defaults();
 
 describe("engine settings", () => {
+  it("isolates host choices by permission and drops revoked and late results", async () => {
+    const dotOnly: EnginesResult = { ...defaults(), settings: { on: ["dot"], dotId: "dot-a", plan: null } };
+    let permissions = defaults();
+    const old = deferred<unknown>();
+    let page = old.promise;
+    const request = vi.fn(async (method: string) => method === AKRA_WORK_METHODS.readEngines ? permissions
+      : method === "model/list" ? page : list(method));
+    const source = new EngineSettingsController(request);
+    source.connectionChanged(true);
+    await source.refresh();
+    source.connectionChanged(false);
+    permissions = dotOnly;
+    page = Promise.resolve({ data: [{ ...model, model: "second-host" }], nextCursor: null });
+    source.connectionChanged(true);
+    await source.refresh();
+    old.resolve({ data: [model], nextCursor: null });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(source.models.catalogSnapshot().models).toEqual([]);
+    expect(request.mock.calls.filter(([method]) => method === "model/list")).toHaveLength(1);
+    permissions = defaults();
+    await source.refresh();
+    await vi.waitFor(() => expect(source.models.catalogSnapshot().models.map(m => m.model)).toEqual(["second-host"]));
+    permissions = dotOnly;
+    await source.refresh();
+    expect(source.models.catalogSnapshot().models).toEqual([]);
+    await source.update({ plan: { model: "second-host", effort: model.defaultReasoningEffort } });
+    expect(request.mock.calls.some(([method]) => method === AKRA_WORK_METHODS.updateEngines)).toBe(false);
+  });
+  it("recovers after an outage and rejects hidden models and unsupported efforts", async () => {
+    let failed = true;
+    const request = vi.fn(async (method: string) => {
+      if (method !== "model/list") return list(method);
+      if (failed) throw new Error("temporary");
+      return { data: [model, { ...model, model: "secret", hidden: true }], nextCursor: null };
+    });
+    const source = new EngineSettingsController(request);
+    source.connectionChanged(true);
+    await source.refresh();
+    await vi.waitFor(() => expect(source.models.catalogSnapshot().phase).toBe("failed"));
+    failed = false;
+    await source.refresh();
+    await vi.waitFor(() => expect(source.models.catalogSnapshot().models.map(m => m.model)).toEqual([model.model]));
+    await source.update({ plan: { model: "secret", effort: model.defaultReasoningEffort } });
+    await source.update({ plan: { model: model.model, effort: "unsupported" } });
+    expect(request.mock.calls.some(([method]) => method === AKRA_WORK_METHODS.updateEngines)).toBe(false);
+  });
   it("preserves stage choices for compare-and-set and rejects malformed overrides", () => {
     const stages = { review: { model: "fixture", effort: "high" } };
     const read = (value: unknown) => parseEngineSettings({ ...defaults(), settings: { ...defaults().settings, stages: value } });
