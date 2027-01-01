@@ -200,6 +200,7 @@ export interface EngineSettings {
   readonly dotId: string | null;
   /** 없으면 자동이다. */
   readonly plan: ModelChoice | null;
+  readonly stages?: Partial<Record<"split" | "build" | "review" | "explore" | "research" | "read", ModelChoice>>;
 }
 /** Optional compare-and-set guard for edits from independently open settings windows. */
 export interface UpdateEnginesParams extends EngineSettings { readonly expected?: EngineSettings }

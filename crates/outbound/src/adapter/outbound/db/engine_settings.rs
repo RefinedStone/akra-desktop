@@ -84,6 +84,14 @@ mod tests {
             on: vec![Engine::Dot],
             dot_id: Some("chosen".into()),
             plan: None,
+            stages: [(
+                crate::domain::akra_work::attempt::Role::Review,
+                crate::domain::akra_work::engine::ModelChoice {
+                    model: "chosen-model".into(),
+                    effort: "chosen-effort".into(),
+                },
+            )]
+            .into(),
         };
         store.save(&settings).unwrap();
         assert_eq!(

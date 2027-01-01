@@ -113,6 +113,7 @@ mod tests {
             on: vec![Engine::Tunnel, Engine::Claude, Engine::Dot],
             dot_id: Some("dot".into()),
             plan: None,
+            stages: Default::default(),
         };
         for role in ROLES {
             let expected = matches!(role, Role::Build | Role::Research).then_some(Engine::Dot);

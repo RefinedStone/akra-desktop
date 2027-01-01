@@ -349,6 +349,7 @@ impl World {
                 on: vec![Engine::Dot, Engine::Codex],
                 dot_id: Some(DOT.into()),
                 plan: None,
+                stages: Default::default(),
             }),
             loads: AtomicUsize::new(0),
             off_after: AtomicUsize::new(usize::MAX),
@@ -740,6 +741,7 @@ fn nothing_is_sent_when_dot_is_off_or_not_chosen() {
                 on,
                 dot_id: dot_id.map(str::to_owned),
                 plan: None,
+                stages: Default::default(),
             };
             assert_eq!(world.send(kind).unwrap_err().to_string(), expected);
             assert_eq!(world.dots.calls(), calls);

@@ -46,6 +46,7 @@ impl EngineSettingsPort for FakeSettings {
             on: vec![Engine::Dot],
             dot_id: Some("dot".into()),
             plan: None,
+            stages: Default::default(),
         }
     }
     fn save(&self, _: &EngineSettings) -> anyhow::Result<()> {

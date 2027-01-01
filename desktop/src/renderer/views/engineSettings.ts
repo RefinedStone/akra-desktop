@@ -23,14 +23,21 @@ const engines = (value: unknown): value is Engine[] => Array.isArray(value) && v
 /** A malformed reply must never present an enabled authorization switch. */
 export function parseEngineSettings(value: unknown): EnginesResult {
   const result = object(value), settings = object(result?.settings), plan = object(settings?.plan);
+  const stages = object(settings?.stages);
   if (!result || !settings || !engines(result.ready) || !engines(settings.on)
       || !settings.on.every(engine => (result.ready as Engine[]).includes(engine))
       || !(settings.dotId === null || text(settings.dotId))
       || settings.on.includes("dot") && !text(settings.dotId)
+      || settings.stages !== undefined && (!stages || !Object.entries(stages).every(([role, value]) => {
+        const choice = object(value);
+        return ["split", "build", "review", "explore", "research", "read"].includes(role)
+          && choice && text(choice.model) && text(choice.effort);
+      }))
       || !(settings.plan === null || plan && text(plan.model) && text(plan.effort))) {
     throw new Error(t("engineSettings.invalid"));
   }
   return { settings: { on: [...settings.on], dotId: settings.dotId as string | null,
+    ...(stages && { stages: stages as NonNullable<EngineSettings["stages"]> }),
     plan: plan ? { model: plan.model as string, effort: plan.effort as string } : null }, ready: [...result.ready] };
 }
 

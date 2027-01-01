@@ -133,6 +133,16 @@ impl crate::application::port::outbound::akra_work_store_port::EngineModelCatalo
     for AppServerEngineModelCatalog
 {
     fn supports(&self, choice: &crate::domain::akra_work::engine::ModelChoice) -> Result<bool> {
+        Ok(self.unsupported(&[choice])?.is_empty())
+    }
+
+    fn unsupported(
+        &self,
+        choices: &[&crate::domain::akra_work::engine::ModelChoice],
+    ) -> Result<Vec<crate::domain::akra_work::engine::ModelChoice>> {
+        if choices.is_empty() {
+            return Ok(Vec::new());
+        }
         let generation = self.upstream.generation();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -144,8 +154,7 @@ impl crate::application::port::outbound::akra_work_store_port::EngineModelCatalo
                     connect_for(self.upstream.as_ref(), "akra-engine-settings", false).await?;
                 let mut cursor = None;
                 let mut seen = std::collections::BTreeSet::new();
-                let mut matches = 0;
-                let mut supported = false;
+                let mut matches = vec![(0, false); choices.len()];
                 for id in 2..=11 {
                     let page: super::protocol::ModelListResponse = serde_json::from_value(
                         request(
@@ -156,20 +165,28 @@ impl crate::application::port::outbound::akra_work_store_port::EngineModelCatalo
                         )
                         .await?,
                     )?;
-                    for entry in page
-                        .data
-                        .into_iter()
-                        .filter(|entry| entry.model == choice.model)
-                    {
-                        matches += 1;
-                        supported = entry.hidden == Some(false)
-                            && entry
-                                .supported_reasoning_efforts
-                                .iter()
-                                .any(|effort| effort.reasoning_effort == choice.effort);
+                    for entry in page.data {
+                        for (choice, (count, supported)) in choices.iter().zip(&mut matches) {
+                            if entry.model == choice.model {
+                                *count += 1;
+                                *supported = entry.hidden == Some(false)
+                                    && entry
+                                        .supported_reasoning_efforts
+                                        .iter()
+                                        .any(|effort| effort.reasoning_effort == choice.effort);
+                            }
+                        }
                     }
                     match page.next_cursor {
-                        None => return Ok(matches == 1 && supported),
+                        None => {
+                            return Ok(choices
+                                .iter()
+                                .copied()
+                                .zip(matches)
+                                .filter(|(_, result)| *result != (1, true))
+                                .map(|(choice, _)| choice.clone())
+                                .collect());
+                        }
                         Some(next) if !next.is_empty() && seen.insert(next.clone()) => {
                             cursor = Some(next)
                         }
@@ -670,11 +687,13 @@ mod tests {
     struct CatalogUpstream {
         generation: tokio::sync::watch::Sender<u64>,
         duplicate: bool,
+        opens: std::sync::atomic::AtomicUsize,
     }
 
     impl GatewayUpstreamPort for CatalogUpstream {
         fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
             let (client, server) = tokio::io::duplex(1 << 16);
+            self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let duplicate = self.duplicate;
             tokio::spawn(async move {
                 let mut socket = tokio_tungstenite::accept_async(server).await.unwrap();
@@ -727,10 +746,22 @@ mod tests {
             effort: "fresh-level".into(),
         };
         for duplicate in [false, true] {
-            let catalog = AppServerEngineModelCatalog::new(Arc::new(CatalogUpstream {
+            let upstream = Arc::new(CatalogUpstream {
                 generation: tokio::sync::watch::channel(0).0,
                 duplicate,
-            }));
+                opens: Default::default(),
+            });
+            let catalog = AppServerEngineModelCatalog::new(upstream.clone());
+            let other = ModelChoice {
+                effort: "unlisted".into(),
+                ..choice.clone()
+            };
+            let missing = catalog
+                .unsupported(&[&choice, &other, &choice, &other])
+                .unwrap();
+            assert_eq!(missing.len(), if duplicate { 4 } else { 2 });
+            assert!(missing.contains(&other));
+            assert_eq!(upstream.opens.load(std::sync::atomic::Ordering::SeqCst), 1);
             assert_eq!(catalog.supports(&choice).unwrap(), !duplicate);
             assert!(
                 !catalog
