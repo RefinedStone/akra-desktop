@@ -55,7 +55,7 @@ pub(crate) use self::mcp::GatewayMcpHub;
 use self::recorder::GatewayRecorder;
 use crate::composition::repository_kernel::RepositoryKernelRegistry;
 use crate::composition::{claude_host, production};
-use crate::gateway_endpoint::INSTANCE_LOCK_FILE_NAME;
+use crate::gateway_endpoint::{INSTANCE_LOCK_FILE_NAME, RUN_DIRECTORY_NAME};
 
 const USAGE: &str = "\
 Usage: akra-gateway
@@ -220,13 +220,12 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         GatewayCommand::Run => {}
     }
     let akra_home = crate::configuration::akra_home_dir()?;
-    // 실행 폴더를 만들기 전까지만 새 홈과 맥락을 한 번도 켜지 않은 기존 홈을 구별할 수 있다.
-    if crate::configuration::current_process_config().is_some() {
-        crate::composition::project_context::initialize_new_home(&akra_home);
-    }
-    let run_dir = akra_home.join(crate::gateway_endpoint::RUN_DIRECTORY_NAME);
-    crate::private_directory::ensure_private_directory(&run_dir)?;
-    let instance_lock = acquire_instance_lock(&run_dir)?;
+    let run_dir = akra_home.join(RUN_DIRECTORY_NAME);
+    let instance_lock = start_instance(
+        &akra_home,
+        crate::configuration::current_process_config().is_some(),
+        crate::composition::project_context::enable_initial_context,
+    )?;
     leave_start_folder(&run_dir)?;
     let providers = crate::composition::provider_credentials::build()?;
     let recovering = providers.credentials.clone();
@@ -417,6 +416,32 @@ fn leave_start_folder(run_dir: &Path) -> Result<()> {
     let run_dir = crate::trusted_executable::windows_process_argument_path(run_dir)?;
     crate::trusted_executable::leave_start_folder(Path::new(&run_dir))
         .context("failed to leave the Gateway start folder")
+}
+
+/// 실행 폴더가 생기기 전에는 빈 홈인지 읽기만 한다. 실행 잠금을 얻은 Gateway 만
+/// 자기 실행 폴더와 잠금 파일 외에 아무것도 생기지 않았는지 확인하고 서비스를 만들기 전에 설정을 쓴다.
+pub(crate) fn start_instance(
+    home: &Path,
+    configured: bool,
+    initialize: impl FnOnce(&Path),
+) -> Result<File> {
+    let empty = configured
+        && std::fs::symlink_metadata(home).is_ok_and(|m| m.is_dir())
+        && std::fs::read_dir(home).is_ok_and(|mut entries| entries.next().is_none());
+    let run = home.join(RUN_DIRECTORY_NAME);
+    crate::private_directory::ensure_private_directory(&run)?;
+    let owner = acquire_instance_lock(&run)?;
+    if empty && only_entry(home, RUN_DIRECTORY_NAME) && only_entry(&run, INSTANCE_LOCK_FILE_NAME) {
+        initialize(home);
+    }
+    Ok(owner)
+}
+
+fn only_entry(folder: &Path, name: &str) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|mut entries| {
+        matches!(entries.next(), Some(Ok(item)) if item.file_name() == name)
+            && entries.next().is_none()
+    })
 }
 
 /// 같은 프로필의 두 번째 Gateway 는 시작하지 않는다. 잠금은 프로세스가 끝나면 OS 가 푼다.

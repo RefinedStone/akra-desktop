@@ -466,6 +466,62 @@ fn from_turning_on_to_forgetting_and_turning_off() {
     assert!(!world.stored(REFUND) && !world.stored("환불을 다시 말합니다"));
 }
 
+fn initialize_new_home(home: &Path) {
+    crate::adapter::inbound::gateway::start_instance(home, true, enable_initial_context).unwrap();
+}
+
+#[test]
+fn only_the_gateway_owner_initializes_context_before_the_first_status_and_off() {
+    use crate::adapter::inbound::gateway::start_instance;
+    use crate::application::port::outbound::project_context_store_port::ProjectContextStorePort;
+    use std::sync::mpsc::channel;
+
+    let mut owner = None;
+    let mut world = World::with_home(|home| {
+        let (writing, ready) = channel();
+        let (resume, proceed) = channel();
+        std::thread::scope(|scope| {
+            let first = scope.spawn(move || {
+                start_instance(home, true, |path| {
+                    writing.send(()).unwrap();
+                    proceed.recv_timeout(LONG).unwrap();
+                    enable_initial_context(path);
+                })
+            });
+            ready.recv_timeout(LONG).unwrap();
+            let mut ran = false;
+            let other = start_instance(home, true, |_| ran = true);
+            resume.send(()).unwrap();
+            assert!(
+                !ran && other.is_err(),
+                "a competing Gateway reached initialization"
+            );
+            owner = Some(first.join().unwrap().unwrap());
+        });
+    });
+    let store = SqliteProjectContextStore::new(&world.home.0);
+    let context = world.context();
+    assert!(context.status().unwrap().enabled && store.status().unwrap().enabled);
+    world.collected(3);
+    assert!(world.reads("talk-refund") > 0);
+    context.configure(configure(false)).unwrap();
+    assert!(!context.status().unwrap().enabled && !store.status().unwrap().enabled);
+    let seen = world.codex.reads.lock().unwrap().len();
+    world.say(
+        "after-off",
+        "sample-booking",
+        &["이 대화는 읽으면 안 됩니다."],
+    );
+    assert!(start_instance(&world.home.0, true, enable_initial_context).is_err());
+    world.stop();
+    drop(owner);
+    let _next = start_instance(&world.home.0, true, enable_initial_context).unwrap();
+    world.start();
+    assert!(!world.context().status().unwrap().enabled && !store.status().unwrap().enabled);
+    world.stop();
+    assert_eq!(world.codex.reads.lock().unwrap().len(), seen);
+}
+
 #[test]
 fn a_new_home_reads_codex_at_startup_and_an_explicit_off_survives_restart() {
     let mut world = World::with_home(initialize_new_home);
@@ -535,12 +591,17 @@ fn a_missing_home_or_any_trace_of_an_older_install_is_not_a_new_home() {
     let name = format!("akra-legacy-{:032x}", rand::random::<u128>());
     let home = Home(crate::test_utils::platform_safe_temp_dir().join(name));
     initialize_new_home(&home.0);
-    assert!(!home.0.exists());
-    std::fs::create_dir(&home.0).unwrap();
+    assert!(!home.0.join("context").exists());
+    std::fs::remove_dir_all(home.0.join("run")).unwrap();
+    crate::adapter::inbound::gateway::start_instance(&home.0, false, enable_initial_context)
+        .unwrap();
+    assert!(!home.0.join("context").exists());
+    std::fs::remove_dir_all(home.0.join("run")).unwrap();
     for file in ["config.toml", ".existing"] {
         std::fs::write(home.0.join(file), "").unwrap();
         initialize_new_home(&home.0);
         assert!(!home.0.join("context").exists());
+        std::fs::remove_dir_all(home.0.join("run")).unwrap();
         std::fs::remove_file(home.0.join(file)).unwrap();
     }
     std::fs::create_dir(home.0.join("run")).unwrap();

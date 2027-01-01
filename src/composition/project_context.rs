@@ -63,13 +63,11 @@ use crate::domain::work_context::ExternalResourceRef;
 
 type Idle = Arc<dyn Fn() -> bool + Send + Sync>;
 
-/// 설정을 읽은 Gateway 가 처음 실행되는 빈 홈에서만 쓴다. 장부가 없다는 것만으로는 새 설치가 아니다.
-pub(crate) fn initialize_new_home(home: &Path) {
-    if std::fs::symlink_metadata(home).is_ok_and(|entry| entry.is_dir())
-        && std::fs::read_dir(home).is_ok_and(|mut entries| entries.next().is_none())
-        && SqliteProjectContextStore::new(home)
-            .enable_on_first_use()
-            .is_err()
+/// 새 홈임을 확인하고 실행 잠금을 쥔 Gateway 가 서비스를 만들기 전에 한 번만 부른다.
+pub(crate) fn enable_initial_context(home: &Path) {
+    if SqliteProjectContextStore::new(home)
+        .enable_on_first_use()
+        .is_err()
     {
         tracing::warn!("akra_project_context_initialization_failed");
     }
