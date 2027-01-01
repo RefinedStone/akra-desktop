@@ -263,7 +263,7 @@ fn a_past_decision_of_another_project_is_answered_once_with_the_text_it_read() {
         );
         assert_eq!(notes[0].read_pieces, [read.clone(), unused]);
         assert_eq!(answers[0].read_pieces, [read]);
-        assert_eq!(answers[0].text, "들었습니다");
+        assert_eq!(answers[0].text, "키캡 · 각인은 염료 승화로 한다");
         assert_eq!(db.said(0).unwrap()[0].text, question);
 
         let state = past.state.lock().unwrap();
@@ -348,7 +348,7 @@ fn a_quote_is_a_source_only_after_the_port_keeps_it() {
                 assert!(!json!(answers).to_string().contains(quote));
                 return;
             }
-            assert_eq!(answers[0].text, "들었습니다");
+            assert_eq!(answers[0].text, format!("키캡 · {quote}"));
             assert_eq!(puts.len(), 1);
             let put = &puts[0].piece;
             assert_eq!((puts[0].expected_generation, &puts[0].covers), (4, &None));
@@ -874,35 +874,51 @@ fn a_late_save_is_not_called_a_failure() {
 /// 사람이 답에서 여는 것은 장부의 조각이다. 같은 문장이 이미 있으면 그 조각과 그 출처를 남긴다.
 #[test]
 fn a_quote_that_is_already_kept_points_to_the_kept_piece() {
-    setup(|db, bot| {
-        let quote = "각인은 염료 승화로 한다";
-        let past = knows(found(&[KEYCAP], vec![], vec![excerpt(KEYCAP, quote)]));
-        let earlier = Piece {
-            id: "piece-earlier".into(),
-            project_id: KEYCAP.into(),
-            kind: PieceKind::Fact,
-            ask: None,
-            text: quote.into(),
-            source_kind: SourceKind::Talk,
-            source_ref: "codex:earlier-talk:item-2".into(),
-            source_version: None,
-            seen_at: SEEN - 1,
-            said_at: None,
-            author: PieceAuthor::Akra {},
-            covered_by: None,
-            pinned: false,
-        };
-        past.state.lock().unwrap().listed.pieces = vec![ListedPiece {
-            piece: earlier.clone(),
-            status: PieceStatus::Current,
-        }];
-        say(&db, "키캡 각인은?");
-        let keep = kept("fact", "", quote, "t1", "");
-        *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "reply", &["t1"], "p1", keep)])];
-        hear(&db, &bot, past.clone()).unwrap();
-        assert_eq!(akra(&db).0[0].read_pieces, [ReadPiece::from(&earlier)]);
-        assert!(past.state.lock().unwrap().puts.is_empty());
-    });
+    for dated in [false, true] {
+        setup(|db, bot| {
+            let quote = "각인은 염료 승화로 한다";
+            let past = knows(found(&[KEYCAP], vec![], vec![excerpt(KEYCAP, quote)]));
+            let earlier = Piece {
+                id: "piece-earlier".into(),
+                project_id: KEYCAP.into(),
+                kind: PieceKind::Fact,
+                ask: None,
+                text: quote.into(),
+                source_kind: SourceKind::Talk,
+                source_ref: "codex:earlier-talk:item-2".into(),
+                source_version: None,
+                seen_at: SEEN - 1,
+                said_at: None,
+                author: PieceAuthor::Akra {},
+                covered_by: None,
+                pinned: false,
+            };
+            past.state.lock().unwrap().listed.pieces = vec![ListedPiece {
+                piece: earlier.clone(),
+                status: PieceStatus::Current,
+            }];
+            // 전달한 토막은 12월이지만 실제로 여는 앞의 출처에는 날짜가 없다.
+            say(
+                &db,
+                if dated {
+                    "12월 키캡 각인은?"
+                } else {
+                    "키캡 각인은?"
+                },
+            );
+            let keep = kept("fact", "", quote, "t1", "");
+            *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "reply", &["t1"], "p1", keep)])];
+            hear(&db, &bot, past.clone()).unwrap();
+            let shown = akra(&db).0.remove(0);
+            if dated {
+                assert_eq!(shown.text, NO_EVIDENCE);
+                assert!(shown.read_pieces.is_empty());
+            } else {
+                assert_eq!(shown.read_pieces, [ReadPiece::from(&earlier)]);
+            }
+            assert!(past.state.lock().unwrap().puts.is_empty());
+        });
+    }
 }
 
 #[test]
@@ -1226,7 +1242,7 @@ fn the_real_store_answers_from_the_index_and_keeps_a_locked_project_out() {
         ];
         hear_real(&db, &bot, past.clone()).unwrap();
         let answer = akra(&db).0.remove(0);
-        assert_eq!(answer.text, "들었습니다");
+        assert_eq!(answer.text, quote);
         assert_eq!(answer.read_pieces[0].text, quote);
         assert_eq!(answer.read_pieces[0].source_ref, "codex:talk-1:item");
         let kept = past.list().unwrap().pieces;
@@ -1659,7 +1675,14 @@ fn a_slow_source_neither_stops_the_next_question_nor_gets_lost() {
                     assert!(note.read_pieces.is_empty());
                     continue;
                 }
-                assert_eq!(note.text, "들었습니다");
+                assert_eq!(
+                    note.text,
+                    if quote == quotes[0] {
+                        quote.to_owned()
+                    } else {
+                        format!("키캡 · {quote}")
+                    }
+                );
                 assert_eq!(note.read_pieces.len(), 1);
                 assert_eq!(note.read_pieces[0].text, quote);
             }

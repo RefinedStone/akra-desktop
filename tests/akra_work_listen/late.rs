@@ -5,7 +5,7 @@ const PHOTO: &str = "잉크병 사진은 화요일에 받는다";
 const POSTER: &str = "잉크병 포스터는 목요일에 받는다";
 const BOTH: &str = "사진은 화요일이고 포스터는 목요일입니다.";
 
-fn reply_to_both(bot: &Arc<Bot>) {
+fn reply_to_both(bot: &Arc<Bot>, only_poster: bool) {
     let hearing = bot.clone();
     *bot.during.lock().unwrap() = Some(Box::new(move || {
         let inputs = hearing.inputs.lock().unwrap();
@@ -16,16 +16,25 @@ fn reply_to_both(bot: &Arc<Bot>) {
                 .find(|it| it["text"].as_str().unwrap().contains(text));
             it.unwrap()["id"].as_str().unwrap()
         };
-        let cites = [id(PHOTO), id(POSTER)];
-        let keep = [PHOTO, POSTER]
-            .into_iter()
-            .zip(cites)
-            .map(|(text, source)| kept("fact", "", text, source, "")[0].clone());
+        let quotes = if only_poster {
+            &[POSTER][..]
+        } else {
+            &[PHOTO, POSTER][..]
+        };
+        let cites: Vec<_> = quotes.iter().map(|text| id(text)).collect();
+        let keep = quotes
+            .iter()
+            .map(|text| kept("fact", "", text, id(text), "")[0].clone());
         let mut answer = told(&[1], "reply", &cites, "", Value::Array(keep.collect()));
         answer["subject"] = json!("잉크병");
         answer["reply"] = json!(BOTH);
         *hearing.outputs.lock().unwrap() = vec![json!([answer])];
     }));
+}
+
+#[test]
+fn a_single_late_citation_never_supplies_the_other_date_even_in_the_follow_up() {
+    check_pair(true, Change::OnlyPoster);
 }
 
 /// 색인에는 두 말이 있다. 원문에서 어느 쪽이 사라져도 둘 다 맞다는 답은 남지 않는다.
@@ -51,6 +60,7 @@ fn early_and_late_sources_are_each_checked_after_a_lock_or_forget() {
 
 #[derive(Clone, Copy, Debug)]
 enum Change {
+    OnlyPoster,
     Original(Option<&'static str>),
     Hide { first: bool, forget: bool },
     Off,
@@ -88,7 +98,7 @@ impl Change {
     }
 
     fn after_first(self, past: &ProjectContextService) {
-        if matches!(self, Self::Original(_)) {
+        if matches!(self, Self::Original(_) | Self::OnlyPoster) {
             return;
         }
         let kept = past.list().unwrap().pieces;
@@ -103,13 +113,18 @@ impl Change {
                 })
                 .unwrap();
             }
-            Self::Original(_) => unreachable!(),
+            Self::Original(_) | Self::OnlyPoster => unreachable!(),
         }
     }
 
     fn check_sources(self, past: &ProjectContextService, last: &Said, slow: bool) {
         let sources: Vec<_> = last.read_pieces.iter().map(|it| it.text.as_str()).collect();
         match self {
+            Self::OnlyPoster => {
+                assert_eq!(sources, [POSTER]);
+                assert_eq!(last.text, format!("키캡 · {POSTER}"));
+                assert_eq!(past.list().unwrap().pieces.len(), 1);
+            }
             Self::Original(None) => {
                 assert_eq!(sources, [PHOTO, POSTER]);
                 assert_eq!(past.list().unwrap().pieces.len(), 2);
@@ -139,7 +154,7 @@ fn check_pair(slow: bool, change: Change) {
         std::fs::create_dir(&home).unwrap();
         let (past, release) = change.projects(&home, slow);
         say(&db, "잉크병 사진과 잉크병 포스터는 언제 받지?");
-        reply_to_both(&bot);
+        reply_to_both(&bot, matches!(change, Change::OnlyPoster));
         let service = ListenService::new(db.clone(), bot.clone(), bot.clone());
         let (done, later) = channel();
         let done = Mutex::new(done);
@@ -167,14 +182,16 @@ fn check_pair(slow: bool, change: Change) {
         }
         let rows = db.said(0).unwrap();
         let complete = matches!(change, Change::Original(None));
-        let shown = rows.iter().filter(|it| it.text.contains(BOTH)).count();
+        let verified = format!("{PHOTO}\n키캡 · {POSTER}");
+        assert!(rows.iter().all(|it| !it.text.contains(BOTH)));
+        let shown = rows.iter().filter(|it| it.text.contains(&verified)).count();
         assert_eq!(shown, usize::from(complete), "{change:?} {rows:?}");
         let last = rows.last().unwrap();
         if slow {
             assert_eq!(last.question_number, Some(first.number));
             assert!(last.answers.is_empty());
         }
-        if !complete {
+        if !complete && !matches!(change, Change::OnlyPoster) {
             assert!(last.text.contains(LOCKED_NOTICE) || first.text.contains(LOCKED_NOTICE));
         }
         change.check_sources(&past, last, slow);
@@ -191,7 +208,14 @@ fn check_pair(slow: bool, change: Change) {
         let inputs = bot.inputs.lock().unwrap();
         assert_eq!(inputs.len(), 2);
         let before = inputs[1]["before"]["akra"].as_str().unwrap_or_default();
-        assert_eq!(before.contains(BOTH), complete, "{before}");
+        assert!(!before.contains(BOTH));
+        if matches!(change, Change::OnlyPoster) {
+            assert!(
+                !before.contains("화요일") && before.contains(POSTER),
+                "{before}"
+            );
+        }
+        assert_eq!(before.contains(&verified), complete, "{before}");
         drop((context, service, past));
         let _ = std::fs::remove_dir_all(home);
     });

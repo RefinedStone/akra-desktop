@@ -131,7 +131,7 @@ async fn a_question_is_answered_from_the_past_and_what_was_decided_answers_the_n
     };
 
     let seat = answer(&world, "좌석은 몇 개로 했지?", &folder).await;
-    assert_eq!(seat.text, "답입니다");
+    assert_eq!(seat.text, "좌석은 여덟 개로 합니다");
     assert_eq!(refs(&seat), [talk_item("talk-seat", 0)]);
     assert_eq!(seat.read_pieces[0].text, "좌석은 여덟 개로 합니다");
 
@@ -143,6 +143,8 @@ async fn a_question_is_answered_from_the_past_and_what_was_decided_answers_the_n
 
     let again = answer(&world, "환불 좌석은 어떻게 했지?", &folder).await;
     assert_eq!(refs(&again), [decided, talk_item("talk-seat", 0)]);
+    assert!(again.text.contains("환불은 전액으로 한다"));
+    assert!(again.text.contains("좌석은 여덟 개로 합니다"));
 }
 
 /// 다시 켜진 Gateway 는 Codex 보다 먼저 듣는다. 그 사이에도, Codex 가 끝내 뜨지 않아도 답은 기록에서 나온다. 듣기는
@@ -169,7 +171,7 @@ async fn a_question_left_by_the_last_run_is_answered_from_the_past_while_codex_s
     };
 
     let seat = answered(&world, 1).await;
-    assert_eq!(seat.text, "답입니다");
+    assert_eq!(seat.text, "좌석은 여덟 개로 합니다");
     assert_eq!(seat.read_pieces[0].source_ref, talk_item("talk-seat", 0));
     assert!(given(0)[1].contains("좌석은 여덟 개로 합니다"));
     let starting = GatewayUpstreamReadiness::Starting;

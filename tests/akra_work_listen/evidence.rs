@@ -139,9 +139,232 @@ fn a_correct_quote_for_a_named_app_in_another_project_is_kept() {
     let mut answer = response("화요일입니다.", "reply", "t1", "p2", "잉크병");
     answer["keep"] = kept("fact", "", "잉크병 사진은 화요일에 받는다.", "t1", "");
     let result = ask(past.clone(), "잉크병 사진은 언제 받지?", answer);
-    assert_eq!(result.text, "화요일입니다.");
+    assert_eq!(result.text, "키캡 · 잉크병 사진은 화요일에 받는다.");
     assert_eq!(result.read_pieces[0].project_id, KEYCAP);
     assert_eq!(past.state.lock().unwrap().puts.len(), 1);
+}
+
+/// 유효한 출처 하나로 확인하지 않은 날짜까지 단정했던 경우이다 (#4780).
+#[test]
+fn only_the_cited_facts_survive_in_the_answer() {
+    let photo = "잉크병 사진은 화요일에 받는다.";
+    let poster = "잉크병 포스터는 목요일에 받는다.";
+    let second = TalkExcerpt {
+        item_id: "item-8".into(),
+        ..excerpt(KEYCAP, poster)
+    };
+    for (both, action) in [(false, "reply"), (false, "partial"), (true, "reply")] {
+        let past = knows(found(
+            &[HERE, KEYCAP],
+            vec![],
+            vec![excerpt(KEYCAP, photo), second.clone()],
+        ));
+        let mut answer = response(
+            "사진은 화요일이고 포스터는 목요일입니다.",
+            action,
+            "t1",
+            "p2",
+            "잉크병",
+        );
+        answer["keep"] = kept("fact", "", photo, "t1", "");
+        if both {
+            answer["cites"] = json!(["t1", "t2"]);
+            answer["keep"]
+                .as_array_mut()
+                .unwrap()
+                .push(kept("fact", "", poster, "t2", "")[0].clone());
+        }
+        let said = ask(past, "잉크병 사진과 포스터는 언제 받기로 했지?", answer);
+        assert!(said.text.contains("화요일"));
+        assert_eq!(said.text.contains("목요일"), both, "{}", said.text);
+        assert_eq!(said.read_pieces.len(), if both { 2 } else { 1 });
+        assert!(said.read_pieces.iter().any(|p| p.text == photo));
+        assert_eq!(said.read_pieces.iter().any(|p| p.text == poster), both);
+    }
+}
+
+#[test]
+fn the_answer_cannot_swap_dates_or_append_a_fact_to_a_kept_piece() {
+    let past = context_for_question(false);
+    let mut answer = response(
+        "사진은 오전이고 보증금은 3만원입니다.",
+        "reply",
+        "k1",
+        "p1",
+        "",
+    );
+    answer["cites"] = json!(["k1", "k1"]);
+    let result = ask(past, "체험 사진과 보증금은?", answer);
+    assert_eq!(result.read_pieces.len(), 1);
+    assert!(result.text.contains("오후"));
+    assert!(
+        !result.text.contains("오전") && !result.text.contains("3만원"),
+        "{}",
+        result.text
+    );
+}
+
+#[test]
+fn a_missing_name_must_be_restored_from_the_same_line_before_citing() {
+    let quote = "사진은 화요일에 받는다.";
+    for (line, accepted) in [
+        ("잉크병 사진은 화요일에 받는다.", true),
+        ("잉크병: 사진은 화요일에 받는다.", true),
+        ("연필통 사진은 화요일에 받는다.", false),
+        ("큰잉크병 사진은 화요일에 받는다.", false),
+        ("잉크병은 월요일. 연필통 사진은 화요일에 받는다.", false),
+        ("잉크병\n사진은 화요일에 받는다.", false),
+        (
+            "잉크병 사진은 화요일에 받는다. 연필통 사진은 화요일에 받는다.",
+            false,
+        ),
+    ] {
+        let past = knows(found(&[HERE, KEYCAP], vec![], vec![excerpt(KEYCAP, line)]));
+        let mut answer = response("화요일입니다.", "reply", "t1", "p2", "잉크병");
+        answer["keep"] = kept("fact", "", quote, "t1", "");
+        let result = ask(past.clone(), "잉크병 사진은 언제 받지?", answer);
+        assert_eq!(result.text.contains("화요일"), accepted, "{line}");
+        if accepted {
+            assert_eq!(result.read_pieces[0].text, line);
+            assert_eq!(past.state.lock().unwrap().puts[0].piece.text, line);
+        } else {
+            assert!(result.read_pieces.is_empty() && past.state.lock().unwrap().puts.is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_different_month_or_the_day_of_indexing_does_not_answer_a_dated_question() {
+    // 말한 때는 2026-12-18, 읽은 날은 2027-01-15이다.
+    let payment = "잉크병 결제는 주문을 먼저 저장한다.";
+    for (when, quote, spoken, accepted) in [
+        ("2026년 12월", payment, Some(SAID), true),
+        ("2026-12-18", payment, Some(SAID), true),
+        ("12월 17일", payment, Some(SAID), false),
+        ("2월", payment, Some(SAID), false),
+        ("2027년 1월", payment, None, false),
+        (
+            "12월",
+            "잉크병 11월 결제는 신청을 먼저 받는다.",
+            Some(SAID),
+            false,
+        ),
+        ("12월", "잉크병 12월 결제는 신청을 먼저 받는다.", None, true),
+    ] {
+        let from = TalkExcerpt {
+            said_at: spoken,
+            ..excerpt(KEYCAP, quote)
+        };
+        let past = knows(found(&[HERE, KEYCAP], vec![], vec![from]));
+        let mut answer = response(quote, "reply", "t1", "p2", "잉크병");
+        answer["keep"] = kept("fact", "", quote, "t1", "");
+        let result = ask(past.clone(), &format!("잉크병 {when} 결제는?"), answer);
+        assert_eq!(result.text.contains(quote), accepted, "{when} {quote}");
+        assert_eq!(result.read_pieces.len(), usize::from(accepted));
+        assert_eq!(past.state.lock().unwrap().puts.len(), usize::from(accepted));
+    }
+}
+
+#[test]
+fn dates_in_other_projects_questions_cannot_be_swapped() {
+    for swapped in [false, true] {
+        setup(|db, bot| {
+            let (here, there) = if swapped {
+                ("11월", "12월")
+            } else {
+                ("12월", "11월")
+            };
+            let past = knows(found(
+                &[HERE, KEYCAP],
+                vec![
+                    piece("a", HERE, &format!("체험 {here} 사진은 오후에 받는다.")),
+                    piece("b", KEYCAP, &format!("키캡 {there} 사진은 오전에 받는다.")),
+                ],
+                vec![],
+            ));
+            say(&db, "말랭이 체험 12월 사진은 언제 받지?");
+            say(&db, "키캡 11월 사진은 언제 받지?");
+            let answer = told(&[1, 2], "reply", &["k1", "k2"], "", json!([]));
+            *bot.outputs.lock().unwrap() = vec![json!([answer])];
+            hear(&db, &bot, past).unwrap();
+            let result = akra(&db).0.remove(0);
+            assert_eq!(result.read_pieces.len(), if swapped { 0 } else { 2 });
+            assert_eq!(result.text.contains("사진은"), !swapped);
+        });
+    }
+}
+
+#[test]
+fn a_number_or_denial_cut_after_the_quote_is_not_a_complete_answer() {
+    for (text, quote) in [
+        ("잉크병 예약금은 30만원이다.", "잉크병 예약금은 3"),
+        ("잉크병 예약금은 3만원이 아니다.", "잉크병 예약금은 3만원"),
+        (
+            "잉크병 예약금은 3만원 대신 2만원이다.",
+            "잉크병 예약금은 3만원",
+        ),
+        ("잉크병 예약금은 3.5만원이다.", "잉크병 예약금은 3"),
+    ] {
+        let past = knows(found(&[HERE], vec![], vec![excerpt(HERE, text)]));
+        let mut answer = response("3만원입니다.", "reply", "t1", "", "잉크병");
+        answer["keep"] = kept("fact", "", quote, "t1", "");
+        let said = ask(past.clone(), "잉크병 예약금은 얼마야?", answer);
+        assert_eq!(said.text, NO_EVIDENCE, "{text}");
+        assert!(said.read_pieces.is_empty() && past.state.lock().unwrap().puts.is_empty());
+    }
+}
+
+#[test]
+fn a_restored_name_and_a_mask_still_need_to_match_the_original() {
+    setup(|db, bot| {
+        let home = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("listen-redaction-{:x}", rand::random::<u64>()));
+        std::fs::create_dir(&home).unwrap();
+        let text = "사진은 [가림]에서 화요일에 받는다.";
+        let past = real_originals(
+            &home,
+            projects,
+            [(HERE, "photo", format!("잉크병 {text}"))],
+            [(
+                HERE,
+                "photo",
+                "잉크병 사진은 전시관에서 화요일에 받는다.".into(),
+            )],
+            |_| {},
+        );
+        say(&db, "잉크병 사진은 언제 받지?");
+        let mut answer = response("화요일이에요.", "reply", "t1", "", "잉크병");
+        answer["keep"] = kept("fact", "", text, "t1", "");
+        *bot.outputs.lock().unwrap() = vec![json!([answer])];
+        hear_real(&db, &bot, past.clone()).unwrap();
+        assert_eq!(
+            bot.inputs.lock().unwrap()[0]["records"]["excerpts"][0]["text"],
+            format!("잉크병 {text}")
+        );
+        let said = akra(&db).0.remove(0);
+        assert_eq!(said.text, format!("{NO_EVIDENCE}{LOCKED_NOTICE}"));
+        assert!(said.read_pieces.is_empty() && past.list().unwrap().pieces.is_empty());
+        drop(past);
+        std::fs::remove_dir_all(home).unwrap();
+    });
+}
+
+#[test]
+fn the_day_a_piece_was_read_does_not_date_it_and_stale_facts_are_marked() {
+    for status in [PieceStatus::NeedsReview, PieceStatus::SourceMissing] {
+        let mut item = piece("1", HERE, "사진은 화요일에 받는다.");
+        item.status = status;
+        let past = knows(found(&[HERE], vec![item], vec![]));
+        let quote = || response("확정입니다.", "reply", "k1", "p1", "");
+        let shown = ask(past.clone(), "사진 받는 날은?", quote());
+        assert!(shown.text.contains("화요일") && shown.text.contains("다를 수 있습니다"));
+        assert!(!shown.text.contains("확정"));
+        let held = ask(past, "2027년 1월 사진 받는 날은?", quote());
+        assert_eq!(held.text, NO_EVIDENCE);
+        assert!(held.read_pieces.is_empty());
+    }
 }
 
 #[test]
@@ -157,11 +380,7 @@ fn the_name_must_be_in_the_question_and_in_the_actual_quote_as_a_whole_name() {
             "잉크병",
             "잉크병 사진은 화요일에 받는다.",
         ),
-        (
-            "잉크병 사진은 언제 받지?",
-            "잉크병",
-            "사진은 화요일에 받는다.",
-        ),
+        ("잉크병 사진은 언제 받지?", "잉크병", "화요일에 받는다."),
     ] {
         let past = context_for_question(true);
         let mut answer = response("화요일입니다.", "reply", "t1", "p2", subject);
@@ -193,7 +412,12 @@ fn a_partial_answer_does_not_need_two_notices() {
     let text = format!("오전에 받습니다.{LOCKED_NOTICE}");
     let answer = response(&text, "partial", "k2", "p2", "");
     let result = ask(past, "키캡 사진은 언제 어디서 받지?", answer);
-    assert_eq!(result.text, text);
+    assert_eq!(
+        result.text,
+        format!(
+            "키캡 사진은 오전에 받는다.\n나머지는 기록에서 확인하지 못했습니다.{LOCKED_NOTICE}"
+        )
+    );
     assert_eq!(result.read_pieces.len(), 1);
 }
 
@@ -271,10 +495,14 @@ fn a_single_reply_may_cite_the_right_projects_for_two_different_questions() {
             let result = &answers[0];
             assert_eq!(result.answers, [1, 2]);
             assert_eq!(
-                result.text.starts_with(text),
+                result.text.contains("체험 사진은 오후에 받는다."),
                 supported,
                 "{second} {sources:?} {}",
                 result.text
+            );
+            assert_eq!(
+                result.text.contains("키캡 사진은 오전에 받는다."),
+                supported && action == "reply"
             );
             assert_eq!(
                 result.text.contains("잠긴 프로젝트"),
@@ -310,7 +538,7 @@ fn the_longer_project_name_wins_even_when_one_name_is_locked() {
             let answer = response("오후입니다.", "reply", "k1", "p1", "");
             let result = ask(past, q, answer);
             assert_eq!(
-                result.text == "오후입니다.",
+                result.text == "체험 사진은 오후에 받는다.",
                 shorter_locked,
                 "{q} {}",
                 result.text
@@ -328,7 +556,7 @@ fn contractions_after_a_name_do_not_change_the_subject_or_the_owner() {
         let q = format!("잉크병{suffix} 사진을 언제 받지?");
         assert_eq!(
             ask(context_for_question(true), &q, answer).text,
-            "화요일입니다."
+            "키캡 · 잉크병 사진은 화요일에 받는다."
         );
         let q = format!("키캡{suffix} 사진을 언제 받지?");
         let answer = response("오후입니다.", "reply", "k1", "p1", "");
@@ -351,7 +579,7 @@ fn a_locked_question_cannot_take_or_erase_the_other_questions_source() {
         hear(&db, &bot, past).unwrap();
         let answers = akra(&db).0;
         assert_eq!(answers.len(), 2);
-        assert_eq!(answers[0].text, "오후입니다.");
+        assert_eq!(answers[0].text, "체험 사진은 오후에 받는다.");
         assert_eq!(answers[0].read_pieces.len(), 1);
         assert_eq!(answers[1].text, format!("{NO_EVIDENCE}{LOCKED_NOTICE}"));
         assert!(answers[1].read_pieces.is_empty());
