@@ -5,6 +5,7 @@ mod evidence;
 mod quote;
 mod source_reply;
 pub(super) use evidence::same_sources;
+pub(super) use quote::QuoteCheck;
 use source_reply::SourceReply;
 #[cfg(test)]
 mod late_tests;

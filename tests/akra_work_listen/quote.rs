@@ -185,3 +185,179 @@ fn a_failed_second_read_does_not_write_the_first_answer() {
         assert!(past.state.lock().unwrap().puts.is_empty());
     });
 }
+
+// 첫 응답을 받은 뒤 두 번째 호출 직전의 설정 확인에서 취소한다.
+struct StopWhenChecking {
+    bot: Arc<Bot>,
+    stop: Arc<AtomicBool>,
+}
+
+impl EngineSettingsPort for StopWhenChecking {
+    fn load(&self) -> EngineSettings {
+        if self.bot.inputs.lock().unwrap().len() == 1 {
+            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.bot.load()
+    }
+
+    fn save(&self, settings: &EngineSettings) -> anyhow::Result<()> {
+        self.bot.save(settings)
+    }
+}
+
+#[test]
+fn stopping_or_disabling_codex_keeps_the_original_question_unanswered() {
+    for during_second in [false, true] {
+        for disable in [false, true] {
+            setup(|db, bot| {
+                let past = sample();
+                say(&db, QUESTION);
+                *bot.outputs.lock().unwrap() = vec![json!([divided()]), json!([quote(BOTH)])];
+                let stop = Arc::new(AtomicBool::new(false));
+                let settings: Arc<dyn EngineSettingsPort> = if !disable && !during_second {
+                    Arc::new(StopWhenChecking {
+                        bot: bot.clone(),
+                        stop: stop.clone(),
+                    })
+                } else {
+                    let flag = stop.clone();
+                    let engine = bot.clone();
+                    let change = move || {
+                        if disable {
+                            engine.settings.lock().unwrap().on.clear();
+                        } else {
+                            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    };
+                    let next = bot.clone();
+                    *bot.during.lock().unwrap() = Some(Box::new(move || {
+                        if during_second {
+                            *next.during.lock().unwrap() = Some(Box::new(change));
+                        } else {
+                            change();
+                        }
+                    }));
+                    bot.clone()
+                };
+                let service = ListenService::new(db.clone(), bot.clone(), settings);
+                service
+                    .drain(
+                        &context(Some(past.clone())),
+                        &stop,
+                        Duration::from_secs(1),
+                        || 2,
+                        || (),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    bot.inputs.lock().unwrap().len(),
+                    if during_second { 2 } else { 1 }
+                );
+                assert!(akra(&db).0.is_empty());
+                assert!(past.state.lock().unwrap().puts.is_empty());
+                assert!(db.works().unwrap().is_empty());
+                assert_eq!(service.owed().unwrap()[0].text, QUESTION);
+            });
+        }
+    }
+}
+
+#[test]
+fn an_incomplete_or_ambiguous_revision_is_not_a_second_chance_to_answer() {
+    let corrected = quote(BOTH);
+    for bad in [
+        json!({"turns": []}),
+        json!({"turns": [null]}),
+        json!({"turns": "잘못된 모양"}),
+        json!({"turns": [corrected,corrected]}),
+        json!({"turns": [corrected], "search":[{"number":1,"terms":["봉투"]}]}),
+    ] {
+        setup(|db, bot| {
+            let past = sample();
+            say(&db, QUESTION);
+            *bot.outputs.lock().unwrap() = vec![json!([divided()]), bad];
+            hear(&db, &bot, past.clone()).unwrap();
+            assert_eq!(bot.inputs.lock().unwrap().len(), 2);
+            rejected(&db, &past);
+        });
+    }
+}
+
+#[test]
+fn a_verified_quote_is_used_once_without_a_retry() {
+    setup(|db, bot| {
+        let past = sample();
+        say(&db, QUESTION);
+        *bot.outputs.lock().unwrap() = vec![json!([quote(BOTH)])];
+        hear(&db, &bot, past.clone()).unwrap();
+        assert_eq!(bot.inputs.lock().unwrap().len(), 1);
+        assert_eq!(akra(&db).0[0].text, format!("키캡 · {BOTH}"));
+        assert_eq!(past.state.lock().unwrap().puts.len(), 1);
+    });
+}
+
+#[test]
+fn a_reply_with_a_second_message_never_replays_either_message() {
+    setup(|db, bot| {
+        let past = sample();
+        say(&db, QUESTION);
+        say(&db, "고마워");
+        let hello = told(&[2], "talk", &[], "", json!([]));
+        *bot.outputs.lock().unwrap() = vec![json!([divided(), hello])];
+        hear(&db, &bot, past.clone()).unwrap();
+        let inputs = bot.inputs.lock().unwrap();
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0]["messages"].as_array().unwrap().len(), 2);
+        let (answers, _) = akra(&db);
+        assert_eq!(answers.len(), 2);
+        assert_eq!(answers[0].text, format!("{NO_EVIDENCE}{LOCKED_NOTICE}"));
+        assert_eq!(answers[1].answers, [2]);
+        assert!(past.state.lock().unwrap().puts.is_empty());
+    });
+}
+
+#[test]
+fn an_earlier_question_or_an_explicit_project_choice_excludes_the_retry() {
+    for picked in [true, false] {
+        setup(|db, bot| {
+            let past = sample();
+            let talk = before::Talk::new(&db, &bot, Some(past.clone()));
+            let mut ask = told(
+                &[1],
+                if picked { "ask" } else { "talk" },
+                &[],
+                "",
+                json!([]),
+            );
+            ask["reply"] = json!("어느 작업의 사진을 말씀하시나요?");
+            talk.say(QUESTION, ask);
+            let number = akra(&db).0[0].number;
+            if picked {
+                pick_of(&db, "키캡", KEYCAP, Some(number));
+            } else {
+                say(&db, QUESTION);
+            }
+            let next = db.said(number).unwrap().last().unwrap().number;
+            let mut second = divided();
+            second["heard"] = json!([next]);
+            if picked {
+                second["project"] = json!("");
+            }
+            *bot.outputs.lock().unwrap() = vec![json!([second])];
+            hear(&db, &bot, past.clone()).unwrap();
+            let inputs = bot.inputs.lock().unwrap();
+            assert_eq!(inputs.len(), 2);
+            if picked {
+                assert!(inputs[1]["messages"][0]["picked"].is_object());
+            } else {
+                assert!(inputs[1]["before"].is_object());
+            }
+            assert_eq!(
+                akra(&db).0[1].text,
+                format!("{NO_EVIDENCE}{LOCKED_NOTICE}"),
+                "picked={picked}"
+            );
+            assert!(past.state.lock().unwrap().puts.is_empty());
+        });
+    }
+}
