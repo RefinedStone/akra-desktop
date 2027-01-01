@@ -56,6 +56,31 @@ fn ready(world: &World) {
     }
 }
 
+/// 글자에는 두 번째 낱말만 맞고 첫 물음에는 뜻으로만 맞는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn wider_words_and_the_original_meaning_supply_different_evidence() {
+    let world = World::new();
+    world.turn_on();
+    world.collected(3);
+    let request = FindRequest {
+        terms: vec!["좌석".into()],
+        ..find("refund")
+    };
+    let search = || world.context().find_more(request.clone()).unwrap().excerpts;
+    assert!(world.texts("refund").is_empty());
+    let letters = search();
+    assert_eq!(letters.len(), 1);
+    assert!(letters[0].text.contains("좌석"));
+    world.model.here.store(true, Ordering::SeqCst);
+    model(&world, Some(true));
+    ready(&world);
+    let both = search();
+    assert!(both.contains(&letters[0]));
+    assert_eq!(both.iter().filter(|it| it.text == REFUND).count(), 1);
+    model(&world, Some(false));
+    assert_eq!(search(), letters);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_downloaded_model_finds_other_words_until_it_is_let_go() {
     let world = World::new();
