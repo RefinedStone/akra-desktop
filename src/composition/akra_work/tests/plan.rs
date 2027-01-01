@@ -1195,6 +1195,84 @@ async fn corrected_m10_plan_codex_does_not_send_the_rediscovered_previous_answer
 
 /// 실제 검색 상한에서 일부가 빠진다. 원문·색인·조각을 다시 연 뒤에도 환불 결정을 쓸 수 있다.
 #[tokio::test]
+async fn follow_up_checks_the_other_file_decisions_before_borrowing() {
+    use crate::application::port::inbound::project_context_port::{
+        FindRequest, ProjectContextPort,
+    };
+    use crate::composition::project_context::tests::{World as ContextWorld, piece};
+    use crate::domain::project_context::{PieceAuthor, SourceKind};
+    const GOAL: &str = "환불 규정 안내 화면을 만든다";
+    const REFUND: &str = "체험 사흘 전까지 전액 환불로 정했습니다";
+    const PAPER: &str = "연두색을 쓴다";
+    let source = ContextWorld::new();
+    let sha = source.commit_decisions("sample-booking", &format!("{REFUND}\n{PAPER}\n"));
+    source.turn_on();
+    source.collected(3);
+    let context = source.context();
+    let project = source.project("sample-booking");
+    let put = |line: u32, ask: &str, answer: &str| {
+        let file = format!("{sha}:choices.md:{line}");
+        let mut request = piece(&project, SourceKind::File, &file, answer);
+        request.piece.author = PieceAuthor::Person {};
+        request.piece.ask = Some(ask.to_owned());
+        context.put_piece(request).unwrap()
+    };
+    let kept = put(1, "환불 규정", REFUND);
+    put(2, "인쇄물 종이 색", PAPER);
+    let search = || {
+        context
+            .find(FindRequest {
+                query: GOAL.into(),
+                terms: vec![],
+                current_project: Some(project.id.clone()),
+                granted_projects: vec![],
+            })
+            .unwrap()
+    };
+    let first = search();
+    assert_eq!(first.omitted, 0);
+    assert_eq!(first.pieces.len(), 1);
+    assert_eq!(first.pieces[0].piece_id, kept.id);
+    let mut world = World::cycling(vec![]);
+    world.cycle_on = false;
+    world.stop().await;
+    world.context = Some(context.clone());
+    world.restart();
+    let bot = Arc::new(Bot {
+        past_context: true,
+        context_topic: Some(("환불 규정", GOAL)),
+        ..Default::default()
+    });
+    bot.will_hear(["plan", "", "", ""]);
+    open(&world, &bot);
+    say_in_folder(&world, GOAL, &source.folder("sample-booking")).await;
+    soon(|| bot.calls("plan") > 0 && !bot.print_questions.lock().unwrap().is_empty()).await;
+    let sent = bot.print_questions.lock().unwrap()[0].clone();
+    assert_eq!(sent["pastQuestions"].as_array().unwrap().len(), 2);
+    assert_eq!(sent["pastQuestions"][0]["allAnswersShown"], true);
+    soon(|| {
+        world
+            .ledger()
+            .works()
+            .unwrap()
+            .iter()
+            .any(|w| w.stage == WorkStage::Doing)
+    })
+    .await;
+    let work = read(&world).await.works.remove(0).work;
+    assert_eq!(bot.calls("plan"), 1);
+    assert!(work.questions.is_empty());
+    assert_eq!(work.decisions[0].answer.as_deref(), Some(REFUND));
+    assert_eq!(
+        work.decisions[0].borrowed.as_ref().unwrap().piece_id,
+        kept.id
+    );
+    assert_eq!(search().pieces.len(), 1);
+    world.assert_nothing_went_out();
+    world.stop().await;
+}
+
+#[tokio::test]
 async fn a_full_search_of_unrelated_print_questions_can_still_supply_the_refund_rule() {
     use super::context::put_said;
     use crate::application::port::inbound::project_context_port::{

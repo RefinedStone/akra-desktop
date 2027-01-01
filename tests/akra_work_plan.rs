@@ -1707,6 +1707,109 @@ fn give_prior_decisions(world: &World) {
     world.db.save(&mut prior, WorkChange::default()).unwrap();
 }
 
+fn file_choices() -> World {
+    use akra_domain::domain::project_context::SourceKind;
+    let mut answer = borrowed_plan();
+    answer["artifact"]["plan"]["decisions"][0]["source"] = json!("version:choices.md:1");
+    let world = with_context(answer);
+    {
+        let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+        state.listed.projects[0].project.places = vec![ProjectPlace::Folder {
+            path: "/sample".into(),
+        }];
+        let first = &mut state.listed.pieces[0].piece;
+        first.source_kind = SourceKind::File;
+        first.source_ref = "version:choices.md:1".into();
+        let mut shown = ReadPiece::from(&*first);
+        shown.status = PieceStatus::Current;
+        state.found.pieces = vec![shown];
+        state.found.omitted = 0;
+        let mut second = state.listed.pieces[0].clone();
+        second.piece.id = "second".into();
+        second.piece.text = "서버에만 둔다.".into();
+        second.piece.source_ref = "version:choices.md:2".into();
+        state.listed.pieces.push(second);
+    }
+    world
+}
+
+#[test]
+fn a_file_answer_found_on_the_second_search_can_veto_but_not_silently_replace_the_first() {
+    for changed in [false, true] {
+        let world = file_choices();
+        let context = world.context.as_ref().unwrap();
+        {
+            let mut state = context.state.lock().unwrap();
+            let mut other = ReadPiece::from(&state.listed.pieces[1].piece);
+            other.status = PieceStatus::Current;
+            if changed {
+                other.source_ref = "changed".into();
+            }
+            let mut next = state.found.clone();
+            next.pieces = vec![other];
+            state.more = Some(next);
+            state.after = Some(("find", |state| state.found = state.more.take().unwrap()));
+        }
+        world.step().unwrap();
+        let calls = world.calls();
+        let question = &calls[0]["pastQuestions"][0];
+        assert_eq!(question["allAnswersShown"], !changed);
+        assert_eq!(
+            question["answers"].as_array().unwrap().len(),
+            if changed { 1 } else { 2 }
+        );
+        assert!(world.work().decisions.is_empty());
+        let state = context.state.lock().unwrap();
+        assert_eq!(state.finds.len(), 2);
+        assert_eq!(state.finds[1].terms, ["샘플 저장 위치는?"]);
+        assert_eq!(state.finds[1].current_project.as_deref(), Some("p-example"));
+        assert!(state.finds[1].granted_projects.is_empty());
+    }
+}
+
+#[test]
+fn an_extra_file_search_requires_space_and_a_match_in_the_same_open_project() {
+    for case in ["pinned", "other", "locked", "limit", "truncated"] {
+        let world = file_choices();
+        let context = world.context.as_ref().unwrap();
+        {
+            let mut state = context.state.lock().unwrap();
+            match case {
+                "pinned" => state.listed.pieces[0].piece.pinned = true,
+                "other" | "locked" => {
+                    let mut project = state.listed.projects[0].clone();
+                    project.project.id = "p-other".into();
+                    project.project.name = "다른 곳".into();
+                    project.project.places.clear();
+                    project.project.locked = case == "locked";
+                    state.listed.projects.push(project);
+                    let other = &mut state.listed.pieces[1].piece;
+                    other.project_id = "p-other".into();
+                    other.ask = Some("다른 곳의 물음".into());
+                }
+                "limit" => {
+                    for i in 3..=11 {
+                        let mut other = state.listed.pieces[1].clone();
+                        other.piece.id = format!("item-{i}");
+                        state.listed.pieces.push(other);
+                    }
+                }
+                "truncated" => state.found.omitted = 1,
+                _ => unreachable!(),
+            }
+        }
+        world.step().unwrap();
+        assert_eq!(context.state.lock().unwrap().finds.len(), 1, "{case}");
+        assert!(!world.calls()[0].to_string().contains("서버에만"));
+        let filled = world
+            .work()
+            .decisions
+            .iter()
+            .any(|d| d.by == DecidedBy::Past);
+        assert_eq!(filled, case == "locked", "{case}");
+    }
+}
+
 #[test]
 fn an_omitted_unrelated_question_does_not_hide_a_verified_answer() {
     let mut answer = borrowed_plan();

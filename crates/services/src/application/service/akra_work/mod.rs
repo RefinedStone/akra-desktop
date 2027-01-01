@@ -350,11 +350,11 @@ impl<'a> PastContext<'a> {
                 .is_empty(),
             "akra_past_preclaim_snapshot"
         );
-        let projects: Vec<_> = port
-            .list()?
+        let listed = port.list()?;
+        let projects: Vec<_> = listed
             .projects
-            .into_iter()
-            .map(|it| it.project)
+            .iter()
+            .map(|it| it.project.clone())
             .collect();
         // WorkRepository.id는 GitHub id이고 프로젝트의 repository_id는 로컬 incarnation이다.
         // 같은 workspace에 정확히 하나만 대응할 때만 현재 프로젝트의 로컬 사용을 허용한다.
@@ -364,7 +364,7 @@ impl<'a> PastContext<'a> {
             // 잠긴 프로젝트의 결정은 그 프로젝트의 기획에도 주지 않는다.
             .filter(|project| !project.locked)
             .map(|project| project.id.clone());
-        let found = port.find(FindRequest {
+        let request = FindRequest {
             query: work.goal.clone(),
             terms: work
                 .decisions
@@ -373,7 +373,9 @@ impl<'a> PastContext<'a> {
                 .collect(),
             current_project: current.clone(),
             granted_projects: Vec::new(),
-        })?;
+        };
+        let mut found = port.find(request.clone())?;
+        past::check_file_questions(port, &listed, &projects, work, request, &mut found);
         Ok(Some(Looked {
             projects,
             current,

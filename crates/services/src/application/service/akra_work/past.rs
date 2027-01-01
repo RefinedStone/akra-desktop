@@ -1,13 +1,93 @@
 //! 기획에 빌린 물음마다 빠진 답을 확인한다 (#4782).
-use super::{AkraWorkStorePort, PastQuestion, PieceKind, Work, WorkStage, give_back, question_key};
-use crate::application::port::inbound::project_context_port::ListResponse;
+use super::{
+    AkraWorkStorePort, PastQuestion, PieceKind, Work, WorkStage, corrected, give_back,
+    question_key, reference,
+};
+use crate::application::port::inbound::project_context_port::{
+    FindRequest, FindResponse, ListResponse, ProjectContextPort,
+};
 use crate::domain::akra_work::DecidedBy;
 use crate::domain::project_context::{
-    Piece, ReadPiece, SourceKind,
+    Piece, PieceAuthor, PieceStatus, Project, ReadPiece, SourceKind,
     locked_names::LockedNames,
-    rules::{AllowedProjects, mentions_name, unmarked},
+    rules::{AllowedProjects, MAX_PIECES, may_lend, mentions_name, unmarked},
 };
 use std::collections::BTreeSet;
+
+/// 파일에 기록한 선택은 이전 작업 장부가 없다. 이번 프로젝트에서 사람이 파일로
+/// 정한 답을 찾았다면, 같은 곳의 나머지 물음도 M7으로 한 번 더 확인한다 (#4802).
+pub(super) fn check_file_questions(
+    port: &dyn ProjectContextPort,
+    listed: &ListResponse,
+    projects: &[Project],
+    work: &Work,
+    mut request: FindRequest,
+    found: &mut FindResponse,
+) {
+    let Some(current) = request.current_project.as_deref() else {
+        return;
+    };
+    if found.omitted > 0 || found.pieces.len() >= MAX_PIECES || found.pieces.is_empty() {
+        return;
+    }
+    let allowed = may_lend(projects, None, &[]);
+    let Some(missing) = missing_files(current, work, &allowed, listed, found) else {
+        return;
+    };
+    request.terms = missing
+        .iter()
+        .filter_map(|piece| piece.ask.clone())
+        .collect();
+    let Ok(again) = port.find(request) else {
+        return;
+    };
+    // 목록의 글로 채우지 않는다. M7에서 전부 다시 찾았고 출처까지 같은 경우만
+    // 같은 순서로 더한다. 합친 뒤에도 borrow의 글자 수 검사와 빌림을 거친다.
+    let extra: Option<Vec<_>> = missing
+        .iter()
+        .map(|item| again.pieces.iter().find(|&read| read == item).cloned())
+        .collect();
+    if let Some(extra) = extra {
+        found.pieces.extend(extra);
+    }
+}
+
+fn missing_files(
+    current: &str,
+    work: &Work,
+    allowed: &AllowedProjects<'_>,
+    listed: &ListResponse,
+    found: &FindResponse,
+) -> Option<Vec<ReadPiece>> {
+    let mut matched = false;
+    let mut missing = Vec::new();
+    for row in &listed.pieces {
+        let piece = &row.piece;
+        if piece.kind != PieceKind::Decision
+            || piece.covered_by.is_some()
+            || !allowed.shows(&piece.project_id, &piece.id)
+        {
+            continue;
+        }
+        let mut read = ReadPiece::from(piece);
+        read.status = row.status;
+        allowed.locked_names.hide(&mut read);
+        let local_file = piece.project_id == current
+            && piece.source_kind == SourceKind::File
+            && matches!(piece.author, PieceAuthor::Person {})
+            && row.status == PieceStatus::Current
+            && read.ask.as_ref().is_some_and(|ask| !ask.trim().is_empty())
+            && !corrected(work, &reference(&read));
+        if found.pieces.contains(&read) {
+            matched |= local_file && !piece.pinned;
+        } else if !local_file || found.pieces.len() + missing.len() >= MAX_PIECES {
+            return None;
+        } else {
+            missing.push(read);
+        }
+    }
+    (matched && !missing.is_empty()).then_some(missing)
+}
 
 /// 검색 밖에 남은 결정이 없으면 다른 글이 잘려도 괜찮다. 결정이 남았다면 같은 기획에서
 /// 따로 정한 물음임을 장부로 확인한다. 검색 밖의 답을 보충하거나 글을 건네지 않는다.
