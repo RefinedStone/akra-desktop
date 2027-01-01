@@ -39,7 +39,8 @@ impl Talk {
     }
 
     fn drain(&self, context: &ListenContext) {
-        let (stop, wait) = (AtomicBool::new(false), Duration::from_millis(300));
+        // 실제 SQLite를 쓰는 경우에도 제품의 대기 한도를 쓴다.
+        let (stop, wait) = (AtomicBool::new(false), Duration::from_secs(5));
         let heard = self.service.drain(context, &stop, wait, || 2, || ());
         heard.unwrap();
         assert!(self.bot.outputs.lock().unwrap().is_empty());
@@ -266,7 +267,7 @@ fn the_new_words_come_first_and_long_words_are_cut_only_for_the_bot() {
 fn the_question_of_akra_is_sent_only_while_every_project_that_it_saw_is_open() {
     type Change = fn(&mut FakeContextState);
     const QUOTES: &str = "주문서를 먼저 쓰는 방식으로 기획할까요?";
-    let changes: [(Change, bool); 6] = [
+    let with_records: [(Change, bool); 6] = [
         (|_| (), true),
         (
             |state| state.listed.projects[2].project.locked = false,
@@ -277,19 +278,31 @@ fn the_question_of_akra_is_sent_only_while_every_project_that_it_saw_is_open() {
             false,
         ),
         (|state| drop(state.listed.projects.remove(1)), false),
-        (|state| state.fails = Some("known"), false),
-        // 잠그고 맥락을 껐다.
         (
-            |state| {
-                state.listed.projects[1].project.locked = true;
-                state.status.enabled = false;
-            },
+            |state| state.listed.projects[1].project.generation += 1,
             false,
         ),
+        (
+            |state| state.listed.projects[2].project.generation += 1,
+            true,
+        ),
+    ];
+    let without_records: [Change; 3] = [
+        |state| state.fails = Some("known"),
+        |state| state.status.enabled = false,
+        // 잠그고 맥락을 껐다.
+        |state| {
+            state.listed.projects[1].project.locked = true;
+            state.status.enabled = false;
+        },
     ];
     let plain = |heard: u64, action: &str| told(&[heard], action, &[], "", json!([]));
     let last = |db: &SqliteAkraWorkStore| db.said(0).unwrap().pop().unwrap();
-    for (index, (change, given)) in changes.into_iter().enumerate() {
+    let changes = with_records
+        .map(|(change, given)| (change, given, true))
+        .into_iter()
+        .chain(without_records.map(|change| (change, false, false)));
+    for (index, (change, given, records)) in changes.enumerate() {
         // 준비하기 앞에 바꾸거나, 준비한 뒤 보내기 앞에 바꾼다. 두 번째 물음은 첫 물음을 보고 썼다.
         for (late, twice) in [(false, false), (true, false), (false, true), (true, true)] {
             setup(|db, bot| {
@@ -317,17 +330,19 @@ fn the_question_of_akra_is_sent_only_while_every_project_that_it_saw_is_open() {
                 say(&db, YES);
                 let number = answer.number + 1;
                 // 목록을 읽지 못하거나 맥락을 끄면 기록 없이 듣는다.
-                let plan = if index < 4 {
+                let plan = if records {
                     plain(number, "plan")
                 } else {
                     turn(&[number], "plan")
                 };
                 let sent = talk.hear(goes_on(plan));
                 let case = format!("{index} {late} {twice}: {sent}");
+                assert_eq!(sent.get("records").is_some(), records, "{case}");
                 assert_eq!(sent["before"].get("akra").is_some(), given, "{case}");
                 assert_eq!(sent["before"]["asked"], *asked, "{case}");
                 assert_eq!(sent.to_string().contains("주문서"), given, "{case}");
                 assert_eq!(talk.goals(), [format!("{asked}\n{YES}")]);
+                assert_eq!(bot.inputs.lock().unwrap().len(), if twice { 3 } else { 2 });
             });
         }
     }
@@ -337,6 +352,46 @@ fn the_question_of_akra_is_sent_only_while_every_project_that_it_saw_is_open() {
         let sent = Talk::new(&db, &bot, None).say(YES, goes_on(turn(&[3], "plan")));
         assert_eq!(sent["before"], json!({"asked": REQUEST}));
         assert_eq!(db.works().unwrap()[0].goal, format!("{REQUEST}\n{YES}"));
+    });
+}
+
+/// 다른 곳의 말을 쓴 물음도 맥락을 끄면 다시 보내지 않는다. 잠금은 하나도 바꾸지 않는다.
+#[test]
+fn turning_off_context_keeps_the_request_but_not_a_question_based_on_past_records() {
+    let request = "결제 저장이 가끔 중간에 끊겨요";
+    let question = "주문서를 먼저 쓰는 방식으로 기획할까요?";
+    setup(|db, bot| {
+        let home = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("listen-off-{:x}", rand::random::<u64>()));
+        std::fs::create_dir(&home).unwrap();
+        let past = real(
+            &home,
+            projects,
+            [(
+                KEYCAP,
+                "talk-1",
+                "키캡 결제 저장은 주문서를 먼저 쓴다".into(),
+            )],
+        );
+        let talk = Talk::new(&db, &bot, Some(past.clone()));
+        let ask = told(&[1], "talk", &[], "", json!([]));
+        let first = talk.say(request, says(ask, question));
+        assert!(first["records"].to_string().contains("주문서"));
+        past.configure(ConfigureRequest {
+            enabled: false,
+            locked_projects: vec![],
+        })
+        .unwrap();
+        let next = db.said(0).unwrap().pop().unwrap().number + 1;
+        let sent = talk.say(YES, goes_on(turn(&[next], "plan")));
+        assert!(sent.get("records").is_none());
+        assert_eq!(sent["before"], json!({"asked": request}));
+        assert_eq!(talk.goals(), [format!("{request}\n{YES}")]);
+        drop(talk);
+        drop(past);
+        std::fs::remove_dir_all(home).unwrap();
     });
 }
 

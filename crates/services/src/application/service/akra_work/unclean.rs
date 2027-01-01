@@ -423,6 +423,7 @@ pub(super) fn written(attempt: &Attempt) -> impl Iterator<Item = &Finding> {
 pub(super) struct Locks<'a> {
     port: Option<&'a dyn ProjectContextPort>,
     projects: OnceCell<Result<Vec<Project>, ProjectContextError>>,
+    require_enabled: bool,
 }
 
 impl<'a> Locks<'a> {
@@ -431,6 +432,15 @@ impl<'a> Locks<'a> {
         Self {
             port,
             projects: OnceCell::new(),
+            require_enabled: false,
+        }
+    }
+
+    /// 저장해 둔 잠금은 맥락을 꺼도 보이지만 지난 글을 새로 듣는 입력에는 쓸 수 없다.
+    pub(super) fn for_listening(port: Option<&'a dyn ProjectContextPort>) -> Self {
+        Self {
+            require_enabled: true,
+            ..Self::new(port)
         }
     }
 
@@ -440,7 +450,7 @@ impl<'a> Locks<'a> {
         };
         let read = || match port.known() {
             // 꺼져 있어도 잠금은 목록에서 알 수 있다.
-            Err(ProjectContextError::Disabled) => {
+            Err(ProjectContextError::Disabled) if !self.require_enabled => {
                 let listed = port.list()?.projects.into_iter();
                 Ok(listed.map(|it| it.project).collect())
             }

@@ -11,6 +11,7 @@ use super::records::{self, Question};
 use super::{ListenContext, ListenService, MAX_INPUT, cut};
 use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::domain::akra_work::{Said, Speaker};
+use crate::domain::project_context::Project;
 use crate::domain::project_context::locked_names::LockedNames;
 
 const MAX_ASKED: usize = 1000;
@@ -29,6 +30,7 @@ pub(super) struct Told {
     pub speech: String,
     /// 그 답을 쓴 봇이 받은 글의 프로젝트이다.
     pub saw: Projects,
+    pub generations: Vec<(String, u64)>,
 }
 
 #[derive(Serialize)]
@@ -46,6 +48,9 @@ pub(super) struct Before {
     /// `akra` 를 쓴 봇이 본 프로젝트이다.
     #[serde(skip)]
     pub saw: Projects,
+    /// V2는 직전 답의 출처만 들고 간다. V3는 물음과 함께 보관한 세대를 직접 대조한다.
+    #[serde(skip)]
+    generations: Vec<(String, u64)>,
 }
 
 /// 번호를 주지 않는 앞 대화와 그 답을 허용할 때만 이 필드를 요구한다.
@@ -95,7 +100,12 @@ impl Before {
             masked: masked.unwrap_or_default(),
             speech,
             saw: shown.map(|(saw, _)| saw).unwrap_or_default(),
+            generations: vec![],
         })
+    }
+
+    pub(super) fn same_sources(&self, known: &[Project]) -> bool {
+        records::same_sources(&self.generations, known, &self.saw)
     }
 
     /// 만든 뒤에 잠근 프로젝트의 이름이 없다. 읽지 못하면 거짓이다.
@@ -124,7 +134,7 @@ impl ListenService {
         let told = told.get(&first.workspace);
         let told = told.filter(|it| it.number == answer.number);
         let speech = told.map_or_else(|| asked(history, answer), |it| it.speech.clone());
-        let shown = told.and_then(|it| Some((it.saw.clone(), self.names(context, &it.saw, wait)?)));
+        let shown = told.and_then(|it| Some((it.saw.clone(), self.names(context, it, wait)?)));
         // 출처가 늦은 답은 먼저 대기 안내로 질문을 닫는다. 이번 말보다 먼저 확인된 그 답만 잇는다.
         let mut text = &answer.text;
         if told.is_some_and(|it| it.waiting)
@@ -138,24 +148,31 @@ impl ListenService {
         {
             text = &note.text;
         }
-        Before::new(speech, text, shown)
+        let mut before = Before::new(speech, text, shown)?;
+        if let Some(told) = told.filter(|_| before.akra.is_some()) {
+            before.generations.clone_from(&told.generations);
+        }
+        Some(before)
     }
 
     /// 본 프로젝트가 모두 열려 있으면 Akra 의 답에서 가릴 이름이다. 말하기만 한 프로젝트는 화면처럼 이름만 가린다. 장부가 답하지
     /// 않으면 기다리지 않고 없는 것으로 본다.
-    fn names(
-        &self,
-        context: &ListenContext,
-        saw: &Projects,
-        wait: Duration,
-    ) -> Option<LockedNames> {
+    fn names(&self, context: &ListenContext, told: &Told, wait: Duration) -> Option<LockedNames> {
         let Some(port) = &context.past else {
-            return (!Locks::new(None).hides(saw)).then(LockedNames::default);
+            return told.saw.is_empty().then(LockedNames::default);
         };
-        let saw = saw.clone();
+        let saw = told.saw.clone();
+        let generations = told.generations.clone();
         let names = self.records.call(port, wait, move |port| {
-            let hidden = Locks::new(Some(port)).hides(&saw);
-            (!hidden).then(|| port.locked_names()).transpose()
+            if !saw.is_empty() {
+                let locks = Locks::for_listening(Some(port));
+                if locks.hides(&saw)
+                    || !records::same_sources(&generations, locks.projects()?, &saw)
+                {
+                    return Ok(None);
+                }
+            }
+            port.locked_names().map(Some)
         });
         names?.ok()?
     }
