@@ -46,6 +46,13 @@ impl std::fmt::Debug for ParallelAgentWorkerResumeRequest<'_> {
 
 /// Revalidate the application-owned claim after reattachment and immediately before turn/start.
 pub trait ParallelAgentWorkerStartAuthorization: Send + Sync {
+    /// Resolve at each turn, including reattachment. None preserves worker defaults.
+    fn implementation_model(
+        &self,
+    ) -> Result<Option<crate::domain::akra_work::engine::ModelChoice>> {
+        Ok(None)
+    }
+
     fn validate(&self) -> Result<()>;
     fn acquire(&self) -> Result<Box<dyn crate::application::port::agent_action::AgentActionGuard>> {
         self.validate()?;

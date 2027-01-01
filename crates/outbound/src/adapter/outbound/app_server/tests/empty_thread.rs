@@ -12,7 +12,7 @@ use std::process::Command;
 
 const THREAD_ID: &str = "0193cbe0-ea92-7c6a-8a87-412058bfbf5a";
 
-fn run(scenario: &str, choice: Option<(&str, &str)>, expected: &str) -> Vec<Value> {
+fn scripted_adapter(scenario: &str) -> (CodexAppServerAdapter, std::path::PathBuf) {
     let program = if cfg!(windows) { "python" } else { "python3" };
     let interpreter = Command::new(program)
         .args(["-c", "import sys; print(sys.executable)"])
@@ -55,6 +55,13 @@ fn run(scenario: &str, choice: Option<(&str, &str)>, expected: &str) -> Vec<Valu
             sandbox_mode: SandboxModeValue::ReadOnly,
         },
     );
+    (adapter, script)
+}
+
+fn run(scenario: &str, choice: Option<(&str, &str)>, expected: &str) -> Vec<Value> {
+    let (adapter, script) = scripted_adapter(scenario);
+    let log = script.with_extension("log");
+    let cwd = std::env::current_dir().unwrap();
     let mut conn = adapter.open_connection().unwrap();
     conn.initialize().unwrap();
     let settings = choice.map(|(m, e)| InitialThreadSettings::new(m.into(), e.into()).unwrap());
@@ -179,4 +186,69 @@ fn empty_thread_does_not_read_a_malformed_selected_creation_id() {
     }
     // This selected-receipt check makes no change to the legacy contract.
     run("cli_empty_blank_id", None, "observed");
+}
+
+#[test]
+fn implementation_model_is_resolved_for_each_worker_turn() {
+    use crate::application::port::outbound::parallel_agent_worker_port::{
+        ParallelAgentWorkerPort, ParallelAgentWorkerStartAuthorization,
+        ParallelAgentWorkerStreamRequest,
+    };
+    use crate::domain::akra_work::engine::ModelChoice;
+    use std::sync::Mutex;
+
+    struct Settings(Mutex<Option<ModelChoice>>);
+    impl ParallelAgentWorkerStartAuthorization for Settings {
+        fn validate(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn implementation_model(&self) -> anyhow::Result<Option<ModelChoice>> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+    }
+    let (adapter, script) = scripted_adapter("continuation_worker");
+    let log = script.with_extension("log");
+    let cwd = std::env::current_dir().unwrap();
+    let settings = Settings(Mutex::new(None));
+    let request = ParallelAgentWorkerStreamRequest {
+        engine: Default::default(),
+        cwd: cwd.to_str().unwrap(),
+        evidence_incoming_root: None,
+        prompt: "implement task",
+        developer_instructions: "isolated worker",
+        service_name: "akra-parallel-worker",
+    };
+    *settings.0.lock().unwrap() = Some(ModelChoice {
+        model: "gpt-5.4".into(),
+        effort: "medium".into(),
+    });
+    let (tx, _rx) = super::conversation_stream_channel();
+    adapter
+        .run_authorized_isolated_new_thread_stream(request.clone(), tx, &settings)
+        .unwrap();
+    *settings.0.lock().unwrap() = None;
+    let (tx, _rx) = super::conversation_stream_channel();
+    adapter.run_isolated_resumed_thread_stream(
+        crate::application::port::outbound::parallel_agent_worker_port::ParallelAgentWorkerResumeRequest {
+            cwd: request.cwd,
+            thread_id: "started-thread",
+            evidence_incoming_root: None,
+            prompt: "continue",
+            developer_instructions: request.developer_instructions,
+            service_name: request.service_name,
+        }, tx, &settings).unwrap();
+    let turns: Vec<Value> = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|request| request["method"] == "turn/start")
+        .map(|request| request["params"].clone())
+        .collect();
+    let _ = std::fs::remove_file(script);
+    let _ = std::fs::remove_file(log);
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0]["model"], "gpt-5.4");
+    assert_eq!(turns[0]["effort"], "medium");
+    assert!(turns[1].get("model").is_none());
+    assert!(turns[1].get("effort").is_none());
 }

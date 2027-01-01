@@ -18,6 +18,13 @@ pub(super) struct WorkerStartAuthorization {
 }
 
 impl ParallelAgentWorkerStartAuthorization for WorkerStartAuthorization {
+    fn implementation_model(
+        &self,
+    ) -> Result<Option<crate::domain::akra_work::engine::ModelChoice>> {
+        self.turn
+            .implementation_model(&self.workspace, &self.lease.task_id)
+    }
+
     fn validate(&self) -> Result<()> {
         if !self
             .turn

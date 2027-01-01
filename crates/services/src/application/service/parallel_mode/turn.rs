@@ -481,6 +481,33 @@ impl ParallelModeTurnService {
         )
     }
 
+    pub(super) fn implementation_model(
+        &self,
+        workspace: &str,
+        task_id: &str,
+    ) -> anyhow::Result<Option<crate::domain::akra_work::engine::ModelChoice>> {
+        let service = &self.parallel_mode_service;
+        let Some(store) = &service.engine_settings else {
+            return Ok(None);
+        };
+        // The durable handover identifies Build even on resume. Never trust prompt text.
+        if service
+            .planning_authority
+            .handed_work_for_task(workspace, task_id)?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let mut settings = store.try_load()?;
+        anyhow::ensure!(
+            settings.allows(crate::domain::akra_work::engine::Engine::Codex, None),
+            "Akra Codex execution is disabled"
+        );
+        Ok(settings
+            .stages
+            .remove(&crate::domain::akra_work::attempt::Role::Build))
+    }
+
     pub(super) fn validate_handed_work_start(
         &self,
         workspace: &str,

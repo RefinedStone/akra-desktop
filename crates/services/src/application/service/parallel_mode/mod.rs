@@ -2,6 +2,7 @@ pub use crate::application::port::inbound::parallel_mode_control_port::{
     ParallelModeOrchestratorTickResult, ParallelModeOrchestratorTrigger,
 };
 use crate::application::port::inbound::work_context_port::WorkContextPort;
+use crate::application::port::outbound::akra_work_store_port::EngineSettingsPort;
 #[cfg(any(test, feature = "test-support"))]
 use crate::application::port::outbound::github_automation_port::DEFAULT_GITHUB_PUSH_REMOTE_NAME;
 use crate::application::port::outbound::github_automation_port::{
@@ -305,6 +306,7 @@ pub struct ParallelModeService {
     task_verification: crate::application::service::task_verification::TaskVerificationHandle,
     pub issue_binding: Option<binding_action::IssueBindingActionConfiguration>,
     work_context: Option<Arc<dyn WorkContextPort>>,
+    engine_settings: Option<Arc<dyn EngineSettingsPort>>,
     project_context: Option<Arc<dyn ProjectContextStorePort>>,
 }
 
@@ -369,8 +371,14 @@ impl ParallelModeService {
             task_verification: Default::default(),
             issue_binding: None,
             work_context: None,
+            engine_settings: None,
             project_context: None,
         }
+    }
+
+    pub fn with_engine_settings(mut self, store: Arc<dyn EngineSettingsPort>) -> Self {
+        self.engine_settings = Some(store);
+        self
     }
 
     /// Akra 가 맡긴 일의 잠금을 읽는다. 없으면 다른 프로젝트를 본 일은 시작하지 않는다.

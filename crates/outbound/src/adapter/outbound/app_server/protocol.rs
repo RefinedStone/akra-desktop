@@ -337,7 +337,7 @@ pub(super) enum SandboxPolicyValue {
     DangerFullAccess,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum ReasoningEffortValue {
     #[serde(rename = "none")]
     None,

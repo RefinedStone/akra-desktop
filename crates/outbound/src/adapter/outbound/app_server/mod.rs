@@ -1745,11 +1745,24 @@ impl CodexAppServerAdapter {
         evidence_root: Option<&worker_evidence::WorkerEvidenceRoot>,
         start_authorization: Option<&dyn crate::application::port::outbound::parallel_agent_worker_port::ParallelAgentWorkerStartAuthorization>,
     ) -> Result<ConversationTurnTerminalReceipt> {
+        let choice = start_authorization
+            .map(|auth| auth.implementation_model())
+            .transpose()?
+            .flatten();
+        let (model, effort) = match choice.as_ref() {
+            Some(choice) => {
+                let effort = serde_json::from_value(json!(choice.effort))?;
+                InitialThreadSettings::new(choice.model.clone(), choice.effort.clone())?
+                    .check_catalog(connection)?;
+                (Some(choice.model.as_str()), Some(effort))
+            }
+            None => (None, None),
+        };
         self.start_turn_and_wait_for_stream_with_policy(
             connection,
             vec![TurnInputItem::text(prompt)],
-            None,
-            None,
+            model,
+            effort,
             event_sender,
             prompt_trace_context,
             &self.turn_interrupt_signal,

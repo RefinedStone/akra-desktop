@@ -1820,7 +1820,7 @@ fn parallel_mode_service_from_parts(
     let project_locks = crate::configuration::akra_home_dir().ok().map(|home| {
         Arc::new(SqliteProjectContextStore::new(&home)) as Arc<dyn ProjectContextStorePort>
     });
-    ParallelModeService::new(
+    let service = ParallelModeService::new(
         planning_authority_port,
         github_automation_port(),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1832,7 +1832,15 @@ fn parallel_mode_service_from_parts(
     )
     .with_delivery_evidence(delivery_evidence)
     .with_parallel_agent_profile_service(parallel_agent_profile_service)
-    .with_project_context(project_locks)
+    .with_project_context(project_locks);
+    match crate::configuration::akra_home_dir() {
+        Ok(home) => service.with_engine_settings(Arc::new(
+            crate::adapter::outbound::db::engine_settings::SqliteEngineSettingsStore::new(
+                super::akra_work::work_directory(&home),
+            ),
+        )),
+        Err(_) => service,
+    }
 }
 
 fn parallel_mode_control_plane_from_service(

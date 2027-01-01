@@ -289,6 +289,7 @@ for line in sys.stdin:
                 "data": [{
                     "model": model,
                     "isDefault": model == "gpt-featured",
+                    "hidden": False,
                     "supportedReasoningEfforts": [{"reasoningEffort": effort}],
                 }],
                 "nextCursor": next_cursor,
