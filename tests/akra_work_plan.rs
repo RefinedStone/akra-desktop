@@ -3187,6 +3187,10 @@ fn two_past_questions_with_one_meaning_fill_one_decision_only_when_their_answers
             usize::from(agrees),
             "{agrees} {linked}"
         );
+        if agrees {
+            let sheet = serde_json::to_string(&work.sheet).unwrap();
+            assert!(sheet.contains("찾은 물음 1개") && sheet.contains("이번에는 아님 0개"));
+        }
         assert!(work.decisions.iter().all(|it| it.by == DecidedBy::Past));
     }
 }

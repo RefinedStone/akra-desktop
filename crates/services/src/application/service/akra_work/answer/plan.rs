@@ -536,15 +536,12 @@ impl ContextPlan {
         let previous = work.decisions.len();
         self.plan
             .apply_with_past(work, id, result, facts, &borrowed)?;
-        // 이번 기획에서 실제로 새 결정이 된 물음만 센다.
-        let added = &work.decisions[previous..];
-        let found = self
-            .coverage
+        // 지난 물음 여러 개가 한 결정으로 이어져도 이번에 새로 생긴 선택은 하나다.
+        let found = work.decisions[previous..]
             .iter()
-            .filter(|item| {
-                added
-                    .iter()
-                    .any(|d| d.research_ask.as_ref().unwrap_or(&d.ask) == &item.decision)
+            .filter(|decision| {
+                let name = decision.research_ask.as_ref().unwrap_or(&decision.ask);
+                self.coverage.iter().any(|item| &item.decision == name)
             })
             .count();
         for (decision_id, labels) in previous_options {
