@@ -9,6 +9,13 @@ use std::sync::atomic::Ordering;
 
 const AGAIN: &str = " 지난 대화 인용을 다시 고른다. 대상 이름이나 결정의 물음이 빠졌다. 같은 물음에 대한 reply 또는 partial 한 개만 낸다. 대상과 토막을 바꾸지 않는다. 각 인용에 지목한 이름이 있는지 확인한다. 지난 대화의 문장을 사실로 인용할 때는 kind=fact로 적는다. 근거가 없으면 unknown이다.";
 
+/// 중단한 말은 확인 불가로도 답하지 않는다. 다음에 다시 들을 말이다.
+pub(in super::super) enum QuoteCheck {
+    Unchanged,
+    Retried,
+    Stopped,
+}
+
 impl ListenService {
     /// 검색어로 다시 듣는 것과 둘 중 하나이다. 첫 응답을 보내거나 저장하지 않는다.
     pub(in super::super) fn recheck_quote(
@@ -17,9 +24,9 @@ impl ListenService {
         batch: &mut Batch,
         turn: &mut Turn,
         data: &str,
-    ) -> Result<bool> {
+    ) -> Result<QuoteCheck> {
         let [message] = batch.messages.as_slice() else {
-            return Ok(false);
+            return Ok(QuoteCheck::Unchanged);
         };
         if batch.before.is_some()
             || message.picked.is_some()
@@ -28,14 +35,19 @@ impl ListenService {
                 .as_ref()
                 .is_some_and(|records| records.needs_quote_retry(turn, message.speech()))
         {
-            return Ok(false);
+            return Ok(QuoteCheck::Unchanged);
         }
         let port = hearing.context.past.as_deref();
-        if !self.settings.try_load()?.allows(Engine::Codex, None)
-            || !batch.check_sources(port)
-            || hearing.cancel.load(Ordering::Relaxed)
-        {
-            return Ok(false);
+        let stopped = || -> Result<bool> {
+            let enabled = self.settings.try_load()?.allows(Engine::Codex, None);
+            Ok(!enabled || hearing.cancel.load(Ordering::Relaxed))
+        };
+        let ready = batch.check_sources(port);
+        if stopped()? {
+            return Ok(QuoteCheck::Stopped);
+        }
+        if !ready {
+            return Ok(QuoteCheck::Unchanged);
         }
         let output = self.bot.read(
             AkraWorkBotRequest {
@@ -47,14 +59,16 @@ impl ListenService {
             hearing.cancel,
             hearing.timeout,
         )?;
-        if !hearing.cancel.load(Ordering::Relaxed)
-            && let Some(next) = turn.revised_quote(&output)
+        if let Some(next) = turn.revised_quote(&output)
             && batch.check_sources(port)
         {
             *turn = next;
         }
+        if stopped()? {
+            return Ok(QuoteCheck::Stopped);
+        }
         // 고치지 못한 첫 답도 apply에서 대상, 물음, 원문 검사를 그대로 받는다.
-        Ok(true)
+        Ok(QuoteCheck::Retried)
     }
 }
 

@@ -544,11 +544,12 @@ impl ListenService {
                     continue;
                 }
                 // 검색하지 않은 첫 답의 인용만 고른다. 두 번째에는 장부 충돌로도 다시 부르지 않는다.
-                if may_search && self.recheck_quote(hearing, &mut batch, turn, &data)? {
-                    if cancel.load(Ordering::Relaxed) {
-                        break 'listen;
+                if may_search {
+                    match self.recheck_quote(hearing, &mut batch, turn, &data)? {
+                        records::QuoteCheck::Unchanged => (),
+                        records::QuoteCheck::Retried => last_try.extend(&turn.heard),
+                        records::QuoteCheck::Stopped => break 'listen,
                     }
-                    last_try.extend(&turn.heard);
                 }
                 match self.apply(context, &mut batch, turn, wait, now()) {
                     Ok(true) => (),
