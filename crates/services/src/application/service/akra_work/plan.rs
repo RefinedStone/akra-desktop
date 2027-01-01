@@ -176,14 +176,13 @@ impl PlanService<'_> {
                 }
             }
         };
-        // 설정이 저장할 때 목록에 있는지 본 것이다. 쪼개기에는 고른 것이 없다: 조각을 만들 모델은 봇이 정하지 않는다.
-        let models: Vec<ModelChoice> = attempt.model.clone().into_iter().collect();
         let contextual = matches!(&input, SpecialistInput::PlanWithContext { .. });
         let request = SpecialistRequest {
+            settings: self.settings,
             work_id: &work.id,
             attempt_id: &attempt.id,
             input,
-            models: &models,
+            models: &[],
         };
         let seen = unclean.shows().cloned().collect();
         let Err(error) = self

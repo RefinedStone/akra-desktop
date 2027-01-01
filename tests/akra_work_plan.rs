@@ -733,6 +733,42 @@ fn a_reservation_is_not_called_after_the_deadline() {
 }
 
 #[test]
+fn stages_reload_after_dispatch_without_replaying_or_setting_the_builder() {
+    let world = Arc::new(World::new([
+        plan("facts", json!([research("취소")])),
+        pick(&["app/reserve.rs"]),
+        plan("ready", json!([found("취소", "남는다", "app/reserve.rs")])),
+        split(&[("쓰기", &[ID_0])]),
+    ]));
+    let choice = |name: &str, effort: &str| ModelChoice {
+        model: name.into(),
+        effort: effort.into(),
+    };
+    let initial = choice("first", "low");
+    world.settings.lock().unwrap().plan = Some(initial.clone());
+    let stages = [
+        (Role::Explore, choice("paths", "medium")),
+        (Role::Research, choice("facts", "high")),
+        (Role::Split, choice("chunks", "low")),
+    ];
+    let next = stages.clone();
+    let owner = world.clone();
+    world.during(move |_| {
+        let mut settings = owner.settings.lock().unwrap();
+        settings.plan = None;
+        settings.stages.extend(next);
+    });
+    world.run();
+    assert_eq!(
+        *world.models.lock().unwrap(),
+        std::iter::once(Some(initial))
+            .chain(stages.map(|(_, choice)| Some(choice)))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(world.work().chunks[0].model, None);
+}
+
+#[test]
 fn the_chosen_model_plans_and_does_not_split() {
     let chosen = ModelChoice {
         model: "sample-model".into(),
@@ -746,8 +782,12 @@ fn the_chosen_model_plans_and_does_not_split() {
     ]);
     world.settings.lock().unwrap().plan = Some(chosen.clone());
     world.run();
-    // 첫 기획은 듣기가 모델 없이 적은 것이다.
-    let used = [None, Some(chosen.clone()), Some(chosen), None];
+    let used = [
+        Some(chosen.clone()),
+        Some(chosen.clone()),
+        Some(chosen),
+        None,
+    ];
     assert_eq!(*world.models.lock().unwrap(), used);
     assert_eq!(world.work().chunks[0].model, None);
 }

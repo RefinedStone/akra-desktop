@@ -173,7 +173,9 @@ impl EngineSettingsHostPort for EngineSettingsService {
         self.store.save(&settings)?;
         *guard = next;
         drop(guard);
-        if let Some(changed) = &self.changed {
+        if (before.on != settings.on || before.dot_id != settings.dot_id)
+            && let Some(changed) = &self.changed
+        {
             changed();
         }
         Ok(Self::response(settings))
@@ -374,6 +376,32 @@ mod tests {
             stages: Some(settings.stages),
             expected,
         }
+    }
+
+    #[test]
+    fn only_permission_changes_interrupt_active_work() {
+        let interrupted = Arc::new(AtomicBool::new(false));
+        let signal = interrupted.clone();
+        let service = EngineSettingsService::new(
+            Arc::new(Memory::default()),
+            Arc::new(Catalog(AtomicBool::new(true), AtomicBool::new(false))),
+            None,
+        )
+        .on_change(Box::new(move || signal.store(true, Ordering::SeqCst)));
+        let mut settings = EngineSettings::default();
+        let choice = ModelChoice {
+            model: "advertised".into(),
+            effort: "advertised-effort".into(),
+        };
+        settings.plan = Some(choice.clone());
+        settings
+            .stages
+            .insert(crate::domain::akra_work::attempt::Role::Read, choice);
+        service.update(request(settings.clone(), None)).unwrap();
+        assert!(!interrupted.load(Ordering::SeqCst));
+        settings.on.clear();
+        service.update(request(settings, None)).unwrap();
+        assert!(interrupted.load(Ordering::SeqCst));
     }
 
     #[test]

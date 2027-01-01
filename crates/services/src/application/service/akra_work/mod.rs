@@ -23,7 +23,7 @@ use crate::application::port::inbound::project_context_port::{
 };
 use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
 use crate::application::port::outbound::akra_work_store_port::{
-    AkraWorkStoreError, AkraWorkStorePort, WorkChange,
+    AkraWorkStoreError, AkraWorkStorePort, EngineSettingsPort, WorkChange,
 };
 use crate::domain::akra_work::attempt::{Attempt, AttemptState, Finding, PullRef, Receipt, Role};
 use crate::domain::akra_work::engine::{Engine, ModelChoice};
@@ -94,6 +94,7 @@ impl SpecialistInput<'_> {
 }
 
 pub struct SpecialistRequest<'a> {
+    pub settings: &'a dyn EngineSettingsPort,
     pub work_id: &'a str,
     pub attempt_id: &'a str,
     pub input: SpecialistInput<'a>,
@@ -144,6 +145,7 @@ impl SpecialistService<'_> {
         timeout: Duration,
     ) -> Result<Receipt> {
         let SpecialistRequest {
+            settings,
             work_id,
             attempt_id,
             input,
@@ -175,7 +177,7 @@ impl SpecialistService<'_> {
         }
         let prompt = prompt::prepare(&unclean.shown(&work), &attempt, &input, models)?;
         let schema = answer::schema(&input);
-        attempt.model = attempt.model.filter(|m| models.contains(m));
+
         // 원격 확인에 실패하면 아직 부르지 않은 같은 예약(Sending)으로 이어 간다.
         // 확인하는 사이에 멈추거나 판이 바뀌었으면 바로 뒤의 조건부 저장이 거절한다.
         self.verify_project(&work)?;
@@ -200,12 +202,35 @@ impl SpecialistService<'_> {
             self.ledger.save(&mut work, change)?;
             anyhow::bail!("akra_project_locked");
         }
+        // Research uses the planning turn that resolves open questions from explored files.
+        let stage = match &input {
+            SpecialistInput::Plan { facts, unread, .. }
+            | SpecialistInput::PlanWithContext { facts, unread, .. }
+                if (!facts.is_empty() || !unread.is_empty())
+                    && work.decisions.iter().any(|d| {
+                        d.answer.is_none() && d.by == crate::domain::akra_work::DecidedBy::Research
+                    }) =>
+            {
+                Role::Research
+            }
+            _ => attempt.role,
+        };
+        let current = settings.try_load()?;
+        ensure!(
+            current.allows(Engine::Codex, None)
+                && !cancellation.load(std::sync::atomic::Ordering::Acquire),
+            "akra_codex_disabled"
+        );
+        let model = current.stages.get(&stage).or(match attempt.role {
+            Role::Plan | Role::Explore => current.plan.as_ref(),
+            _ => None,
+        });
         let output = self.bot.read(
             AkraWorkBotRequest {
                 instructions: &prompt.instructions,
                 data: &prompt.data,
                 output_schema: schema.clone(),
-                model: attempt.model.as_ref(),
+                model,
             },
             cancellation,
             timeout,
@@ -246,6 +271,7 @@ impl SpecialistService<'_> {
                 past.revalidate()?;
             }
             let mut completed = attempt.clone();
+            completed.model = model.cloned();
             let receipt =
                 answer::record(&mut work, &mut completed, &input, models, &schema, &output)?;
             // The host still owns the verdict on the builder.

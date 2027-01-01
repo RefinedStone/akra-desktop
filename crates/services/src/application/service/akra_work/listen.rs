@@ -482,12 +482,16 @@ impl ListenService {
                 conflicts += 1;
                 continue;
             }
+            let current = self.settings.try_load()?;
+            if !current.allows(Engine::Codex, None) || cancel.load(Ordering::Acquire) {
+                break;
+            }
             let output = self.bot.read(
                 AkraWorkBotRequest {
                     instructions: &instructions,
                     data: &data,
                     output_schema: answer_schema(with_records, may_search, with_before),
-                    model: None,
+                    model: current.stages.get(&Role::Read),
                 },
                 cancel,
                 timeout,

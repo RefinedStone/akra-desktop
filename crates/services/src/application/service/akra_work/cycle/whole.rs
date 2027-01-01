@@ -96,6 +96,7 @@ impl CycleService<'_> {
             return Ok(Act::Moved);
         }
         let request = SpecialistRequest {
+            settings: self.review.settings,
             work_id: &work.id,
             attempt_id: &review.id,
             input,
@@ -268,6 +269,7 @@ impl CycleService<'_> {
             return Ok(Some(Act::Moved));
         }
         let request = SpecialistRequest {
+            settings: self.review.settings,
             work_id: &work.id,
             attempt_id: &read.id,
             input: SpecialistInput::Read {

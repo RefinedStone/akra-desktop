@@ -319,6 +319,7 @@ impl ReviewService<'_> {
             }
             match self.specialist.run(
                 SpecialistRequest {
+                    settings: self.settings,
                     work_id: request.work_id,
                     attempt_id: &id,
                     input,
