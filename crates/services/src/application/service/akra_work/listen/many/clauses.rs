@@ -147,6 +147,16 @@ pub(super) fn negative(text: &str) -> bool {
 /// 다른 절에서 지켜야 할 선행 조건일 수 있다. 이번 절 전체에 담기지 않으면 대상부터 확인한다.
 pub(super) fn conditional(text: &str) -> bool {
     let lower = text.to_lowercase();
+    // "only after"는 조건이지만 "read-only mode"의 only는 단어의 일부다.
+    const CONDITIONS: &[&str] = &[
+        "if", "unless", "only", "after", "before", "until", "provided", "once", "when",
+    ];
+    if lower
+        .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+        .any(|word| CONDITIONS.contains(&word))
+    {
+        return true;
+    }
     [
         "조건",
         "만약",
@@ -170,13 +180,8 @@ pub(super) fn conditional(text: &str) -> bool {
         "없으면",
         "되면",
         "해야만",
-        "if ",
-        "unless ",
-        "only ",
-        "after ",
-        "before ",
-        "until ",
-        "provided ",
+        "끝나면",
+        "마치면",
     ]
     .iter()
     .any(|marker| lower.contains(marker))

@@ -125,8 +125,8 @@ impl Question {
 
 /// 짧은 동의로 시작할 수 있는 것은 실제로 물은 변경 하나뿐이다.
 /// "기획을 시작하기 전에 기록을 검색할까요?"에서 앞부분은 동의할 대상이 아니다.
-pub(super) fn proposal(question: &str) -> bool {
-    let text = question.trim().to_lowercase();
+pub(super) fn proposal(question: &str, owner: &Project) -> bool {
+    let text = without_subject(question.trim(), owner).to_lowercase();
     let Some(action) = text.strip_suffix(['?', '？']).map(str::trim_end) else {
         return false;
     };
@@ -160,25 +160,42 @@ pub(super) fn proposal(question: &str) -> bool {
     .any(|opening| last.starts_with(opening))
 }
 
+// 앞에 나온 대상의 이름과 조사만 걷어 낸다. "언제나파랑에 언제"에서 둘째 "언제"는 남는다.
+fn without_subject<'a>(text: &'a str, owner: &Project) -> &'a str {
+    std::iter::once(&owner.name)
+        .chain(&owner.aliases)
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .filter_map(|name| text.strip_prefix(name))
+        .filter_map(|rest| {
+            ["에 ", "에는 ", "에서 ", "의 ", "은 ", "는 "]
+                .iter()
+                .find_map(|particle| rest.strip_prefix(particle))
+        })
+        .min_by_key(|s| s.len())
+        .unwrap_or(text)
+}
+
 // "찾아볼까요, 기획할까요?"처럼 둘 중에 고르거나 내용을 더 물으면 "네"만으로는 부족하다.
 fn korean_proposal(stem: &str) -> bool {
-    if [
-        "까요",
-        "까,",
-        "아니면",
-        "또는",
-        "혹은",
-        "어떤",
-        "어느",
-        "어떻게",
-        "어디",
-        "언제",
-        "무엇",
-        "뭘",
-        "몇 ",
-    ]
-    .iter()
-    .any(|marker| stem.contains(marker))
+    if stem
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| word.ends_with('까') || word.ends_with("까요"))
+        || [
+            "아니면",
+            "또는",
+            "혹은",
+            "어떤",
+            "어느",
+            "어떻게",
+            "어디",
+            "언제",
+            "무엇",
+            "뭘",
+            "몇 ",
+        ]
+        .iter()
+        .any(|marker| stem.contains(marker))
     {
         return false;
     }
@@ -272,13 +289,13 @@ fn separate(clauses: &[Clause], part: &SpeechPart, owner: &str) -> bool {
 }
 
 impl Hearing<'_> {
-    /// 검색 동의도 다른 카드의 결정에 쓸 수 없다. 모델이 연결을 놓쳤을 때도 같다.
-    pub(super) fn confirms_question(&self, part: &SpeechPart, turn: &Turn, input: &Input) -> bool {
+    /// 직전 물음 뒤의 첫 발화가 쉼표로 나뉘어도 같은 답이다. 다른 카드에 답하려면
+    /// 해당 절에서 프로젝트를 지목해야 한다. 화면에서 직접 고른 답은 이 경로를 거치지 않는다.
+    pub(super) fn ambiguous_decision(&self, clause: &Clause, turn: &Turn) -> bool {
         turn.continues
-            || (input.before.is_some()
-                && part.id.number == self.numbers[0]
-                && part.id.order == 1
-                && confirmation(&turn.text))
+            || (self.question.is_some()
+                && clause.part.id.number == self.numbers[0]
+                && clause.named.is_empty())
     }
 
     pub(super) fn valid_plan(
@@ -433,7 +450,7 @@ impl Hearing<'_> {
         }
         let answer = asked_text(original, clause, turn, owner)?;
         // Asking에서 남기는 물음은 confirm의 고정 문구다. 프로젝트 이름은 해석하지 않는다.
-        let proposed = original.state == PartState::Asking || proposal(&answer);
+        let proposed = original.state == PartState::Asking || proposal(&answer, owner);
         let mut saw = heard.input.shown();
         saw.insert(owner.id.clone());
         for c in clauses
