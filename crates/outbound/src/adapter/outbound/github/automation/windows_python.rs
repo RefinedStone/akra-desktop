@@ -42,7 +42,7 @@ pub(super) fn resolve(repo: &Path) -> Result<Option<PathBuf>> {
     checked_path(&installed_path()?, repo)
 }
 
-fn checked_path(path: &Path, repo: &Path) -> Result<Option<PathBuf>> {
+pub(super) fn checked_path(path: &Path, repo: &Path) -> Result<Option<PathBuf>> {
     if !path.try_exists()? {
         return Ok(None);
     }
@@ -51,21 +51,4 @@ fn checked_path(path: &Path, repo: &Path) -> Result<Option<PathBuf>> {
     let executable = PathBuf::from(windows_process_argument_path(&canonical)?);
     ensure!(executable == path, "Akra Python path must not redirect");
     Ok(Some(executable))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn missing_installation_falls_back_but_checkout_python_is_rejected() {
-        let repo = std::env::temp_dir().join(format!("akra-python-{}", std::process::id()));
-        std::fs::create_dir(&repo).unwrap();
-        let path = repo.join("python.exe");
-        assert_eq!(checked_path(&path, &repo).unwrap(), None);
-        std::fs::write(&path, b"not an interpreter").unwrap();
-        assert!(checked_path(&path, &repo).is_err());
-        std::fs::remove_file(path).unwrap();
-        std::fs::remove_dir(repo).unwrap();
-    }
 }
