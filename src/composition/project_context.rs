@@ -493,6 +493,10 @@ impl ProjectContextPort for ProjectContext {
         self.then_announce(service.put_piece(request))
     }
 
+    fn put_statement(&self, request: PutPieceRequest) -> ContextResult<Piece> {
+        self.then_announce(self.service()?.put_statement(request))
+    }
+
     fn edit_piece(&self, request: EditPieceRequest) -> ContextResult<Piece> {
         self.then_announce(self.service()?.edit_piece(request))
     }

@@ -1,18 +1,19 @@
 //! 지난 일의 답은 사람이 실제로 열 수 있는 인용에서만 만든다 (#4780).
-use super::super::Turn;
+use super::super::{Card, Turn};
 use super::{Action, GivenExcerpt, PieceStatus, ReadPiece, Records, evidence};
 use crate::domain::project_context::rules::{MAX_PIECE_CHARS, mentions_name};
 
 /// 원문 확인이 끝날 때까지 봇의 종합 문장이나 확인 전의 토막은 보관하지 않는다.
 #[derive(Default)]
 pub(in super::super) struct SourceReply {
+    cards: Vec<String>,
     other_projects: Vec<(String, String)>,
     partial: bool,
     locked: bool,
 }
 
 impl Records {
-    pub(in super::super) fn source_reply(&self, turn: &Turn) -> SourceReply {
+    pub(in super::super) fn source_reply(&self, turn: &Turn, cards: &[Card]) -> SourceReply {
         let other_projects = self
             .projects
             .iter()
@@ -20,6 +21,11 @@ impl Records {
             .map(|p| (p.project_id.clone(), p.name.clone()))
             .collect();
         SourceReply {
+            cards: cards
+                .iter()
+                .filter(|card| turn.cites.contains(&card.id))
+                .map(Card::at_question)
+                .collect(),
             other_projects,
             partial: matches!(turn.more.action, Action::Partial),
             locked: self.locked,
@@ -96,6 +102,10 @@ impl SourceReply {
             if self.locked {
                 evidence::note_locked(&mut text);
             }
+        }
+        for card in &self.cards {
+            text.push_str("\n\n");
+            text.push_str(card);
         }
         text
     }

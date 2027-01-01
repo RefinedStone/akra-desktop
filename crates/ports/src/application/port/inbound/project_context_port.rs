@@ -128,6 +128,11 @@ pub trait ProjectContextPort: Send + Sync {
     /// 그 프로젝트의 지금 조각에 종류, 물음, 글이 모두 같은 것이 있으면 넣지 않고 있던 조각을 돌려준다. 오류가 아니다. 하나라도
     /// 다르면 새 조각이다 (`rules::same_piece`). 지난 대화의 인용은 `find` 가 가린 글이어도 원문으로 적고, 답에서는 다시 가린다.
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece>;
+    /// 답으로 그대로 보여 줄 인용이다. 원문에서도 양쪽 문장 경계를 확인할 때만 적는다.
+    /// 보통 조각은 짧은 어구도 허용하므로 확인할 수 없는 구현은 거절한다.
+    fn put_statement(&self, _request: PutPieceRequest) -> ContextResult<Piece> {
+        Err(ProjectContextError::Refused("statement_unavailable".into()))
+    }
     /// 가린 표시는 앞의 이름으로 되돌려 적는다. 표시의 수가 가린 이름의 수와 다르면 `hidden_names` 로 거절한다.
     fn edit_piece(&self, request: EditPieceRequest) -> ContextResult<Piece>;
     fn pin_piece(&self, request: PinPieceRequest) -> ContextResult<Piece>;

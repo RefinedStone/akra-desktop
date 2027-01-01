@@ -5,7 +5,7 @@ const PHOTO: &str = "잉크병 사진은 화요일에 받는다";
 const POSTER: &str = "잉크병 포스터는 목요일에 받는다";
 const BOTH: &str = "사진은 화요일이고 포스터는 목요일입니다.";
 
-fn reply_to_both(bot: &Arc<Bot>, only_poster: bool) {
+fn reply_to_both(bot: &Arc<Bot>, change: Change) {
     let hearing = bot.clone();
     *bot.during.lock().unwrap() = Some(Box::new(move || {
         let inputs = hearing.inputs.lock().unwrap();
@@ -16,12 +16,15 @@ fn reply_to_both(bot: &Arc<Bot>, only_poster: bool) {
                 .find(|it| it["text"].as_str().unwrap().contains(text));
             it.unwrap()["id"].as_str().unwrap()
         };
-        let quotes = if only_poster {
+        let quotes = if matches!(change, Change::OnlyPoster) {
             &[POSTER][..]
         } else {
             &[PHOTO, POSTER][..]
         };
-        let cites: Vec<_> = quotes.iter().map(|text| id(text)).collect();
+        let mut cites: Vec<_> = quotes.iter().map(|text| id(text)).collect();
+        if matches!(change, Change::WithCard) {
+            cites.push("w-1");
+        }
         let keep = quotes
             .iter()
             .map(|text| kept("fact", "", text, id(text), "")[0].clone());
@@ -30,6 +33,13 @@ fn reply_to_both(bot: &Arc<Bot>, only_poster: bool) {
         answer["reply"] = json!(BOTH);
         *hearing.outputs.lock().unwrap() = vec![json!([answer])];
     }));
+}
+
+#[test]
+fn a_mixed_answer_includes_the_linked_pr_immediately_or_after_verification() {
+    for slow in [false, true] {
+        check_pair(slow, Change::WithCard);
+    }
 }
 
 #[test]
@@ -60,6 +70,7 @@ fn early_and_late_sources_are_each_checked_after_a_lock_or_forget() {
 
 #[derive(Clone, Copy, Debug)]
 enum Change {
+    WithCard,
     OnlyPoster,
     Original(Option<&'static str>),
     Hide { first: bool, forget: bool },
@@ -98,7 +109,7 @@ impl Change {
     }
 
     fn after_first(self, past: &ProjectContextService) {
-        if matches!(self, Self::Original(_) | Self::OnlyPoster) {
+        if matches!(self, Self::Original(_) | Self::OnlyPoster | Self::WithCard) {
             return;
         }
         let kept = past.list().unwrap().pieces;
@@ -113,7 +124,7 @@ impl Change {
                 })
                 .unwrap();
             }
-            Self::Original(_) | Self::OnlyPoster => unreachable!(),
+            Self::Original(_) | Self::OnlyPoster | Self::WithCard => unreachable!(),
         }
     }
 
@@ -125,7 +136,7 @@ impl Change {
                 assert_eq!(last.text, format!("키캡 · {POSTER}"));
                 assert_eq!(past.list().unwrap().pieces.len(), 1);
             }
-            Self::Original(None) => {
+            Self::Original(None) | Self::WithCard => {
                 assert_eq!(sources, [PHOTO, POSTER]);
                 assert_eq!(past.list().unwrap().pieces.len(), 2);
             }
@@ -153,8 +164,15 @@ fn check_pair(slow: bool, change: Change) {
             .join(format!("listen-original-{:x}", rand::random::<u64>()));
         std::fs::create_dir(&home).unwrap();
         let (past, release) = change.projects(&home, slow);
-        say(&db, "잉크병 사진과 잉크병 포스터는 언제 받지?");
-        reply_to_both(&bot, matches!(change, Change::OnlyPoster));
+        if matches!(change, Change::WithCard) {
+            let mut task = work();
+            task.goal = "잉크병 신청 화면을 만든다".into();
+            db.save(&mut task, WorkChange::default()).unwrap();
+            say(&db, "PR #42와 잉크병 사진과 포스터 수령일은?");
+        } else {
+            say(&db, "잉크병 사진과 잉크병 포스터는 언제 받지?");
+        }
+        reply_to_both(&bot, change);
         let service = ListenService::new(db.clone(), bot.clone(), bot.clone());
         let (done, later) = channel();
         let done = Mutex::new(done);
@@ -181,12 +199,19 @@ fn check_pair(slow: bool, change: Change) {
             assert!(first.read_pieces.is_empty());
         }
         let rows = db.said(0).unwrap();
-        let complete = matches!(change, Change::Original(None));
+        let complete = matches!(change, Change::Original(None) | Change::WithCard);
         let verified = format!("{PHOTO}\n키캡 · {POSTER}");
         assert!(rows.iter().all(|it| !it.text.contains(BOTH)));
         let shown = rows.iter().filter(|it| it.text.contains(&verified)).count();
         assert_eq!(shown, usize::from(complete), "{change:?} {rows:?}");
         let last = rows.last().unwrap();
+        if matches!(change, Change::WithCard) {
+            assert!(
+                last.text.contains("PR #42") && last.text.contains("수정 중"),
+                "{last:?}"
+            );
+            assert!(!slow || !first.text.contains("PR #42"));
+        }
         if slow {
             assert_eq!(last.question_number, Some(first.number));
             assert!(last.answers.is_empty());
@@ -208,6 +233,12 @@ fn check_pair(slow: bool, change: Change) {
         let inputs = bot.inputs.lock().unwrap();
         assert_eq!(inputs.len(), 2);
         let before = inputs[1]["before"]["akra"].as_str().unwrap_or_default();
+        if matches!(change, Change::WithCard) {
+            assert!(
+                before.contains("PR #42") && before.contains("수정 중"),
+                "{before}"
+            );
+        }
         assert!(!before.contains(BOTH));
         if matches!(change, Change::OnlyPoster) {
             assert!(

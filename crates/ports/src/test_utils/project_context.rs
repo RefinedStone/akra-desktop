@@ -241,6 +241,10 @@ impl ProjectContextPort for FakeProjectContext {
         lends.retain(|lend| attempt_ids.contains(&lend.attempt_id));
         Ok(LendResponse { lends })
     }
+    fn put_statement(&self, request: PutPieceRequest) -> ContextResult<Piece> {
+        // 이 대역은 검색에서 준 문장이 원본의 전부다. 원문 대조는 실제 서비스에서 시험한다.
+        self.put_piece(request)
+    }
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece> {
         let mut state = self.enabled()?;
         let project_id = &request.piece.project_id;

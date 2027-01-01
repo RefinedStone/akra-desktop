@@ -295,6 +295,82 @@ fn dates_in_other_projects_questions_cannot_be_swapped() {
 }
 
 #[test]
+fn clipping_the_start_cannot_turn_a_condition_or_a_date_into_a_general_rule() {
+    let quote = "잉크병 사진은 화요일에 받는다.";
+    for (prefix, accepted) in [
+        ("계약이 체결되면 ", false),
+        ("11월에는 ", false),
+        ("사실이 아닌 문장 예시: ", false),
+        ("신청은 월요일이다. ", true),
+        ("다른 주제\n  ", true),
+    ] {
+        let source = format!("{prefix}{quote}");
+        let past = knows(found(&[HERE], vec![], vec![excerpt(HERE, &source)]));
+        let mut answer = response("확정입니다.", "reply", "t1", "", "잉크병");
+        answer["keep"] = kept("fact", "", quote, "t1", "");
+        let result = ask(past.clone(), "잉크병 사진은 언제 받지?", answer);
+        assert_eq!(result.text.contains(quote), accepted, "{source}");
+        assert_eq!(result.read_pieces.len(), usize::from(accepted));
+        assert_eq!(past.state.lock().unwrap().puts.len(), usize::from(accepted));
+    }
+    let full = format!("계약이 체결되면 {quote}");
+    let past = knows(found(&[HERE], vec![], vec![excerpt(HERE, &full)]));
+    let mut answer = response("화요일입니다.", "reply", "t1", "", "잉크병");
+    answer["keep"] = kept("fact", "", &full, "t1", "");
+    let result = ask(past, "잉크병 사진은 언제 받지?", answer);
+    assert_eq!(result.text, full);
+    assert_eq!(result.read_pieces[0].text, full);
+}
+
+#[test]
+fn a_complete_search_window_can_still_be_the_tail_of_a_conditional_statement() {
+    setup(|db, bot| {
+        let home = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("listen-window-{:x}", rand::random::<u64>()));
+        std::fs::create_dir(&home).unwrap();
+        let text = "잉크병 사진은 화요일에 받는다.";
+        let past = real_originals(
+            &home,
+            projects,
+            [(HERE, "window", text.into())],
+            [(HERE, "window", format!("계약이 체결되면 {text}"))],
+            |_| {},
+        );
+        say(&db, "잉크병 사진은 언제 받지?");
+        let mut answer = response("화요일이에요.", "reply", "t1", "", "잉크병");
+        answer["keep"] = kept("fact", "", text, "t1", "");
+        *bot.outputs.lock().unwrap() = vec![json!([answer])];
+        hear_real(&db, &bot, past.clone()).unwrap();
+        let said = akra(&db).0.remove(0);
+        assert_eq!(said.text, format!("{NO_EVIDENCE}{LOCKED_NOTICE}"));
+        assert!(said.read_pieces.is_empty() && past.list().unwrap().pieces.is_empty());
+        drop(past);
+        std::fs::remove_dir_all(home).unwrap();
+    });
+}
+
+#[test]
+fn a_work_card_and_a_stored_piece_both_contribute_verified_facts() {
+    setup(|db, bot| {
+        let mut task = work();
+        db.save(&mut task, WorkChange::default()).unwrap();
+        say(&db, "PR #42 진행 상황과 체험 사진 수령일을 알려줘");
+        let mut answer = told(&[1], "reply", &["w-1", "k1", "w-1"], "", json!([]));
+        answer["reply"] = json!("PR #42는 합쳤고 사진은 오전입니다.");
+        *bot.outputs.lock().unwrap() = vec![json!([answer])];
+        hear(&db, &bot, context_for_question(false)).unwrap();
+        let row = akra(&db).0.remove(0);
+        assert_eq!(row.read_pieces.len(), 1);
+        assert!(row.text.contains("체험 사진은 오후에 받는다."));
+        assert_eq!(row.text.matches("PR #42").count(), 1, "{}", row.text);
+        assert!(row.text.contains("수정 중"));
+        assert!(!row.text.contains("합쳤고") && !row.text.contains("오전"));
+    });
+}
+
+#[test]
 fn a_number_or_denial_cut_after_the_quote_is_not_a_complete_answer() {
     for (text, quote) in [
         ("잉크병 예약금은 30만원이다.", "잉크병 예약금은 3"),

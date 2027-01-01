@@ -182,6 +182,9 @@ fn a_quote_of_hidden_text_is_kept_as_the_source_says_it() {
         ..enabled()
     });
     let quote = "처음 기록은 (잠긴 프로젝트) 꽃이다.";
+    let tail = piece("a", "tail", "(잠긴 프로젝트) 꽃이다.");
+    assert_eq!(s.put_statement(put(tail)), Err(refused("incomplete_quote")));
+    assert!(f.0.lock().unwrap().pieces.is_empty());
     let first = s.put_piece(put(piece("a", "1", quote))).unwrap();
     assert_eq!(first.text, quote);
     assert_eq!(
@@ -190,6 +193,7 @@ fn a_quote_of_hidden_text_is_kept_as_the_source_says_it() {
     );
     // 같은 인용은 있던 조각이다. 그 답에서도 가린다.
     assert_eq!(s.put_piece(put(piece("a", "2", quote))).unwrap(), first);
+    assert_eq!(s.put_statement(put(piece("a", "3", quote))).unwrap(), first);
     let other = piece("a", "3", "두 번째 기록은 (잠긴 프로젝트) 꽃이다.");
     assert_eq!(s.put_piece(put(other)), Err(refused("quote_missing")));
 }

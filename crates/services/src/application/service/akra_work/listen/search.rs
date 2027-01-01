@@ -130,6 +130,9 @@ impl ProjectContextPort for Wider {
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece> {
         self.past.put_piece(request)
     }
+    fn put_statement(&self, request: PutPieceRequest) -> ContextResult<Piece> {
+        self.past.put_statement(request)
+    }
     fn edit_piece(&self, request: EditPieceRequest) -> ContextResult<Piece> {
         self.past.edit_piece(request)
     }
