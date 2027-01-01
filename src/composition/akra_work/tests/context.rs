@@ -246,6 +246,69 @@ async fn a_locked_v2_quote_is_hidden_in_the_answer_and_in_the_citation_after_res
 }
 
 #[tokio::test]
+async fn a_slow_v2_lock_hides_the_quote_without_holding_up_the_conversation() {
+    use crate::application::port::inbound::project_context_port::ConfigureRequest;
+    use crate::composition::project_context::tests::hold;
+    use crate::domain::project_context::ReadPiece;
+
+    let context = ContextWorld::new();
+    context.turn_on();
+    context.collected(3);
+    let port = context.context();
+    let booking = port
+        .known_for_display()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.name == "sample-booking")
+        .unwrap();
+    let source = talk_item("talk-refund", 1);
+    let text = "체험 사흘 전까지 전액 환불로 정했습니다";
+    let kept = port
+        .put_piece(piece(&booking, SourceKind::Talk, &source, text))
+        .unwrap();
+    let world = World::new();
+    let ledger = world.ledger();
+    let mut work = cycle::work("w-1", &[("c-1", &[])]);
+    ledger.save(&mut work, WorkChange::default()).unwrap();
+    put_said(&ledger, Speaker::Akra, "다른 대화", vec![]);
+    let plain = ledger.said(0).unwrap().pop().unwrap();
+    ledger
+        .say(&Said {
+            number: 0,
+            text: text.into(),
+            read_pieces: vec![ReadPiece::from(&kept)],
+            ..plain.clone()
+        })
+        .unwrap();
+    assert!(world.host().connect_project_context(port.clone()).is_ok());
+    let read = || ask::<ReadResponse>(world.host(), WORK_READ_METHOD, json!({"after":0}));
+    assert_eq!(read().await.unwrap().said[1].text, text);
+
+    // 다른 연결이 설정을 쓰며 Codex의 원본 목록을 기다린다.
+    let (started, release) = hold(&context.codex.listing);
+    let change = std::thread::spawn(move || {
+        port.configure(ConfigureRequest {
+            enabled: true,
+            locked_projects: vec![booking.id],
+        })
+    });
+    started.recv_timeout(Duration::from_secs(5)).unwrap();
+    let during = tokio::time::timeout(Duration::from_secs(1), read()).await;
+    drop(release);
+    change.join().unwrap().unwrap();
+    for view in [
+        during.expect("read waited for the source").unwrap(),
+        read().await.unwrap(),
+    ] {
+        assert_eq!(view.said[0], plain);
+        assert!(view.said[1].read_pieces.is_empty());
+        assert!(!view.said[1].text.contains(text));
+        assert_eq!(view.works[0].work.id, work.id);
+        assert_eq!(view.works[0].work.stage, work.stage);
+    }
+}
+
+#[tokio::test]
 async fn a_missing_or_reused_v2_project_cannot_authorize_an_old_quote() {
     use crate::domain::project_context::ReadPiece;
     use crate::test_utils::project_context::FakeProjectContext;

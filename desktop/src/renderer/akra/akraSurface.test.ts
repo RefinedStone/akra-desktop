@@ -441,14 +441,31 @@ describe("project context", () => {
     for (const snapshot of Object.values(samples)) expect(view(snapshot, listed).replace(button, "")).toBe(view(unnamed(snapshot)));
   });
 
-  it("shows what the answer read then, not the piece of now, without bots or engines", () => {
+  it("keeps an earlier quote from a known project and hides the lost source and the mixed answer", () => {
     const then = { ...said.readPieces![0]!, text: "그때의 글", status: "current" as const, sourceKind: "talk" as const, sourceRef: "codex:thread-1:[]" };
-    const html = view({ ...talk, works: [{ ...samples.feature!.works[0]!, bots }], said: [{ ...said, readPieces: [then, { ...then, pieceId: "gone", projectId: "p-gone" }] }] }, listed);
+    const gone = { ...then, text: "잊은 프로젝트의 글", pieceId: "gone", projectId: "p-gone" };
+    const html = view({ ...talk, works: [{ ...samples.feature!.works[0]!, bots }], said: [{ ...said, text: "두 곳을 보고 한 답", readPieces: [then, gone] }] }, listed);
     const read = html.match(/data-testid="akra-read">.*?<\/details>/)![0];
     expect(read).toContain("샘플 프로젝트 맥락 2개");
-    expect(read.match(/그때의 글/g)).toHaveLength(2);
+    expect(read.match(/그때의 글/g)).toHaveLength(1);
+    expect(read).toContain("잠긴 프로젝트의 맥락입니다.");
+    expect(html).not.toMatch(/잊은 프로젝트의 글|두 곳을 보고 한 답/);
+    expect(html).toContain("지금 보일 수 없는 지난 답입니다.");
     expect(html).toContain("다시 봐야 함");
     expect(html.replace(/<[^>]*>/g, " ")).not.toMatch(/봇|조각|토막|장부|색인|Codex|Claude|dot|p-example|p-gone|thread-1/);
+  });
+
+  it("withholds an old reply and the panel while the context is stale, then shows the original again", () => {
+    const reply = { ...said, text: "확인할 인용 답변" };
+    const current = { ...talk, said: [reply] };
+    const stale = { ...listed, stale: true as const };
+    for (const context of [null, undefined, stale, project(true), { ...listed, projects: [] }]) {
+      const html = view(current, context);
+      expect(html).not.toContain(reply.text);
+      expect(html).not.toContain(reply.readPieces![0]!.text);
+      expect(html).not.toContain("샘플 프로젝트 맥락");
+    }
+    expect(view(current, listed)).toContain(reply.text);
   });
 
   it("never names a locked project, and offers only projects that can be picked", () => {

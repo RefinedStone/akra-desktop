@@ -2017,6 +2017,8 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   indication of whether a locked project holds the answer.
   V2 displays the verified quotes in the answer. If a cited project or a project used to write a quoted
   decision is locked, forgotten or unavailable, the Gateway withholds both the answer and its citations.
+  If verification takes longer than 25 ms, the Gateway hides the quote and returns ordinary speech and
+  work status. It allows up to 25 ms more to check which project names to hide.
   Desktop removes these replies while it checks changed permissions. Unlocking restores access to the
   original reply. An old quote without a saved project generation cannot be authorized by a reused ID.
   It gives matching pieces to the bots that build a work, records what each attempt read, and asks before it gives a

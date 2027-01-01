@@ -103,6 +103,10 @@ pub trait ProjectContextPort: Send + Sync {
     /// 장부에 적힌 프로젝트이다. 잠금과 세대는 지금 값이다. 원본의 목록을 읽지 않으므로 답을 기다리는 사람이 있을 때 쓴다.
     /// 새로 생긴 프로젝트는 `list` 나 모으기가 장부에 적은 뒤에 나온다.
     fn known(&self) -> ContextResult<Vec<Project>>;
+    /// 이미 받은 답의 출처만 확인한다. 새 대화나 프로젝트의 수집을 요청하지 않는다.
+    fn known_for_display(&self) -> ContextResult<Vec<Project>> {
+        self.known()
+    }
     /// 화면에서 가리는 이름과 폴더이다. 지금 프로젝트라도 잠겼으면 가린다. 꺼져 있어도 답한다: 켜져 있을 때 받은 답에 이름이
     /// 남아 있다. 기본 구현은 켜져 있을 때만 답하므로 장부가 있는 곳은 다시 쓴다.
     fn locked_names(&self) -> ContextResult<LockedNames> {

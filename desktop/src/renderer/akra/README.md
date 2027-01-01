@@ -34,7 +34,9 @@ without context. Only an edit that could not be saved because of that is shown.
 
 - An answer shows the original text from its `readPieces`. On a lock change
   the renderer drops the sourced answer immediately. The Gateway checks
-  access again before returning the text and its citations.
+  access again before returning the text and its citations. While the list
+  is stale, the conversation, context panel and structure view hide quoted
+  text, project names and edits. A fresh list must confirm access to show them.
 - The list follows the project of the latest line with context. It stays on the
   project of an open edit. Edits survive navigation and reconnection to the same
   Gateway and account (`editOwner`). An edit of a locked project is kept but not
