@@ -295,6 +295,7 @@ pub struct PastQuestion {
 /// 봇의 출력을 적기 전에도 세대와 잠금을 확인한다. 잊거나 끈 뒤 돌아온 답은 버린다.
 pub struct PastContext<'a> {
     port: &'a dyn ProjectContextPort,
+    ledger: &'a dyn AkraWorkStorePort,
     projects: Vec<Project>,
     pub questions: Vec<PastQuestion>,
     pub complete: bool,
@@ -312,6 +313,7 @@ struct Looked {
 impl<'a> PastContext<'a> {
     fn prepare(
         port: Option<&'a dyn ProjectContextPort>,
+        ledger: &'a dyn AkraWorkStorePort,
         work: &Work,
         attempt: &Attempt,
     ) -> Result<Option<Self>> {
@@ -330,7 +332,7 @@ impl<'a> PastContext<'a> {
             }
             Err(error) => return Err(error),
         };
-        Self::borrow(port, work, attempt, projects, current, found)
+        Self::borrow(port, ledger, work, attempt, projects, current, found)
     }
 
     fn look(
@@ -381,6 +383,7 @@ impl<'a> PastContext<'a> {
 
     fn borrow(
         port: &'a dyn ProjectContextPort,
+        ledger: &'a dyn AkraWorkStorePort,
         work: &Work,
         attempt: &Attempt,
         projects: Vec<Project>,
@@ -505,6 +508,7 @@ impl<'a> PastContext<'a> {
         let left_out = asked - selected.len();
         let mut past = Self {
             port,
+            ledger,
             projects,
             questions: selected,
             complete: found.omitted == 0 && left_out == 0,
@@ -568,6 +572,7 @@ impl<'a> PastContext<'a> {
         }
         Ok(past::all_answers_shown(
             &self.questions,
+            self.ledger,
             &listed,
             &allowed,
             &names,

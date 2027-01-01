@@ -1659,9 +1659,59 @@ fn conflicting_answers_cannot_be_automatically_filled_and_ids_are_project_scoped
     }
 }
 
+/// 장부와 맥락 양쪽에 남은 지난 기획의 결정이다. 글만 다르다는 이유로 독립적이라고 보지 않는다.
+fn prior_plan(answer: &mut Value) {
+    answer["artifact"]["coverage"][0]["pieceId"] = json!("prior/given/0");
+    answer["artifact"]["plan"]["decisions"][0]["source"] = json!("1");
+}
+
+fn give_prior_decisions(world: &World) {
+    use akra_domain::domain::akra_work::Decision;
+    use akra_domain::domain::project_context::SourceKind;
+
+    let mut prior = world.work();
+    prior.id = "prior".into();
+    prior.version = 0;
+    prior.stage = WorkStage::Done;
+    prior.repository.as_mut().unwrap().workspace = "C:/fixture/sample".into();
+    let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+    let count = state.found.pieces.len();
+    for (i, row) in state.listed.pieces.iter_mut().enumerate() {
+        row.piece.id = format!("prior/given/{i}");
+        row.piece.source_kind = SourceKind::Said;
+        row.piece.source_ref = (i + 1).to_string();
+        prior.decisions.push(Decision {
+            id: i.to_string(),
+            ask: row.piece.ask.clone().unwrap(),
+            research_ask: None,
+            borrowed: None,
+            answer: Some(row.piece.text.clone()),
+            by: DecidedBy::Person,
+            source: None,
+            check: None,
+            revision: 1,
+            locked: false,
+        });
+    }
+    state.found.pieces = state
+        .listed
+        .pieces
+        .iter()
+        .take(count)
+        .map(|row| {
+            let mut read = ReadPiece::from(&row.piece);
+            read.status = PieceStatus::Current;
+            read
+        })
+        .collect();
+    world.db.save(&mut prior, WorkChange::default()).unwrap();
+}
+
 #[test]
 fn an_omitted_unrelated_question_does_not_hide_a_verified_answer() {
-    let world = with_context(borrowed_plan());
+    let mut answer = borrowed_plan();
+    prior_plan(&mut answer);
+    let world = with_context(answer);
     {
         let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
         let mut hidden = state.listed.pieces[0].clone();
@@ -1671,6 +1721,7 @@ fn an_omitted_unrelated_question_does_not_hide_a_verified_answer() {
         state.listed.pieces.push(hidden);
         state.found.omitted = 1;
     }
+    give_prior_decisions(&world);
     world.step().unwrap();
     let work = world.work();
     assert_eq!(work.decisions.len(), 1);
@@ -1679,10 +1730,7 @@ fn an_omitted_unrelated_question_does_not_hide_a_verified_answer() {
         work.decisions[0].answer.as_deref(),
         Some("샘플은 로컬에 둔다.")
     );
-    assert_eq!(
-        work.decisions[0].source.as_deref(),
-        Some("codex:thread-example:item-1")
-    );
+    assert_eq!(work.decisions[0].source.as_deref(), Some("1"));
     let sent = world.calls();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0]["pastComplete"], false);
@@ -1754,6 +1802,7 @@ fn only_the_question_with_an_unseen_alternative_is_blocked() {
         .as_array_mut()
         .unwrap()
         .push(coverage(1, "", "이번에는 인쇄하지 않음"));
+    prior_plan(&mut answer);
     let world = with_context(answer);
     {
         let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
@@ -1770,6 +1819,7 @@ fn only_the_question_with_an_unseen_alternative_is_blocked() {
         state.listed.pieces.push(print);
         state.found.omitted = 1;
     }
+    give_prior_decisions(&world);
     world.step().unwrap();
     let sent = &world.calls()[0];
     assert_eq!(sent["pastComplete"], false);
@@ -1810,6 +1860,116 @@ fn the_completeness_flag_does_not_disclose_a_locked_or_forgotten_answer() {
         assert_eq!(sent[0]["pastQuestions"][0]["allAnswersShown"], true);
         assert!(!sent[0].to_string().contains("닫힌 기록"));
         assert_eq!(world.work().decisions[0].by, DecidedBy::Past);
+    }
+}
+
+#[test]
+fn a_reworded_conflict_is_not_independent_before_or_during_planning() {
+    for (ask, alternative) in [
+        ("샘플을 어디에 저장할까?", "샘플은 어디로 저장할까요?"),
+        (
+            "환불은 언제까지 가능한가요?",
+            "환불을 받을 수 있는 기한이 뭔가요?",
+        ),
+        ("샘플을 어디에 저장할까?", "자료 보관 장소는?"),
+    ] {
+        for during in [false, true] {
+            for omitted in [0, 1] {
+                let world = with_context(borrowed_plan());
+                let context = world.context.clone().unwrap();
+                {
+                    let mut state = context.state.lock().unwrap();
+                    state.listed.pieces[0].piece.ask = Some(ask.into());
+                    state.found.pieces[0].ask = Some(ask.into());
+                    state.found.omitted = omitted;
+                }
+                let add = move || {
+                    let mut state = context.state.lock().unwrap();
+                    let mut hidden = state.listed.pieces[0].clone();
+                    hidden.piece.id = "hidden".into();
+                    hidden.piece.ask = Some(alternative.into());
+                    hidden.piece.text = "보내지 않은 다른 답".into();
+                    state.listed.pieces.push(hidden);
+                };
+                if during {
+                    world.during(move |_| add());
+                } else {
+                    add();
+                }
+                world.step().unwrap();
+                let sent = &world.calls()[0];
+                assert_eq!(
+                    sent["pastQuestions"][0]["allAnswersShown"], during,
+                    "{alternative}"
+                );
+                assert!(!sent.to_string().contains("보내지 않은"));
+                assert!(world.work().decisions.is_empty(), "{alternative}");
+                assert!(world.db.receipts("said-1").unwrap().is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn two_decision_numbers_do_not_excuse_a_reworded_conflict_or_a_changed_source() {
+    for case in [
+        "저장",
+        "환불",
+        "글 수정",
+        "같은 번호",
+        "장부 없음",
+        "세대 변경",
+        "잠긴 결정",
+    ] {
+        let mut answer = borrowed_plan();
+        prior_plan(&mut answer);
+        let world = with_context(answer);
+        {
+            let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+            let (ask, alternative) = match case {
+                "저장" => ("샘플을 어디에 저장할까?", "샘플은 어디로 저장할까요?"),
+                "환불" => (
+                    "환불은 언제까지 가능한가요?",
+                    "환불을 받을 수 있는 기한이 뭔가요?",
+                ),
+                _ => ("자료를 어디에 둘까?", "인쇄 크기는?"),
+            };
+            state.listed.pieces[0].piece.ask = Some(ask.into());
+            let mut hidden = state.listed.pieces[0].clone();
+            hidden.piece.ask = Some(alternative.into());
+            hidden.piece.text = "별도 결정의 원문".into();
+            state.listed.pieces.push(hidden);
+            state.found.omitted = 1;
+        }
+        give_prior_decisions(&world);
+        {
+            let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+            let mut work = world.db.work("prior").unwrap().unwrap();
+            match case {
+                "글 수정" => state.listed.pieces[1].piece.text = "바뀐 답".into(),
+                "같은 번호" => {
+                    state.listed.pieces[1].piece.id = "prior/given/0/saw/p-example".into()
+                }
+                "장부 없음" => {
+                    state.listed.pieces[0].piece.id = "gone/given/0".into();
+                    state.found.pieces[0].piece_id = "gone/given/0".into();
+                    state.listed.pieces[1].piece.id = "gone/given/1".into();
+                }
+                "세대 변경" => state.listed.projects[0].project.generation += 1,
+                "잠긴 결정" => {
+                    work.decisions[1].locked = true;
+                    world.db.save(&mut work, WorkChange::default()).unwrap();
+                }
+                _ => {}
+            }
+        }
+        world.step().unwrap();
+        assert_eq!(
+            world.calls()[0]["pastQuestions"][0]["allAnswersShown"],
+            false,
+            "{case}"
+        );
+        assert!(world.work().decisions.is_empty(), "{case}");
     }
 }
 

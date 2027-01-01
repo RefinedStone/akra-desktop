@@ -1009,7 +1009,8 @@ async fn the_sheet_follows_an_answer_changed_by_speech_and_one_chosen_by_a_butto
             .collect();
         let mut unseen = state.listed.pieces[0].clone();
         unseen.piece.id = "print".into();
-        unseen.piece.ask = Some("종이 크기는?".into());
+        unseen.piece.kind = crate::domain::project_context::PieceKind::Fact;
+        unseen.piece.ask = None;
         unseen.piece.text = "전지에 인쇄한다.".into();
         state.listed.pieces.push(unseen);
         state.found.omitted = 1;
@@ -1195,13 +1196,16 @@ async fn corrected_m10_plan_codex_does_not_send_the_rediscovered_previous_answer
 /// 실제 검색 상한에서 일부가 빠진다. 원문·색인·조각을 다시 연 뒤에도 환불 결정을 쓸 수 있다.
 #[tokio::test]
 async fn a_full_search_of_unrelated_print_questions_can_still_supply_the_refund_rule() {
+    use super::context::put_said;
     use crate::application::port::inbound::project_context_port::{
         FindRequest, ProjectContextPort,
     };
-    use crate::composition::project_context::tests::{World as ContextWorld, piece, talk_item};
-    use crate::domain::project_context::SourceKind;
+    use crate::application::port::outbound::akra_work_store_port::WorkChange;
+    use crate::composition::project_context::tests::World as ContextWorld;
+    use crate::domain::akra_work::{DecidedBy, Decision, Speaker};
     const REFUND: &str = "체험 사흘 전까지 전액 환불로 정했습니다";
     const GOAL: &str = "환불 규정 안내 화면을 만든다";
+    const KEPT: &str = "w-1/given/d-0";
     for count in [19, 21, 23] {
         let mut source = ContextWorld::new();
         let paper: Vec<_> = (1..count)
@@ -1215,23 +1219,42 @@ async fn a_full_search_of_unrelated_print_questions_can_still_supply_the_refund_
         source.turn_on();
         source.collected(4);
         let project = source.project("sample-booking");
-        let kept = source
-            .context()
-            .put_piece(piece(
-                &project,
-                SourceKind::Talk,
-                &talk_item("talk-refund", 1),
-                REFUND,
-            ))
-            .unwrap();
-        for (index, text) in paper.iter().enumerate() {
-            let mut request = piece(&project, SourceKind::Talk, &talk_item("paper", index), text);
-            request.piece.ask = Some(format!("인쇄물 {index}의 용지 수는?"));
-            source.context().put_piece(request).unwrap();
+        let mut world = World::cycling(vec![]);
+        world.cycle_on = false;
+        world.stop().await;
+        let ledger = world.ledger();
+        let mut prior = super::cycle::work("w-1", &[]);
+        prior.stage = WorkStage::Done;
+        prior.repository.as_mut().unwrap().workspace = source.folder("sample-booking").into();
+        prior.revision = count as u64;
+        let sample = prior.decisions[0].clone();
+        prior.decisions.clear();
+        for i in 0..count {
+            let (ask, answer) = if i == 0 {
+                ("환불 규정은?".to_owned(), REFUND.to_owned())
+            } else {
+                (format!("인쇄물 {i}의 용지 수는?"), paper[i - 1].clone())
+            };
+            let said = put_said(&ledger, Speaker::Me, &answer, vec![]);
+            put_said(&ledger, Speaker::Akra, "적었습니다", vec![said]);
+            prior.decisions.push(Decision {
+                id: format!("d-{i}"),
+                ask,
+                answer: Some(answer),
+                by: DecidedBy::Person,
+                locked: false,
+                borrowed: None,
+                revision: i as u64 + 1,
+                ..sample.clone()
+            });
         }
+        ledger.save(&mut prior, WorkChange::default()).unwrap();
+        source.context().connect_said(Arc::new(ledger));
+        soon(|| source.context().list().unwrap().pieces.len() == count).await;
         source.restart();
         source.collected(4);
         let context = source.context();
+        context.connect_said(Arc::new(world.ledger()));
         assert_eq!(context.list().unwrap().pieces.len(), count);
         let found = context
             .find(FindRequest {
@@ -1243,10 +1266,7 @@ async fn a_full_search_of_unrelated_print_questions_can_still_supply_the_refund_
             .unwrap();
         assert_eq!(found.pieces.len(), 10);
         assert_eq!(found.omitted, (count - 10) as u64);
-        assert_eq!(found.pieces[0].piece_id, kept.id);
-        let mut world = World::cycling(vec![]);
-        world.cycle_on = false;
-        world.stop().await;
+        assert_eq!(found.pieces[0].piece_id, KEPT);
         world.context = Some(context);
         world.restart();
         let bot = Arc::new(Bot {
@@ -1258,18 +1278,22 @@ async fn a_full_search_of_unrelated_print_questions_can_still_supply_the_refund_
         open(&world, &bot);
         say_in_folder(&world, GOAL, &source.folder("sample-booking")).await;
         soon(|| {
-            planned(&world)
-                .is_some_and(|work| work.stage == WorkStage::Doing || !work.questions.is_empty())
+            world.ledger().works().unwrap().iter().any(|work| {
+                work.id != "w-1" && (work.stage == WorkStage::Doing || !work.questions.is_empty())
+            })
         })
         .await;
-        let shown = read(&world).await.works.pop().unwrap().work;
+        let shown = read(&world)
+            .await
+            .works
+            .into_iter()
+            .find(|entry| entry.work.id != "w-1")
+            .unwrap()
+            .work;
         assert_eq!(bot.calls("plan"), 1);
         assert_eq!(shown.decisions.len(), 1);
         assert_eq!(shown.decisions[0].answer.as_deref(), Some(REFUND));
-        assert_eq!(
-            shown.decisions[0].borrowed.as_ref().unwrap().piece_id,
-            kept.id
-        );
+        assert_eq!(shown.decisions[0].borrowed.as_ref().unwrap().piece_id, KEPT);
         assert!(shown.questions.is_empty());
         assert_eq!(past_counts(&shown), "채움 1개 · 고침 0개");
         let sheet = serde_json::to_string(&shown.sheet).unwrap();
