@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "playwright-core";
 import { APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import { closeApp } from "./fixtures/closeApp.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -16,7 +17,25 @@ const rejected = [];
 let state = { works: [], said: [] }, answering, listening, oldCodex, listens = 0;
 const reads = [], writes = [], dropped = [], rooms = [], watches = [];
 const messages = [{ id: "one", createdAt: "2026-11-14T02:10:00Z", author: "Fixture", fromDot: true, text: "방에서만 읽는 말" }];
+let starts = 0;
+const kernel = {
+  kernel: "sample-repo-0123abcd",
+  queries: {
+    thread_activity: { type: "thread_activity", threads: [] },
+    auto_follow: { type: "auto_follow", max_turns: 0, paused: false },
+    parallel: { type: "parallel", enabled: false },
+    planning: { type: "planning", status: "ready_without_task", active_tasks: [], proposed_tasks: [], skipped_tasks: [] },
+  },
+  onRequest(method, params) {
+    if (method === "akra/kernel/command" && params.command?.type === "enable_parallel") {
+      starts++;
+      kernel.queries.parallel.enabled = true;
+      return { result: { processed: true } };
+    }
+  },
+};
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
+  kernel,
   dots: [{ id: "dot-1", displayName: "Fixture", status: "active", kind: "orbit", paused: false, rootThreadId: null, messagingRoomId: "room-1" }],
   dotMessages: messages,
   onRequest(method, params) {
@@ -192,6 +211,26 @@ try {
   gateway.sendAppServerNotification("akra/work/changed", {});
   await page.getByTestId("akra-open-room").waitFor();
   assert.equal(await pendingCount(), 0);
+  // Keep the issues panel open while a Codex build arrives. Only the person's click may start it.
+  await clickTool(page, "issues-toggle");
+  await page.getByTestId("issues-panel").waitFor();
+  const view = structuredClone(feature.works[0]);
+  view.work.repository.workspace = profile.replaceAll("\\", "/");
+  const chunk = view.work.chunks[0];
+  Object.assign(chunk, { state: "building", attemptId: "build1", pull: null });
+  view.bots = [{ engine: "codex", role: "build", state: "thrown", attemptId: "build1", chunkId: chunk.id }];
+  state.works = [view];
+  gateway.sendAppServerNotification("akra/work/changed", {});
+  const wait = page.getByTestId("akra-parallel-wait");
+  await wait.waitFor();
+  assert.equal(starts, 0);
+  await wait.getByRole("button", { name: "병렬 실행 켜기" }).click();
+  await wait.waitFor({ state: "hidden" });
+  assert.equal(starts, 1);
+  await clickTool(page, "issues-toggle");
+  state.works = feature.works;
+  gateway.sendAppServerNotification("akra/work/changed", {});
+
   await page.getByTestId("akra-open-room").click();
   await page.getByTestId("dot-message").filter({ hasText: "방에서만 읽는 말" }).waitFor();
   assert.deepEqual([...new Set(rooms)], ["room-1"]);

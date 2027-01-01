@@ -1112,9 +1112,9 @@ export function App() {
     : panel === "issues" && issueAttentionTarget ? issueAttentionTarget.workspace
     : (panel === "delegation" || panel === "tunnel") && delegationEnabled ? delegationWorkspace
     : panel === "review" && reviewPr ? tree.cwd : defaultWorkspace;
-  const akraBuild = useAkraBuild(defaultWorkspace);
+  const akraBuild = useAkraBuild(defaultWorkspace) && kernelWorkspace === defaultWorkspace;
   const kernelInterest: KernelInterest = ((panel === "delegation" || panel === "tunnel") && delegationEnabled) || panel === "review" ? "delegation"
-    : panel === "issues" ? "issues" : panel === "kernel" || (akraBuild && kernelWorkspace === defaultWorkspace) ? "overview" : "issue_attention";
+    : panel === "issues" ? "issues" : panel === "kernel" ? "overview" : "issue_attention";
   const kernelPhase = useDesktopStore((state) => state.kernel.phase);
   const attachedWorkspace = useDesktopStore((state) => state.kernel.workspace);
   const openTaskEditor = useCallback((source?: TaskDraftSource, initialTaskId?: string) => {
@@ -1149,11 +1149,13 @@ export function App() {
     let current = true;
     const active = session.current;
     void (async () => {
-      await active?.showKernel(kernelWorkspace, [kernelInterest, "issue_attention"]);
+      const interests: KernelInterest[] = [kernelInterest, "issue_attention"];
+      if (akraBuild && kernelInterest !== "overview") interests.push("overview");
+      await active?.showKernel(kernelWorkspace, interests);
       if (current && kernelInterest === "issues" && issueAttentionTarget) await active?.selectIssueFromAttention(issueAttentionTarget);
     })();
     return () => { current = false; };
-  }, [kernelWorkspace, kernelInterest, issueAttentionTarget]);
+  }, [kernelWorkspace, kernelInterest, issueAttentionTarget, akraBuild]);
   useEffect(() => { setIssueAttentionTarget(null); }, [openCwd, shownFolder]);
   useEffect(() => { if (panel !== "issues") setIssueAttentionTarget(null); }, [panel]);
 
