@@ -122,6 +122,8 @@ test("전송과 전송 전 중단을 따로 세고 캐시를 입력에 다시 �
   }
   line("합계", "", "", "", "", ...[5, 6, 7, 8, 9].map((i) => format(sum(budget, i))));
   assert.equal(sum(budget, 5), 97);
+  assert.ok(report.includes(`**문답** ${sum(budget.slice(0, 2), 5)}회`));
+  assert.ok(report.includes("0건은 실제 전송, 답과 인용에서 검출한 수다."));
   assert.equal(sum(budget.slice(4), 5), 31);
   assert.equal(sum(budget, 6), 0);
   assert.ok(sum(budget, 5) + 2 <= 150);
