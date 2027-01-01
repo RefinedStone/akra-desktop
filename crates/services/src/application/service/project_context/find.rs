@@ -110,10 +110,8 @@ fn select(
     Ok(selected)
 }
 
-/// 다시 들을 때이다. 처음 답에 토막을 두 번 더한다: 프로젝트를 줄이지 않은 순위에서, 그리고 처음에 찾은 대화 안에서.
-/// 열린 프로젝트가 있으면 그 안의 순위에서 한 번 더 더한다. 앞의 것을 밀어내지 않게 글자 수를 따로 세고 맨 뒤에 둔다.
-/// 허용 목록은 `find` 와 같다. 이미 준 말은 건너뛰고, 글자 수를 넘기면 더 짧은 뒤의 토막도 되살리지 않는다 (#4664).
-/// 토막은 검색어로만 고른다. 조각은 처음에 준 것도 다시 준다: 첫 답이 그것으로 답했을 수 있고, 그 답은 버린다.
+/// 다시 들을 때이다. 검색어로 찾은 답에 토막을 스무 개까지 더한다. 원래 물음의 근거부터 넣고
+/// 전체와 찾은 대화 안의 순위를 따른다. 열린 프로젝트의 다섯은 따로 세고 맨 뒤에 둔다 (#4664, #4781).
 pub(super) fn find_more(
     service: &ProjectContextService,
     request: FindRequest,
@@ -134,15 +132,20 @@ pub(super) fn find_more(
     if allowed_projects.is_empty() || terms.is_empty() {
         return Ok(response);
     }
+    let first = response.excerpts.len();
     if !request.terms.is_empty() {
-        let kept = service.store.pieces(&allowed_projects).map_err(storage)?;
-        if !kept.is_empty() {
-            let asked = FindRequest {
-                terms: Vec::new(),
-                ..request.clone()
-            };
-            let before = search(service, &asked, &meaning)?;
-            add_pieces(service, &mut response, &chosen, &before)?;
+        // 첫 답은 버린다. 그때 쓴 원문도 지금의 잠금과 색인으로 다시 뽑아야 한다.
+        let asked = FindRequest {
+            terms: Vec::new(),
+            ..request.clone()
+        };
+        let before = search(service, &asked, &meaning)?;
+        add_pieces(service, &mut response, &chosen, &before)?;
+        for excerpt in before.limited(&before.excerpts).excerpts {
+            // 긴 말 하나에서 검색어에 따라 서로 다른 400자가 나올 수 있다.
+            if !response.excerpts.contains(excerpt) {
+                response.excerpts.push(excerpt.clone());
+            }
         }
     }
     let mut search = TalkSearch {
@@ -163,49 +166,46 @@ pub(super) fn find_more(
             talks.push(talk);
         }
     }
-    let same = |one: &TalkExcerpt, other: &TalkExcerpt| {
-        (one.provider, &one.source_id, &one.item_id)
-            == (other.provider, &other.source_id, &other.item_id)
-    };
-    let first = response.excerpts.len();
+    let additional =
+        |search: &mut TalkSearch, found: &[TalkExcerpt], limit: usize| -> ContextResult<_> {
+            search.limit = found.len() + limit;
+            let hits = service.index.find(search).map_err(storage)?;
+            let mut new: Vec<_> = hits.into_iter().map(|hit| hit.excerpt).collect();
+            hide(&mut new, &scope.locked_names);
+            new.retain(|it| !found.contains(it));
+            new.truncate(limit);
+            Ok(new)
+        };
     let mut found = std::mem::take(&mut response.excerpts);
     for talks in [None, Some(talks)] {
         search.talks = talks;
-        search.limit = found.len() + rules::MAX_EXCERPTS;
-        let hits = service.index.find(&search).map_err(storage)?;
-        let mut new: Vec<_> = hits.into_iter().map(|hit| hit.excerpt).collect();
-        new.retain(|it| !found.iter().any(|old| same(old, it)));
-        new.truncate(rules::MAX_EXCERPTS);
-        hide(&mut new, &scope.locked_names);
-        found.append(&mut new);
+        found.extend(additional(&mut search, &found, rules::MAX_EXCERPTS)?);
     }
     let mut used = 0;
     let fits = found.iter().take_while(|it| {
         used += it.text.chars().count() + 1;
         used <= rules::MAX_MORE_CHARS
     });
-    let kept = fits.count().max(first);
+    let kept = fits
+        .take(first + 2 * rules::MAX_EXCERPTS)
+        .count()
+        .max(first);
     let left = found.split_off(kept);
-    response.omitted += left.len() as u64;
     let current = request.current_project.filter(|id| scope.contains(id));
     if let Some(current) = current {
         search.allowed_projects = vec![current];
         search.talks = None;
-        search.limit = found.len() + FROM_CURRENT;
-        let hits = service.index.find(&search).map_err(storage)?;
-        let mut new: Vec<_> = hits.into_iter().map(|hit| hit.excerpt).collect();
-        new.retain(|it| !found.iter().any(|old| same(old, it)));
-        new.truncate(FROM_CURRENT);
-        hide(&mut new, &scope.locked_names);
-        let back = left.iter();
-        let back = back.filter(|it| new.iter().any(|new| same(it, new)));
-        response.omitted -= back.count() as u64;
-        response.from_current = new;
+        response.from_current = additional(&mut search, &found, FROM_CURRENT)?;
     }
-    // 처음에 글자 수로 뺀 토막이 이번에 들어왔으면 뺀 것이 아니다.
-    let back = found[first..].iter().chain(&response.from_current);
-    let back = back.filter(|it| chosen.excerpts.iter().any(|old| same(old, it)));
-    response.omitted -= back.count() as u64;
+    // 처음 글자 수로 빠진 것과 다시 찾은 것이 겹치면 한 번만 센다.
+    let counted = &chosen.excerpts[first..];
+    let extra = left
+        .iter()
+        .filter(|it| !counted.contains(it) && !response.from_current.contains(it));
+    let back = counted
+        .iter()
+        .filter(|it| found[first..].contains(it) || response.from_current.contains(it));
+    response.omitted = response.omitted + extra.count() as u64 - back.count() as u64;
     let of_pieces = response.pieces.iter().map(|it| &it.project_id);
     let of_excerpts = found[first..].iter().map(|it| &it.project_id);
     for id in of_pieces.chain(of_excerpts) {

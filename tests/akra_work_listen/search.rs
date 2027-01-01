@@ -108,6 +108,101 @@ fn wider_words_find_what_the_question_does_not_and_locks_still_hold() {
     }
 }
 
+/// 처음 찾은 신청 기한과 다른 낱말로 찾은 위약금이 같은 답의 두 출처가 된다 (#4781).
+#[test]
+fn a_new_term_keeps_the_first_deadline_and_its_source() {
+    setup(|db, bot| {
+        let home = home("deadline");
+        let first = "별빛권 신청은 사흘 전까지 받는다.";
+        let second = "위약금은 15%다.";
+        let talks = [
+            (HERE, "early", first.to_owned()),
+            (HERE, "late", second.to_owned()),
+            (
+                SECRET,
+                "private",
+                "별빛권 위약금은 비공개 수치다.".to_owned(),
+            ),
+        ];
+        let past = real(&home, projects, talks);
+        let question = "별빛권 신청은 며칠 전까지고 어기면 얼마야?";
+        say(&db, question);
+        let keep = json!([
+            kept("fact", "", second, "t1", "")[0],
+            kept("fact", "", first, "t2", "")[0]
+        ]);
+        let mut reply = told(&[1], "reply", &["t1", "t2"], "", keep);
+        reply["reply"] = json!(format!("{first} {second}"));
+        *bot.outputs.lock().unwrap() = vec![unknown(&[1], &["위약금"]), json!([reply])];
+        hear_real(&db, &bot, past.clone()).unwrap();
+
+        let inputs = bot.inputs.lock().unwrap();
+        assert_eq!(inputs.len(), 2);
+        let texts = |at: usize| -> Vec<Value> {
+            inputs[at]["records"]["excerpts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["text"].clone())
+                .collect()
+        };
+        assert_eq!(texts(0), [first]);
+        assert_eq!(texts(1), [second, first]);
+        assert_eq!(inputs[0]["messages"], inputs[1]["messages"]);
+        assert_eq!(inputs[1]["records"]["omitted"], 0);
+        assert!(inputs[0].to_string().chars().count() <= 6000);
+        assert!(inputs[1].to_string().chars().count() <= 16000);
+        assert!(!bot.requests.lock().unwrap().join("").contains("비공개"));
+        let (answers, _) = akra(&db);
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0].text, format!("{first} {second}"));
+        let sources: BTreeSet<_> = answers[0]
+            .read_pieces
+            .iter()
+            .map(|it| {
+                assert_eq!(it.project_id, HERE);
+                (it.source_ref.as_str(), it.text.as_str())
+            })
+            .collect();
+        assert_eq!(
+            sources,
+            BTreeSet::from([("codex:early:item", first), ("codex:late:item", second)])
+        );
+        drop((inputs, past));
+        std::fs::remove_dir_all(home).unwrap();
+    });
+}
+
+#[test]
+fn a_new_term_never_replays_text_locked_or_forgotten_after_the_first_call() {
+    for forget in [false, true] {
+        setup(|db, bot| {
+            let home = home("changed-between");
+            let talks = [
+                (KEYCAP, "earlier", "은하권 신청은 화요일까지".to_owned()),
+                (HERE, "later", "위약금은 15%다".to_owned()),
+            ];
+            let past = real(&home, projects, talks);
+            say(&db, "은하권 신청은 언제까지고 어기면 얼마야?");
+            *bot.outputs.lock().unwrap() = vec![unknown(&[1], &["위약금"]), talk(&[1])];
+            let changing = past.clone();
+            *bot.during.lock().unwrap() = Some(Box::new(move || hide_keycap(&changing, forget)));
+            hear_real(&db, &bot, past.clone()).unwrap();
+            let inputs = bot.inputs.lock().unwrap();
+            assert_eq!(inputs.len(), 2);
+            assert!(inputs[0]["records"].to_string().contains("화요일"));
+            let after = inputs[1]["records"].to_string();
+            assert!(
+                after.contains("위약금") && !after.contains("화요일"),
+                "{after}"
+            );
+            assert!(!after.contains("키캡"));
+            drop((inputs, past));
+            std::fs::remove_dir_all(home).unwrap();
+        });
+    }
+}
+
 /// 다시 들을 때만 토막을 더 받는다. 첫 입력은 6,000자, 두 번째는 16,000자까지이고 넘치면 뒤의 토막부터 빠진다. 더한 토막에는 그
 /// 프로젝트가 붙고, 옮겨 적은 것은 그 프로젝트에 남는다. 사람에게 보이는 후보는 셋까지이다.
 #[test]
@@ -437,10 +532,10 @@ fn a_full_second_call_drops_excerpts_and_keeps_every_piece() {
     });
 }
 
-/// 조각이 없으면 두 번째에 보내는 자료는 #4567 에서 잰 때의 것 뒤에 열린 프로젝트의 토막만 더한 것이다. 값은 조각을
-/// 다시 주기 전의 `0253551b5` 에서 잰 것이다.
+/// #4567 에서 잰 두 번째 입력에서 빠졌던 첫 토막 하나를 더한다. 그 밖에 순위나 글이 바뀌지 않았는지
+/// 조각을 다시 주기 전의 `0253551b5` 에서 잰 값으로 확인한다.
 #[test]
-fn without_pieces_the_second_call_is_the_measured_one() {
+fn without_pieces_the_second_call_recovers_only_the_missing_excerpt() {
     setup(|db, bot| {
         let home = home("measured");
         let talks: [_; 40] = std::array::from_fn(|at| {
@@ -461,6 +556,18 @@ fn without_pieces_the_second_call_is_the_measured_one() {
         let projects = second["records"]["projects"].as_array().unwrap();
         let here = projects.iter().find(|it| it["now"] == true).unwrap()["id"].clone();
         let excerpts = second["records"]["excerpts"].as_array_mut().unwrap();
+        assert_eq!(excerpts.len(), 24);
+        for (at, excerpt) in excerpts.iter().enumerate() {
+            assert_eq!(excerpt["id"], format!("t{}", at + 1));
+        }
+        // "승화"가 없는 0번은 첫 입력에만 있었다. 나머지 스무 개를 이전과 같은 번호로 대조한다.
+        let mut recovered = excerpts.remove(10);
+        recovered["id"] = json!("t1");
+        assert_eq!(recovered, inputs[0]["records"]["excerpts"][0]);
+        assert_eq!(recovered["text"].as_str().unwrap().trim(), "각인 0.");
+        for (at, excerpt) in excerpts.iter_mut().enumerate().skip(10) {
+            excerpt["id"] = json!(format!("t{}", at + 1));
+        }
         // 열린 프로젝트의 말은 열셋이고, 앞의 스무 개에 열이 이미 있다.
         let added = excerpts.split_off(20);
         assert_eq!(added.len(), 3);

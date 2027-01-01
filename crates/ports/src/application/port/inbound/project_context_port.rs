@@ -112,9 +112,10 @@ pub trait ProjectContextPort: Send + Sync {
     /// 허락한 것만 전한다. 잠기지 않은 프로젝트와 `current_project` 는 허락이 없어도 찾는다.
     /// 찾지 못하는 잠긴 프로젝트의 이름과 폴더는 다른 프로젝트의 글에서도 가려서 준다 (#4692). `find_more` 와 `lend` 도 같다.
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse>;
-    /// 다시 들을 때이다. `find` 의 답에 토막을 많아야 20개 더한다. 앞의 열은 프로젝트를 줄이지 않은 순위이고 뒤의 열은 처음에
-    /// 찾은 대화 안의 순위이다. 잠금은 `find` 와 같다. 토막의 글은 합쳐 12,000자까지이다. 더한 토막의 프로젝트는 `candidates`
-    /// 의 뒤에 붙고, 카드와 조각은 늘지 않는다. `current_project` 가 있으면 그 프로젝트 안의 순위에서 다섯 개를 따로
+    /// 다시 들을 때이다. 새 검색어로 찾은 답에 원래 물음의 조각도 넣고, 토막을 많아야 20개 더한다.
+    /// 지금의 잠금으로 다시 찾은 처음 토막, 프로젝트를 줄이지 않은 순위, 찾은 대화 안의 순서이다.
+    /// 토막의 글은 합쳐 12,000자까지이다. 더한 자료의 프로젝트는 `candidates` 뒤에 붙는다.
+    /// `current_project` 가 있으면 그 프로젝트 안의 순위에서 다섯 개를 따로
     /// `from_current` 에 준다. 기본 구현을 두지 않는다. 잇지 않은 곳이 조용히 `find` 로 답하지 않게 한다.
     fn find_more(&self, request: FindRequest) -> ContextResult<FindResponse>;
     /// 보낼 글의 스냅샷을 먼저 적고 돌려준다. 적지 못하면 보내지 않는다. 겹친 조각은 한 번만 답한다. 같은 시도에 이미

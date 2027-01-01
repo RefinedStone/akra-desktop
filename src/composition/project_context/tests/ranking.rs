@@ -503,8 +503,8 @@ fn the_wider_search_reaches_other_projects_but_not_a_locked_one() {
     assert!(secret(&records.service.find_more(granted).unwrap()));
 }
 
-/// 처음에 준 조각은 검색어와 낱말이 하나도 겹치지 않아도 다시 준다. 검색어의 조각은 그 뒤에 붙는다. 처음의 조각이
-/// 있어도 없어도 토막은 같다.
+/// 처음에 준 조각은 검색어와 낱말이 하나도 겹치지 않아도 다시 준다. 그 조각으로 답할 수 없었던 경우에만
+/// 원래 물음으로 찾은 대화도 다시 준다. 양쪽 모두 새 검색어로 찾은 토막은 같다.
 #[test]
 fn the_wider_search_gives_the_first_pieces_again() {
     let kept = |project, ask: &str, text: &str| (project, ask.to_owned(), text.to_owned());
@@ -536,10 +536,80 @@ fn the_wider_search_gives_the_first_pieces_again() {
         let mut names = found.candidates.iter().map(|it| it.name.as_str());
         names.any(|it| it == PROJECTS[project])
     };
-    // 조각의 프로젝트가 검색어의 후보에 없으면 뒤에 붙는다.
-    assert!(named(&with, 2) && !named(&without, 2));
-    assert_eq!(with.excerpts, without.excerpts);
+    assert!(named(&with, 2) && named(&without, 2));
+    let (shipping, refunds): (Vec<_>, Vec<_>) = without
+        .excerpts
+        .iter()
+        .cloned()
+        .partition(|e| e.project_id == PROJECTS[2]);
+    assert_eq!(shipping.len(), 1);
+    assert_eq!(shipping[0].text, talks[0].1[0]);
+    assert_eq!(with.excerpts, refunds);
     assert_eq!((with.omitted, without.omitted), (0, 0));
+}
+
+/// 한 말의 두 끝에 서로 다른 근거가 있고, 그 사이가 토막 하나보다 길다.
+#[test]
+fn two_windows_of_one_message_can_answer_different_parts_of_a_question() {
+    let line = format!("신청은 화요일까지. {} 위약금은 15%다.", "배경 ".repeat(400));
+    let records = Records::new(&[(0, vec![line])], &[]);
+    let request = FindRequest {
+        terms: vec!["위약금".into()],
+        ..find("신청")
+    };
+    let first = records.service.find(find(&request.query)).unwrap();
+    let more = records.service.find_more(request).unwrap();
+    assert_eq!(first.excerpts.len(), 1);
+    assert!(first.excerpts[0].text.contains("화요일"));
+    assert_eq!((more.excerpts.len(), more.omitted), (2, 0));
+    assert!(more.excerpts[0].text.contains("15%"));
+    assert!(!more.excerpts[0].text.contains("화요일"));
+    assert_eq!(more.excerpts[1], first.excerpts[0]);
+}
+
+/// 다시 찾은 말이 상한을 다 채워도 처음 찾은 날짜가 남는다.
+#[test]
+fn a_full_wider_search_leaves_room_for_the_original_date() {
+    let mut lines = vec!["신청은 화요일까지".to_owned()];
+    lines.extend((1..=40).map(|at| format!("위약금은 {at}원")));
+    let records = Records::new(&[(0, lines)], &[]);
+    let request = FindRequest {
+        terms: vec!["위약금".into()],
+        ..find("신청")
+    };
+    let first = records.service.find(request.clone()).unwrap();
+    let more = records.service.find_more(request).unwrap();
+    assert_eq!(&more.excerpts[..10], first.excerpts);
+    assert_eq!(more.excerpts[10].text, "신청은 화요일까지");
+    assert_eq!((more.excerpts.len(), more.omitted), (30, 1));
+}
+
+/// 첫 물음의 날짜와 같은 말에 든 금액을 전체의 순위에서 뒤늦게 찾았다.
+#[test]
+fn wider_hits_can_still_add_a_different_window_of_the_restored_item() {
+    let mut lines: Vec<_> = (1..=12).map(|at| format!("위약금은 {at}원")).collect();
+    lines.push(format!(
+        "신청은 화요일까지. {} 위약금은 면제.",
+        "배경 ".repeat(360)
+    ));
+    let records = Records::new(&[(0, lines)], &[]);
+    let request = FindRequest {
+        terms: vec!["위약금".into()],
+        ..find("신청")
+    };
+    let main = records.service.find(request.clone()).unwrap();
+    assert!(!main.excerpts.iter().any(|e| e.text.contains("면제")));
+    let more = records.service.find_more(request).unwrap();
+    for term in ["화요일", "면제"] {
+        assert_eq!(
+            more.excerpts
+                .iter()
+                .filter(|e| e.text.contains(term))
+                .count(),
+            1
+        );
+    }
+    assert_eq!(more.omitted, 0);
 }
 
 /// 검색어로는 상한 밖에 있던 조각이 처음의 조각으로 들어오면, 뺀 수에서도 빠진다.
