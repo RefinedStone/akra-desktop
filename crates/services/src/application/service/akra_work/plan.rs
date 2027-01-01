@@ -153,7 +153,7 @@ impl PlanService<'_> {
             _ => {
                 facts = self.facts(now)?;
                 unread = now.unread(&facts);
-                past = match PastContext::prepare(context, &work, attempt) {
+                past = match PastContext::prepare(context, self.specialist.ledger, &work, attempt) {
                     Ok(past) => past,
                     Err(error) => {
                         tracing::warn!(%error, attempt = %attempt.id, "the plan context snapshot cannot be reused");

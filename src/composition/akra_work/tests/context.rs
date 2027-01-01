@@ -229,7 +229,12 @@ async fn the_bot_that_builds_gets_the_piece_and_the_ledger_keeps_what_it_read() 
     );
 }
 
-fn put_said(ledger: &impl AkraWorkStorePort, who: Speaker, text: &str, answers: Vec<u64>) -> u64 {
+pub(super) fn put_said(
+    ledger: &impl AkraWorkStorePort,
+    who: Speaker,
+    text: &str,
+    answers: Vec<u64>,
+) -> u64 {
     let said = Said {
         read_pieces: Vec::new(),
         project_candidates: Vec::new(),
