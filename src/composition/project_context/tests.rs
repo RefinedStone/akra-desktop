@@ -152,9 +152,14 @@ pub(crate) struct World {
 impl World {
     /// 예약 앱의 대화 둘과 메모의 대화 하나가 있다.
     pub(crate) fn new() -> Self {
+        Self::with_home(|_| {})
+    }
+
+    fn with_home(initialize: impl FnOnce(&Path)) -> Self {
         let name = format!("akra-context-{:032x}", rand::random::<u128>());
         let home = Home(crate::test_utils::platform_safe_temp_dir().join(name));
         std::fs::create_dir(&home.0).unwrap();
+        initialize(&home.0);
         let mut world = Self {
             context: None,
             codex: Arc::default(),
@@ -459,6 +464,100 @@ fn from_turning_on_to_forgetting_and_turning_off() {
     assert_eq!(world.texts("화분").len(), 1);
     assert_eq!(world.reads("talk-refund"), reads);
     assert!(!world.stored(REFUND) && !world.stored("환불을 다시 말합니다"));
+}
+
+#[test]
+fn a_new_home_reads_codex_at_startup_and_an_explicit_off_survives_restart() {
+    let mut world = World::with_home(initialize_new_home);
+    world.collected(3);
+    let status = world.context().status().unwrap();
+    assert!(status.enabled && !status.claude_talks);
+    assert!(world.stored(REFUND));
+    world.context().configure(configure(false)).unwrap();
+    world.stop();
+    let reads = world.reads("talk-refund");
+    assert!(reads > 0);
+    world.say("talk-late", "sample-booking", &["끄고 나서 한 말입니다"]);
+    initialize_new_home(&world.home.0);
+    world.start();
+    assert!(!world.context().status().unwrap().enabled);
+    world.stop();
+    assert_eq!(world.reads("talk-refund"), reads);
+    assert_eq!(world.reads("talk-late"), 0);
+}
+
+#[test]
+fn a_cleared_index_stays_stopped_and_keeps_locks_and_forgotten_projects_on_restart() {
+    let mut world = World::with_home(initialize_new_home);
+    world.collected(3);
+    let booking = world.project("sample-booking");
+    let memo = world.project("sample-memo");
+    world
+        .context()
+        .lock(LockRequest {
+            project_id: memo.id.clone(),
+            expected_generation: memo.generation,
+            locked: true,
+        })
+        .unwrap();
+    world
+        .context()
+        .forget(ForgetRequest {
+            project_id: booking.id.clone(),
+            expected_generation: booking.generation,
+        })
+        .unwrap();
+    world
+        .context()
+        .clear_index(ClearIndexRequest { project_id: None })
+        .unwrap();
+    world.stop();
+
+    initialize_new_home(&world.home.0);
+    world.start();
+    let status = world.context().status().unwrap();
+    assert!(status.enabled && !status.claude_talks);
+    assert_eq!(status.progress.state, ReadState::Stopped);
+    assert_eq!(status.progress.read_talks, 0);
+    let projects = world.context().list().unwrap().projects;
+    assert!(
+        projects
+            .iter()
+            .any(|p| p.project.id == memo.id && p.project.locked)
+    );
+    assert!(!projects.iter().any(|p| p.project.id == booking.id));
+    assert!(!world.stored(REFUND));
+    assert!(!world.stored("화분에 물 주기는 월요일입니다"));
+}
+
+#[test]
+fn a_missing_home_or_any_trace_of_an_older_install_is_not_a_new_home() {
+    let name = format!("akra-legacy-{:032x}", rand::random::<u128>());
+    let home = Home(crate::test_utils::platform_safe_temp_dir().join(name));
+    initialize_new_home(&home.0);
+    assert!(!home.0.exists());
+    std::fs::create_dir(&home.0).unwrap();
+    for file in ["config.toml", ".existing"] {
+        std::fs::write(home.0.join(file), "").unwrap();
+        initialize_new_home(&home.0);
+        assert!(!home.0.join("context").exists());
+        std::fs::remove_file(home.0.join(file)).unwrap();
+    }
+    std::fs::create_dir(home.0.join("run")).unwrap();
+    initialize_new_home(&home.0);
+    assert!(!home.0.join("context").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_an_empty_home_does_not_opt_in() {
+    let name = format!("akra-link-{:032x}", rand::random::<u128>());
+    let home = Home(crate::test_utils::platform_safe_temp_dir().join(name));
+    let real = home.0.join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, home.0.join("link")).unwrap();
+    initialize_new_home(&home.0.join("link"));
+    assert!(!real.join("context").exists());
 }
 
 #[test]

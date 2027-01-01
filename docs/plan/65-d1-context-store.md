@@ -1,6 +1,6 @@
 # 65-D1. 맥락 저장소: 모으고, 찾고, 빌려주기
 
-상태: **제안**. [plan 65](65-borrowed-context.md) 의 V2 를 구현할 때의 설계이다. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-29 (Asia/Seoul) · 기준 커밋: `52884cf9d` (origin/dev) ·
+상태: **부분 구현**. [plan 65](65-borrowed-context.md) V2 의 설계이다. 새 설치의 읽기 시작 시점을 바꾼다 (#4788). 현재 제품 동작을 설명하지 않는다. · 기준일: 2027-01-01 (Asia/Seoul) · 기준 커밋: `53caea810` (origin/dev) ·
 관련: [plan 22 작업 컨텍스트](22-akra-work-context.md), [plan 50 crate 계층](50-crate-layers.md)
 
 ## 한 줄 요약
@@ -174,10 +174,15 @@ find(허용한 프로젝트, 말, 지금 프로젝트, 검색어) -> 프로젝�
 
 ### M1 계약 (#4560)
 
-공통 값은 `domain/project_context.rs`, 입구는 `project_context_port.rs` 이다. 구현은 아직 없다.
-기본은 꺼짐이다. 꺼져 있어도 `akra/project/status`, `akra/project/configure`, `akra/project/list` 에 답한다. 다른 알려진 method 는
-`project_context_disabled` 로 거절한다. 켜기 전에 잠글 프로젝트를 고르므로 목록이 필요하다. 꺼져 있을 때의 목록은 프로젝트만 주고 조각은 비운다.
-port 가 없는 Gateway 와 원격 연결의 거절은 M17 에서 잇는다.
+공통 값은 `domain/project_context.rs`, 입구는 `project_context_port.rs` 이다.
+새 설치는 Codex 맥락만 켠다 (#4788, Q-65-16). Gateway 실행 시 설정을 읽고 실행 폴더를 만들기 전에 Akra 홈이 비어 있는지 확인한다.
+빈 홈에서만 새 장부에 켜짐을 한 번 적는다. Codex 가 준비되고 진행 중인 턴이 없으면 과거 대화를 이 컴퓨터에 색인한다.
+설정이나 홈을 확인할 수 없거나 파일이 하나라도 있으면 초기값을 적지 않는다. 기존 홈에 장부가 없으면 계속 꺼져 있다.
+껐다가 다시 시작해도 꺼져 있다. 잠금, 잊기, 읽기 중단도 유지한다. Claude Code 를 읽으려면 별도 동의가 필요하다.
+
+꺼져 있어도 로컬에서 `akra/project/status`, `akra/project/configure`, `akra/project/list`, `akra/project/claude` 에 답한다.
+다른 알려진 요청은 `project_context_disabled` 로 거절한다. 다시 켜기 전에 잠글 프로젝트를 고를 수 있도록 목록에는 프로젝트만 주고 조각은 비운다.
+원격 연결에는 프로젝트 맥락을 열지 않는다.
 공유 본보기는 `tests/fixtures/project_context_contract_v1.json` 이다. 정본의 세대 (`generation`) 를 잊을 때 증가시키고,
 쓰기와 색인 checkpoint 에서 비교한다. `ReadPiece` 와 `Lend` 는 그때의 글과 출처를 보존한다.
 

@@ -2,7 +2,7 @@
 // `akra-context.mjs` 는 CI 에서 도는 가짜 Gateway 의 시험이다. 이것은 빌드한 Gateway 와 Codex CLI 가 있어야 해서 따로 있다.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 
@@ -15,7 +15,8 @@ import { drawAlways, observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
 const root = resolve(import.meta.dirname, "../..");
 const output = process.env.AKRA_E2E_ARTIFACT_DIR ?? join(root, "test-results/akra-context-gateway");
 await mkdir(output, { recursive: true });
-const world = createWorld({ gateway: process.env.AKRA_GATEWAY_BIN, codex: process.env.AKRA_CODEX_ENTRY });
+const newWorld = () => createWorld({ gateway: process.env.AKRA_GATEWAY_BIN, codex: process.env.AKRA_CODEX_ENTRY });
+let world = newWorld();
 
 const MANY = 500;
 const ENGRAVE = "각인은 염료 승화로 합니다. 레이저는 표면이 녹아 번졌습니다.", LASER = "각인은 레이저로만 합니다.";
@@ -139,7 +140,47 @@ async function typing(field, ms) {
   return { keys: keys.length, middle: Math.round(keys[Math.floor(keys.length / 2)]), slowest: Math.round(keys.at(-1)), longestFrame: Math.round(gap) };
 }
 
+// 새 홈에서 설정을 열거나 켜기를 누르기 전부터 읽는다. 나머지 시험은 맥락이 없던 기존 설치에서 한다.
+let local;
 try {
+  const calendar = world.repository("달력 인쇄");
+  world.talk(calendar, ["인쇄할 크기는?", "인쇄할 크기는 A4입니다."], 6);
+  world.talk(calendar, ["공휴일 색상은?", "공휴일은 빨간색입니다."], 3);
+  assert.equal(world.migrate(), 2);
+  assert.deepEqual(await readdir(world.at("akra")), []);
+  await world.start();
+  local = await world.second();
+  const first = await local.ask("akra/project/status");
+  assert.ok(first.enabled && !first.claudeTalks);
+  await launch();
+  await settings();
+  await until(async () => await at("context-reading").getAttribute("data-phase") === "done", "a new home reads without a click");
+  assert.equal(await at("context-state").innerText(), "켜짐");
+  assert.equal(await at("context-count").innerText(), "대화 2개 중 2개 읽음");
+  await plain("context-settings");
+  await shot("00-new-install");
+  assert.deepEqual(await readdir(world.at("bot")), []);
+  for (const name of ["search-model", "akra-work/cycle-enabled", "akra-work/many-projects-enabled"]) {
+    assert.ok(!existsSync(world.at("akra", name)), name);
+  }
+  await at("context-turn-off").click();
+  await at("confirm").getByRole("button", { name: "맥락 끄기" }).click();
+  await at("context-begin").waitFor();
+  await quit();
+  local.close();
+  await world.stop();
+  await world.start();
+  local = await world.second();
+  assert.equal((await local.ask("akra/project/status")).enabled, false);
+  passed("a new home reads Codex alone, shows progress and stays off after a restart");
+} finally {
+  local?.close();
+  try { await quit(); } finally { await world.close(); }
+}
+
+world = newWorld();
+try {
+  await writeFile(world.at("akra", "previous-install"), "", { mode: 0o600 });
   const [keycap, booking, lunch, parcel] = ["키캡 가게", "체험 예약", "급식 알림", "묶음 발송"].map((name) => world.repository(name));
   world.talk(keycap, ["각인 방식은 어떻게 할까?", ENGRAVE, ...Array.from({ length: 60 }, (_, index) => index % 2 ? `포장 상자 ${index}번은 그대로 둡니다.` : `포장 상자 ${index + 1}번도 필요한가?`)], 12);
   world.talk(keycap, ["배송 상자는 무엇으로 할까?", "배송 상자는 종이 상자로 합니다."], 9);

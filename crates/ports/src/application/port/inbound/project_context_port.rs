@@ -85,7 +85,8 @@ pub type ContextResult<T> = Result<T, ProjectContextError>;
 
 pub trait ProjectContextPort: Send + Sync {
     fn status(&self) -> ContextResult<ContextStatus>;
-    /// 기본은 꺼짐. 켜기와 초기 잠금은 한 번에 적용하며 실패하면 읽기를 시작하지 않는다.
+    /// 기존 홈에 저장한 값이 없으면 꺼짐이다. 새 홈은 Gateway가 시작할 때 Codex만 켜 둔다 (#4788).
+    /// 사람이 켤 때는 초기 잠금도 한 번에 적용하며 실패하면 읽기를 시작하지 않는다.
     /// 목록에 없는 id 가 `locked_projects` 에 있으면 `Stale` 이고 아무것도 바꾸지 않는다. 조용히 버리면 사람은 잠근 줄 안다.
     /// `progress` 는 바꾸지 않는다. 처음 값이 `Reading` 이므로 처음 켜면 읽고, 멈춘 것은 다시 켜도 멈춰 있다.
     fn configure(&self, request: ConfigureRequest) -> ContextResult<ContextStatus>;

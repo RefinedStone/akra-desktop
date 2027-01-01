@@ -55,6 +55,31 @@ impl SqliteProjectContextStore {
         }
     }
 
+    /// 빈 홈을 확인한 뒤 다른 Gateway 가 먼저 쓴 설정이나 프로젝트가 있으면 손대지 않는다.
+    pub fn enable_on_first_use(&self) -> StoreResult<()> {
+        self.write(|tx| {
+            let empty: bool = tx.query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM status)
+                    AND NOT EXISTS(SELECT 1 FROM projects)
+                    AND NOT EXISTS(SELECT 1 FROM pieces)
+                    AND NOT EXISTS(SELECT 1 FROM lends)
+                    AND NOT EXISTS(SELECT 1 FROM forgotten)",
+                [],
+                |row| row.get(0),
+            )?;
+            if empty {
+                write_status(
+                    tx,
+                    &ContextStatus {
+                        enabled: true,
+                        ..ContextStatus::default()
+                    },
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     /// 파일이 없으면 만들지 않고 빈 값으로 답한다.
     fn read<T: Default>(
         &self,

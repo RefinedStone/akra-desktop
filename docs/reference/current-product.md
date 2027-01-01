@@ -1929,14 +1929,21 @@ The Gateway records the external documents that a thread mentions, without a mod
 ## Project Context
 
 The Gateway can keep and search what past Codex conversations decided, for each project on this computer
-([plan 65 D1](../plan/65-d1-context-store.md)). It is off by default. In Desktop, **설정 → 대화와 AI → 프로젝트 맥락**
+([plan 65 D1](../plan/65-d1-context-store.md)). On a new installation it starts reading Codex conversations
+as soon as the server is ready and idle, before the user picks any locks. In Desktop, **설정 → 대화와 AI → 프로젝트 맥락**
+shows whether it is on and the reading progress. The same screen
 turns it on and off, pauses the reading, locks and forgets a project, and deletes the searchable copy. It also reads
 the Claude Code conversations of this computer after the user agrees to that. Collection and search do not call a model.
 
-- Switch: `akra/project/configure { enabled, lockedProjects }` on a local connection is the only switch. While it
+- On startup, the Gateway writes the initial setting only if configuration loaded and the Akra home is
+  an empty directory before the run directory is created. Any sign of previous use preserves existing
+  settings, locks, forgotten projects and paused reading. An existing home without a context ledger
+  stays off. Restarting after switching off leaves it off. This change neither downloads a search model
+  nor enables Claude Code, work across projects or the automatic cycle.
+- After startup, `akra/project/configure { enabled, lockedProjects }` on a local connection is the only switch. While it
   is off, `akra/project/status`, `akra/project/list`, and `akra/project/claude` answer, the other `akra/project/*`
   requests return `project_context_disabled`, no conversation text is read, and `$AKRA_HOME/context/` is not created. The list
-  shows the projects (from the folders of the conversations) so that a user can lock some before the first start.
+  shows the projects (from the folders of the conversations) so that a user can lock some before switching on.
 - Files: `$AKRA_HOME/context/context.sqlite` holds the projects, pieces, locks, and forgotten projects.
   `talk-index.sqlite` holds the searchable copy of the conversations. Text that looks like a secret is not
   written. Only the index can be deleted: stop the Gateway, delete the `talk-index.sqlite*` files, and the next
@@ -2091,8 +2098,8 @@ the Claude Code conversations of this computer after the user agrees to that. Co
 ## Working across projects
 
 [Plan 65](../plan/65-borrowed-context.md) V3 lets the user ask for work in several repositories in one
-message without opening a folder. Project Context, work across projects, and the automatic work cycle each
-default to off. Reading past conversations alone grants no permission to start work in another repository.
+message without opening a folder. Work across projects and the automatic work cycle both default to off.
+Reading past conversations alone grants no permission to start work in another repository.
 The Gateway checks the two files under `$AKRA_HOME/akra-work/` when it starts.
 
 | Project Context | `many-projects-enabled` | `cycle-enabled` | Result |
@@ -2150,7 +2157,8 @@ found 25 correct answers in 30 against a target of 28. Two answers had five inco
 The [V2 reassessment](../validation/akra-v2-reassessment.md) used different questions and scored 23 of 30.
 All 21 citations supported part of an answer. For 10 of 18 factual answers, the visible quotes did not
 support every claim. All six planning runs continued the original request. None filled a decision from
-a previous plan, so the human correction rate could not be measured. Context remains off by default.
+a previous plan, so the human correction rate could not be measured. The subsequent decision to enable
+Codex context on new installations (#4788) did not change this result.
 The end-to-end V3 evaluation (#4649) requires a passing V2 result and separate permission to use real repositories.
 
 ## Recovery and Limits
