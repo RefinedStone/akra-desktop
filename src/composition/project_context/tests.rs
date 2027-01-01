@@ -186,6 +186,27 @@ impl World {
         folder.to_str().unwrap().to_owned()
     }
 
+    /// 파일로 정한 답을 대화와 같은 프로젝트에서 다시 찾는다.
+    pub(crate) fn commit_decisions(&self, project: &str, text: &str) -> String {
+        let folder = self.folder(project);
+        std::fs::write(Path::new(&folder).join("choices.md"), text).unwrap();
+        sources::git(&folder, &["init", "--quiet"]);
+        sources::git(
+            &folder,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/acme/widgets.git",
+            ],
+        );
+        sources::git(&folder, &["add", "choices.md"]);
+        sources::git(&folder, &["commit", "--quiet", "-m", "choices"]);
+        sources::git(&folder, &["update-ref", "refs/remotes/origin/dev", "HEAD"]);
+        crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter::resolve_authority_location_from_workspace(&folder).unwrap();
+        sources::git(&folder, &["rev-parse", "HEAD"])
+    }
+
     /// 사람과 AI 가 번갈아 말한다.
     pub(crate) fn say(&self, talk_id: &str, project: &str, texts: &[&str]) {
         let cwd = self.folder(project);
