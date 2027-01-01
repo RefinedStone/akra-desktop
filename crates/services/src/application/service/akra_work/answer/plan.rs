@@ -201,15 +201,31 @@ impl Plan {
                 .filter(|label| !label.trim().is_empty())
                 .collect();
             let person_ask = nonempty(proposal.person_ask).context("akra_missing_person_ask")?;
-            // A reworded question still has one identity. Neither the sheet
-            // nor a later split, review or hand-off should pair the short
-            // answer with a different (internal) research question.
-            if let Some((position, d)) = work
+            let existing = work
                 .decisions
-                .iter_mut()
-                .enumerate()
-                .find(|(_, d)| d.research_ask.as_ref().unwrap_or(&d.ask) == &ask)
+                .iter()
+                .position(|d| d.research_ask.as_ref().unwrap_or(&d.ask) == &ask);
+            // 조사 뒤 봇이 내부 이름만 바꿔 이미 빌린 답을 다시 내기도 한다.
+            // 물음과 조각이 같을 때만 원래 ID와 확인 방법을 지킨다.
+            if by == DecidedBy::Past
+                && let Some((position, prior)) = work
+                    .decisions
+                    .iter()
+                    .enumerate()
+                    .find(|(_, d)| d.ask.trim() == person_ask.trim() && d.borrowed == reference)
             {
+                ensure!(
+                    existing.is_none_or(|other| other == position)
+                        && prior.by == DecidedBy::Past
+                        && !prior.locked
+                        && prior.answer == answer
+                        && prior.source == source,
+                    "akra_decision_conflict"
+                );
+                continue;
+            }
+            if let Some(position) = existing {
+                let d = &mut work.decisions[position];
                 if answer.is_none() {
                     // 정한 것이나 아직 모르는 것을 다시 적었다. 사람에게 돌린 것만 새 말이다.
                     if d.answer.is_none() && asks_person && d.by == DecidedBy::Research {
@@ -360,7 +376,6 @@ impl ContextPlan {
         let mut skipped = Vec::new();
         let mut findings = Vec::new();
         let mut previous_options: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let mut found = 0;
         let mut asks = BTreeSet::new();
         ensure!(
             self.plan
@@ -449,7 +464,6 @@ impl ContextPlan {
                             proposal.options = options;
                         }
                     }
-                    found += usize::from(existing.is_none());
                 } else {
                     ensure!(
                         coverage.piece_id.is_empty()
@@ -519,8 +533,20 @@ impl ContextPlan {
             })
         };
         ensure!(self.coverage.iter().all(same), "akra_conflicting_past");
+        let previous = work.decisions.len();
         self.plan
             .apply_with_past(work, id, result, facts, &borrowed)?;
+        // 이번 기획에서 실제로 새 결정이 된 물음만 센다.
+        let added = &work.decisions[previous..];
+        let found = self
+            .coverage
+            .iter()
+            .filter(|item| {
+                added
+                    .iter()
+                    .any(|d| d.research_ask.as_ref().unwrap_or(&d.ask) == &item.decision)
+            })
+            .count();
         for (decision_id, labels) in previous_options {
             if !work.decisions.iter().any(|decision| {
                 decision.id == decision_id

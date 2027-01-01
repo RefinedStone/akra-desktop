@@ -3190,3 +3190,6 @@ fn two_past_questions_with_one_meaning_fill_one_decision_only_when_their_answers
         assert!(work.decisions.iter().all(|it| it.by == DecidedBy::Past));
     }
 }
+
+#[path = "akra_work_plan/repeated_past.rs"]
+mod repeated_past;
