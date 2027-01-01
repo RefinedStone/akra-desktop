@@ -188,7 +188,15 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
   function invalidate(seen: number) {
     lockChanges = seen;
     whole = true;
-    if (snapshot.projects === undefined) return;
+    if (snapshot.projects === undefined) {
+      // 한 저장소 화면에서도 답변 본문에 지난 대화의 인용이 있다. 다시 읽기에 실패해도 옛 원문이 남지 않는다.
+      const said = snapshot.said.filter(line => line.who === "me" || !line.readPieces?.length);
+      if (said.length !== snapshot.said.length) {
+        snapshot = { ...snapshot, said };
+        listeners.forEach(listener => listener());
+      }
+      return;
+    }
     snapshot = {
       ...snapshot, deliveryProofs: undefined, projects: [], parts: [], works: [], others: { count: 0, working: 0 }, lockChanges,
       said: snapshot.said.filter(line => line.who === "me").map(line => ({

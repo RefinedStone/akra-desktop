@@ -147,6 +147,150 @@ async fn a_question_is_answered_from_the_past_and_what_was_decided_answers_the_n
     assert!(again.text.contains("좌석은 여덟 개로 합니다"));
 }
 
+/// V2도 답에 원문이 있다. 가린 답과 출처를 뒤의 읽기에 실어 보내지 않는다 (#4792).
+#[tokio::test]
+async fn a_locked_v2_quote_is_hidden_in_the_answer_and_in_the_citation_after_restart() {
+    use crate::application::port::inbound::project_context_port::{
+        ConfigureRequest, ForgetRequest, LockRequest,
+    };
+    use crate::domain::project_context::rules::mark_seen;
+
+    let context = ContextWorld::new();
+    context.turn_on();
+    context.collected(3);
+    let port = context.context();
+    let booking = context.project("sample-booking");
+    let memo = context.project("sample-memo");
+    let mut world = World::new();
+    world.settings.save(&EngineSettings::default()).unwrap();
+    world.context = Some(port.clone());
+    world.restart();
+    world
+        .host()
+        .start_listening(Arc::new(Bot::default()), world.settings.clone());
+    let folder = context.folder("sample-booking");
+    let seat = answer(&world, "좌석은 몇 개로 했지?", &folder).await;
+    assert_eq!(seat.text, "좌석은 여덟 개로 합니다");
+    let mut later = seat.clone();
+    later.number = 0;
+    later.answers.clear();
+    later.question_number = Some(seat.number);
+    let source = &mut later.read_pieces[0];
+    source.piece_id = mark_seen(&source.piece_id, &booking.id, [memo.id.as_str()]);
+    let ledger = world.ledger();
+    let deferred = ledger.say(&later).unwrap();
+    let plain = ledger
+        .say(&Said {
+            text: "다른 대화".into(),
+            read_pieces: vec![],
+            ..later
+        })
+        .unwrap();
+    let lock = |p: &crate::domain::project_context::Project, locked| {
+        port.lock(LockRequest {
+            project_id: p.id.clone(),
+            expected_generation: p.generation,
+            locked,
+        })
+        .unwrap();
+    };
+    let check = async |after: u64, direct: bool, indirect: bool| {
+        let read: ReadResponse = ask(world.host(), WORK_READ_METHOD, json!({"after": after}))
+            .await
+            .unwrap();
+        let line = |n| read.said.iter().find(|s| s.number == n).unwrap();
+        assert_eq!(line(plain).text, "다른 대화");
+        for (number, visible) in [(seat.number, direct), (deferred, indirect)] {
+            let said = line(number);
+            assert_eq!(said.text.contains(&seat.text), visible);
+            assert_eq!(!said.read_pieces.is_empty(), visible);
+        }
+    };
+    lock(&memo, true);
+    check(seat.number - 1, true, false).await;
+    lock(&memo, false);
+    lock(&booking, true);
+    check(0, false, false).await;
+    world.restart();
+    let hidden = answered(&world, seat.answers[0]).await;
+    assert!(!hidden.text.contains(&seat.text) && hidden.read_pieces.is_empty());
+    lock(&booking, false);
+    assert_eq!(answered(&world, seat.answers[0]).await, seat);
+    port.configure(ConfigureRequest {
+        enabled: false,
+        locked_projects: vec![],
+    })
+    .unwrap();
+    assert!(
+        !answered(&world, seat.answers[0])
+            .await
+            .text
+            .contains(&seat.text)
+    );
+    context.turn_on();
+    port.forget(ForgetRequest {
+        project_id: booking.id,
+        expected_generation: booking.generation,
+    })
+    .unwrap();
+    let read: ReadResponse = ask(world.host(), WORK_READ_METHOD, json!({"after":0}))
+        .await
+        .unwrap();
+    assert!(
+        read.said
+            .iter()
+            .any(|s| s.who == Speaker::Me && s.text == "좌석은 몇 개로 했지?")
+    );
+    assert!(!serde_json::to_string(&read).unwrap().contains(&seat.text));
+    assert!(ledger.said(0).unwrap().contains(&seat));
+}
+
+#[tokio::test]
+async fn a_missing_or_reused_v2_project_cannot_authorize_an_old_quote() {
+    use crate::domain::project_context::ReadPiece;
+    use crate::test_utils::project_context::FakeProjectContext;
+
+    let world = World::new();
+    let port = Arc::new(FakeProjectContext::from_fixture());
+    let source = {
+        let mut state = port.state.lock().unwrap();
+        state.status.enabled = true;
+        ReadPiece::from(&state.listed.pieces[0].piece)
+    };
+    let ledger = world.ledger();
+    put_said(&ledger, Speaker::Akra, "기록과 관계없는 답", vec![]);
+    let plain = ledger.said(0).unwrap().pop().unwrap();
+    ledger
+        .say(&Said {
+            number: 0,
+            text: source.text.clone(),
+            read_pieces: vec![source.clone()],
+            ..plain.clone()
+        })
+        .unwrap();
+    let check = async |visible| {
+        let read: ReadResponse = ask(world.host(), WORK_READ_METHOD, json!({"after":0}))
+            .await
+            .unwrap();
+        assert_eq!(read.said[0], plain);
+        assert_eq!(read.said[1].text == source.text, visible);
+        assert_eq!(!read.said[1].read_pieces.is_empty(), visible);
+    };
+    check(false).await;
+    assert!(world.host().connect_project_context(port.clone()).is_ok());
+    check(true).await;
+    for failure in ["known", "status"] {
+        port.state.lock().unwrap().fails = Some(failure);
+        check(false).await;
+    }
+    port.state.lock().unwrap().fails = None;
+    check(true).await;
+    port.state.lock().unwrap().listed.projects[0]
+        .project
+        .generation += 1;
+    check(false).await;
+}
+
 /// 다시 켜진 Gateway 는 Codex 보다 먼저 듣는다. 그 사이에도, Codex 가 끝내 뜨지 않아도 답은 기록에서 나온다. 듣기는
 /// Codex 를 기다리지 않는다.
 #[tokio::test]
