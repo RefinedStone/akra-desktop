@@ -32,90 +32,167 @@ fn reply_to_both(bot: &Arc<Bot>) {
 #[test]
 fn a_late_quote_must_pass_the_same_original_check() {
     for slow in [false, true] {
-        for changed in [None, Some(HERE), Some(KEYCAP)] {
-            setup(|db, bot| {
-                let home = std::env::temp_dir()
-                    .canonicalize()
-                    .unwrap()
-                    .join(format!("listen-original-{:x}", rand::random::<u64>()));
-                std::fs::create_dir(&home).unwrap();
-                let index = [
-                    (HERE, "photo", PHOTO.to_owned()),
-                    (KEYCAP, "poster", POSTER.to_owned()),
-                ];
-                let mut originals = index.clone();
-                for (id, _, text) in &mut originals {
-                    if Some(*id) == changed {
-                        *text = "날짜는 정하지 않았다".into();
-                    }
-                }
-                let (release, gate) = channel::<()>();
-                let gate = Mutex::new(gate);
-                let past = real_originals(&home, projects, index, originals, move |id| {
-                    if slow && id == KEYCAP {
-                        let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(15));
-                    }
-                });
-                say(&db, "잉크병 사진과 잉크병 포스터는 언제 받지?");
-                reply_to_both(&bot);
-                let service = ListenService::new(db.clone(), bot.clone(), bot.clone());
-                let (done, later) = channel();
-                let done = Mutex::new(done);
-                let mut context = context(Some(past.clone()));
-                context.later = Arc::new(move || done.lock().unwrap().send(()).unwrap());
-                let drain = || {
-                    service
-                        .drain(
-                            &context,
-                            &AtomicBool::new(false),
-                            Duration::from_secs(1),
-                            || 2,
-                            || (),
-                        )
-                        .unwrap()
-                };
-                drain();
-                let first = akra(&db).0.remove(0);
-                drop(release);
-                if slow {
-                    later.recv_timeout(Duration::from_secs(15)).unwrap();
-                    assert!(!first.text.contains(BOTH), "{first:?}");
-                    assert!(first.read_pieces.is_empty());
-                }
-                let rows = db.said(0).unwrap();
-                let shown = rows.iter().filter(|it| it.text.contains(BOTH)).count();
-                assert_eq!(shown, usize::from(changed.is_none()), "{rows:?}");
-                let last = rows.last().unwrap();
-                if slow {
-                    assert_eq!(last.question_number, Some(first.number));
-                    assert!(last.answers.is_empty());
-                }
-                if changed.is_none() {
-                    let shown: Vec<_> =
-                        last.read_pieces.iter().map(|it| it.text.as_str()).collect();
-                    assert_eq!(shown, [PHOTO, POSTER]);
-                } else {
-                    assert!(
-                        last.text.contains(LOCKED_NOTICE) || first.text.contains(LOCKED_NOTICE)
-                    );
-                }
-                assert_eq!(
-                    past.list().unwrap().pieces.len(),
-                    if changed.is_some() { 1 } else { 2 }
-                );
-                // 다음 물음은 확인이 끝난 답만 이어받는다. 앞의 질문은 다시 맡기지 않는다.
-                let next = last.number + 1;
-                say(&db, "그렇게 정한 이유도 알려 줘");
-                *bot.outputs.lock().unwrap() =
-                    vec![json!([told(&[next], "talk", &[], "", json!([]))])];
-                drain();
-                let inputs = bot.inputs.lock().unwrap();
-                assert_eq!(inputs.len(), 2);
-                let before = inputs[1]["before"]["akra"].as_str().unwrap_or_default();
-                assert_eq!(before.contains(BOTH), changed.is_none(), "{before}");
-                drop((context, service, past));
-                let _ = std::fs::remove_dir_all(home);
-            });
+        for original in [None, Some(HERE), Some(KEYCAP)] {
+            check_pair(slow, Change::Original(original));
         }
     }
+}
+
+/// 사진은 이미 저장됐고 포스터의 원문만 기다린다. 한 쪽만 잠그거나 잊으면 독립된 다른 쪽만 남는다.
+#[test]
+fn early_and_late_sources_are_each_checked_after_a_lock_or_forget() {
+    for first in [false, true] {
+        for forget in [false, true] {
+            check_pair(true, Change::Hide { first, forget });
+        }
+    }
+    check_pair(true, Change::Off);
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Change {
+    Original(Option<&'static str>),
+    Hide { first: bool, forget: bool },
+    Off,
+}
+
+impl Change {
+    fn projects(
+        self,
+        home: &std::path::Path,
+        slow: bool,
+    ) -> (Arc<ProjectContextService>, Sender<()>) {
+        let (photo, poster) = if matches!(self, Change::Hide { first: true, .. }) {
+            (KEYCAP, HERE)
+        } else {
+            (HERE, KEYCAP)
+        };
+        let index = [
+            (photo, "photo", PHOTO.to_owned()),
+            (poster, "poster", POSTER.to_owned()),
+        ];
+        let mut originals = index.clone();
+        for (id, _, text) in &mut originals {
+            if matches!(self, Change::Original(Some(other)) if *id == other) {
+                *text = "날짜는 정하지 않았다".into();
+            }
+        }
+        let (release, gate) = channel::<()>();
+        let gate = Mutex::new(gate);
+        let past = real_originals(home, projects, index, originals, move |id| {
+            if slow && id == poster {
+                let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(15));
+            }
+        });
+        (past, release)
+    }
+
+    fn after_first(self, past: &ProjectContextService) {
+        if matches!(self, Self::Original(_)) {
+            return;
+        }
+        let kept = past.list().unwrap().pieces;
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].piece.text, PHOTO);
+        match self {
+            Self::Hide { forget, .. } => hide_keycap(past, forget),
+            Self::Off => {
+                past.configure(ConfigureRequest {
+                    enabled: false,
+                    locked_projects: vec![],
+                })
+                .unwrap();
+            }
+            Self::Original(_) => unreachable!(),
+        }
+    }
+
+    fn check_sources(self, past: &ProjectContextService, last: &Said, slow: bool) {
+        let sources: Vec<_> = last.read_pieces.iter().map(|it| it.text.as_str()).collect();
+        match self {
+            Self::Original(None) => {
+                assert_eq!(sources, [PHOTO, POSTER]);
+                assert_eq!(past.list().unwrap().pieces.len(), 2);
+            }
+            Self::Original(Some(id)) => {
+                assert_eq!(past.list().unwrap().pieces.len(), 1);
+                if slow {
+                    assert_eq!(sources, [if id == HERE { POSTER } else { PHOTO }]);
+                } else {
+                    assert!(sources.is_empty());
+                }
+            }
+            Self::Hide { first, .. } => {
+                assert_eq!(sources, [if first { POSTER } else { PHOTO }], "{self:?}")
+            }
+            Self::Off => assert!(sources.is_empty()),
+        }
+    }
+}
+
+fn check_pair(slow: bool, change: Change) {
+    setup(|db, bot| {
+        let home = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("listen-original-{:x}", rand::random::<u64>()));
+        std::fs::create_dir(&home).unwrap();
+        let (past, release) = change.projects(&home, slow);
+        say(&db, "잉크병 사진과 잉크병 포스터는 언제 받지?");
+        reply_to_both(&bot);
+        let service = ListenService::new(db.clone(), bot.clone(), bot.clone());
+        let (done, later) = channel();
+        let done = Mutex::new(done);
+        let mut context = context(Some(past.clone()));
+        context.later = Arc::new(move || done.lock().unwrap().send(()).unwrap());
+        let drain = || {
+            service
+                .drain(
+                    &context,
+                    &AtomicBool::new(false),
+                    Duration::from_secs(1),
+                    || 2,
+                    || (),
+                )
+                .unwrap()
+        };
+        drain();
+        let first = akra(&db).0.remove(0);
+        change.after_first(&past);
+        drop(release);
+        if slow {
+            later.recv_timeout(Duration::from_secs(15)).unwrap();
+            assert!(!first.text.contains(BOTH), "{first:?}");
+            assert!(first.read_pieces.is_empty());
+        }
+        let rows = db.said(0).unwrap();
+        let complete = matches!(change, Change::Original(None));
+        let shown = rows.iter().filter(|it| it.text.contains(BOTH)).count();
+        assert_eq!(shown, usize::from(complete), "{change:?} {rows:?}");
+        let last = rows.last().unwrap();
+        if slow {
+            assert_eq!(last.question_number, Some(first.number));
+            assert!(last.answers.is_empty());
+        }
+        if !complete {
+            assert!(last.text.contains(LOCKED_NOTICE) || first.text.contains(LOCKED_NOTICE));
+        }
+        change.check_sources(&past, last, slow);
+        // 다음 물음은 확인이 끝난 답만 이어받는다. 앞의 질문은 다시 맡기지 않는다.
+        let next = last.number + 1;
+        say(&db, "그렇게 정한 이유도 알려 줘");
+        let again = if matches!(change, Change::Off) {
+            turn(&[next], "talk")
+        } else {
+            told(&[next], "talk", &[], "", json!([]))
+        };
+        *bot.outputs.lock().unwrap() = vec![json!([again])];
+        drain();
+        let inputs = bot.inputs.lock().unwrap();
+        assert_eq!(inputs.len(), 2);
+        let before = inputs[1]["before"]["akra"].as_str().unwrap_or_default();
+        assert_eq!(before.contains(BOTH), complete, "{before}");
+        drop((context, service, past));
+        let _ = std::fs::remove_dir_all(home);
+    });
 }
