@@ -89,6 +89,7 @@ fn a_quote_a_restriction_and_a_question_are_not_a_correction() {
         ("“아니, 그건 다른 프로젝트.”라고 했어요.", "skip"),
         ("그건 다른 프로젝트로 옮기지 마.", "skip"),
         ("그건 다른 프로젝트인가요?", "ask"),
+        ("그건 다른 프로젝트인가요?", "correct"),
         ("“아니, 그건 다른 프로젝트.”라고 했어요.", "correct"),
         ("그건 다른 프로젝트로 옮기지 마.", "correct"),
     ] {
@@ -132,4 +133,101 @@ fn a_no_in_a_separate_message_is_still_its_own_reply() {
         assert_eq!(answer.text.matches("고쳐 맡기기").count(), 1);
         assert!(view.works.is_empty() && repos.reads.lock().unwrap().is_empty());
     });
+}
+
+#[test]
+fn a_denied_project_is_not_a_target_for_the_next_pointer_or_confirmation() {
+    for action in ["ask", "plan", "correct"] {
+        for (next, same_batch) in [
+            ("거기에 검색을 넣어 줘.", true),
+            ("거기에 검색을 넣어 줘.", false),
+            ("네", false),
+        ] {
+            setup(|db, _| {
+                let (repos, ctx) = (Repos::default(), catalog());
+                let env = env(&repos, &ctx);
+                let bot = Splitter::new(move |input, n| {
+                    if n == 1 {
+                        let mut wish = turn(&input["messages"][0], "p2", "talk");
+                        wish["reply"] = json!("후기에 별점을 남기는 기능을 기획할까요?");
+                        return json!({"turns":[wish], "search":[]});
+                    }
+                    if n == 2 {
+                        assert!(input.get("before").is_some());
+                        assert_eq!(input["messages"][0]["previous"], "p2");
+                    } else {
+                        assert!(input.get("before").is_none());
+                    }
+                    let turns = input["messages"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|m| {
+                            let act = if m["text"] == "그 일은 다른 프로젝트." {
+                                action
+                            } else {
+                                "plan"
+                            };
+                            turn(m, "p2", act)
+                        })
+                        .collect::<Vec<_>>();
+                    json!({"turns":turns,"search":[]})
+                });
+                let service = ListenService::new(db.clone(), bot, Arc::new(Bot::default()));
+                let listen = || {
+                    assert!(
+                        service
+                            .hear_many(&env, &AtomicBool::new(false), Duration::from_secs(1))
+                            .unwrap()
+                    )
+                };
+                say(&db, "노랑 후기에 별점을 남기고 싶은데 지금은 글만 됩니다.");
+                listen();
+                say(&db, "그 일은 다른 프로젝트.");
+                if !same_batch {
+                    listen();
+                }
+                say(&db, next);
+                listen();
+                let view = db.many().unwrap().snapshot(0).unwrap();
+                assert_eq!(view.parts[1].state, PartState::Answered);
+                assert!(view.parts[1].project.is_none());
+                assert!(
+                    view.said[3 + usize::from(same_batch)]
+                        .text
+                        .contains("고쳐 맡기기")
+                );
+                assert!(view.works.is_empty() && repos.reads.lock().unwrap().is_empty());
+                assert!(db.many().unwrap().pending_pieces().unwrap().is_empty());
+            });
+        }
+    }
+}
+
+#[test]
+fn an_explicit_correction_after_a_prohibition_still_gets_confirmation() {
+    for (text, action) in [
+        (
+            "그건 여기서 하지 말고 다른 프로젝트로 고쳐 맡겨 줘.",
+            "correct",
+        ),
+        ("아니,그건 다른 프로젝트.", "ask"),
+    ] {
+        setup(|db, _| {
+            let (repos, ctx) = (Repos::default(), catalog());
+            let bot = Splitter::new(
+                move |input, _| json!({"turns":[turn(&input["messages"][0],"p2",action)],"search":[]}),
+            );
+            say(&db, text);
+            assert!(hear(&db, &bot, &env(&repos, &ctx)).unwrap());
+            let view = db.many().unwrap().snapshot(0).unwrap();
+            assert!(
+                view.said[1].text.contains("고쳐 맡기기"),
+                "{}",
+                view.said[1].text
+            );
+            assert!(view.parts[0].project.is_none() && view.parts[0].candidates.is_empty());
+            assert!(view.works.is_empty() && repos.reads.lock().unwrap().is_empty());
+        });
+    }
 }

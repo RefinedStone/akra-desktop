@@ -150,7 +150,8 @@ impl Hearing<'_> {
     /// 모델의 선택만으로는 저장소를 열지 않는다. 모호한 이름에 앞선 프로젝트나 폴더를 대입하지 않는다.
     fn target(&self, clause: &Clause, input: &Input, turn: &Turn) -> Option<&Project> {
         let id = turn.project.as_str();
-        if !input.includes(id) {
+        // 정정 안내에는 확정된 프로젝트가 없다. 다음 듣기에서 이 대상을 물려받지 않는다.
+        if turn.action == Action::Correct || !input.includes(id) {
             return None;
         }
         let grounded = match clause.named.as_slice() {

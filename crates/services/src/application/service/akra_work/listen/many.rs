@@ -311,7 +311,11 @@ impl ListenService {
                 }
             }
             // 앞 절이 불명확하면 그 전 대화로 거슬러 올라가지 않는다.
-            if clause.protected || !clause.named.is_empty() {
+            if clauses::corrects_project(&clause.part.text) || clauses::redirects(&clause.part.text)
+            {
+                // 아직 새 대상을 고르지 않았다. 같은 묶음의 다음 지시어로도 이전 프로젝트에 맡기지 않는다.
+                prior = None;
+            } else if clause.protected || !clause.named.is_empty() {
                 prior =
                     (!clause.protected && clause.named.len() == 1).then(|| clause.named[0].clone());
             } else if !clauses::points(&clause.part.text) {
