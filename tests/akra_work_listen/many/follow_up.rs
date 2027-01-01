@@ -224,6 +224,13 @@ fn a_yes_with_a_comma_and_an_explicit_request_is_one_confirmation() {
 fn an_asked_change_replaces_the_choice_and_refuses_a_late_button() {
     setup(|db, _| {
         let (repos, context) = (Repos::default(), catalog());
+        // 이름의 "언제"는 기획할 시점을 되묻는 말이 아니다.
+        {
+            let mut state = context.state.lock().unwrap();
+            let p = &mut state.listed.projects[1].project;
+            p.name = "언제나노랑".into();
+            p.aliases.push("노랑".into());
+        }
         let env = env(&repos, &context);
         let bot = Splitter::new(|input, n| {
             if n == 1 {
@@ -232,7 +239,10 @@ fn an_asked_change_replaces_the_choice_and_refuses_a_late_button() {
                 return answer;
             }
             assert_eq!(input["before"]["asked"], OTHER);
-            assert!(input["before"]["akra"].as_str().unwrap().contains("기획"));
+            assert_eq!(
+                input["before"]["akra"],
+                "언제나노랑에 이 변경을 기획할까요?"
+            );
             continue_plan(input, "p2")
         });
         let listener = service(&db, &bot);
@@ -413,6 +423,37 @@ fn a_matching_question_keeps_the_owner_on_both_passes_with_three_hundred_project
 }
 
 #[test]
+fn a_yes_accepts_a_direct_proposal_in_korean_or_english() {
+    for proposal in [
+        "별점 기능을 기획해 볼까요？",
+        "지금 기획을 시작할까요?",
+        "별점을 추가할까?",
+        "Shall I plan a rating feature?",
+        "Would you like me to plan it?",
+    ] {
+        setup(|db, _| {
+            let (repos, context) = (Repos::default(), catalog());
+            let env = env(&repos, &context);
+            let bot = Splitter::new(move |input, n| {
+                if n == 1 {
+                    let mut response = first(input, n);
+                    response["turns"][0]["reply"] = json!(proposal);
+                    return response;
+                }
+                continue_plan(input, "p1")
+            });
+            let listener = service(&db, &bot);
+            for text in [WISH, "네"] {
+                say(&db, text);
+                hear_next(&listener, &env);
+            }
+            assert_eq!(db.works().unwrap().len(), 1, "{proposal}");
+            assert_eq!(db.works().unwrap()[0].goal, format!("{WISH}\n네"));
+        });
+    }
+}
+
+#[test]
 fn a_yes_does_not_answer_two_questions_or_authorize_an_informational_reply() {
     for (text, reply) in [
         ("파랑 어디까지 됐어?".to_owned(), "기록 검색을 진행할까요?"),
@@ -422,6 +463,31 @@ fn a_yes_does_not_answer_two_questions_or_authorize_an_informational_reply() {
         ),
         ("파랑 어디까지 됐어?".to_owned(), ASK),
         (WISH.to_owned(), "기록 검색을 진행할까요?"),
+        (
+            WISH.to_owned(),
+            "기획을 시작하기 전에 관련 기록을 검색할까요?",
+        ),
+        (WISH.to_owned(), "기획을 시작한 날짜를 찾아볼까요?"),
+        (WISH.to_owned(), "기획을 시작하지 말까요?"),
+        (
+            WISH.to_owned(),
+            "별점을 추가할까요, 아니면 기록을 검색할까요?",
+        ),
+        (WISH.to_owned(), "기록을 검색할까요? 아니면 기획할까요?"),
+        (WISH.to_owned(), "기록 확인 또는 기획을 시작할까요?"),
+        (WISH.to_owned(), "먼저 기록을 찾아볼까요, 바로 기획할까요?"),
+        (WISH.to_owned(), "먼저 기록을 찾아볼까요,\n바로 기획할까요?"),
+        (WISH.to_owned(), "어떤 기능을 추가할까요?"),
+        (WISH.to_owned(), "별점을 어디에 넣을까요?"),
+        (
+            WISH.to_owned(),
+            "Shall I plan the feature. Should I check the records?",
+        ),
+        (
+            WISH.to_owned(),
+            "Would you like me to check how to plan this?",
+        ),
+        (WISH.to_owned(), "Shall I plan this or check the records?"),
         (format!("{WISH} 노랑에도 별점을 남기고 싶어요."), ASK),
     ] {
         setup(|db, _| {
@@ -443,7 +509,7 @@ fn a_yes_does_not_answer_two_questions_or_authorize_an_informational_reply() {
             hear_next(&listener, &env);
             say(&db, "네");
             hear_next(&listener, &env);
-            assert!(db.works().unwrap().is_empty());
+            assert!(db.works().unwrap().is_empty(), "{reply}");
             assert!(repos.reads.lock().unwrap().is_empty());
         });
     }
@@ -568,6 +634,14 @@ fn a_borrowed_source_is_rechecked_on_the_second_search_even_when_not_cited() {
 
 #[test]
 fn a_yes_cannot_pick_an_identical_option_of_a_different_work() {
+    for proposal in [ASK, "기록 검색을 진행할까요?"] {
+        for continues in [true, false] {
+            same_choice(proposal, continues);
+        }
+    }
+}
+
+fn same_choice(proposal: &'static str, continues: bool) {
     use akra_domain::domain::akra_work::QuestionOption;
     setup(|db, _| {
         let mut open = asking(1);
@@ -582,14 +656,17 @@ fn a_yes_cannot_pick_an_identical_option_of_a_different_work() {
         db.save(&mut open, WorkChange::default()).unwrap();
         let (repos, context) = (Repos::default(), catalog());
         let env = env(&repos, &context);
-        let bot = Splitter::new(|input, n| {
+        let bot = Splitter::new(move |input, n| {
             if n == 1 {
-                return first(input, n);
+                let mut response = first(input, n);
+                response["turns"][0]["reply"] = json!(proposal);
+                return response;
             }
             assert!(input.get("before").is_some());
             let mut reply = continue_plan(input, "p2");
             let turn = &mut reply["turns"][0];
             turn["action"] = json!("decide");
+            turn["continues"] = json!(continues);
             turn["workId"] = input["works"][0]["card"]["id"].clone();
             turn["answers"] = json!([{"decisionId":"choice-0","answer":"네"}]);
             reply
