@@ -56,7 +56,8 @@ export function useEngineSettingsRows(source?: EngineSettingsController): Settin
   }
   rows.push({ id: "engine-plan", group: "chat", label: t("engineSettings.plan"), hint: t("engineSettings.planHint"), control:
     <div className="engine-controls" data-testid="engine-plan">
-      {plan && <>
+      {ready && !settings?.on.includes("codex") && <span role="status">{t("engineSettings.codexRequired")}</span>}
+      {plan && settings?.on.includes("codex") && <>
         <select aria-label={t("engineSettings.model")} data-testid="engine-model" value={plan.model} disabled={!ready || catalog.phase !== "ready"}
           onChange={event => { const model = models.find(each => each.model === event.target.value)!; void source?.update({ plan: { model: model.model, effort: model.defaultEffort ?? model.efforts[0]!.value } }); }}>
           {!chosen && <option value={plan.model} disabled>{plan.model}</option>}
