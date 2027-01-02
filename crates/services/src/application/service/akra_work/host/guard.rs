@@ -11,6 +11,7 @@ use crate::domain::akra_work::{
     engine::Engine,
     watch::*,
 };
+use crate::domain::git_graph::is_git_commit_id;
 use crate::domain::project_context::SourceKind;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -110,6 +111,28 @@ fn scalar(text: &str, pointer: &str) -> Option<Value> {
     let doc = strict_json::parse(text)?;
     let v = doc.pointer(pointer)?;
     strict_json::supported_scalar(v).then(|| v.clone())
+}
+
+/// Old v1 rows may have adopted a value from ambiguous JSON. Do not use the
+/// last observation (or a relocated file) to reinterpret the immutable pass.
+fn baseline_matches(row: &Row, root: &str, code: &dyn AkraWorkCodePort) -> bool {
+    let check = row.watch.check();
+    let [source] = check.sources.as_slice() else {
+        return false;
+    };
+    check.method_version == "json-pointer-v1"
+        && check.id == format!("{}#{}", row.path, row.pointer)
+        && is_git_commit_id(&check.passed_commit)
+        && source.project == row.watch.target().project
+        && source.kind == SourceKind::File
+        && source.origin_ref == row.path
+        && source.tracking_ref == row.path
+        && source.origin_version == check.passed_commit
+        && valid_path(&row.path, &row.pointer)
+        && strict_json::supported_scalar(&row.expected)
+        && setting(code, root, &check.passed_commit, &row.path, &row.pointer).is_some_and(
+            |(commit, expected)| commit == check.passed_commit && expected == row.expected,
+        )
 }
 
 /// The marker remains even if the source moves back to its original path.
@@ -240,6 +263,7 @@ fn observe(
         .context("repository missing")?
         .workspace
         .0;
+    let baseline_valid = baseline_matches(row, root, code);
     let previous_resolved = resolved_path(row).map(str::to_owned);
     let path = previous_resolved
         .clone()
@@ -254,7 +278,7 @@ fn observe(
         let value = scalar(&located.file.text, &pointer)?;
         Some((located.file.commit, located.path, value))
     };
-    let found = current();
+    let found = baseline_valid.then(current).flatten();
     let head = found.as_ref().map(|v| v.0.clone());
     // Keep the last proven address on incomplete evidence, not its old value.
     let resolved = found
@@ -273,23 +297,47 @@ fn observe(
             .clone()
             .map_or(SourceVersion::Unknown, SourceVersion::Present),
     };
+    // Keep the original source identities on an unproven baseline. No new file
+    // content is sampled and no stale result becomes a reproduced failure.
+    let current_sources = if baseline_valid {
+        vec![source]
+    } else {
+        row.watch
+            .check()
+            .sources
+            .iter()
+            .map(|s| ObservedSource {
+                project: s.project.clone(),
+                kind: s.kind,
+                tracking_ref: s.tracking_ref.clone(),
+                resolved_ref: source.resolved_ref.clone(),
+                version: SourceVersion::Unknown,
+            })
+            .collect()
+    };
     let access = WatchAccess {
         target: t.clone(),
         decision: decision(w),
         policy_version: 1,
         readable_projects: vec![t.project.clone()],
         enabled: true,
-        cycle_enabled: dot.is_some() && !relocated,
-        allowed_dots: dot.filter(|_| !relocated).into_iter().collect(),
+        cycle_enabled: baseline_valid && dot.is_some() && !relocated,
+        allowed_dots: dot
+            .filter(|_| baseline_valid && !relocated)
+            .into_iter()
+            .collect(),
         current_head: head.clone(),
-        current_sources: vec![source],
+        current_sources,
         now,
     };
 
-    if relocated {
+    if !baseline_valid || relocated {
         row.repairs_left = 0;
         row.deadline = 0;
         row.dot = None;
+    }
+    if !row.watch.visible(&access) {
+        return Ok(access);
     }
     if row
         .watch
@@ -337,7 +385,7 @@ fn observe(
 
 fn reserve(w: &mut Work, row: &mut Row, access: &WatchAccess, once: bool) -> Result<()> {
     ensure!(
-        row.ci.is_none() && !has_relocated(row),
+        row.ci.is_none() && !has_relocated(row) && strict_json::supported_scalar(&row.expected),
         "check is notification-only"
     );
     let now = access.now;
@@ -439,6 +487,22 @@ pub(in crate::application::service::akra_work) fn authorized(
     if row.ci.is_some() || has_relocated(&row) {
         return false;
     }
+    if row.follow_up.as_ref() != Some(&chunk.id)
+        || row.failed
+        || row.deadline <= now
+        || dot.is_none()
+        || row.dot.as_deref() != dot
+        || row.watch.check().decision != decision(w)
+        || !target(w).is_ok_and(|t| &t == row.watch.target())
+        || !w.chunks.iter().all(|c| {
+            c.id == chunk.id || matches!(c.state, ChunkState::Merged | ChunkState::Dropped)
+        })
+        || !code
+            .zip(w.repository.as_ref())
+            .is_some_and(|(code, repository)| baseline_matches(&row, &repository.workspace.0, code))
+    {
+        return false;
+    }
     if chunk.state != ChunkState::Merged {
         let Some(repair) = row
             .watch
@@ -468,16 +532,7 @@ pub(in crate::application::service::akra_work) fn authorized(
             return false;
         }
     }
-    row.follow_up.as_ref() == Some(&chunk.id)
-        && !row.failed
-        && row.deadline > now
-        && dot.is_some()
-        && row.dot.as_deref() == dot
-        && row.watch.check().decision == decision(w)
-        && target(w).is_ok_and(|t| &t == row.watch.target())
-        && w.chunks.iter().all(|c| {
-            c.id == chunk.id || matches!(c.state, ChunkState::Merged | ChunkState::Dropped)
-        })
+    true
 }
 impl AkraWorkHost {
     fn watch_store(&self) -> Result<&dyn ManyProjectStore> {
@@ -875,7 +930,7 @@ impl AkraWorkHost {
         Ok(
             json!({"expected":r.expected,"observed":observed,"workId":w.id,"version":r.version,"status":status,"path":visible_path,"pointer":r.pointer,
             "baseline":r.watch.check().passed_commit,"commit":r.last_commit,"checkedAt":r.checked_at,
-            "repairsLeft":r.repairs_left,"deadline":r.deadline,"ready":dot.is_some() && !has_relocated(&r)}),
+            "repairsLeft":r.repairs_left,"deadline":r.deadline,"ready":!access.allowed_dots.is_empty()}),
         )
     }
 
