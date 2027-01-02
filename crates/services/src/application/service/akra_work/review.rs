@@ -490,8 +490,8 @@ impl ReviewService<'_> {
         Ok(ReviewOutcome::Next(action))
     }
 
-    /// Only the live owner of a *definitely refused* merge may release its
-    /// intent. Read the latest Work so unrelated edits are not lost; the CAS
+    /// Only the live owner of a *definitely unmerged* intent may release it.
+    /// Read the latest Work so unrelated edits are not lost; the CAS
     /// also protects each read of the attempt and receipt below.
     fn release_refused_merge(
         &self,
@@ -642,13 +642,16 @@ impl ReviewService<'_> {
         // A person can stop the work while the merge reservation is being
         // recorded. Do not use the pre-stop copy as dispatch authority.
         let allowed = self.allowed(&current.work, now(), cancel, &authority);
-        let latest = self
-            .specialist
-            .ledger
-            .work(request.work_id)?
-            .context("akra_work_missing")?;
-        if latest.stage == WorkStage::Stopped {
-            return Ok(ReviewOutcome::Next(Next::Ignore));
+        match self.specialist.ledger.work(request.work_id) {
+            Ok(Some(latest)) if latest.stage != WorkStage::Stopped => {}
+            Ok(_) => return Ok(ReviewOutcome::Next(Next::Ignore)),
+            Err(error) => {
+                // No GitHub merge call has been attempted. Do not leave a
+                // definitely unsent intent looking like a lost merge reply.
+                tracing::warn!(%error, "merge reservation preflight read failed before dispatch");
+                self.release_refused_merge(&current, &review, receipt)?;
+                return Ok(ReviewOutcome::Next(Next::Ignore));
+            }
         }
         let still_current = || {
             // The GitHub adapter may spend time checking remote facts after

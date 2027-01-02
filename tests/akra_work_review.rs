@@ -95,6 +95,8 @@ struct Fake<'a> {
     cancel: AtomicBool,
     change_after_send: AtomicBool,
     fail_next_work_read: AtomicBool,
+    fail_first_read_after_reserve: AtomicBool,
+    merge_if_calls: AtomicUsize,
     change_before_release: AtomicBool,
     authority: AtomicBool,
     expire_on_authority: AtomicBool,
@@ -154,6 +156,7 @@ impl GithubPullRequestPort for Fake<'_> {
         r: &GithubPullRequestMergeRequest,
         allowed: &dyn Fn() -> bool,
     ) -> Result<GithubPullRequestMergeOutcome, Error> {
+        self.merge_if_calls.fetch_add(1, Ordering::Relaxed);
         // Model the production adapter's network checks before its final send.
         match self.before_merge.lock().unwrap().take() {
             Some(MergeBoundaryChange::AuthorityRevoked) => {
@@ -320,6 +323,8 @@ fn scenario(
         cancel: AtomicBool::new(false),
         change_after_send: AtomicBool::new(false),
         fail_next_work_read: AtomicBool::new(false),
+        fail_first_read_after_reserve: AtomicBool::new(false),
+        merge_if_calls: AtomicUsize::new(0),
         change_before_release: AtomicBool::new(false),
         authority: AtomicBool::new(true),
         expire_on_authority: AtomicBool::new(false),
@@ -348,6 +353,7 @@ fn scenario(
 struct FaultyLedger<'a> {
     db: &'a SqliteAkraWorkStore,
     fail_next_work_read: &'a AtomicBool,
+    fail_first_read_after_reserve: &'a AtomicBool,
     change_before_release: &'a AtomicBool,
 }
 
@@ -389,7 +395,18 @@ impl AkraWorkStorePort for FaultyLedger<'_> {
             latest.budget.sends_left += 1;
             self.db.save(&mut latest, WorkChange::default())?;
         }
-        self.db.save(work, change)
+        self.db.save(work, change)?;
+        if change
+            .attempts
+            .iter()
+            .any(|a| a.role == Role::Review && a.state == AttemptState::Looking)
+            && self
+                .fail_first_read_after_reserve
+                .swap(false, Ordering::Relaxed)
+        {
+            self.fail_next_work_read.store(true, Ordering::Relaxed);
+        }
+        Ok(())
     }
     fn save_and_say(&self, work: &mut Work, attempts: &[Attempt], said: &Said) -> StoreResult<u64> {
         self.db.save_and_say(work, attempts, said)
@@ -400,6 +417,7 @@ fn run(fake: &Fake<'_>, db: &SqliteAkraWorkStore, enabled: bool) -> ReviewOutcom
     let ledger = FaultyLedger {
         db,
         fail_next_work_read: &fake.fail_next_work_read,
+        fail_first_read_after_reserve: &fake.fail_first_read_after_reserve,
         change_before_release: &fake.change_before_release,
     };
     let policy = ReviewPolicy {
@@ -521,6 +539,33 @@ fn refused_merge_releases_only_its_own_reservation_using_the_latest_work() {
                 ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
             );
             assert_eq!(run(f, db, true), ReviewOutcome::Next(Next::Wait));
+            assert_eq!(f.sent.lock().unwrap().len(), 1);
+            assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+        },
+    );
+}
+
+#[test]
+fn first_read_after_merge_reservation_failure_never_calls_the_merge_api_and_releases() {
+    scenario(
+        |_| {},
+        false,
+        4,
+        |f, db| {
+            f.fail_first_read_after_reserve
+                .store(true, Ordering::Relaxed);
+            assert_eq!(run(f, db, true), ReviewOutcome::Next(Next::Ignore));
+            assert_eq!(f.merge_if_calls.load(Ordering::Relaxed), 0);
+            assert!(f.sent.lock().unwrap().is_empty());
+            assert_eq!(f.review().state, AttemptState::Passed);
+            assert_eq!(db.receipts("w-1").unwrap().len(), 1);
+            assert_eq!(
+                run(f, db, true),
+                ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
+            );
+            assert_eq!(f.review().state, AttemptState::Looking);
+            assert_eq!(run(f, db, true), ReviewOutcome::Next(Next::Wait));
+            assert_eq!(f.merge_if_calls.load(Ordering::Relaxed), 1);
             assert_eq!(f.sent.lock().unwrap().len(), 1);
             assert_eq!(f.calls.load(Ordering::Relaxed), 1);
         },
