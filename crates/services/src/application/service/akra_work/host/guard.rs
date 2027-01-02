@@ -22,6 +22,7 @@ pub(in crate::application::service::akra_work) mod dispatch;
 #[cfg(test)]
 mod moves_tests;
 mod patch;
+mod strict_json;
 pub(in crate::application::service::akra_work) use patch::within_scope;
 const DAY: i64 = 86_400_000;
 const WEEK: i64 = 7 * DAY;
@@ -106,18 +107,9 @@ fn setting(
 }
 
 fn scalar(text: &str, pointer: &str) -> Option<Value> {
-    let doc: Value = serde_json::from_str(text).ok()?;
+    let doc = strict_json::parse(text)?;
     let v = doc.pointer(pointer)?;
-    if !matches!(v, Value::Bool(_) | Value::Number(_))
-        && !v.as_str().is_some_and(|s| {
-            s.len() <= 60
-                && s.bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-        })
-    {
-        return None;
-    }
-    Some(v.clone())
+    strict_json::supported_scalar(v).then(|| v.clone())
 }
 
 /// The marker remains even if the source moves back to its original path.
