@@ -336,6 +336,7 @@ impl ReviewService<'_> {
             }
             match self.specialist.run(
                 SpecialistRequest {
+                    settings: self.settings,
                     work_id: request.work_id,
                     attempt_id: &id,
                     input,
@@ -349,6 +350,9 @@ impl ReviewService<'_> {
                     receipt
                 }
                 Err(error) => {
+                    if error.is::<super::DispatchDeferred>() {
+                        return Err(error);
+                    }
                     return self.failed_review(
                         &request,
                         &id,

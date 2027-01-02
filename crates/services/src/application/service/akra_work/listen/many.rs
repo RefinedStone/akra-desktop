@@ -146,8 +146,12 @@ impl Hearing<'_> {
                     .question
                     .as_ref()
                     .is_some_and(|q| q.may_send(b, self.env.context))
-            }) || !self.allowed(listener)?
+            }) || !self.env.current(self.locks)
             {
+                return Ok(None);
+            }
+            let current = listener.settings.try_load()?;
+            if !current.allows(Engine::Codex, None) || self.cancel.load(Ordering::Acquire) {
                 return Ok(None);
             }
             let raw = listener.bot.read(
@@ -155,7 +159,9 @@ impl Hearing<'_> {
                     instructions: &instructions,
                     data: &data,
                     output_schema: before::schema(schema(), input.before.is_some()),
-                    model: None,
+                    model: current
+                        .stages
+                        .get(&crate::domain::akra_work::attempt::Role::Read),
                 },
                 self.cancel,
                 self.timeout,

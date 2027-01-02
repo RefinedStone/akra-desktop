@@ -43,7 +43,8 @@ impl ListenService {
             Ok(!enabled || hearing.cancel.load(Ordering::Relaxed))
         };
         let ready = batch.check_sources(port);
-        if stopped()? {
+        let current = self.settings.try_load()?;
+        if !current.allows(Engine::Codex, None) || hearing.cancel.load(Ordering::Acquire) {
             return Ok(QuoteCheck::Stopped);
         }
         if !ready {
@@ -54,7 +55,9 @@ impl ListenService {
                 instructions: &(super::instructions(super::super::INSTRUCTIONS) + AGAIN),
                 data,
                 output_schema: answer_schema(true, false, false),
-                model: None,
+                model: current
+                    .stages
+                    .get(&crate::domain::akra_work::attempt::Role::Read),
             },
             hearing.cancel,
             hearing.timeout,

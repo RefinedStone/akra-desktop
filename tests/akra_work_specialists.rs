@@ -9,14 +9,14 @@ use std::time::Duration;
 use akra_domain::domain::akra_work::attempt::{
     Attempt, AttemptState, Receipt, ReceiptResult, ReceiptTarget, Role,
 };
-use akra_domain::domain::akra_work::engine::ModelChoice;
+use akra_domain::domain::akra_work::engine::{EngineSettings, ModelChoice};
 use akra_domain::domain::akra_work::{ChunkState, Said, Work, WorkStage};
 use akra_outbound::adapter::outbound::app_server::codex_thread::CodexThreadFixture;
 use akra_ports::application::port::outbound::akra_work_bot_port::{
     AkraWorkBotPort, AkraWorkBotRequest,
 };
 use akra_ports::application::port::outbound::akra_work_store_port::{
-    AkraWorkStoreError as Error, AkraWorkStorePort, WorkChange,
+    AkraWorkStoreError as Error, AkraWorkStorePort, EngineSettingsPort, WorkChange,
 };
 use akra_services::application::service::akra_work::{
     SpecialistInput, SpecialistRequest, SpecialistService,
@@ -34,6 +34,7 @@ struct Snapshot {
 }
 
 struct Ledger {
+    settings: Settings,
     work: Work,
     attempt: Attempt,
     saved: Mutex<Option<Snapshot>>,
@@ -105,6 +106,16 @@ impl AkraWorkStorePort for Ledger {
     }
 }
 
+struct Settings(EngineSettings);
+impl EngineSettingsPort for Settings {
+    fn load(&self) -> EngineSettings {
+        self.0.clone()
+    }
+    fn save(&self, _: &EngineSettings) -> anyhow::Result<()> {
+        unreachable!()
+    }
+}
+
 impl Ledger {
     fn snapshot(&self) -> Snapshot {
         self.saved
@@ -139,6 +150,7 @@ impl Ledger {
         Self {
             work,
             attempt,
+            settings: Settings(EngineSettings::default()),
             saved: Mutex::default(),
             concurrent: None,
             conflicts: AtomicUsize::new(0),
@@ -182,6 +194,7 @@ impl Ledger {
         }
         .run(
             SpecialistRequest {
+                settings: &self.settings,
                 work_id: &self.work.id,
                 attempt_id: &self.attempt.id,
                 input,
@@ -231,16 +244,115 @@ fn answer(role: Role) -> Value {
 }
 
 #[test]
+fn revoked_permission_prevents_an_already_reserved_turn() {
+    let fixture = CodexThreadFixture::new("specialist");
+    let ledger = Ledger::new(Role::Read);
+    let mut settings = EngineSettings::default();
+    settings.on.clear();
+    settings
+        .stages
+        .insert(Role::Read, ledger.attempt.model.clone().unwrap());
+    let error = SpecialistService {
+        dots: None,
+        check_project: None,
+        ledger: &ledger,
+        bot: &fixture.backend(),
+    }
+    .run(
+        SpecialistRequest {
+            settings: &Settings(settings),
+            work_id: &ledger.work.id,
+            attempt_id: &ledger.attempt.id,
+            input: SpecialistInput::Read { dot_text: RAW },
+            models: &[],
+        },
+        &AtomicBool::new(false),
+        Duration::from_secs(10),
+    )
+    .unwrap_err();
+    assert_eq!(error.to_string(), "akra_codex_disabled");
+    assert!(fixture.calls().is_empty());
+    assert!(ledger.snapshot().receipt.is_none());
+    assert_eq!(ledger.snapshot().attempt.state, AttemptState::Deferred);
+    assert_eq!(ledger.snapshot().work.budget, ledger.work.budget);
+}
+
+#[test]
+fn exploration_and_research_send_their_own_model_and_effort() {
+    for stage in [Role::Explore, Role::Research] {
+        let fixture = CodexThreadFixture::new("specialist");
+        let mut ledger = Ledger::new(if stage == Role::Explore {
+            Role::Explore
+        } else {
+            Role::Plan
+        });
+        let mut settings = EngineSettings::default();
+        let choice = ModelChoice {
+            model: format!("model-{stage:?}"),
+            effort: "medium".into(),
+        };
+        settings.stages.insert(stage, choice.clone());
+        let paths = ["src/review.ts".to_owned()];
+        let input = if stage == Role::Explore {
+            fixture.set_specialist_answer(
+                &json!({"result":"done","line":"고름","artifact":{"paths":paths}}),
+            );
+            SpecialistInput::Explore { paths: &paths }
+        } else {
+            let question = &mut ledger.work.decisions[0];
+            question.by = akra_domain::domain::akra_work::DecidedBy::Research;
+            question.answer = None;
+            fixture.set_specialist_answer(&answer(Role::Plan));
+            SpecialistInput::Plan {
+                facts: &[],
+                unread: &paths,
+                returned: &[],
+            }
+        };
+        // Inspect the wire request independently of artifact acceptance.
+        let _result = SpecialistService {
+            dots: None,
+            check_project: None,
+            ledger: &ledger,
+            bot: &fixture.backend(),
+        }
+        .run(
+            SpecialistRequest {
+                settings: &Settings(settings),
+                work_id: &ledger.work.id,
+                attempt_id: &ledger.attempt.id,
+                input,
+                models: &[],
+            },
+            &AtomicBool::new(false),
+            Duration::from_secs(10),
+        );
+        let (thread, turn) = fixture.specialist_params();
+        assert_eq!(thread["model"], choice.model);
+        assert_eq!(turn["effort"], choice.effort);
+    }
+}
+
+#[test]
 fn each_specialist_leaves_an_artifact_and_returns_only_the_bound_receipt() {
     for role in ROLES {
         let fixture = CodexThreadFixture::new("specialist");
-        let ledger = Ledger::new(role);
+        let mut ledger = Ledger::new(role);
         fixture.set_specialist_answer(&answer(role));
         let models = [ledger.attempt.model.clone().unwrap()];
+        let choice = ModelChoice {
+            model: format!("new-{role:?}"),
+            effort: "medium".into(),
+        };
+        if role == Role::Plan {
+            ledger.settings.0.plan = Some(choice.clone());
+        } else {
+            ledger.settings.0.stages.insert(role, choice.clone());
+        }
         let receipt = ledger.run(&fixture, &models).unwrap();
         let (thread, turn) = fixture.specialist_params();
-        assert_eq!(thread["model"], models[0].model);
-        assert_eq!(turn["effort"], models[0].effort);
+        assert_eq!(thread["model"], choice.model);
+        assert_eq!(turn["effort"], choice.effort);
         assert_eq!(turn["outputSchema"]["additionalProperties"], false);
         assert!(turn["outputSchema"]["properties"]["artifact"].is_object());
         let data: Value = serde_json::from_str(turn["input"][0]["text"].as_str().unwrap()).unwrap();
@@ -358,7 +470,7 @@ fn malformed_oversized_and_interrupted_turns_never_save_partial_results() {
 }
 
 #[test]
-fn reviews_use_new_isolated_threads_and_unknown_efforts_fall_back_as_a_pair() {
+fn automatic_reviews_use_fresh_threads_and_ignore_reserved_models_and_builder_efforts() {
     let fixture = CodexThreadFixture::new("specialist");
     fixture.set_specialist_answer(&answer(Role::Review));
     let mut dirs = Vec::new();

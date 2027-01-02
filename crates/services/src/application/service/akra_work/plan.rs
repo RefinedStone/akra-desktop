@@ -78,6 +78,27 @@ impl PlanService<'_> {
                     return self.ask(&now, Some(SPENT.into()));
                 }
                 // 같은 시도에 이미 횟수를 썼다. 다시 자리를 얻기 전에는 코드도 읽지 않는다.
+                // A borrowed snapshot is immutable under its old attempt id.
+                // Transfer the prepaid turn (not a failed-model retry) to a fresh
+                // id if preparation had already persisted a lend before dispatch.
+                if let Some(context) = context
+                    && !context
+                        .lends(std::slice::from_ref(&last.id))?
+                        .lends
+                        .is_empty()
+                {
+                    let next = reserved(
+                        &now.work,
+                        &now,
+                        last.role,
+                        last.model.clone(),
+                        last.started_at,
+                    );
+                    return self.save(
+                        &mut now.work.clone(),
+                        &[closed(last, AttemptState::Dropped), next],
+                    );
+                }
                 let mut pending = last.clone();
                 pending.state = AttemptState::Sending;
                 self.save(&mut now.work.clone(), &[pending])
@@ -176,14 +197,13 @@ impl PlanService<'_> {
                 }
             }
         };
-        // 설정이 저장할 때 목록에 있는지 본 것이다. 쪼개기에는 고른 것이 없다: 조각을 만들 모델은 봇이 정하지 않는다.
-        let models: Vec<ModelChoice> = attempt.model.clone().into_iter().collect();
         let contextual = matches!(&input, SpecialistInput::PlanWithContext { .. });
         let request = SpecialistRequest {
+            settings: self.settings,
             work_id: &work.id,
             attempt_id: &attempt.id,
             input,
-            models: &models,
+            models: &[],
         };
         let seen = unclean.shows().cloned().collect();
         let Err(error) = self
@@ -192,6 +212,9 @@ impl PlanService<'_> {
         else {
             return Ok(Step::Moved);
         };
+        if error.is::<super::DispatchDeferred>() {
+            return Err(error);
+        }
         let latest = read(self.ledger(), &work.id)?;
         let stored = latest.attempts.iter().find(|it| it.id == attempt.id);
         let stored = stored.context("akra_attempt_missing")?;
