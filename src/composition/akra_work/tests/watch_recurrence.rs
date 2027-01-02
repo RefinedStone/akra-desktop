@@ -18,12 +18,27 @@ use crate::domain::akra_work::{
     watch::*,
 };
 use crate::domain::project_context::SourceKind;
+use tokio::sync::Notify;
 
 const WATCH_DAY: i64 = 86_400_000;
 
 struct Projects {
     key: ProjectKey,
     repo: WorkRepository,
+    resolutions: AtomicUsize,
+    resolved: Notify,
+}
+
+impl Projects {
+    async fn wait_for_next_resolution(&self, previous: usize) {
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while self.resolutions.load(Ordering::SeqCst) <= previous {
+                self.resolved.notified().await;
+            }
+        })
+        .await
+        .expect("the restarted work cycle must actually resolve its project");
+    }
 }
 impl AkraWorkProjectPort for Projects {
     fn lock_changes(&self) -> u64 {
@@ -46,6 +61,8 @@ impl AkraWorkProjectPort for Projects {
         if let Some(expected) = expected {
             assert_eq!(expected, &self.repo);
         }
+        self.resolutions.fetch_add(1, Ordering::SeqCst);
+        self.resolved.notify_one();
         Ok(("sample/booking".into(), self.repo.clone()))
     }
 }
@@ -372,7 +389,12 @@ fn scenario(include_receipt: bool) -> Scenario {
     world.context = Some(context.context());
     world.restart();
     let (original, before, receipt) = seed(&world, key.clone(), repo.clone(), include_receipt);
-    let projects = Arc::new(Projects { key, repo });
+    let projects = Arc::new(Projects {
+        key,
+        repo,
+        resolutions: AtomicUsize::new(0),
+        resolved: Notify::new(),
+    });
     let code = Arc::new(Code(Mutex::new('d')));
     attach(&world, projects.clone(), code.clone());
     Scenario {
@@ -386,7 +408,29 @@ fn scenario(include_receipt: bool) -> Scenario {
     }
 }
 
-#[tokio::test]
+#[derive(Clone, Debug, PartialEq)]
+struct DurableRepair {
+    work: Work,
+    row: WatchRecord,
+    attempts: Vec<Attempt>,
+    receipts: Vec<Receipt>,
+    requests: Vec<String>,
+}
+
+impl DurableRepair {
+    fn read(world: &World, id: &str) -> Self {
+        let ledger = world.ledger();
+        Self {
+            work: ledger.work(id).unwrap().unwrap(),
+            row: ledger.many().unwrap().watches().unwrap().pop().unwrap(),
+            attempts: ledger.attempts(Some(id)).unwrap(),
+            receipts: ledger.receipts(id).unwrap(),
+            requests: world.dots.sends.lock().unwrap().clone(),
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn external_pass_releases_only_the_terminal_old_link_then_new_failure_sends_once_after_restart()
  {
     let Scenario {
@@ -398,6 +442,9 @@ async fn external_pass_releases_only_the_terminal_old_link_then_new_failure_send
         projects,
         code,
     } = scenario(true);
+    let old_attempts = world.ledger().attempts(Some(&original.id)).unwrap();
+    let old_receipts = world.ledger().receipts(&original.id).unwrap();
+    assert_eq!(old_receipts, [receipt]);
     let cards = list(&world).await;
     assert_eq!(
         cards[0]["status"], "external",
@@ -418,6 +465,7 @@ async fn external_pass_releases_only_the_terminal_old_link_then_new_failure_send
     );
     assert_eq!(passed.repairs_left, 1);
     assert_eq!(passed.deadline, before.deadline);
+    assert_eq!(passed.dot, before.dot);
     assert_eq!(passed.adoption_version, before.adoption_version);
     assert_eq!(world.work_of(&original.id), original);
     assert_eq!(world.dots.sends(), 0);
@@ -430,28 +478,27 @@ async fn external_pass_releases_only_the_terminal_old_link_then_new_failure_send
     *code.0.lock().unwrap() = 'e';
     let _ = list(&world).await;
     // The list persists the fresh regression and signals the background guard.
-    let sent = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while world.dots.sends() != 1 {
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
+    cycle::soon(|| {
+        world
+            .ledger()
+            .attempts(Some(&original.id))
+            .unwrap()
+            .iter()
+            .any(|a| {
+                a.role == Role::Build
+                    && !old_attempts.iter().any(|old| old.id == a.id)
+                    && a.throw
+                        .as_ref()
+                        .is_some_and(|t| t.messages.iter().any(|m| m.sent.is_some()))
+            })
     })
     .await;
-    assert!(
-        sent.is_ok(),
-        "one fake dispatch: {:?}; work={:?}; attempts={:?}; watch={:?}",
-        world.dots.sends(),
-        world.work_of(&original.id),
-        world.ledger().attempts(Some(&original.id)).unwrap(),
-        world.ledger().many().unwrap().watches().unwrap()
-    );
-    let row = world
-        .ledger()
-        .many()
-        .unwrap()
-        .watches()
-        .unwrap()
-        .pop()
-        .unwrap();
+    assert_eq!(list(&world).await[0]["status"], "sent");
+    // Wait for the first real host cycle to finish its ledger writes before
+    // capturing the exact state that the second startup must preserve.
+    world.stop().await;
+    let sent = DurableRepair::read(&world, &original.id);
+    let row = &sent.row;
     let id = row.follow_up.as_ref().unwrap().clone();
     assert_ne!(id, archived.repair.as_ref().unwrap().request_id);
     assert_ne!(row.watch.problem().unwrap().id, archived.id);
@@ -459,29 +506,48 @@ async fn external_pass_releases_only_the_terminal_old_link_then_new_failure_send
     assert_eq!(row.adoption_version, before.adoption_version);
     assert_eq!(row.repairs_left, 0);
     assert_eq!(row.deadline, before.deadline);
-    let work = world.work_of(&original.id);
+    assert_eq!(row.dot, before.dot);
+    let work = &sent.work;
     assert_eq!(work.chunks.len(), 2);
     assert_eq!(work.chunks[0], original.chunks[0]);
     assert!(work.budget.sends_left <= original.budget.sends_left);
-    assert!(
-        world
-            .ledger()
-            .receipts(&original.id)
-            .unwrap()
-            .starts_with(&[receipt])
-    );
-    assert_ne!(list(&world).await[0]["status"], "merged");
-    world.stop().await;
+    assert_eq!(work.budget.until, original.budget.until);
+    assert_eq!(sent.receipts, old_receipts);
+    assert_eq!(sent.attempts.len(), old_attempts.len() + 1);
+    assert!(sent.attempts.starts_with(&old_attempts));
+    let builder = sent.attempts.last().unwrap();
+    assert_eq!(builder.chunk_id.as_ref(), Some(&id));
+    assert_eq!(builder.state, AttemptState::Thrown);
+    assert_eq!(work.chunks[1].attempt_id.as_ref(), Some(&builder.id));
+    assert_eq!(work.chunks[1].state, ChunkState::Building);
+    let message = &builder.throw.as_ref().unwrap().messages[0];
+    assert_eq!(builder.throw.as_ref().unwrap().messages.len(), 1);
+    assert_eq!(message.kind, MessageKind::First);
+    assert!(message.sent.as_ref().is_some_and(|m| m.service_time));
+    assert_eq!(sent.requests, [message.request_id.clone()]);
+
+    let previous = projects.resolutions.load(Ordering::SeqCst);
     world.restart();
-    attach(&world, projects, code);
-    let _ = list(&world).await;
-    assert_eq!(world.dots.sends(), 1);
+    // Advance the injected clock past the durable one-minute send gap, but
+    // before the first five-minute unanswered-message deadline. Startup's
+    // cycle is immediately eligible to send if it mistakenly replays.
+    world.clock.fetch_add(2 * MINUTE, Ordering::SeqCst);
+    let elapsed = world.clock.load(Ordering::SeqCst) - message.sent.as_ref().unwrap().at;
+    assert!(elapsed > MINUTE && elapsed < 5 * MINUTE);
+    attach(&world, projects.clone(), code);
+    projects.wait_for_next_resolution(previous).await;
+    assert_eq!(list(&world).await[0]["status"], "sent");
+    world.stop().await;
+    let after = DurableRepair::read(&world, &original.id);
     assert_eq!(
-        world.ledger().many().unwrap().watches().unwrap()[0]
-            .follow_up
-            .as_deref(),
-        Some(id.as_str())
+        after, sent,
+        "eligible restarted cycle must preserve the entire durable repair"
     );
+    // Negative oracle: even a duplicate with the same request ID and an
+    // otherwise identical ledger cannot pass the full comparison.
+    let mut duplicate = after.clone();
+    duplicate.requests.push(message.request_id.clone());
+    assert_ne!(duplicate, sent);
 }
 
 #[tokio::test]
