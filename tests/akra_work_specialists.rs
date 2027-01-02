@@ -613,6 +613,7 @@ fn plan_and_integrated_reviews_bind_their_own_targets() {
                 },
                 ReceiptTarget::Integrated {
                     sha: "dev-sha".into(),
+                    repair_proof: None,
                 },
             )
         } else {

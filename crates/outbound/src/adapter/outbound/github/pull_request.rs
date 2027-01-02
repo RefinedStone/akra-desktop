@@ -297,7 +297,7 @@ impl GithubPullRequestAdapter {
             return GithubPullRequestMergeOutcome::Unknown;
         };
         if pull_request.head_sha == request.expected_head_sha {
-            GithubPullRequestMergeOutcome::Merged { merge_sha }
+            GithubPullRequestMergeOutcome::Reconciled { merge_sha }
         } else {
             GithubPullRequestMergeOutcome::AlreadyMerged {
                 head_sha: pull_request.head_sha,

@@ -149,9 +149,10 @@ pub(super) fn record(
                 ReviewPull { pull, .. } => Some(ReceiptTarget::Pull {
                     pull: (*pull).clone(),
                 }),
-                ReviewIntegrated { sha, .. } => {
-                    Some(ReceiptTarget::Integrated { sha: (*sha).into() })
-                }
+                ReviewIntegrated { sha, .. } => Some(ReceiptTarget::Integrated {
+                    sha: (*sha).into(),
+                    repair_proof: None,
+                }),
                 _ => {
                     // An unverified claim cannot get through in the summary either.
                     line = format!("출처가 있는 사실 {}개", attempt.findings.len());

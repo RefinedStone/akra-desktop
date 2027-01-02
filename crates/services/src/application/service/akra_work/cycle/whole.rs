@@ -145,7 +145,10 @@ impl CycleService<'_> {
         if let Some(why) = self.halted(work) {
             return Ok(Act::Ask(why.into()));
         }
-        let target = ReceiptTarget::Integrated { sha: sha.into() };
+        let target = ReceiptTarget::Integrated {
+            sha: sha.into(),
+            repair_proof: None,
+        };
         let progress = Progress {
             now: (self.now)(),
             target: Some(&target),
