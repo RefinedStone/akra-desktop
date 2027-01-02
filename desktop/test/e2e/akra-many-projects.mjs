@@ -571,12 +571,16 @@ async function switches(s) {
   for (const context of [false, true]) {
     for (const cycle of [false, true]) {
       for (const many of context ? [false] : [false, true]) {
+        const opening = s.events.length;
         const result = await boot(s, { many, cycle });
         assert.equal(result.projects, undefined);
         const ui = await connect(s);
         await ui.at("akra-project").waitFor();
         assert.equal(await ui.at("akra-workspace").getAttribute("data-many"), null);
+        // 단계별 설정은 화면에 값을 그린 뒤에도 dot 목록을 읽는다. 그 응답까지가 창을 연 구간이다.
+        await until(s, () => s.events[opening]?.reply !== undefined, "engine settings lookup on open");
         const mark = s.events.length;
+        assert.deepEqual(s.events.slice(opening, mark).map(e => e.method), ["dot.list"], "only the initial dot lookup");
         const text = "솔방울과 은하수는 어디까지 됐어? " + (s.spoken.length + 1) + "번째 확인이야.";
         await send(ui, text);
         const state = await until(s, async () => {
