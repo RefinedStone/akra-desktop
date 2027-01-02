@@ -330,7 +330,7 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
   const pieces = contextProject !== undefined && source.context && <ContextList projectId={contextProject} context={context} source={source.context} open={openSource} />;
   const hasPanel = many ? !!snapshot.projects?.length || snapshot.works.some(v => !v.work.projectId) : sheet || pieces;
   return <section className={map && !many ? "akra-workspace akra-map" : hasPanel ? "akra-workspace" : "akra-workspace akra-alone"}
-    ref={surface} data-many={many || undefined} data-panel-collapsed={many && hasPanel && !panelOpen || undefined} data-testid="akra-workspace">
+    ref={surface} data-narrow={narrow || undefined} data-many={many || undefined} data-panel-collapsed={many && hasPanel && !panelOpen || undefined} data-testid="akra-workspace">
     <section className="akra-column akra-talk" aria-label={t("akra.conversation")}>
       <div className="akra-head"><h2>{t("akra.name")}</h2>
         {many ? <span className="akra-grow" /> : <div className="home-pickers" data-testid="akra-project">{picker}</div>}

@@ -61,8 +61,8 @@ function WorkSummary({ view, project, context, stage, dots, selected, select }: 
   const progress = chunkProgress(view);
   const checking = view.work.chunks.filter(c => c.state === "checking" && c.pull && !hidesText(context, view, c.id));
   const pending = checking.find(c => view.work.questions.some(q => !q.decisionId && q.id.startsWith(`${view.work.id}/cycle/${c.id}/`)));
-  const waiting = !!pending || awaitingPullReview(view, context);
-  const lead = waiting ? pending ?? checking[0] : undefined;
+  const waiting = !pending && awaitingPullReview(view, context);
+  const lead = pending ?? (waiting ? checking[0] : undefined);
   const summarize = pulls.length > 2;
   const current = new Set(checking.map(c => c.pull!.number));
   const shown = summarize ? pulls.filter(number => current.has(number)) : pulls;
@@ -71,12 +71,12 @@ function WorkSummary({ view, project, context, stage, dots, selected, select }: 
   return <li className="akra-focus-work" data-testid="akra-focus-work">
     <button type="button" className="akra-focus-open" aria-pressed={selected} onClick={select}>
       <span className="akra-focus-title" title={workTitle(view, project)}>{lead ? shortLabel(lead.title) : workTitle(view, project)}</span>
-      <span className="akra-state" data-testid={waiting ? "akra-focus-review-wait" : undefined}>{exhausted ? t("akra.focus.budget") : waiting ? t("akra.focus.reviewWait") : stage(view)}</span>
+      <span className="akra-state" data-testid={waiting ? "akra-focus-review-wait" : undefined}>{exhausted ? t("akra.focus.budget") : pending ? t("akra.focus.decisionCount", { count: decisions }) : waiting ? t("akra.focus.reviewWait") : stage(view)}</span>
     </button>
     {!!progress.total && <progress className="akra-focus-meter" value={progress.merged} max={progress.total} aria-label={t("akra.focus.chunks", progress)} />}
     <div className="akra-focus-meta">
       {blocked && !exhausted && <span data-tone="warn">{t("akra.focus.budget")}</span>}
-      {!finished(view) && !!decisions && <span>{t("akra.focus.decisionCount", { count: decisions })}</span>}
+      {!finished(view) && !!decisions && !pending && <span>{t("akra.focus.decisionCount", { count: decisions })}</span>}
       {!finished(view) && !!technical && !blocked && <span>{t(technicalStatus(view))}</span>}
       {!!progress.total && <span data-testid="akra-focus-chunks">{t("akra.focus.chunks", progress)}</span>}
       {shown.map(number => <span key={number} data-testid="akra-focus-pr">{t("akra.chunk.pull", { number })}</span>)}

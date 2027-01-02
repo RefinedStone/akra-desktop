@@ -773,6 +773,11 @@ try {
     const narrowToggle = page.getByTestId("akra-progress-toggle");
     await page.waitForFunction(() => document.querySelector('[data-testid="akra-progress-toggle"]').getAttribute("aria-expanded") === "false");
     await narrowToggle.click();
+    await page.waitForFunction(() => {
+      const root = document.querySelector('[data-testid="akra-workspace"]');
+      return [".akra-talk", ".akra-projects"].every(selector =>
+        root.querySelector(selector)?.clientWidth >= root.clientWidth - 3);
+    }, undefined, { timeout: 5000 });
     await tabs.first().click();
     await page.getByTestId("akra-part-extra").getByRole("button").click();
     const panel = page.getByTestId("akra-sheet").locator(".akra-scroll");

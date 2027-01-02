@@ -561,6 +561,23 @@ fn code_lookup_uses_exploration_then_builder_without_swallowing_a_product_choice
 }
 
 #[test]
+fn mixed_code_and_product_questions_stay_with_the_user_without_options() {
+    for ask in [
+        "Where is read_config defined? Do you want a 30-day or 90-day retention period?",
+        "Which function do you want as the default storage behavior: save_local or sync_cloud?",
+        "설정 조회 함수가 어디에 있는가? 보존 기간은 며칠인가?",
+    ] {
+        let world = World::new([plan("person", json!([person(ask, &[])]))]);
+        world.run();
+        let work = world.work();
+        assert_eq!(work.questions[0].text, ask);
+        assert_eq!(work.stage, WorkStage::Deciding);
+        assert!(work.chunks.is_empty());
+        assert_eq!(world.attempts(), [(Plan, Passed)]);
+    }
+}
+
+#[test]
 fn unanswered_implementation_lookup_reaches_the_split_without_a_user_reply() {
     let lookup = "현재 설정을 읽는 함수는 어디에 있는가?";
     let world = World::new([

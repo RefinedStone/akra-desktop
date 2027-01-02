@@ -51,6 +51,9 @@ export function projectQuestions(parts: ReadResult["parts"], source: AkraSurface
   return (parts ?? []).filter(p => p.state === "asking").map(part => ({
     id: "part" + partKey(part), caption: shortLabel(part.text), heading: shortLabel(part.text),
     body: <div className="akra-choice" data-testid="akra-part-choice">
+      {shortLabel(part.text) !== part.text && <details className="akra-focus-goal">
+        <summary>{t("akra.focus.fullGoal")}</summary><p>{part.text}</p>
+      </details>}
       <p>{t("akra.many.projectQuestion")}</p>
       <AssignButtons part={part} targets={part.candidates ?? []} previous={null} source={source} />
     </div>,
