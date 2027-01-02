@@ -225,6 +225,10 @@ pub struct Repair {
     pub state: RepairState,
     pub request_id: String,
     pub builder: String,
+    /// Immutable initial reservation time. A later re-confirm changes only
+    /// the repair basis. Older rows without proof cannot claim restoration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved_at: Option<i64>,
     pub basis: Observation,
     pub sent_receipt: Option<String>,
     pub received_receipt: Option<String>,
@@ -974,6 +978,7 @@ impl Watch {
             state: RepairState::Reserved,
             request_id,
             builder,
+            reserved_at: Some(access.now),
             basis,
             sent_receipt: None,
             received_receipt: None,

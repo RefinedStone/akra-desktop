@@ -1190,6 +1190,16 @@ async function watch(s) {
     assert.equal(restored.repairsLeft,1);
     assert.deepEqual(read(join(repo.folder,"preferences.json")),{rememberModel:true, theme:"dark"});
     passed("V4 grant, Dot repair, independent review, merge and recheck on the fetched commit");
+    const sentBeforeRestart = s.messages.length;
+    const mergesBeforeRestart = s.merged.length;
+    await reboot(s, ui);
+    const [reopened] = await watch("list");
+    assert.equal(reopened.status, "restored");
+    assert.equal(reopened.version, restored.version, "verified resolution and cleared follow-up persist in SQLite");
+    assert.equal(reopened.repairsLeft, restored.repairsLeft);
+    assert.equal(s.messages.length, sentBeforeRestart);
+    assert.equal(s.merged.length, mergesBeforeRestart);
+    passed("V4 verified recovery survives actual Gateway restart without redispatch or merge");
     return;
   }
   assert.equal(problem.status,"changed");

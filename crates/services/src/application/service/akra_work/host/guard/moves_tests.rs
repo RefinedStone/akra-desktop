@@ -238,6 +238,10 @@ struct RecoveryEvidence {
 
 impl RecoveryEvidence {
     fn fixture(explicit_stop: bool) -> Self {
+        Self::fixture_at(explicit_stop, false, NOW + 5)
+    }
+
+    fn fixture_at(explicit_stop: bool, moving: bool, checked_at: i64) -> Self {
         use crate::domain::akra_work::attempt::*;
         let mut work = work();
         let mut row = row(&work);
@@ -258,6 +262,28 @@ impl RecoveryEvidence {
                 WatchEvent::Stop {
                     request_id: chunk.clone(),
                     reason: "cancelled".into(),
+                },
+            )
+            .unwrap();
+        }
+        if moving {
+            let changed = observe(
+                &work,
+                &mut row,
+                &code('b', "prefs.json", Some(('f', "prefs.json", false))),
+                NOW + 3,
+                Some("authorized".into()),
+            )
+            .unwrap();
+            assert_eq!(
+                row.watch.problem().unwrap().repair.as_ref().unwrap().state,
+                RepairState::AwaitingConfirmation
+            );
+            apply(
+                &mut row,
+                &changed,
+                WatchEvent::Reconfirm {
+                    request_id: chunk.clone(),
                 },
             )
             .unwrap();
@@ -307,7 +333,7 @@ impl RecoveryEvidence {
             id: format!("{}/review/exact-input", build.id),
             role: Role::Review,
             engine: Engine::Codex,
-            started_at: NOW + 3,
+            started_at: NOW + if moving { 4 } else { 3 },
             throw: None,
             linked: None,
             ..build.clone()
@@ -342,13 +368,24 @@ impl RecoveryEvidence {
             receipt(
                 &build,
                 ReceiptResult::Done,
-                ReceiptTarget::Integrated { sha: sha.clone() },
+                ReceiptTarget::Integrated {
+                    sha: sha.clone(),
+                    repair_proof: Some(RepairIntegrationProof {
+                        pull: pull.clone(),
+                        base_sha: if moving { "f" } else { "b" }.repeat(40),
+                        review_attempt_id: review.id.clone(),
+                        confirmed_at: NOW + if moving { 4 } else { 3 },
+                    }),
+                },
                 vec![chunk.clone()],
             ),
             receipt(
                 &integrated,
                 ReceiptResult::Pass,
-                ReceiptTarget::Integrated { sha },
+                ReceiptTarget::Integrated {
+                    sha,
+                    repair_proof: None,
+                },
                 vec![],
             ),
         ];
@@ -359,9 +396,13 @@ impl RecoveryEvidence {
         let access = observe(
             &work,
             &mut row,
-            &code('b', "prefs.json", Some(('c', "prefs.json", true))),
-            NOW + 5,
-            Some("authorized".into()),
+            &code(
+                if moving { 'f' } else { 'b' },
+                "prefs.json",
+                Some(('c', "prefs.json", true)),
+            ),
+            checked_at,
+            (checked_at < NOW + DAY).then(|| "authorized".into()),
         )
         .unwrap();
         Self {
@@ -422,6 +463,7 @@ fn restoration_refuses_stale_receipts_changed_head_and_ambiguous_identity() {
     let mut stale = RecoveryEvidence::fixture(false);
     stale.receipts[2].target = Some(ReceiptTarget::Integrated {
         sha: "e".repeat(40),
+        repair_proof: None,
     });
     assert!(!stale.verified());
 
@@ -468,4 +510,73 @@ fn restoration_refuses_stale_receipts_changed_head_and_ambiguous_identity() {
     let mut mismatched_request = RecoveryEvidence::fixture(false);
     mismatched_request.row.follow_up = Some("other/watch/1".into());
     assert!(!mismatched_request.verified());
+}
+
+#[test]
+fn restoration_accepts_the_same_request_after_reconfirmation() {
+    let evidence = RecoveryEvidence::fixture_at(false, true, NOW + 5);
+    assert!(evidence.verified());
+}
+
+#[test]
+fn restoration_accepts_a_late_read_only_recheck_after_timely_execution() {
+    let evidence = RecoveryEvidence::fixture_at(false, false, NOW + DAY + 10);
+    assert!(evidence.verified());
+}
+
+#[test]
+fn restoration_refuses_unattested_externally_merged_source() {
+    use crate::domain::akra_work::attempt::ReceiptTarget;
+    let mut evidence = RecoveryEvidence::fixture(false);
+    // External/lost acknowledgement integration contains the correct SHA
+    // but no proof of which PR head was actually integrated.
+    let Some(ReceiptTarget::Integrated { repair_proof, .. }) = &mut evidence.receipts[1].target
+    else {
+        panic!()
+    };
+    *repair_proof = None;
+    assert!(!evidence.verified());
+    let mut changed_head = RecoveryEvidence::fixture(false);
+    let Some(ReceiptTarget::Integrated {
+        repair_proof: Some(proof),
+        ..
+    }) = &mut changed_head.receipts[1].target
+    else {
+        panic!()
+    };
+    proof.pull.head_sha = "e".repeat(40);
+    assert!(!changed_head.verified());
+}
+
+#[test]
+fn restoration_requires_timely_merge_proof_and_preserves_old_rows() {
+    use crate::domain::akra_work::attempt::ReceiptTarget;
+    let mut late = RecoveryEvidence::fixture(false);
+    let Some(ReceiptTarget::Integrated {
+        repair_proof: Some(proof),
+        ..
+    }) = &mut late.receipts[1].target
+    else {
+        panic!()
+    };
+    proof.confirmed_at = NOW + DAY + 1;
+    assert!(!late.verified());
+
+    let mut legacy = RecoveryEvidence::fixture(false);
+    let mut old = serde_json::to_value(&legacy.row).unwrap();
+    old["watch"]["history"][0]["repair"]
+        .as_object_mut()
+        .unwrap()
+        .remove("reservedAt");
+    legacy.row = serde_json::from_value(old).unwrap();
+    assert!(
+        !legacy.verified(),
+        "a legacy repair has no immutable reservation time"
+    );
+    let old_target: ReceiptTarget =
+        serde_json::from_value(json!({"kind":"integrated","sha":"legacy"})).unwrap();
+    assert_eq!(
+        serde_json::to_value(old_target).unwrap(),
+        json!({"kind":"integrated","sha":"legacy"})
+    );
 }

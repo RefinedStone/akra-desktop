@@ -53,6 +53,7 @@ fn proof(
     // problem (not an older successful attempt against a different HEAD).
     let problem = row.watch.history().last()?;
     let repair = problem.repair.as_ref()?;
+    let reserved_at = repair.reserved_at?;
     let resolution = problem.resolution.as_ref()?;
     let current = row.watch.last_result()?;
     let failed_head = repair
@@ -87,7 +88,9 @@ fn proof(
         || repair.basis.sequence < problem.first_failure.ticket.observation.sequence
         || repair.basis.sequence >= resolution.ticket.observation.sequence
         || repair.basis.at > resolution.at
-        || resolution.at >= repair.until
+        || reserved_at < problem.first_failure.at
+        || reserved_at >= repair.until
+        || reserved_at > resolution.at
         || failed_head == sha
         || !row.watch.results().iter().any(|result| {
             check_result(result)
@@ -141,7 +144,7 @@ fn proof(
         || builder.role != Role::Build
         || builder.engine != Engine::Dot
         || builder.state != AttemptState::Passed
-        || builder.started_at < repair.basis.at
+        || builder.started_at < reserved_at
         || builder.started_at > resolution.at
         || builder.started_at >= repair.until
         || builder.linked.as_ref().map(|linked| &linked.pull) != Some(pull)
@@ -165,7 +168,23 @@ fn proof(
     let (merged_index, merged) = latest_receipt(receipts, builder)?;
     if merged.result != ReceiptResult::Done
         || merged.touches.as_slice() != [chunk.id.as_str()]
-        || !matches!(&merged.target, Some(ReceiptTarget::Integrated { sha: integrated }) if integrated == sha)
+        || !matches!(&merged.target, Some(ReceiptTarget::Integrated { sha: integrated, .. }) if integrated == sha)
+    {
+        return None;
+    }
+
+    let Some(ReceiptTarget::Integrated {
+        repair_proof: Some(merge_proof),
+        ..
+    }) = &merged.target
+    else {
+        return None;
+    };
+    if merge_proof.pull != *pull
+        || merge_proof.base_sha != failed_head
+        || merge_proof.confirmed_at < repair.basis.at
+        || merge_proof.confirmed_at >= repair.until
+        || merge_proof.confirmed_at > access.now
     {
         return None;
     }
@@ -186,6 +205,8 @@ fn proof(
     if reviewer.state != AttemptState::Passed
         || reviewer.started_at < builder.started_at
         || reviewer.started_at > resolution.at
+        || reviewer.started_at > merge_proof.confirmed_at
+        || reviewer.id != merge_proof.review_attempt_id
         || reviewed_index >= merged_index
         || reviewed.result != ReceiptResult::Pass
         || !matches!(&reviewed.target, Some(ReceiptTarget::Pull { pull: reviewed }) if reviewed == pull)
@@ -202,10 +223,11 @@ fn proof(
     })?;
     let (whole_index, integrated) = latest_receipt(receipts, whole)?;
     if whole.state != AttemptState::Passed
-        || whole.started_at < reviewer.started_at
+        || whole.started_at < merge_proof.confirmed_at
+        || whole.started_at >= repair.until
         || whole_index <= merged_index
         || integrated.result != ReceiptResult::Pass
-        || !matches!(&integrated.target, Some(ReceiptTarget::Integrated { sha: integrated }) if integrated == sha)
+        || !matches!(&integrated.target, Some(ReceiptTarget::Integrated { sha: integrated, repair_proof: None }) if integrated == sha)
     {
         return None;
     }

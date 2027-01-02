@@ -542,7 +542,7 @@ impl AkraWorkHost {
             .iter()
             .rev()
             .find_map(|r| {
-                let ReceiptTarget::Integrated { sha } = r.target.as_ref()? else {
+                let ReceiptTarget::Integrated { sha, .. } = r.target.as_ref()? else {
                     return None;
                 };
                 let a = attempts.iter().find(|a| a.id == r.attempt_id)?;
@@ -826,7 +826,7 @@ impl AkraWorkHost {
                             return None;
                         }
                         match receipt.target? {
-                            ReceiptTarget::Integrated { sha } => Some(sha),
+                            ReceiptTarget::Integrated { sha, .. } => Some(sha),
                             _ => None,
                         }
                     });

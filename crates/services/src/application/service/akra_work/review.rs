@@ -14,7 +14,7 @@ use crate::application::port::outbound::github_pull_request_port::{
     GithubPullRequestObservation as Observation, GithubPullRequestPort,
 };
 use crate::domain::akra_work::attempt::{
-    Attempt, AttemptState, Receipt, ReceiptResult, ReceiptTarget, Role,
+    Attempt, AttemptState, Receipt, ReceiptResult, ReceiptTarget, RepairIntegrationProof, Role,
 };
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::next::{Next, Progress, next};
@@ -74,6 +74,10 @@ pub enum ReviewOutcome {
     Blocked(Decision),
     CheckPatch(PatchMatch),
     Merge(Outcome),
+    VerifiedRepairMerge {
+        merge_sha: GithubCommitSha,
+        proof: RepairIntegrationProof,
+    },
 }
 
 impl ReviewOutcome {
@@ -676,6 +680,18 @@ impl ReviewService<'_> {
                 });
             active && !cancel.load(Ordering::Acquire)
         };
+        let repair_merge = current
+            .builder
+            .chunk_id
+            .as_ref()
+            .filter(|id| id.contains("/watch/"))
+            .map(|_| {
+                (
+                    permit.pull.clone(),
+                    permit.base_sha.clone(),
+                    review.id.clone(),
+                )
+            });
         let result = if allowed && !cancel.load(Ordering::Acquire) {
             Some(self.github.merge_if(
                 &GithubPullRequestMergeRequest {
@@ -708,7 +724,20 @@ impl ReviewService<'_> {
             }
         }
         match result {
-            Some(outcome) => Ok(ReviewOutcome::Merge(outcome?)),
+            Some(outcome) => match (outcome?, repair_merge) {
+                (Outcome::Merged { merge_sha }, Some((pull, base_sha, review_attempt_id))) => {
+                    Ok(ReviewOutcome::VerifiedRepairMerge {
+                        merge_sha,
+                        proof: RepairIntegrationProof {
+                            pull,
+                            base_sha,
+                            review_attempt_id,
+                            confirmed_at: now(),
+                        },
+                    })
+                }
+                (outcome, _) => Ok(ReviewOutcome::Merge(outcome)),
+            },
             None => Ok(ReviewOutcome::Next(Next::AskPerson)),
         }
     }
