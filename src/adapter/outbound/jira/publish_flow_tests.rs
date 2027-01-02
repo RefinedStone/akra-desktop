@@ -533,7 +533,7 @@ fn a_remote_body_with_unsupported_content_is_refused_with_its_reason_and_not_ove
         .publish(fixture.request(fixture.remote_hash()))
         .unwrap_err();
 
-    assert!(format!("{error:#}").contains("이 쓰기가 지우는 내용"));
+    assert!(format!("{error:#}").contains("this write would erase"));
     assert_eq!(fixture.jira.put_count(), 0);
     assert_eq!(fixture.jira.stored(), before);
     let record = fixture.journal.records.lock().unwrap()[0].clone();

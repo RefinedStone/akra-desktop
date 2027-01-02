@@ -1,5 +1,6 @@
 use anyhow::{Result, bail};
 
+use crate::domain::host_text::{HostText, HostTextCode};
 use crate::domain::issue_work::{
     IssueReference, IssueSharedCopy, IssueWriteApproval, IssueWriteOperation,
 };
@@ -49,17 +50,24 @@ pub struct IssueUpdateResponse {
 }
 
 /// 쓰지 않았음을 구현이 아는 오류이다: 쓰기 요청을 보내기 전에 멈췄거나, 공급자가 거절한다고 답했다. 답을 잃은
-/// 경우에는 쓰지 않는다. 값은 사용자가 읽는 까닭이다.
+/// 경우에는 쓰지 않는다. 값은 사용자가 읽는 글이다.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IssueUpdateNotWritten(pub String);
+pub struct IssueUpdateNotWritten(pub HostTextCode);
 
 impl std::fmt::Display for IssueUpdateNotWritten {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "이슈를 고치지 않았습니다. {}", self.0)
+        formatter.write_str(&self.0.english())
     }
 }
 
 impl std::error::Error for IssueUpdateNotWritten {}
+
+/// 쓰기 전의 읽기나 검사가 실패했다.
+impl From<anyhow::Error> for IssueUpdateNotWritten {
+    fn from(error: anyhow::Error) -> Self {
+        Self(HostText::IssueNotChanged.with(&[&format!("{error:#}")]))
+    }
+}
 
 pub trait IssueUpdatePort: Send + Sync {
     /// 구현이 따르는 계약의 판이다.

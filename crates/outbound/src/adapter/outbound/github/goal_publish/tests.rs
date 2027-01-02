@@ -97,6 +97,26 @@ fn plan_with_selection(selection: Option<&PublicationSelection>) -> Result<Plan>
     )
 }
 
+/// 이미 게시를 시작한 목표에는 이 글의 해시가 저장되어 있다. 글이 바뀌면 그 목표의 게시를 이어갈 수 없다.
+#[test]
+fn the_text_of_the_stored_hash_does_not_change() {
+    let target = Target {
+        repo_id: "1".into(),
+        actor_id: 1,
+        actor: "octo".into(),
+        visibility: "public".into(),
+    };
+    let plan = plan();
+    let text = plan.preview(
+        &target,
+        &plan.titles.iter().map(|_| None).collect::<Vec<_>>(),
+    );
+    assert!(text.starts_with(&format!(
+        "octo · {} · public\n이슈와 상하위·선행 관계를 등록합니다. 본문에 중복 방지용 임의 식별자가 포함됩니다.\n\n",
+        plan.repo
+    )));
+}
+
 #[test]
 fn requires_unchanged_review_and_actor_before_writing() {
     let db = Connection::open_in_memory().unwrap();
@@ -258,10 +278,14 @@ fn plan40_publish_only_selected_tasks_with_an_existing_epic_and_version_binding(
     let read = plan.sync(&db, &api, false).unwrap();
     let preview = read["preview"].as_str().unwrap();
     assert!(
-        preview.contains("기존 #1")
+        preview.contains("Existing #1")
             && !preview.contains("사람이 작성한 내용")
             && !preview.contains("구현")
     );
+    let sent = &read["previewText"]["issues"];
+    assert!(sent[1]["kept"].is_null() && sent[1]["body"].is_string());
+    assert_eq!(sent[0]["kept"]["number"], 1);
+    assert!(sent[0]["body"].is_null());
     assert_eq!(api.issues.borrow().len(), 1);
     assert_eq!(api.posts.get(), 0);
     plan.plan_version = Some(4);

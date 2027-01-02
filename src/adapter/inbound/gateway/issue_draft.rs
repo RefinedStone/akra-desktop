@@ -23,6 +23,7 @@ use crate::application::port::inbound::issue_draft_port::{
     IssueDraftTarget,
 };
 use crate::domain::delegation::ISSUE_DRAFT_REVIEW_FEATURE;
+use crate::domain::host_text::HostTextCode;
 
 /// params `IssueDraftTarget` -> result `IssueDraftOpened`. 쓰지 않는다.
 const ISSUE_OPEN_METHOD: &str = "akra/issue/open";
@@ -241,7 +242,7 @@ fn respond(drafts: &dyn IssueDraftPort, id: Value, method: &str, text: &str) -> 
     };
     match result {
         Some(Ok(result)) => json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string(),
-        Some(Err(error)) => error_response(id, ISSUE_ERROR, &format!("{error:#}")),
+        Some(Err(error)) => failure_response(id, &error),
         None => error_response(
             id,
             JSON_RPC_INVALID_PARAMS,
@@ -252,6 +253,14 @@ fn respond(drafts: &dyn IssueDraftPort, id: Value, method: &str, text: &str) -> 
 
 fn to_value(value: &impl serde::Serialize) -> anyhow::Result<Value> {
     Ok(serde_json::to_value(value)?)
+}
+
+fn failure_response(id: Value, error: &anyhow::Error) -> String {
+    let mut body = json!({"code": ISSUE_ERROR, "message": format!("{error:#}")});
+    if let Some(text) = error.downcast_ref::<HostTextCode>() {
+        body["data"] = json!({"hostText": text});
+    }
+    json!({"jsonrpc": "2.0", "id": id, "error": body}).to_string()
 }
 
 fn error_response(id: Value, code: i64, message: &str) -> String {
@@ -472,6 +481,25 @@ mod tests {
         assert_eq!(finished["result"], json!({ "cancelled": false }));
         let invalid = answer(ISSUE_VALIDATION_CANCEL_METHOD, json!({ "id": "v-running" }));
         assert_eq!(invalid["error"]["code"], JSON_RPC_INVALID_PARAMS);
+    }
+
+    #[test]
+    fn a_refused_write_is_sent_as_english_and_a_code() {
+        use crate::domain::host_text::HostText;
+        let error = anyhow::Error::from(HostText::JiraTitle.with(&["255"])).context("publish");
+        let sent: Value = serde_json::from_str(&failure_response(json!(1), &error)).unwrap();
+        assert_eq!(
+            sent["error"]["data"]["hostText"],
+            json!({"code": "jira_title", "values": ["255"]})
+        );
+        assert!(
+            sent["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("not changed")
+        );
+        let other = failure_response(json!(1), &anyhow::anyhow!("other"));
+        assert!(!other.contains("data"));
     }
 
     #[test]

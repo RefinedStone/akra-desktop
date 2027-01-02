@@ -217,6 +217,7 @@ impl Plan {
             })
             .collect::<Result<Vec<_>>>()?;
         let preview = self.preview(&target, &reused);
+        let (shown, preview_text) = self.shown(&target, &reused);
         let legacy_stable = hash(&serde_json::to_string(&(
             &target.repo_id,
             &target.actor_id,
@@ -251,7 +252,7 @@ impl Plan {
                 "이미 게시를 시작한 대상이나 계획이 달라졌습니다. 기존 이슈를 확인하세요."
             );
             return Ok(json!({
-                "preview": preview, "urls": [], "links": self.recorded_links(db)?,
+                "preview": shown, "previewText": preview_text, "urls": [], "links": self.recorded_links(db)?,
                 "repository": self.repo, "planVersion": self.plan_version,
             }));
         }
@@ -292,7 +293,7 @@ impl Plan {
             .map(|issue| format!("https://github.com/{}/issues/{}", self.repo, issue.number))
             .collect::<Vec<_>>();
         Ok(json!({
-            "preview": preview, "urls": urls, "links": self.recorded_links(db)?,
+            "preview": shown, "previewText": preview_text, "urls": urls, "links": self.recorded_links(db)?,
             "repository": self.repo, "planVersion": self.plan_version,
         }))
     }
@@ -333,6 +334,36 @@ impl Plan {
         )
     }
 
+    /// 화면에 보이는 미리보기이다. 안내는 영어와 값으로 보내고, 게시할 글은 게시하는 그대로 보낸다.
+    fn shown(&self, target: &Target, reused: &[Option<ExistingIssue>]) -> (String, Value) {
+        let head = format!("{} · {} · {}", target.actor, self.repo, target.visibility);
+        let mut english = format!(
+            "{head}\nAkra creates the issues and links them as parent, sub-issue, and prerequisite. The body has a random identifier that prevents duplicates."
+        );
+        let mut issues = vec![];
+        for (index, title) in self.titles.iter().enumerate() {
+            let kept = reused[index].as_ref();
+            let body = (kept.is_none() || index > 0).then(|| self.description(index));
+            english.push_str(&format!("\n\n{title}"));
+            if let Some(kept) = kept {
+                english.push_str(&format!(
+                    "\nExisting #{} · {} · Body not changed",
+                    kept.number, kept.title
+                ));
+            }
+            if let Some(body) = &body {
+                english.push_str(&format!("\n{body}"));
+            }
+            issues.push(json!({
+                "title": title, "body": body,
+                "kept": kept.map(|kept| json!({"number": kept.number, "title": kept.title})),
+            }));
+        }
+        (english, json!({"head": head, "issues": issues}))
+    }
+
+    /// 확인한 내용의 해시에 들어가는 글이다. 이미 게시를 시작한 목표에는 이 글의 해시가 저장되어 있으므로,
+    /// 한 글자도 바꾸지 않는다. 화면에는 `shown` 을 보낸다.
     fn preview(&self, target: &Target, reused: &[Option<ExistingIssue>]) -> String {
         let mut preview = format!(
             "{} · {} · {}\n이슈와 상하위·선행 관계를 등록합니다. 본문에 중복 방지용 임의 식별자가 포함됩니다.",

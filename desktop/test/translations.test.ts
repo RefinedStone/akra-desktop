@@ -22,7 +22,7 @@ const MOVED_RUST = [
   "crates/domain/src/domain/issue_automation/execution/detail.rs", "crates/domain/src/domain/issue_automation/timeline.rs",
   "crates/services/src/application/service/issue_automation_policy/inspection.rs", "crates/services/src/application/service/issue_automation_policy/inspection/settings.rs", "crates/services/src/application/service/issue_draft/readiness.rs",
   "crates/services/src/application/service/issue_coordinator.rs", "crates/services/src/application/service/issue_coordinator/closure.rs", "crates/services/src/application/service/issue_coordinator/delivery.rs", "crates/services/src/application/service/issue_coordinator/execution/decisions.rs", "crates/services/src/application/service/issue_coordinator/execution/recovery.rs",
-  "crates/domain/src/domain/host_text.rs", "crates/outbound/src/adapter/outbound/chatgpt_shim/host.rs", "crates/outbound/src/adapter/outbound/chatgpt_shim/tools.rs", "crates/outbound/src/adapter/outbound/chatgpt_shim/wire.rs",
+  "crates/domain/src/domain/host_text.rs", "crates/outbound/src/adapter/outbound/provider_http/jira_draft.rs", "crates/outbound/src/adapter/outbound/chatgpt_shim/host.rs", "crates/outbound/src/adapter/outbound/chatgpt_shim/tools.rs", "crates/outbound/src/adapter/outbound/chatgpt_shim/wire.rs",
   "crates/outbound/src/adapter/outbound/claude_cli/host/settings.rs", "crates/outbound/src/adapter/outbound/claude_cli/host/wire.rs",
   "crates/domain/src/domain/issue_automation/confirmation.rs", "crates/domain/src/domain/storage_analysis/text.rs",
   "crates/outbound/src/adapter/outbound/storage_analysis/index.rs", "crates/outbound/src/adapter/outbound/storage_analysis/worktree/stat.rs", "crates/outbound/src/adapter/outbound/storage_analysis/worktree/tracked.rs",

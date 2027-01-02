@@ -7,6 +7,7 @@ import { afterEach, expect, it } from "vitest";
 import { toPendingApproval } from "../src/renderer/conversation/approvals";
 import { chatgptProblem } from "../src/renderer/conversation/turnEnding";
 import { JsonRpcClient } from "../src/renderer/rpc/jsonRpcClient";
+import { publicationText } from "../src/renderer/session/goalControl";
 import { turnErrorText } from "../src/renderer/session/goalText";
 import { hostText } from "../src/renderer/session/hostText";
 import { setLanguage } from "../src/shared/i18n";
@@ -19,7 +20,7 @@ it("has the English of every code of the kernel", () => {
   const body = /pub enum HostText \{([^]*?)\n {4}\}/.exec(source)![1]!;
   const snake = (name: string) => name.replace(/(?<!^)(?=[A-Z])/g, "_").toLowerCase();
   const sent = [...body.matchAll(/(\w+) =>\s*(?:\{\s*)?("(?:[^"\\]|\\.)*")/g)].map(([, name, text]) => [`hostText.${snake(name!)}`, JSON.parse(text!)]);
-  expect(sent.length).toBe(20);
+  expect(sent.length).toBe(30);
   expect(Object.entries(english).map(([key, text]) => [key, text.replace(/\{[ab]\}/g, "{}")])).toEqual(sent);
 });
 
@@ -62,4 +63,13 @@ it("shows the refusal of a request", async () => {
   client.handleText(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32602, message: "Sent error", data: { hostText: { code: "open_elsewhere", values: ["42"] } } } }));
   await expect(refused).rejects.toMatchObject({ code: -32602, message: "이 대화는 다른 Claude Code (pid 42) 에 열려 있습니다. 그쪽을 끝낸 다음 보내세요." });
   expect(hostText("sent", { code: "from_a_newer_gateway" })).toBe("sent");
+});
+
+it("shows the notice before a goal is published, and keeps the words that go to GitHub", () => {
+  const issues = [{ title: "계획", body: "Akra 실행 계획", kept: null }, { title: "작업", body: null, kept: { number: 7, title: "옛 제목" } }];
+  const sent = { preview: "Sent preview", urls: [], previewText: { head: "octo · a/b · public", issues } };
+  expect(publicationText(sent)).toBe("octo · a/b · public\n이슈와 상하위·선행 관계를 등록합니다. 본문에 중복 방지용 임의 식별자가 포함됩니다.\n\n계획\nAkra 실행 계획\n\n작업\n기존 #7 · 옛 제목 · 본문 유지");
+  setLanguage("en");
+  expect(publicationText(sent)).toContain("작업\nExisting #7 · 옛 제목 · Body not changed");
+  expect(publicationText({ preview: "Sent preview", urls: [] })).toBe("Sent preview");
 });

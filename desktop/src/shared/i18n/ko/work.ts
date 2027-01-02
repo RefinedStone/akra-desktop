@@ -329,6 +329,8 @@ export const work = {
   "work.askPublish": "저장소에 미리 본 이슈를 발행할까요? 외부에 공개될 수 있습니다.",
   "work.publish": "발행",
   "work.publishOptional": "GitHub 이슈 발행 · 선택 사항",
+  "work.publishNotice": "이슈와 상하위·선행 관계를 등록합니다. 본문에 중복 방지용 임의 식별자가 포함됩니다.",
+  "work.publishKept": "기존 #{number} · {title} · 본문 유지",
   "work.githubRepository": "GitHub 저장소",
   "work.parentIssue": "기존 상위 이슈 번호",
   "work.parentIssueHint": "비워 두면 새 상위 이슈를 만듭니다",

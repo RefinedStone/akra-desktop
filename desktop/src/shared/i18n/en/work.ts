@@ -332,6 +332,8 @@ export const work = {
   "work.askPublish": "Publish the previewed issues to the repository? They can be visible to the public.",
   "work.publish": "Publish",
   "work.publishOptional": "Publish GitHub issues · optional",
+  "work.publishNotice": "Akra creates the issues and links them as parent, sub-issue, and prerequisite. The body has a random identifier that prevents duplicates.",
+  "work.publishKept": "Existing #{number} · {title} · Body not changed",
   "work.githubRepository": "GitHub repository",
   "work.parentIssue": "Number of an existing parent issue",
   "work.parentIssueHint": "Leave it empty to create a new parent issue",

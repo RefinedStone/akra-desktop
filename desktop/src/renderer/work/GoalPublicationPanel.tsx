@@ -2,7 +2,7 @@ import { t } from "../../shared/i18n";
 import { askConfirm } from "../design/askConfirm";
 import { useRef, useState } from "react";
 import type { DesktopSession } from "../session/desktopSession";
-import type { Goal, GoalPublication, GoalPublish } from "../session/goalControl";
+import { publicationText, type Goal, type GoalPublication, type GoalPublish } from "../session/goalControl";
 
 function issueNumber(value: string) {
   const number = Number(value);
@@ -85,7 +85,7 @@ export function GoalPublicationPanel({ goal, session }: { goal: Goal; session: D
     </fieldset>
     {error && <p role="alert">{error}</p>}
     {preview && <>
-      <pre>{preview.preview}</pre>
+      <pre>{publicationText(preview)}</pre>
       {preview.links?.length ? <ul className="goal-links">
         {preview.links.map(link => <li key={link.number}>
           <button type="button" onClick={() => void window.akra.github.openExternal(link.url)}>

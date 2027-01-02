@@ -120,7 +120,7 @@ const gatewayOptions = {
     if (method === "toolHost/list") return { result: { data: [{ id: "win", label: "Windows", location: "local" }], defaultToolHost: "win" } };
     if (method === "goal/publish") {
       publications.push(params);
-      return { result: { preview: "공개할 작업 목록", urls: [],
+      return { result: { preview: "Sent preview", previewText: { head: "octo · example/app · public", issues: [{ title: "공개할 작업 목록", body: "본문", kept: null }, { title: "둘째", body: null, kept: { number: 7, title: "옛 제목" } }] }, urls: [],
         links: params.confirmed ? [
           { taskId: null, number: 11, url: "https://github.com/example/app/issues/11" },
           { taskId: "T2", number: 25, url: "https://github.com/example/app/issues/25" },
@@ -466,6 +466,8 @@ try {
   await panel.getByLabel("T2 기존 이슈 번호").fill("25");
   await click("미리보기");
   await panel.getByText("공개할 작업 목록").waitFor();
+  const shownPreview = await panel.locator("pre").innerText();
+  assert.ok(shownPreview.includes("이슈와 상하위·선행 관계를 등록합니다.") && shownPreview.includes("기존 #7 · 옛 제목 · 본문 유지") && !shownPreview.includes("Sent preview"));
   assert.deepEqual(publications.map(item => item.confirmed), [false]);
   assert.deepEqual(publications[0].selection, { tasks: [{ taskId: "T1" }, { taskId: "T2", issueNumber: 25 }] });
   await panel.getByLabel("GitHub 저장소").fill("new/app");
