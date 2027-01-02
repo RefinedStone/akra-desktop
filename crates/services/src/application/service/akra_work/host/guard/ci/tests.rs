@@ -39,6 +39,7 @@ fn snapshot(head: char, run: u64, passed: bool) -> CiSnapshot {
         workflow_id: 42,
         path: ".github/workflows/ci.yml".into(),
         definition: "f".repeat(40),
+        pending: None,
         run: Some(CiRun {
             id: run,
             attempt: 1,
@@ -334,4 +335,221 @@ fn delayed_result_cannot_reappear_after_reservation_expires() {
     assert!(row.ci.as_ref().unwrap().current.is_none());
     assert_eq!(card(&w, &row, NOW + WEEK).unwrap()["status"], "stopped");
     assert!(row.watch.results().is_empty());
+}
+
+fn attempt(head: char, run: u64, number: u64, passed: bool) -> CiSnapshot {
+    let mut snapshot = snapshot(head, run, passed);
+    snapshot.run.as_mut().unwrap().attempt = number;
+    snapshot
+}
+
+fn pending(head: char, run: u64, number: u64) -> CiSnapshot {
+    let mut snapshot = attempt(head, run, number, false);
+    snapshot.pending = snapshot.run.take().as_ref().map(Into::into);
+    snapshot
+}
+
+#[test]
+fn pending_higher_attempt_survives_recheck_outage_and_restart() {
+    let w = work();
+    let mut row = adopted(&w);
+    assert_eq!(
+        read(&w, &mut row, NOW, Some(attempt('b', 2, 2, true))),
+        "healthy"
+    );
+    assert_eq!(
+        read(&w, &mut row, NOW + POLL, Some(pending('b', 2, 3))),
+        "unknown"
+    );
+    assert_eq!(
+        card(&w, &row, NOW + POLL).unwrap()["ci"]["currentRun"],
+        Value::Null
+    );
+    act(&w, &mut row, Action::Recheck, NOW + POLL + 1).unwrap();
+    assert_eq!(read(&w, &mut row, NOW + POLL + 1, None), "unknown");
+    let mut row: Row = serde_json::from_value(serde_json::to_value(&row).unwrap()).unwrap();
+    assert_eq!(
+        read(
+            &w,
+            &mut row,
+            NOW + 2 * POLL + 1,
+            Some(attempt('b', 2, 2, true))
+        ),
+        "unknown"
+    );
+    assert_eq!(
+        row.ci
+            .as_ref()
+            .unwrap()
+            .attempts
+            .last()
+            .unwrap()
+            .cursor
+            .attempt,
+        3
+    );
+    assert_eq!(
+        read(
+            &w,
+            &mut row,
+            NOW + 3 * POLL + 1,
+            Some(attempt('b', 2, 3, false))
+        ),
+        "changed"
+    );
+    let incident = row.watch.problem().unwrap().id;
+    assert_eq!(
+        read(
+            &w,
+            &mut row,
+            NOW + 4 * POLL + 1,
+            Some(attempt('b', 2, 3, true))
+        ),
+        "unknown"
+    );
+    assert_eq!(row.watch.problem().unwrap().id, incident);
+    assert_eq!(
+        read(
+            &w,
+            &mut row,
+            NOW + 5 * POLL + 1,
+            Some(attempt('b', 2, 4, true))
+        ),
+        "healthy"
+    );
+}
+
+#[test]
+fn pending_attempt_watermark_survives_head_a_to_b_to_a() {
+    let w = work();
+    let mut row = adopted(&w);
+    assert_eq!(read(&w, &mut row, NOW, Some(pending('b', 2, 5))), "unknown");
+    assert_eq!(
+        read(&w, &mut row, NOW + POLL, Some(attempt('c', 3, 1, true))),
+        "healthy"
+    );
+    assert_eq!(
+        read(&w, &mut row, NOW + 2 * POLL, Some(attempt('b', 2, 4, true))),
+        "unknown"
+    );
+    let mut wrong_suite = attempt('b', 2, 5, true);
+    wrong_suite.run.as_mut().unwrap().suite_id += 1;
+    assert_eq!(
+        read(&w, &mut row, NOW + 3 * POLL, Some(wrong_suite)),
+        "unknown"
+    );
+    assert_eq!(
+        read(&w, &mut row, NOW + 4 * POLL, Some(attempt('b', 2, 5, true))),
+        "healthy"
+    );
+    assert_eq!(row.ci.as_ref().unwrap().attempts.len(), 2);
+}
+
+#[test]
+fn unbound_pending_receipts_cannot_poison_attempt_floors() {
+    let w = work();
+    let mut row = adopted(&w);
+    let mut wrong_app = pending('b', 2, 9);
+    wrong_app.pending.as_mut().unwrap().app_id += 1;
+    let mut wrong_path = pending('b', 2, 9);
+    wrong_path.path = ".github/workflows/moved.yml".into();
+    let mut wrong_definition = pending('b', 2, 9);
+    wrong_definition.definition = "e".repeat(40);
+    let mut wrong_repo = pending('b', 2, 9);
+    wrong_repo.repository_id = "other".into();
+    let mut wrong_workflow = pending('b', 2, 9);
+    wrong_workflow.workflow_id = 43;
+    let mut zero_attempt = pending('b', 2, 0);
+    zero_attempt.pending.as_mut().unwrap().suite_id = 0;
+    let mut both = pending('b', 2, 9);
+    both.run = attempt('b', 2, 9, true).run;
+    for (i, invalid) in [
+        wrong_app,
+        wrong_path,
+        wrong_definition,
+        wrong_repo,
+        wrong_workflow,
+        zero_attempt,
+        both,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            read(&w, &mut row, NOW + i as i64 * POLL, Some(invalid)),
+            "unknown"
+        );
+        assert!(row.ci.as_ref().unwrap().attempts.is_empty());
+        assert!(row.watch.results().is_empty());
+    }
+    assert_eq!(
+        read(&w, &mut row, NOW + 7 * POLL, Some(attempt('b', 2, 2, true))),
+        "healthy"
+    );
+}
+
+#[test]
+fn watermark_bound_is_fail_closed_without_evicting_old_identity() {
+    let w = work();
+    let mut row = adopted(&w);
+    row.ci.as_mut().unwrap().attempts = (2..2 + u64::from(READS))
+        .map(|id| attempt_observation(&pending('b', id, 3)).unwrap())
+        .collect();
+    let first = row.ci.as_ref().unwrap().attempts[0].clone();
+    assert_eq!(
+        read(&w, &mut row, NOW, Some(attempt('c', 10000, 1, true))),
+        "unknown"
+    );
+    assert_eq!(row.ci.as_ref().unwrap().attempts.len(), READS as usize);
+    assert_eq!(row.ci.as_ref().unwrap().attempts[0], first);
+    assert_eq!(
+        read(&w, &mut row, NOW + POLL, Some(attempt('b', 2, 2, true))),
+        "unknown"
+    );
+    assert_eq!(
+        read(&w, &mut row, NOW + 2 * POLL, Some(attempt('b', 2, 3, true))),
+        "healthy"
+    );
+    assert_eq!(row.ci.as_ref().unwrap().attempts.len(), READS as usize);
+}
+
+#[test]
+fn legacy_completed_evidence_and_verified_pending_are_monotonic() {
+    let w = work();
+    let mut row = adopted(&w);
+    assert_eq!(
+        read(&w, &mut row, NOW, Some(attempt('b', 2, 3, true))),
+        "healthy"
+    );
+    // Prior versions have the completed observation ledger, but no new field.
+    let mut legacy = serde_json::to_value(&row).unwrap();
+    legacy["ci"].as_object_mut().unwrap().remove("attempts");
+    let mut row: Row = serde_json::from_value(legacy).unwrap();
+    assert!(row.ci.as_ref().unwrap().attempts.is_empty());
+    assert_eq!(
+        read(&w, &mut row, NOW + POLL, Some(pending('b', 2, 2))),
+        "unknown"
+    );
+    assert_eq!(
+        read(
+            &w,
+            &mut row,
+            NOW + 2 * POLL,
+            Some(attempt('b', 2, 3, false))
+        ),
+        "unknown"
+    );
+    assert!(row.ci.as_ref().unwrap().attempts.is_empty());
+    assert_eq!(
+        read(&w, &mut row, NOW + 3 * POLL, Some(pending('b', 2, 4))),
+        "unknown"
+    );
+    assert_eq!(
+        read(&w, &mut row, NOW + 4 * POLL, Some(attempt('c', 2, 4, true))),
+        "unknown"
+    );
+    assert_eq!(
+        read(&w, &mut row, NOW + 5 * POLL, Some(attempt('b', 2, 4, true))),
+        "healthy"
+    );
 }

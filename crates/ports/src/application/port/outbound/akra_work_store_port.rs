@@ -68,6 +68,20 @@ pub struct CiWatch {
     pub decision_digest: String,
     pub reads_left: u32,
     pub until: i64,
+    /// Highest verified attempt per run, within the adopted repository/workflow/definition.
+    /// Never evict observations to make a stale provider result admissible.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attempts: Vec<CiAttemptWatermark>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CiAttemptWatermark {
+    pub head: String,
+    pub cursor: super::akra_work_code_port::CiAttemptCursor,
+    /// None means a verified nonterminal attempt, not a failed check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed: Option<bool>,
 }
 
 pub trait ManyProjectStore: Send + Sync {

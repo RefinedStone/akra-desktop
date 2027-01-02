@@ -79,6 +79,29 @@ pub struct CiSnapshot {
     pub path: String,
     pub definition: String,
     pub run: Option<CiRun>,
+    /// Independently verified observation of a nonterminal attempt. Never a pass/fail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<CiAttemptCursor>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CiAttemptCursor {
+    pub id: u64,
+    pub attempt: u64,
+    pub suite_id: u64,
+    pub app_id: u64,
+}
+
+impl From<&CiRun> for CiAttemptCursor {
+    fn from(run: &CiRun) -> Self {
+        Self {
+            id: run.id,
+            attempt: run.attempt,
+            suite_id: run.suite_id,
+            app_id: run.app_id,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

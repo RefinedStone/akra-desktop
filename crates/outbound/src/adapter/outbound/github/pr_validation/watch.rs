@@ -1,7 +1,7 @@
 //! Read-only, exact-dev GitHub Actions evidence. Do not dispatch or rerun workflows.
 use super::{GithubPrValidationAdapter, GithubValidationProviderMetadata};
 use crate::adapter::outbound::git::context_path_evidence::github_origin;
-use crate::application::port::outbound::akra_work_code_port::{CiRun, CiSnapshot};
+use crate::application::port::outbound::akra_work_code_port::{CiAttemptCursor, CiRun, CiSnapshot};
 use crate::domain::akra_work::WorkRepository;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -26,6 +26,18 @@ fn branch(v: &Value) -> Option<String> {
     (v["name"] == "dev" && oid(sha)).then(|| sha.into())
 }
 
+fn is_complete(value: &Value) -> bool {
+    value["status"] == "completed"
+        && matches!(value["conclusion"].as_str(), Some("success" | "failure"))
+}
+
+fn is_pending(value: &Value) -> bool {
+    matches!(
+        value["status"].as_str(),
+        Some("queued" | "in_progress" | "pending" | "requested" | "waiting")
+    ) && value.get("conclusion").is_some_and(Value::is_null)
+}
+
 fn matching_run<'a>(runs: &'a Value, repo: &str, workflow: u64, head: &str) -> Option<&'a Value> {
     let rows = runs["workflow_runs"].as_array()?;
     // Never pick a convenient success among duplicate runs or partial pages.
@@ -37,12 +49,11 @@ fn matching_run<'a>(runs: &'a Value, repo: &str, workflow: u64, head: &str) -> O
         && run["event"] == "push"
         && run["repository"]["node_id"] == repo
         && run["head_repository"]["node_id"] == repo
-        && run["status"] == "completed"
-        && matches!(run["conclusion"].as_str(), Some("success" | "failure")))
+        && (is_complete(run) || is_pending(run)))
     .then_some(run)
 }
 
-fn verified_run(run: &Value, suite: &Value, head: &str) -> Option<CiRun> {
+fn verified_cursor(run: &Value, suite: &Value, head: &str) -> Option<CiAttemptCursor> {
     let id = run["id"].as_u64()?;
     let attempt = run["run_attempt"].as_u64()?;
     let suite_id = run["check_suite_id"].as_u64()?;
@@ -56,16 +67,97 @@ fn verified_run(run: &Value, suite: &Value, head: &str) -> Option<CiRun> {
         && suite["repository"]["node_id"] == run["repository"]["node_id"]
         && suite["head_sha"] == head
         && suite["head_branch"] == "dev"
-        && suite["app"]["slug"] == "github-actions"
-        && suite["status"] == "completed"
-        && suite["conclusion"] == run["conclusion"])
-        .then(|| CiRun {
+        && suite["app"]["slug"] == "github-actions")
+        .then_some(CiAttemptCursor {
             id,
             attempt,
             suite_id,
             app_id,
-            passed: run["conclusion"] == "success",
         })
+}
+
+fn verified_run(run: &Value, suite: &Value, head: &str) -> Option<CiRun> {
+    let cursor = verified_cursor(run, suite, head)?;
+    (is_complete(run) && is_complete(suite) && suite["conclusion"] == run["conclusion"]).then(
+        || CiRun {
+            id: cursor.id,
+            attempt: cursor.attempt,
+            suite_id: cursor.suite_id,
+            app_id: cursor.app_id,
+            passed: run["conclusion"] == "success",
+        },
+    )
+}
+
+fn verified_pending(run: &Value, suite: &Value, head: &str) -> Option<CiAttemptCursor> {
+    (is_pending(run) && is_pending(suite))
+        .then(|| verified_cursor(run, suite, head))
+        .flatten()
+}
+
+/// A nonterminal attempt is a lower bound, not a verdict. Once a unique
+/// run and its suite agree, a subsequent unknown read cannot unsee it.
+/// A completed receipt still requires both surfaces to agree on requery.
+fn read_attempt(
+    read: &mut impl FnMut(&str) -> Option<Value>,
+    prefix: &str,
+    endpoint: &str,
+    check: &CiSnapshot,
+) -> (Option<CiRun>, Option<CiAttemptCursor>) {
+    let get_run = |runs: &Value| {
+        matching_run(runs, &check.repository_id, check.workflow_id, &check.head)
+            .filter(|r| r["path"] == check.path)
+            .cloned()
+    };
+    let Some(first) = read(endpoint).as_ref().and_then(get_run) else {
+        return (None, None);
+    };
+    let Some(suite_id) = first["check_suite_id"].as_u64().filter(|id| *id > 0) else {
+        return (None, None);
+    };
+    let suite_endpoint = format!("{prefix}/check-suites/{suite_id}");
+    let suite = read(&suite_endpoint);
+    let latest_suite = read(&suite_endpoint);
+    // Always requery the run after reading its suite, including when the
+    // old conclusion has stopped matching: this is how a rerun can be seen.
+    let latest = read(endpoint).as_ref().and_then(get_run);
+    if let Some(receipt) = suite
+        .as_ref()
+        .and_then(|s| verified_run(&first, s, &check.head))
+        && latest_suite
+            .as_ref()
+            .and_then(|s| verified_run(&first, s, &check.head))
+            .as_ref()
+            == Some(&receipt)
+        && latest.as_ref() == Some(&first)
+    {
+        return (Some(receipt), None);
+    }
+
+    let mut pending = suite
+        .as_ref()
+        .and_then(|s| verified_pending(&first, s, &check.head))
+        .or_else(|| {
+            latest_suite
+                .as_ref()
+                .and_then(|s| verified_pending(&first, s, &check.head))
+        });
+    // A rerun may be discovered in the final listing, after the first
+    // suite was sampled. Verify the new attempt against its own suite.
+    if let Some(last) = latest.as_ref()
+        && is_pending(last)
+        && last["id"] == first["id"]
+        && let Some(number) = last["run_attempt"].as_u64()
+        && first["run_attempt"].as_u64().is_some_and(|n| number >= n)
+        && pending.as_ref().is_none_or(|p| number > p.attempt)
+        && last != &first
+        && let Some(id) = last["check_suite_id"].as_u64().filter(|id| *id > 0)
+        && let Some(s) = read(&format!("{prefix}/check-suites/{id}"))
+        && let Some(cursor) = verified_pending(last, &s, &check.head)
+    {
+        pending = Some(cursor);
+    }
+    (None, pending)
 }
 
 pub(crate) fn read_ci_check(
@@ -134,28 +226,19 @@ fn read_ci_check_from(
         path: path.into(),
         definition: definition.into(),
         run: None,
+        pending: None,
     };
     let endpoint = format!(
         "{prefix}/actions/workflows/{workflow_id}/runs?branch=dev&event=push&head_sha={head}&per_page=100"
     );
-    if let Some(runs) = read(&endpoint)
-        && let Some(run) = matching_run(&runs, &repository.id.0, workflow_id, &head)
-        && run["path"] == path
-        && let Some(id) = run["check_suite_id"].as_u64().filter(|id| *id > 0)
-        && let Some(suite) = read(&format!("{prefix}/check-suites/{id}"))
-        && let Some(receipt) = verified_run(run, &suite, &head)
-        // A rerun starting while checking must not inherit the earlier verdict.
-        // Recheck both evidence surfaces: the suite can change independently of the run listing.
-        && let Some(latest_suite) = read(&format!("{prefix}/check-suites/{id}"))
-        && verified_run(run, &latest_suite, &head).as_ref() == Some(&receipt)
-        && let Some(latest) = read(&endpoint)
-        && matching_run(&latest, &repository.id.0, workflow_id, &head) == Some(run)
-        // Workflow activation and path can change without advancing the branch tip.
-        && read(&workflow_endpoint).is_some_and(|w| {
-            w["id"] == workflow_id && w["state"] == "active" && w["path"] == path
-        })
+    let (run, pending) = read_attempt(&mut read, &prefix, &endpoint, &snapshot);
+    // Workflow activation and path can change without advancing the branch tip.
+    if (run.is_some() || pending.is_some())
+        && read(&workflow_endpoint)
+            .is_some_and(|w| w["id"] == workflow_id && w["state"] == "active" && w["path"] == path)
     {
-        snapshot.run = Some(receipt);
+        snapshot.run = run;
+        snapshot.pending = pending;
     }
     if revision.is_none() {
         ensure!(
@@ -353,8 +436,8 @@ mod tests {
     fn provider_flow_rejects_moving_evidence() {
         // Each mutation happens between the initial and final provider reads.
         let mutations = [
-            (6, "/status", json!("in_progress"), 7, 2),
-            (6, "/app/id", json!(999), 7, 2),
+            (6, "/status", json!("in_progress"), 8, 1),
+            (6, "/app/id", json!(999), 8, 1),
             (7, "/workflow_runs/0/run_attempt", json!(3), 8, 1),
             (7, "/workflow_runs/0/status", json!("queued"), 8, 1),
             (8, "/state", json!("disabled_manually"), 9, 0),
@@ -396,7 +479,133 @@ mod tests {
         }
         let mut replies = fixture(true, false);
         replies[6].1 = None;
-        replies.drain(7..9);
+        replies.drain(8..9);
         assert!(read_fixture(replies, false).unwrap().run.is_none());
+    }
+
+    fn mark_pending(s: &mut Value) {
+        s["status"] = json!("in_progress");
+        s["conclusion"] = Value::Null;
+    }
+
+    fn pending_fixture() -> Replies {
+        let mut replies = fixture(true, false);
+        for index in [4, 7] {
+            let run = &mut replies[index].1.as_mut().unwrap()["workflow_runs"][0];
+            mark_pending(run);
+            run["run_attempt"] = json!(3);
+        }
+        for index in [5, 6] {
+            mark_pending(replies[index].1.as_mut().unwrap());
+        }
+        replies
+    }
+
+    #[test]
+    fn provider_flow_preserves_verified_pending_without_a_verdict() {
+        let cursor = CiAttemptCursor {
+            id: 11,
+            attempt: 3,
+            suite_id: 20,
+            app_id: 15368,
+        };
+        for unavailable in [false, true] {
+            let mut replies = pending_fixture();
+            if unavailable {
+                replies[6].1 = None;
+                replies[7].1 = None;
+            }
+            let snapshot = read_fixture(replies, false).unwrap();
+            assert!(snapshot.run.is_none());
+            assert_eq!(snapshot.pending, Some(cursor.clone()));
+        }
+    }
+
+    #[test]
+    fn final_run_requery_verifies_the_higher_pending_attempt_even_when_the_old_suite_changes() {
+        for suite_moved in [false, true] {
+            let mut replies = fixture(true, false);
+            let run = &mut replies[7].1.as_mut().unwrap()["workflow_runs"][0];
+            mark_pending(run);
+            run["run_attempt"] = json!(3);
+            run["check_suite_id"] = json!(21);
+            if suite_moved {
+                mark_pending(replies[6].1.as_mut().unwrap());
+            }
+            let mut newer = replies[5].1.clone().unwrap();
+            mark_pending(&mut newer);
+            newer["id"] = json!(21);
+            replies.insert(8, (format!("{REPO}/check-suites/21"), Some(newer)));
+            let snapshot = read_fixture(replies, false).unwrap();
+            assert!(snapshot.run.is_none());
+            assert_eq!(
+                snapshot.pending,
+                Some(CiAttemptCursor {
+                    id: 11,
+                    attempt: 3,
+                    suite_id: 21,
+                    app_id: 15368
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn pending_cursor_requires_the_exact_provider_and_workflow_identity() {
+        for (field, value) in [
+            ("/id", json!(99)),
+            ("/repository/node_id", json!("wrong")),
+            ("/head_sha", json!("b".repeat(40))),
+            ("/head_branch", json!("main")),
+            ("/app/slug", json!("other")),
+            ("/app/id", json!(0)),
+            ("/status", json!("completed")),
+            ("/conclusion", json!("success")),
+        ] {
+            let mut replies = pending_fixture();
+            for index in [5, 6] {
+                *replies[index]
+                    .1
+                    .as_mut()
+                    .unwrap()
+                    .pointer_mut(field)
+                    .unwrap() = value.clone();
+            }
+            replies.remove(8); // invalid cursor needs no workflow requery
+            let snapshot = read_fixture(replies, false).unwrap();
+            assert!(
+                snapshot.run.is_none() && snapshot.pending.is_none(),
+                "{field}"
+            );
+        }
+        let mut changed = pending_fixture();
+        changed[8].1.as_mut().unwrap()["path"] = json!(".github/workflows/other.yml");
+        let snapshot = read_fixture(changed, false).unwrap();
+        assert!(snapshot.run.is_none() && snapshot.pending.is_none());
+        let mut moved = pending_fixture();
+        moved[9].1.as_mut().unwrap()["commit"]["sha"] = json!("b".repeat(40));
+        moved.pop_back();
+        assert!(read_fixture(moved, false).is_err());
+        let mut replaced = pending_fixture();
+        replaced[10].1.as_mut().unwrap()["node_id"] = json!("R_2");
+        assert!(read_fixture(replaced, false).is_err());
+    }
+
+    #[test]
+    fn duplicate_partial_or_malformed_pending_listing_never_creates_a_cursor() {
+        let first = pending_fixture()[4].1.as_ref().unwrap()["workflow_runs"][0].clone();
+        let mut missing = first.clone();
+        missing.as_object_mut().unwrap().remove("conclusion");
+        for runs in [
+            json!({"total_count":2,"workflow_runs":[first]}),
+            json!({"total_count":2,"workflow_runs":[first,first]}),
+            json!({"total_count":1,"workflow_runs":[missing]}),
+        ] {
+            let mut replies = pending_fixture();
+            replies[4].1 = Some(runs);
+            replies.drain(5..9);
+            let snapshot = read_fixture(replies, false).unwrap();
+            assert!(snapshot.run.is_none() && snapshot.pending.is_none());
+        }
     }
 }
