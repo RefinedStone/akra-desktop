@@ -79,7 +79,9 @@ pub(crate) fn read_ci_check(
         "invalid CI target"
     );
     let full_name = github_origin(root)?.context("GitHub origin missing")?;
-    let api = GithubPrValidationAdapter::for_local_github_credentials(root);
+    let api = GithubPrValidationAdapter {
+        api: std::sync::Arc::new(super::GithubReviewPollerAdapter::for_akra_work(root)?),
+    };
     let mut meta = GithubValidationProviderMetadata::default();
     let mut read = |url: &str| api.get_json::<Value>(url, &mut meta).ok();
     let prefix = format!("/repos/{full_name}");
