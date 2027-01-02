@@ -319,3 +319,25 @@ fn watch_refuses_a_deleted_file_later_created_elsewhere_with_identical_bytes() {
             .is_none()
     );
 }
+
+#[test]
+fn watch_refuses_a_merge_that_hides_deletion_and_recreation_on_the_topic() {
+    let f = Fixture::new();
+    f.write("prefs.json", br#"{"flag":true}"#);
+    f.commit();
+    let base = f.head();
+    f.git(&["checkout", "-b", "topic"]);
+    f.git(&["rm", "prefs.json"]);
+    f.commit();
+    f.write("new.json", br#"{"flag":true}"#);
+    f.commit();
+    f.git(&["checkout", "main"]);
+    f.git(&["merge", "--no-ff", "--no-edit", "topic"]);
+    f.git(&["update-ref", "refs/remotes/origin/dev", "HEAD"]);
+    assert!(
+        GitAkraWorkCodeAdapter
+            .watch_file(&f.repository.workspace.0, &base, "prefs.json")
+            .unwrap()
+            .is_none()
+    );
+}
