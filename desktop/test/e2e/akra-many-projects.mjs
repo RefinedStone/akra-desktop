@@ -1246,8 +1246,9 @@ async function watch(s) {
       const before = (await s.get()).works[0].work.questions.find(q => q.text.includes("#" + repair.number));
       assert.ok(before?.id);
       assert.equal((await watch("list"))[0].status,"stopped");
+      const rebootMark = s.events.length;
       await reboot(s,ui);
-      await until(s, () => s.events.some(e => e.method === "github.read" && e.input.query.number === repair.number && e.at > exact()[0].reply), "read-only check after restart");
+      await until(s, () => s.events.slice(rebootMark).some(e => e.method === "github.read" && e.input.query.number === repair.number && e.reply), "read-only check after restart");
       await wait(6000); // let the resident scheduler settle; final audit repeats these checks
       assert.equal(s.merged.length,1);
       assert.equal(exact().length,1);
