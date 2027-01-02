@@ -349,6 +349,7 @@ impl AkraWorkHost {
         let service = CycleService {
             review: ReviewService {
                 specialist: SpecialistService {
+                    dots: Some(self.throws.as_ref()),
                     ledger: self.store.as_ref(),
                     bot: connection.bot.as_ref(),
                     check_project: Some(&self.project_check(&work)),

@@ -59,6 +59,13 @@ impl Place {
                     Self::Codex
                 })
             }
+            Engine::Dot
+                if attempt.throw.is_none()
+                    && attempt.role != Role::Build
+                    && matches!(attempt.state, AttemptState::Sending | AttemptState::Thrown) =>
+            {
+                Some(Self::Dot)
+            }
             Engine::Dot if waits_for_dot(attempt) => Some(Self::Dot),
             _ => None,
         }
@@ -393,6 +400,9 @@ mod tests {
             ] {
                 a.role = role;
                 assert_eq!(Place::held_by(&a), Some(Place::Codex));
+                a.engine = Engine::Dot;
+                assert_eq!(Place::held_by(&a), Some(Place::Dot));
+                a.engine = Engine::Codex;
             }
             a.role = Role::Build;
             assert_eq!(Place::held_by(&a), Some(Place::Kernel));

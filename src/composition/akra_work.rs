@@ -168,6 +168,11 @@ fn open_host(
         Box::new(move || throw_account()),
         Box::new(move || clock()),
     ));
+    // A private per-repository grant is separate from the existing build permission.
+    let grant = work_directory(home).join("specialist-dot.json");
+    if grant.is_file() {
+        throws.enable_specialists(&std::fs::read_to_string(grant)?)?;
+    }
     let look_clock = now.clone();
     let look = LookService::new(
         store.clone(),

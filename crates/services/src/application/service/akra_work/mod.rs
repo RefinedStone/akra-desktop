@@ -104,6 +104,7 @@ pub struct SpecialistRequest<'a> {
 pub type ProjectCheck<'a> = dyn Fn(&Work) -> Result<()> + Send + Sync + 'a;
 
 pub struct SpecialistService<'a> {
+    pub dots: Option<&'a dot_throw::DotThrowService>,
     /// 장부에 프로젝트를 정한 일은 검증 없이는 읽거나 보내지 않는다.
     pub check_project: Option<&'a ProjectCheck<'a>>,
     pub ledger: &'a dyn AkraWorkStorePort,
@@ -179,6 +180,32 @@ impl SpecialistService<'_> {
         // 원격 확인에 실패하면 아직 부르지 않은 같은 예약(Sending)으로 이어 간다.
         // 확인하는 사이에 멈추거나 판이 바뀌었으면 바로 뒤의 조건부 저장이 거절한다.
         self.verify_project(&work)?;
+        let independent = matches!(input, SpecialistInput::ReviewPull { .. });
+        let delegation = self
+            .dots
+            .filter(|_| !matches!(input, SpecialistInput::DotAsks { .. }))
+            .and_then(|dots| {
+                dots.specialist_request(
+                    &work,
+                    &attempt,
+                    &prompt.instructions,
+                    &prompt.data,
+                    &schema,
+                )
+                .filter(|job| {
+                    let extra = job.parts.len() - 1;
+                    extra + usize::from(independent) <= work.budget.sends_left as usize
+                        && (extra as u128) * (dot_throw::MIN_GAP_MS as u128) < timeout.as_millis()
+                })
+                .map(|job| (dots, job))
+            });
+        if let Some((_, job)) = &delegation {
+            for _ in 1..job.parts.len() + usize::from(independent) {
+                ensure!(work.budget.reserve_send(job.at), "akra_budget_spent");
+            }
+            attempt.engine = Engine::Dot;
+            attempt.model = None;
+        }
         attempt.state = AttemptState::Thrown;
         self.ledger.save(
             &mut work,
@@ -192,6 +219,8 @@ impl SpecialistService<'_> {
         }
         // 준비하고 적는 사이에 잠갔을 수 있다. 부르지 않았으므로 되돌려 둔다: 부르는 쪽이 지금 보일 수 있는 것으로 다시 준비한다.
         if Locks::new(context).hides(seen) {
+            // Restore the reserved engine too, so the host can prepare it again.
+            attempt.engine = Engine::Codex;
             attempt.state = AttemptState::Sending;
             let change = WorkChange {
                 attempts: std::slice::from_ref(&attempt),
@@ -200,16 +229,61 @@ impl SpecialistService<'_> {
             self.ledger.save(&mut work, change)?;
             anyhow::bail!("akra_project_locked");
         }
-        let output = self.bot.read(
-            AkraWorkBotRequest {
-                instructions: &prompt.instructions,
-                data: &prompt.data,
-                output_schema: schema.clone(),
-                model: attempt.model.as_ref(),
-            },
-            cancellation,
-            timeout,
-        )?;
+        let read_codex = || {
+            self.bot.read(
+                AkraWorkBotRequest {
+                    instructions: &prompt.instructions,
+                    data: &prompt.data,
+                    output_schema: schema.clone(),
+                    model: attempt.model.as_ref(),
+                },
+                cancellation,
+                timeout,
+            )
+        };
+        let output = if let Some((dots, job)) = delegation {
+            let valid = || {
+                self.verify_project(&work)?;
+                ensure!(!Locks::new(context).hides(seen), "akra_project_locked");
+                if let SpecialistInput::PlanWithContext { past, .. } = &input {
+                    past.revalidate()?;
+                }
+                Ok(())
+            };
+            let raw = dots.run_specialist(job, &work, &attempt, cancellation, timeout, &valid)?;
+            valid()?;
+            if independent {
+                // A shared room cannot approve its own PR. A fresh isolated review
+                // sees the original diff only. Either reviewer can veto a merge.
+                let verdict = answer::record(
+                    &mut work.clone(),
+                    &mut attempt.clone(),
+                    &input,
+                    models,
+                    &schema,
+                    &raw,
+                )?;
+                if verdict.result == crate::domain::akra_work::attempt::ReceiptResult::Pass {
+                    dots.require_independent_review()?;
+                    let check = read_codex()?;
+                    let result = answer::record(
+                        &mut work.clone(),
+                        &mut attempt.clone(),
+                        &input,
+                        models,
+                        &schema,
+                        &check,
+                    )?;
+                    ensure!(
+                        result.result == verdict.result,
+                        "akra_independent_review_disagrees"
+                    );
+                }
+            }
+            raw
+        } else {
+            read_codex()?
+        };
         // Only retry the local transaction. Never issue a second turn or apply
         // the same artifact twice to a partially mutated copy of the work.
         let owner = |work: &crate::domain::akra_work::Work| {

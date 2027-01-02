@@ -219,6 +219,7 @@ fn run(fake: &Fake, db: &SqliteAkraWorkStore, enabled: bool) -> ReviewOutcome {
     };
     ReviewService {
         specialist: SpecialistService {
+            dots: None,
             check_project: None,
             bot: fake,
             ledger: db,
