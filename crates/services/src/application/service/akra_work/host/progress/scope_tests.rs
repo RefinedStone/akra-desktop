@@ -285,3 +285,191 @@ fn singleton_stage_does_not_use_stale_or_unreadable_nonmatching_project() {
         assert!(ports.reads.lock().unwrap().iter().any(|r| r == "C:/dev/a"));
     }
 }
+
+#[test]
+fn local_progress_rows_are_bounded_and_exclude_stopped_locked_and_old_generations() {
+    use crate::domain::akra_work::{Budget, Work, WorkStage};
+    let a = project("a", "C:/dev/a");
+    let mut locked = project("b", "C:/dev/b");
+    locked.locked = true;
+    let known = vec![a.clone(), locked.clone()];
+    let mut entries = BTreeMap::from([
+        (key(&a), entry(&a, "C:/dev/a", 10)),
+        (key(&locked), entry(&locked, "C:/dev/b", 10)),
+    ]);
+    retain_authorized(
+        &mut entries,
+        &selected_projects(&known, None, None),
+        &known,
+        None,
+    );
+    let work = |id: String, p: &Project, stage: WorkStage| Work {
+        id,
+        version: 1,
+        revision: 1,
+        project: format!("owner/{}", p.id),
+        project_id: Some(key(p)),
+        repository: Some(WorkRepository {
+            id: "R_1".into(),
+            workspace: format!("C:/dev/{}", p.id).into(),
+            base_branch: "dev".into(),
+        }),
+        goal: "private goal".into(),
+        check: None,
+        stage,
+        decisions: vec![],
+        chunks: vec![],
+        questions: vec![],
+        sheet: vec![],
+        budget: Budget {
+            sends_left: 0,
+            until: 100,
+        },
+    };
+    let mut works: Vec<_> = (0..9)
+        .map(|i| work(format!("work-{i}"), &a, WorkStage::Doing))
+        .collect();
+    let mut old = a.clone();
+    old.generation -= 1;
+    works.push(work("old".into(), &old, WorkStage::Doing));
+    works.push(work("locked".into(), &locked, WorkStage::Doing));
+    works.push(work("stopped".into(), &a, WorkStage::Stopped));
+    let local = Local(Some(("owner/a".into(), "C:/dev/a".into(), "dev".into())));
+    let mut reads = 0;
+    let found = ledger::collect(
+        &works,
+        &entries,
+        &local,
+        &Query::Progress,
+        |w, _, _, _, _| {
+            reads += 1;
+            w.id.clone()
+        },
+    );
+    assert_eq!(
+        found.rows,
+        ["work-8", "work-7", "work-6", "work-5", "work-4", "work-3"]
+    );
+    assert_eq!(reads, 6);
+    assert_eq!(found.omitted, 3);
+    assert!(!found.unverified);
+    assert_eq!(found.projects, [key(&a)].into_iter().collect());
+    let no_decisions = ledger::collect(
+        &works,
+        &entries,
+        &local,
+        &Query::Decisions,
+        |_, _, _, _, _| panic!("no pending person question"),
+    );
+    assert!(no_decisions.rows.is_empty());
+    assert_eq!(no_decisions.omitted, 0);
+}
+
+struct BoundedLocal {
+    calls: std::sync::atomic::AtomicUsize,
+    available: bool,
+}
+impl AkraWorkProjectPort for BoundedLocal {
+    fn lock_changes(&self) -> u64 {
+        0
+    }
+    fn local(&self, key: &ProjectKey) -> Result<(String, String, String), RepositoryIssue> {
+        let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(n < 6, "seventh checkout probe must not run");
+        if !self.available {
+            return Err(RepositoryIssue::Changed);
+        }
+        Ok((
+            format!("owner/{}", key.id),
+            format!("C:/dev/{}", key.id),
+            "dev".into(),
+        ))
+    }
+    fn resolve(
+        &self,
+        _: &ProjectKey,
+        _: Option<&WorkRepository>,
+    ) -> Result<(String, WorkRepository), RepositoryIssue> {
+        panic!("progress must not resolve a remote repository")
+    }
+}
+
+#[test]
+fn seventh_distinct_project_does_not_delay_the_six_prepared_rows() {
+    use crate::domain::akra_work::{Budget, Work, WorkStage};
+    let mut entries = BTreeMap::new();
+    let mut works = Vec::new();
+    for i in 0..9 {
+        let id = format!("p{i}");
+        let root = format!("C:/dev/{id}");
+        let p = project(&id, &root);
+        entries.insert(key(&p), entry(&p, &root, 10));
+        works.push(Work {
+            id: id.clone(),
+            version: 1,
+            revision: 1,
+            project: format!("owner/{id}"),
+            project_id: Some(key(&p)),
+            repository: Some(WorkRepository {
+                id: "R_1".into(),
+                workspace: root.into(),
+                base_branch: "dev".into(),
+            }),
+            goal: "private".into(),
+            check: None,
+            stage: WorkStage::Doing,
+            decisions: vec![],
+            chunks: vec![],
+            questions: vec![],
+            sheet: vec![],
+            budget: Budget {
+                sends_left: 1,
+                until: 100,
+            },
+        });
+    }
+    let local = BoundedLocal {
+        calls: 0.into(),
+        available: true,
+    };
+    let found = ledger::collect(
+        &works,
+        &entries,
+        &local,
+        &Query::Progress,
+        |w, _, _, _, _| w.id.clone(),
+    );
+    assert_eq!(found.rows, ["p8", "p7", "p6", "p5", "p4", "p3"]);
+    assert_eq!(local.calls.load(std::sync::atomic::Ordering::SeqCst), 6);
+    assert_eq!(
+        found.omitted, 0,
+        "unprobed projects must not contribute a supposedly exact count"
+    );
+    assert!(found.unverified);
+    let text = ledger::summary(&found.rows, found.omitted, found.unverified, 1000).unwrap();
+    assert!(!text.contains("3건") && text.contains("개수를 확인하지 않았습니다"));
+
+    // Even if the first six local probes fail and no detail row is built,
+    // the checkout probe budget itself is exhausted and the seventh must
+    // not be tried. No unknown project is counted or disclosed as current.
+    let failed = BoundedLocal {
+        calls: 0.into(),
+        available: false,
+    };
+    let found = ledger::collect(
+        &works,
+        &entries,
+        &failed,
+        &Query::Progress,
+        |_, _, _, _, _| panic!("failed checkout cannot furnish a detail row"),
+    );
+    assert_eq!(failed.calls.load(std::sync::atomic::Ordering::SeqCst), 6);
+    assert!(found.rows.is_empty() && found.unverified);
+    assert_eq!(found.omitted, 0);
+    assert!(found.projects.is_empty());
+    assert!(
+        ledger::summary(&found.rows, found.omitted, found.unverified, 1000)
+            .unwrap()
+            .contains("개수를 확인하지 않았습니다")
+    );
+}

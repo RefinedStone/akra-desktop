@@ -389,51 +389,9 @@ impl AkraWorkHost {
         let works = view
             .works
             .into_iter()
-            .map(|mut work| {
-                show_past(&mut work);
+            .map(|work| {
                 let own = attempts.remove(work.id.as_str()).unwrap_or_default();
-                let dot_room = own
-                    .iter()
-                    .rev()
-                    .filter(|a| a.engine == Engine::Dot)
-                    .filter_map(|a| a.throw.as_ref())
-                    .find(|t| !t.dot_id.is_empty() && !t.room_id.is_empty())
-                    .map(|t| DotRoom {
-                        dot_id: t.dot_id.clone(),
-                        room_id: t.room_id.clone(),
-                    });
-                let not_started = match work.stage {
-                    WorkStage::Deciding => own.is_empty(),
-                    WorkStage::Doing => {
-                        self.cycle.is_none()
-                            && !thrown_by_person(&work)
-                            && work.chunks.iter().all(|c| c.attempt_id.is_none())
-                    }
-                    _ => false,
-                };
-                let past_projects = Origins::of(&work, own.iter().copied()).of_texts(&work);
-                let bots = own
-                    .into_iter()
-                    .filter(|a| {
-                        !a.state.is_closed()
-                            && !matches!(a.state, AttemptState::Passed | AttemptState::Deferred)
-                    })
-                    .map(|a| CalledBot {
-                        attempt_id: a.id.clone(),
-                        chunk_id: a.chunk_id.clone(),
-                        role: a.role,
-                        engine: a.engine,
-                        state: a.state,
-                    })
-                    .collect();
-                WorkView {
-                    technical_question_ids: super::super::technical::pending(&work),
-                    work,
-                    dot_room,
-                    not_started,
-                    bots,
-                    past_projects,
-                }
+                self.work_view(work, own)
             })
             .collect();
         ReadResponse {
@@ -447,6 +405,54 @@ impl AkraWorkHost {
             old_codex: self.known_old_codex(),
             said: view.said,
             works,
+        }
+    }
+
+    /// The same attempt projection is used by the screen and local progress
+    /// answers. It does not resolve a repository or call an execution engine.
+    pub(super) fn work_view(&self, mut work: Work, own: Vec<&super::Attempt>) -> WorkView {
+        show_past(&mut work);
+        let dot_room = own
+            .iter()
+            .rev()
+            .filter(|a| a.engine == Engine::Dot)
+            .filter_map(|a| a.throw.as_ref())
+            .find(|t| !t.dot_id.is_empty() && !t.room_id.is_empty())
+            .map(|t| DotRoom {
+                dot_id: t.dot_id.clone(),
+                room_id: t.room_id.clone(),
+            });
+        let not_started = match work.stage {
+            WorkStage::Deciding => own.is_empty(),
+            WorkStage::Doing => {
+                self.cycle.is_none()
+                    && !thrown_by_person(&work)
+                    && work.chunks.iter().all(|c| c.attempt_id.is_none())
+            }
+            _ => false,
+        };
+        let past_projects = Origins::of(&work, own.iter().copied()).of_texts(&work);
+        let bots = own
+            .into_iter()
+            .filter(|a| {
+                !a.state.is_closed()
+                    && !matches!(a.state, AttemptState::Passed | AttemptState::Deferred)
+            })
+            .map(|a| CalledBot {
+                attempt_id: a.id.clone(),
+                chunk_id: a.chunk_id.clone(),
+                role: a.role,
+                engine: a.engine,
+                state: a.state,
+            })
+            .collect();
+        WorkView {
+            technical_question_ids: super::super::technical::pending(&work),
+            work,
+            dot_room,
+            not_started,
+            bots,
+            past_projects,
         }
     }
 
@@ -574,7 +580,11 @@ impl AkraWorkHost {
         response
     }
 
-    fn status_of(&self, view: &WorkView, now: i64) -> (ProjectState, Option<WaitReason>) {
+    pub(super) fn status_of(
+        &self,
+        view: &WorkView,
+        now: i64,
+    ) -> (ProjectState, Option<WaitReason>) {
         use ProjectState::{Deciding, Idle, Working};
         use WaitReason::{Answer, Budget, CycleOff, NotStarted, Place, Repository};
         let work = &view.work;

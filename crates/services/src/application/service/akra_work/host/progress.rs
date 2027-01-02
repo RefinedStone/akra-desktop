@@ -6,7 +6,7 @@ use crate::application::port::outbound::akra_work_code_port::AkraWorkCodePort;
 use crate::application::port::outbound::akra_work_project_port::AkraWorkProjectPort;
 use crate::application::port::outbound::akra_work_store_port::WorkBatch;
 use crate::domain::akra_work::{
-    ChunkState, Said, Speaker, WorkStage,
+    Said, Speaker,
     speech::{ProjectKey, legacy_part},
 };
 use crate::domain::project_context::{
@@ -15,6 +15,8 @@ use crate::domain::project_context::{
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+
+mod ledger;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -611,66 +613,38 @@ impl AkraWorkHost {
             }
         } else {
             let works = self.store.works()?;
-            let mut rows = Vec::new();
-            let mut checked = BTreeMap::new();
-            for w in works.iter().rev() {
-                let Some(key) = &w.project_id else { continue };
-                let Some(e) = entries.get(key) else {
-                    continue;
-                };
-                if w.repository
-                    .as_ref()
-                    .is_none_or(|r| !work_checkout(e, r, &w.project))
-                    || w.stage == WorkStage::Stopped
-                {
-                    continue;
-                }
-                if !*checked
-                    .entry(key.clone())
-                    .or_insert_with(|| same_checkout(projects.as_ref(), key, e))
-                {
-                    continue;
-                }
-                let technical = super::super::technical::pending(w);
-                let count = w
-                    .questions
-                    .iter()
-                    .filter(|q| !technical.contains(&q.id))
-                    .count();
-                if query == Query::Decisions && count == 0 {
-                    continue;
-                }
-                let merged = w
-                    .chunks
-                    .iter()
-                    .filter(|c| c.state == ChunkState::Merged)
-                    .count();
-                let total = w
-                    .chunks
-                    .iter()
-                    .filter(|c| c.state != ChunkState::Dropped)
-                    .count();
-                let stage = match w.stage {
-                    WorkStage::Deciding => "계획 중",
-                    WorkStage::Doing => "진행 중",
-                    WorkStage::Checking => "검증 중",
-                    WorkStage::Done => "완료",
-                    WorkStage::Stopped => continue,
-                };
-                rows.push(format!("{} · 작업 {} · {stage} · 병합 {merged}/{total} · 내 결정이 필요한 질문 {count}개 · Akra가 맡은 질문 {}개",e.repo,w.id.chars().take(16).collect::<String>(),technical.len()));
-                sources.insert(key.clone());
-                if rows.len() == 6 {
-                    break;
-                }
-            }
-            if rows.is_empty() {
-                "현재 확인한 프로젝트에서 해당 작업 기록을 찾지 못했습니다.".into()
-            } else {
-                format!(
-                    "{}\n저장된 작업 장부 기록입니다. 현재 GitHub 저장소 ID와 실행 중인 앱 반영 여부는 재확인하지 않았습니다.",
-                    rows.join("\n")
-                )
-            }
+            let found = ledger::collect(
+                &works,
+                &entries,
+                projects.as_ref(),
+                &query,
+                |w, e, key, count, technical| {
+                    // Work.version changes when its attempts change. Do not mix
+                    // a newer attempt projection with an older work snapshot.
+                    match self.store.attempts(Some(&w.id)) {
+                        Ok(attempts)
+                            if self
+                                .store
+                                .work(&w.id)
+                                .is_ok_and(|latest| latest.as_ref() == Some(w)) =>
+                        {
+                            let view = self.work_view(w.clone(), attempts.iter().collect());
+                            if ledger::provenance_visible(&view, key) {
+                                let (_, reason) = self.status_of(&view, now);
+                                ledger::row(
+                                    &view.work, &e.repo, count, technical, reason, &attempts,
+                                )
+                                .unwrap_or_else(|| ledger::unavailable(w, &e.repo))
+                            } else {
+                                ledger::unavailable(w, &e.repo)
+                            }
+                        }
+                        _ => ledger::unavailable(w, &e.repo),
+                    }
+                },
+            );
+            sources.extend(found.projects);
+            ledger::summary(&found.rows, found.omitted, found.unverified, now)?
         };
         let current = context.known_for_display()?;
         ensure!(
@@ -720,5 +694,7 @@ impl AkraWorkHost {
     }
 }
 
+#[cfg(test)]
+mod host_tests;
 #[cfg(test)]
 mod scope_tests;
