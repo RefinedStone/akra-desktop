@@ -42,6 +42,8 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[path = "akra_work_cycle/ci_background.rs"]
+mod ci_background;
 #[path = "akra_work_cycle/give_back.rs"]
 mod give_back;
 #[path = "akra_work_cycle/lent.rs"]
