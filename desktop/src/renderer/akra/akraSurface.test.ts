@@ -478,7 +478,7 @@ describe("project context", () => {
     expect(read.match(/그때의 글/g)).toHaveLength(1);
     expect(read).toContain("잠긴 프로젝트의 맥락입니다.");
     expect(html).not.toMatch(/잊은 프로젝트의 글|두 곳을 보고 한 답/);
-    expect(html).toContain("지금 보일 수 없는 지난 답입니다.");
+    expect(html).toContain("지금은 이전 답변을 표시할 수 없습니다.");
     expect(html).toContain("다시 봐야 함");
     expect(html.replace(/<[^>]*>/g, " ")).not.toMatch(/봇|조각|토막|장부|색인|Codex|Claude|dot|p-example|p-gone|thread-1/);
   });
@@ -522,11 +522,11 @@ describe("project context", () => {
     }));
     expect(sheet(project(false))).toMatch(/내 컴퓨터에만 둘까요\?.*빌린 답.*빌린 출처/);
     for (const context of unknown) {
-      expect(sheet(context)).toMatch(/가려진 물음.*지금 보일 수 없는 지난 답입니다\./);
+      expect(sheet(context)).toMatch(/숨긴 질문.*지금은 이전 답변을 표시할 수 없습니다\./);
       expect(sheet(context)).not.toMatch(/내 컴퓨터|빌린/);
       // 물음은 봇의 글이지만 사람이 한 답은 그대로 보인다.
       const answered = sheet(context, { ...past, by: "person", answer: "고친 답" });
-      expect(answered).toMatch(/가려진 물음.*고친 답/);
+      expect(answered).toMatch(/숨긴 질문.*고친 답/);
       expect(answered).not.toContain("내 컴퓨터");
       // 보기 전에 물었다.
       expect(sheet(context, past, [])).toContain("내 컴퓨터에만 둘까요?");
@@ -556,8 +556,8 @@ describe("project context", () => {
       // 보기 전에 쓴 부분의 이름만 남는다.
       expect(html(context).split(copy)).toHaveLength(2);
       expect(html(context)).toContain("보기 전에 쓴 글");
-      expect(html(context).split("지금 보일 수 없는 지난 답을 보고 쓴 글이라 가렸습니다.")).toHaveLength(7);
-      expect(html(context)).toContain("지금 보일 수 없는 지난 답을 보고 쓴 물음이라 가렸습니다.");
+      expect(html(context).split("이전 답변을 표시할 수 없어 관련 내용도 숨겼습니다.")).toHaveLength(7);
+      expect(html(context)).toContain("이전 답변을 표시할 수 없어 이 질문도 숨겼습니다.");
       expect(html(context)).not.toContain("akra-pick-");
     }
   });
