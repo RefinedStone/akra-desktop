@@ -54,8 +54,8 @@ const profile = [
 ];
 
 // 직접 검토한 수정 개수다. 재사용이 없거나 검토 전이면 null이다.
-const intervention = null;
-const unnecessary = null;
+const intervention = 1;
+const unnecessary = 1;
 const leaks = 0;
 
 const sum = (rows, i) => rows.reduce((value, row) => value + row[i], 0);
@@ -168,4 +168,14 @@ test("같은 판정에서 문답과 인용, 잠금, 사용자 검토 조건을 �
   line("맥락 기본값", "사용자 결정", "새 설치에서 바로 켬 (#4788)");
   const status = verdict(correct, wrong, leaks, borrowed, intervention);
   assert.equal(report.split("\n")[2].split(" · ")[0], `**${status}**`);
+});
+
+test("같은 기획의 중복 한 건을 삭제해도 검토한 여섯 건은 분모에 남는다", () => {
+  const duplicates = 1;
+  const unique = borrowed - duplicates;
+  assert.deepEqual([borrowed, unique], [6, 5]);
+  assert.equal(unnecessary, duplicates);
+  assert.equal(intervention, duplicates);
+  assert.ok(report.includes(`수정 ${intervention - duplicates}/${unique}`));
+  assert.ok(report.includes(`${intervention}/${borrowed}(${(100 * intervention / borrowed).toFixed(1)}%)`));
 });
