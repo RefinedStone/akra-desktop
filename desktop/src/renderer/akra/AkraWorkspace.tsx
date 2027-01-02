@@ -1,3 +1,4 @@
+import { useHiddenChecks } from "./useHiddenChecks";
 import { WatchSheet, useWatches } from "./WatchSheet";
 import { StageSettings } from "./StageSettings";
 import type { EngineSettingsController } from "../views/engineSettings";
@@ -285,6 +286,7 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
     observer.observe(node);
     return () => { observer.disconnect(); cancelAnimationFrame(frame); };
   }, [fit]);
+  const dismissed = useHiddenChecks();
   const technical: Decision[] = [];
   const decisions: Decision[] = many ? snapshot.works.flatMap(view => view.work.questions.flatMap(question => {
     const project = owner(snapshot.projects!, view.work);
@@ -298,7 +300,10 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
     };
     if (technicalQuestion(view, question)) {
       const status = t(hidden ? "akra.askHidden" : technicalStatus(view));
-      technical.push({ ...item, heading: heading + " · " + status, status });
+      const id = JSON.stringify([view.work.projectId?.id, view.work.projectId?.generation, view.work.revision, item.id]);
+      technical.push({ ...item, id, heading: heading + " · " + status, status,
+        body: <>{item.body}<button type="button" className="akra-link" data-testid="akra-hide-check"
+          onClick={() => dismissed.change([id], true)}>{t("akra.focus.hideCheck")}</button></> });
       return [];
     }
     return [item];
@@ -307,7 +312,9 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
   // Repeated snapshots/IDs must not multiply controls. Distinct questions retain their own answer identity.
   const unique = (items: Decision[]) => [...new Map(items.map(item => [item.id, item])).values()];
   const humanDecisions = unique(decisions);
-  const technicalDecisions = unique(technical);
+  const checks = unique(technical);
+  const technicalDecisions = checks.filter(item => !dismissed.ids.has(item.id));
+  const hiddenChecks = checks.filter(item => dismissed.ids.has(item.id));
   const questions = many ? humanDecisions.length + technicalDecisions.length : work?.work.questions;
   useEffect(() => {
     if (following.current && !(many && (draft || ime.composing.current || talk.current?.contains(document.activeElement)))) {
@@ -361,8 +368,16 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
           {!!technicalDecisions.length && <details className="akra-technical" data-testid="akra-technical">
             <summary>{t("akra.focus.technicalCount", { count: technicalDecisions.length })}
               <span className="akra-dim"> · {[...new Set(technicalDecisions.map(item => item.status))].join(" · ")}</span></summary>
+            <div className="akra-options">
+              <span className="akra-dim">{t("akra.focus.checkHint")}</span>
+              <button type="button" data-testid="akra-hide-all-checks"
+                onClick={() => dismissed.change(technicalDecisions.map(item => item.id), true)}>{t("akra.focus.hideChecks")}</button>
+            </div>
             <DecisionRows decisions={technicalDecisions} input={input} />
           </details>}
+          {!!hiddenChecks.length && <button type="button" className="akra-link" data-testid="akra-restore-checks"
+            onClick={() => dismissed.change(hiddenChecks.map(item => item.id), false)}>
+            {t("akra.focus.restoreChecks", { count: hiddenChecks.length })}</button>}
         </> : work?.work.questions.map((question) => <Choice key={JSON.stringify([work.work.id, question.id])} workId={work.work.id} question={question} source={source}
           hidden={!!question.decisionId && hidesText(context, work, question.decisionId)} />)}
       </div>
