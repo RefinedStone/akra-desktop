@@ -10,6 +10,65 @@ const list = (method: string): unknown => method === "model/list" ? { data: [mod
   : method === "akra/dots/list" ? { dots: [{ id: "dot-a", displayName: "Dot A", messagingRoomId: "room-a", paused: false }] } : defaults();
 
 describe("engine settings", () => {
+  it("keeps overrides during a catalogue outage and accepts only Gateway resets on reconnect", async () => {
+    const choice = { model: model.model, effort: model.defaultReasoningEffort };
+    let saved: EnginesResult = { ...defaults(), settings: { ...defaults().settings, stages: { split: choice, build: choice } } };
+    const request = vi.fn(async (method: string) => {
+      if (method === "model/list") throw new Error("temporary");
+      return method === AKRA_WORK_METHODS.readEngines ? saved : list(method);
+    });
+    const source = new EngineSettingsController(request);
+    source.connectionChanged(true);
+    await source.refresh();
+    await vi.waitFor(() => expect(source.models.catalogSnapshot().phase).toBe("failed"));
+    expect(source.snapshot().value).toEqual(saved);
+    source.connectionChanged(false);
+    saved = { ...saved, settings: { ...saved.settings, stages: { build: choice } } };
+    source.connectionChanged(true);
+    await source.refresh();
+    expect(source.snapshot().value).toEqual(saved);
+    expect(request.mock.calls.some(([method]) => method === AKRA_WORK_METHODS.updateEngines)).toBe(false);
+  });
+  it.each([true, false])("clears a stage when Codex permission is %s without a catalog, preserving grants and other choices", async allowed => {
+    const choice = { model: model.model, effort: model.defaultReasoningEffort };
+    const saved: EnginesResult = { ready: ["dot", "codex"], settings: {
+      on: allowed ? ["codex", "dot"] : ["dot"], dotId: "dot-a", plan: choice,
+      stages: { build: choice, review: choice },
+    } };
+    const expected = { ...saved.settings, stages: { build: choice } };
+    const request = vi.fn(async (method: string) => {
+      if (method === "model/list") throw new Error("temporary");
+      if (method === AKRA_WORK_METHODS.updateEngines) return { ...saved, settings: expected };
+      return method === AKRA_WORK_METHODS.readEngines ? saved : list(method);
+    });
+    const source = new EngineSettingsController(request);
+    source.connectionChanged(true);
+    await source.refresh();
+    await vi.waitFor(() => expect(source.models.catalogSnapshot().phase).toBe(allowed ? "failed" : "offline"));
+    await source.selectStage("review", { ...choice, model: "unverified" });
+    expect(request.mock.calls.filter(([method]) => method === AKRA_WORK_METHODS.updateEngines)).toHaveLength(0);
+    await source.selectStage("review", null);
+    expect(request.mock.calls.filter(([method]) => method === AKRA_WORK_METHODS.updateEngines)).toHaveLength(1);
+    expect(request).toHaveBeenLastCalledWith(AKRA_WORK_METHODS.updateEngines, { ...expected, expected: saved.settings });
+    expect(source.snapshot().value?.settings).toEqual(expected);
+  });
+  it.each([-32009, -32603])("does not repeat a stage write after error %i", async code => {
+    const request = vi.fn(async (method: string) => {
+      if (method === AKRA_WORK_METHODS.updateEngines) throw new JsonRpcError(code, "failed");
+      return list(method);
+    });
+    const source = new EngineSettingsController(request);
+    source.connectionChanged(true);
+    await source.refresh();
+    await vi.waitFor(() => expect(source.models.catalogSnapshot().phase).toBe("ready"));
+    await source.selectStage("review", { model: model.model, effort: "unsupported" });
+    expect(source.snapshot().phase).toBe("ready");
+    await source.selectStage("review", { model: model.model, effort: model.defaultReasoningEffort });
+    expect(source.snapshot().phase).toBe("failed");
+    await source.selectStage("review", null);
+    await source.refresh();
+    expect(request.mock.calls.filter(([method]) => method === AKRA_WORK_METHODS.updateEngines)).toHaveLength(1);
+  });
   it("isolates host choices by permission and drops revoked and late results", async () => {
     const dotOnly: EnginesResult = { ...defaults(), settings: { on: ["dot"], dotId: "dot-a", plan: null } };
     let permissions = defaults();

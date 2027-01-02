@@ -1,7 +1,10 @@
-import { AKRA_WORK_METHODS, ENGINES, type Engine, type EngineSettings, type EnginesResult, type UpdateEnginesParams } from "../../shared/akraWork";
+import { AKRA_WORK_METHODS, ENGINES, type Engine, type EngineSettings, type EnginesResult, type ModelChoice, type UpdateEnginesParams } from "../../shared/akraWork";
 import { t } from "../../shared/i18n";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { NextTurnSettingsController } from "../session/nextTurnSettings";
+
+export const MODEL_STAGES = ["plan", "split", "build", "review", "explore", "research", "read"] as const;
+export type ModelStage = typeof MODEL_STAGES[number];
 
 type Request = (method: string, params: unknown) => Promise<unknown>;
 export interface EngineDot { readonly id: string; readonly name: string }
@@ -30,7 +33,7 @@ export function parseEngineSettings(value: unknown): EnginesResult {
       || settings.on.includes("dot") && !text(settings.dotId)
       || settings.stages !== undefined && (!stages || !Object.entries(stages).every(([role, value]) => {
         const choice = object(value);
-        return ["split", "build", "review", "explore", "research", "read"].includes(role)
+        return MODEL_STAGES.some(stage => stage !== "plan" && stage === role)
           && choice && text(choice.model) && text(choice.effort);
       }))
       || !(settings.plan === null || plan && text(plan.model) && text(plan.effort))) {
@@ -107,15 +110,28 @@ export class EngineSettingsController {
     this.models.connectionChanged(allowed);
     if (allowed) void this.models.refresh();
   }
+  async selectStage(stage: ModelStage, choice: ModelChoice | null): Promise<void> {
+    if (stage === "plan") return this.update({ plan: choice });
+    const stages = { ...this.state.value?.settings.stages };
+    if (choice) stages[stage] = choice;
+    else delete stages[stage];
+    return this.update({ stages });
+  }
   async update(change: Partial<EngineSettings>): Promise<void> {
     const current = this.state.value;
     if (this.state.phase !== "ready" || !current || this.state.changing) return;
-    const plan = change.plan;
-    if (plan) {
+    const choices = [change.plan];
+    for (const stage of MODEL_STAGES) {
+      if (stage === "plan") continue;
+      const choice = change.stages?.[stage];
+      if (choice && choice !== current.settings.stages?.[stage]) choices.push(choice);
+    }
+    for (const choice of choices) {
+      if (!choice) continue;
       const catalog = this.models.catalogSnapshot();
       if (!current.settings.on.includes("codex") || change.on || change.dotId !== undefined
-          || catalog.phase !== "ready" || !catalog.models.some(model => model.model === plan.model
-            && model.efforts.some(effort => effort.value === plan.effort))) return;
+          || catalog.phase !== "ready" || !catalog.models.some(model => model.model === choice.model
+            && model.efforts.some(effort => effort.value === choice.effort))) return;
     }
     const epoch = this.epoch;
     this.set({ changing: true, error: null });
