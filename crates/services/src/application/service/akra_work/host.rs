@@ -67,6 +67,7 @@ pub struct AkraWorkHost {
     planner: OnceLock<plan::Planner>,
     prepared: Mutex<progress::Prepared>,
     checking_watches: Mutex<()>,
+    ci_workers: Arc<guard::CiWorkers>,
     /// 마지막으로 봇을 부르려 할 때 본 옛 Codex 의 판이다.
     old_codex: Mutex<Option<String>>,
     observing: AtomicBool,
@@ -144,6 +145,7 @@ impl AkraWorkHost {
             planner: OnceLock::new(),
             prepared: Mutex::default(),
             checking_watches: Mutex::default(),
+            ci_workers: Arc::default(),
             old_codex: Mutex::default(),
             observing: AtomicBool::new(false),
             reading: AtomicBool::new(false),
@@ -469,6 +471,7 @@ impl AkraWorkHostPort for AkraWorkHost {
         self.reading.load(std::sync::atomic::Ordering::Acquire)
             || self.listening() == Some(Listening::Now)
             || self.cycles.busy()
+            || self.ci_workers.busy()
             || self.has_observation_deadline()
     }
 }
