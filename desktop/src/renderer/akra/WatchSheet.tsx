@@ -4,6 +4,7 @@ import type { ReadResult, WorkView } from "../../shared/akraWork";
 import type { AkraSurfaceSource } from "./akraSurface";
 import { visibleWork, shortLabel } from "./focusModel";
 import { owner } from "./manyProjects";
+import { preparationWorkspaces } from "./watchPreparation";
 import "./watch.css";
 
 import type { WatchCard, WatchRequest } from "../../shared/akraWatch";
@@ -103,10 +104,8 @@ export function useWatches(source: AkraSurfaceSource, snapshot: ReadResult, work
   useEffect(() => {
     if (!source.watch || !many) return;
     const refresh = () => {
-      const recent = snapshot.works.filter(v => v.work.projectId && v.work.stage !== "stopped" && visibleWork(v, owner(snapshot.projects!, v.work)))
-        .map(v => v.work.repository?.workspace).filter((p): p is string => !!p);
-      for (const folder of new Set([workspace, ...recent.slice(-3)])) {
-        if (folder) void source.prepare?.(folder).catch(() => undefined);
+      for (const folder of preparationWorkspaces(snapshot, workspace)) {
+        void source.prepare?.(folder).catch(() => undefined);
       }
       void run({ action: "list" });
     };
