@@ -308,6 +308,9 @@ try {
   await map.getByText("잠긴 프로젝트가 있습니다.").waitFor();
   await plain(/조각|토막|장부|색인|영수증|thread|turn:|repo-/);
   await fits();
+  for (const name of ["맥락", "봇"]) await map.getByRole("heading", { name, exact: true, level: 2 }).waitFor();
+  await map.getByText("작업이 끝나도 맥락은 프로젝트에 남습니다.", { exact: true }).waitFor();
+  await map.getByText("작업이 끝나면 목록에서 사라집니다.", { exact: true }).waitFor();
   await shot("map-wide-light");
   passed("only the structure view shows bots, and it says what each one borrowed");
 
