@@ -337,6 +337,14 @@ try {
   await at("akra-map-toggle").click();
   await bots.first().getByText("키캡에서 빌림").waitFor();
   await fits();
+  const headersFit = await map.locator("h2").evaluateAll(headings => headings.map(heading => {
+    const description = heading.nextElementSibling;
+    const scroll = heading.closest("section").querySelector(".akra-scroll");
+    return description.getBoundingClientRect().top >= heading.getBoundingClientRect().bottom &&
+      description.getBoundingClientRect().bottom <= scroll.getBoundingClientRect().top &&
+      description.scrollWidth <= description.clientWidth + 1 && scroll.clientHeight > 0;
+  }));
+  assert.deepEqual(headersFit, [true, true], "both descriptions fit between their heading and scrollable list");
   await shot("map-narrow-light");
   await at("akra-map-toggle").click();
   await plain(/봇|토막|장부|색인|영수증|Codex|Claude|thread|turn:|repo-/);
