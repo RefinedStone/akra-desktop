@@ -159,30 +159,43 @@ fn access(w: &Work, row: &Row, now: i64) -> Result<WatchAccess> {
 }
 
 fn changed(w: &Work, row: &Row) -> bool {
-    target(w).is_ok_and(|t| t != *row.watch.target())
+    !target(w).is_ok_and(|t| t == *row.watch.target())
         || row
             .ci
             .as_ref()
             .is_some_and(|ci| ci.decision_digest != digest(w))
 }
 
+fn fresh_read(row: &Row, now: i64) -> bool {
+    row.checked_at > 0 && now >= row.checked_at && now - row.checked_at < POLL
+}
+
 pub(super) fn act(w: &Work, row: &mut Row, action: Action, now: i64) -> Result<()> {
     ensure!(!changed(w, row), "CI criteria changed");
     let ci = row.ci.as_ref().context("missing CI watch")?;
     ensure!(
-        ci.until > now && ci.reads_left > 0 && w.stage == WorkStage::Done,
+        ci.until > now
+            && ci.reads_left > 0
+            && w.stage == WorkStage::Done
+            && !matches!(
+                row.watch.state(),
+                WatchState::Replaced | WatchState::Revoked
+            ),
         "CI watch expired"
     );
     match action {
         Action::Recheck => {
             // A user requests a fresh read, never a workflow dispatch.
-            // Keep the last result until the fresh read commits; use zero as a durable due marker.
+            // Keep historical evidence in the watch ledger; do not present the prior
+            // run as current while a fresh read is due.
+            row.ci.as_mut().context("missing CI watch")?.current = None;
             row.checked_at = 0;
         }
         Action::Later => {
             let access = access(w, row, now)?;
             ensure!(
-                row.watch.current_state(&access) == Some(WatchState::ReproducedFailure),
+                fresh_read(row, now)
+                    && row.watch.current_state(&access) == Some(WatchState::ReproducedFailure),
                 "CI failure not current"
             );
             let problem_id = row.watch.problem().context("no current problem")?.id;
@@ -204,8 +217,9 @@ fn poll_due(w: &Work, row: &Row, now: i64) -> bool {
             .ci
             .as_ref()
             .is_some_and(|ci| ci.until > now && ci.reads_left > 0)
+        && now > 0
         && now >= row.checked_at
-        && (row.checked_at == 0 || now - row.checked_at >= POLL)
+        && !fresh_read(row, now)
 }
 
 fn begin_read(w: &Work, row: &mut Row, now: i64) -> Result<u64> {
@@ -217,7 +231,48 @@ fn begin_read(w: &Work, row: &mut Row, now: i64) -> Result<u64> {
     Ok(ci.baseline.workflow_id)
 }
 
+/// A provider retry must not regress to a previous attempt of the same run.
+/// The durable observation ledger (rather than the transient current slot) is
+/// the authority after an interrupted or unavailable read.
+fn run_not_stale(row: &Row, snapshot: &CiSnapshot) -> bool {
+    let Some(run) = snapshot.run.as_ref() else {
+        return true;
+    };
+    let Some(ci) = row.ci.as_ref() else {
+        return false;
+    };
+    if let Some(base) = ci.baseline.run.as_ref().filter(|r| r.id == run.id)
+        && (ci.baseline.head != snapshot.head
+            || run.attempt < base.attempt
+            || (run.attempt == base.attempt && run != base))
+    {
+        return false;
+    }
+    let prefix = format!(
+        "github-actions:{}:{}:{}:",
+        snapshot.workflow_id, snapshot.definition, run.id
+    );
+    let current_evidence = evidence(snapshot);
+    row.watch.results().iter().all(|old| {
+        let Some(rest) = old.evidence.strip_prefix(&prefix) else {
+            return true;
+        };
+        let Some(attempt) = rest.split(':').next().and_then(|s| s.parse::<u64>().ok()) else {
+            return false;
+        };
+        old.ticket.observation.head.as_deref() == Some(snapshot.head.as_str())
+            && (run.attempt > attempt
+                || (run.attempt == attempt
+                    && current_evidence.as_deref() == Some(old.evidence.as_str())))
+    })
+}
+
 fn finish_read(w: &Work, row: &mut Row, now: i64, result: Option<CiSnapshot>) -> Result<()> {
+    ensure!(
+        !changed(w, row) && w.stage == WorkStage::Done && row.checked_at > 0,
+        "CI reservation changed"
+    );
+    let result = result.filter(|s| run_not_stale(row, s));
     let repository = w.repository.as_ref().context("missing repository")?;
     let ci = row.ci.as_mut().context("missing CI watch")?;
     if now < row.checked_at || ci.until <= now {
@@ -273,7 +328,7 @@ fn card(w: &Work, row: &Row, now: i64) -> Result<Value> {
         "replaced"
     } else if ci.until <= now || ci.reads_left == 0 || w.stage != WorkStage::Done {
         "stopped"
-    } else if row.checked_at == 0 || now < row.checked_at || now - row.checked_at >= POLL {
+    } else if !fresh_read(row, now) {
         "unknown"
     } else {
         match state {
@@ -307,6 +362,19 @@ fn card(w: &Work, row: &Row, now: i64) -> Result<Value> {
 }
 
 impl AkraWorkHost {
+    fn ensure_ci_current(&self, w: &Work, row: &Row, locks: u64) -> Result<()> {
+        self.fresh(locks)?;
+        ensure!(
+            self.watch_store()?
+                .watches()?
+                .iter()
+                .any(|current| current == row),
+            "CI watch changed"
+        );
+        ensure!(self.store.work(&w.id)?.as_ref() == Some(w), "work changed");
+        self.fresh(locks)
+    }
+
     pub(super) fn check_ci(&self, w: Work, mut row: Row, locks: u64) -> Result<Value> {
         let now = (self.now)();
         let ledger = self.watch_store()?;
@@ -331,7 +399,15 @@ impl AkraWorkHost {
             // Persist the charge before I/O. A restart observes an unknown result,
             // not a previous pass, and waits until the next bounded read.
             ledger.set_watch(&w, version, Some(&row), false)?;
-            self.fresh(locks)?;
+            // A concurrent revoke, decision edit, or new watch can win after the
+            // reservation CAS. Re-read authority immediately before provider I/O.
+            self.ensure_ci_current(&w, &row, locks)?;
+            let current_time = (self.now)();
+            ensure!(
+                current_time >= row.checked_at
+                    && row.ci.as_ref().is_some_and(|ci| current_time < ci.until),
+                "CI read reservation expired"
+            );
             let repository = w.repository.as_ref().context("missing repository")?;
             let result = self
                 .planner
@@ -348,269 +424,10 @@ impl AkraWorkHost {
             ledger.set_watch(&w, version, Some(&row), false)?;
             self.changes.send_replace(());
         }
-        self.fresh(locks)?;
-        ensure!(
-            ledger.watches()?.iter().any(|current| current == &row),
-            "CI watch changed"
-        );
-        ensure!(self.store.work(&w.id)?.as_ref() == Some(&w), "work changed");
-        self.fresh(locks)?;
+        self.ensure_ci_current(&w, &row, locks)?;
         card(&w, &row, (self.now)())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::application::port::outbound::akra_work_code_port::{CiRun, CodeFile, PinnedFile};
-    use crate::domain::akra_work::{Budget, WorkRepository, speech::ProjectKey};
-
-    const NOW: i64 = 1_000_000;
-    fn work() -> Work {
-        Work {
-            id: "work".into(),
-            version: 4,
-            project: "alpha".into(),
-            project_id: Some(ProjectKey {
-                id: "project".into(),
-                generation: 1,
-            }),
-            repository: Some(WorkRepository {
-                id: "R_1".into(),
-                workspace: "fixture".into(),
-                base_branch: "dev".into(),
-            }),
-            goal: "feature".into(),
-            check: None,
-            revision: 3,
-            stage: WorkStage::Done,
-            decisions: vec![],
-            questions: vec![],
-            sheet: vec![],
-            chunks: vec![],
-            budget: Budget {
-                sends_left: 9,
-                until: NOW + WEEK,
-            },
-        }
-    }
-    fn snapshot(head: char, run: u64, passed: bool) -> CiSnapshot {
-        CiSnapshot {
-            repository_id: "R_1".into(),
-            head: head.to_string().repeat(40),
-            workflow_id: 42,
-            path: ".github/workflows/ci.yml".into(),
-            definition: "f".repeat(40),
-            run: Some(CiRun {
-                id: run,
-                attempt: 1,
-                suite_id: run + 100,
-                app_id: 123,
-                passed,
-            }),
-        }
-    }
-    struct Code(CiSnapshot);
-    impl AkraWorkCodePort for Code {
-        fn paths(&self, _: &WorkRepository) -> Result<Vec<String>> {
-            unreachable!()
-        }
-        fn read(&self, _: &WorkRepository, _: &[String]) -> Result<Vec<CodeFile>> {
-            unreachable!()
-        }
-        fn read_at(&self, _: &str, revision: &str, _: &str) -> Result<Option<PinnedFile>> {
-            Ok(Some(PinnedFile {
-                commit: revision.into(),
-                text: "{\"flag\":true}".into(),
-            }))
-        }
-        fn ci_check(&self, _: &WorkRepository, _: u64, _: Option<&str>) -> Result<CiSnapshot> {
-            Ok(self.0.clone())
-        }
-    }
-    fn adopted(w: &Work) -> Row {
-        adopt(
-            w,
-            42,
-            &"a".repeat(40),
-            "independent-review",
-            NOW,
-            &Code(snapshot('a', 1, true)),
-        )
-        .unwrap()
-    }
-    fn read(w: &Work, row: &mut Row, now: i64, s: Option<CiSnapshot>) -> String {
-        begin_read(w, row, now).unwrap();
-        finish_read(w, row, now, s).unwrap();
-        card(w, row, now).unwrap()["status"]
-            .as_str()
-            .unwrap()
-            .into()
-    }
-
-    #[test]
-    fn adoption_requires_the_exact_completed_pass_and_preserves_old_json_rows() {
-        let w = work();
-        for s in [
-            snapshot('b', 1, true),
-            snapshot('a', 1, false),
-            CiSnapshot {
-                run: None,
-                ..snapshot('a', 1, true)
-            },
-            CiSnapshot {
-                repository_id: "R_2".into(),
-                ..snapshot('a', 1, true)
-            },
-            CiSnapshot {
-                workflow_id: 43,
-                ..snapshot('a', 1, true)
-            },
-        ] {
-            assert!(adopt(&w, 42, &"a".repeat(40), "proof", NOW, &Code(s)).is_err());
-        }
-        let old = track(
-            &w,
-            "preferences.json".into(),
-            "/flag".into(),
-            &"a".repeat(40),
-            "proof",
-            NOW,
-            &Code(snapshot('a', 1, true)),
-        )
-        .unwrap();
-        let value = serde_json::to_value(&old).unwrap();
-        assert!(value.get("ci").is_none());
-        assert_eq!(serde_json::from_value::<Row>(value).unwrap(), old);
-        let row = adopted(&w);
-        assert_eq!(
-            serde_json::from_value::<Row>(serde_json::to_value(&row).unwrap()).unwrap(),
-            row
-        );
-        assert_eq!(row.repairs_left, 0);
-    }
-
-    #[test]
-    fn exact_rechecks_notify_once_and_recovery_never_dispatches() {
-        let mut w = work();
-        let original = w.clone();
-        let mut row = adopted(&w);
-        assert_eq!(
-            read(&w, &mut row, NOW, Some(snapshot('a', 1, true))),
-            "healthy"
-        );
-        let mut now = NOW + POLL;
-        for n in 0..10 {
-            assert_eq!(
-                read(&w, &mut row, now, Some(snapshot('b', 2, false))),
-                "changed"
-            );
-            let id = row.watch.problem().unwrap().id;
-            if n == 0 {
-                let current_access = access(&original, &row, now).unwrap();
-                assert!(reserve(&mut w, &mut row, &current_access, true).is_err());
-                assert!(act(&w, &mut row, Action::Grant, now).is_err());
-                assert!(act(&w, &mut row, Action::Once, now).is_err());
-                assert!(act(&w, &mut row, Action::Reconfirm, now).is_err());
-            }
-            assert_eq!(row.watch.problem().unwrap().id, id);
-            assert!(!poll_due(&w, &row, now + 1));
-            now += POLL;
-        }
-        // Only one incident despite ten reads of the same run.
-        assert_eq!(row.watch.results().len(), 1);
-        act(&w, &mut row, Action::Later, now - 1).unwrap();
-        assert_eq!(card(&w, &row, now - 1).unwrap()["status"], "paused");
-        let mut rerun = snapshot('b', 2, true);
-        rerun.run.as_mut().unwrap().attempt = 2;
-        assert_eq!(read(&w, &mut row, now, Some(rerun)), "healthy");
-        assert_eq!(row.watch.history().len(), 1);
-        assert_eq!(w, original);
-        assert!(row.follow_up.is_none() && row.dot.is_none());
-    }
-
-    #[test]
-    fn unavailable_or_replaced_sources_are_never_pass_or_failure() {
-        let w = work();
-        let mut row = adopted(&w);
-        let variants = [
-            None,
-            Some(CiSnapshot {
-                run: None,
-                ..snapshot('b', 2, true)
-            }),
-            Some(CiSnapshot {
-                path: ".github/workflows/moved.yml".into(),
-                ..snapshot('b', 2, false)
-            }),
-            Some(CiSnapshot {
-                definition: "c".repeat(40),
-                ..snapshot('b', 2, true)
-            }),
-            Some(CiSnapshot {
-                repository_id: "R_2".into(),
-                ..snapshot('b', 2, false)
-            }),
-            Some(CiSnapshot {
-                workflow_id: 43,
-                ..snapshot('b', 2, true)
-            }),
-            Some(CiSnapshot {
-                run: Some(CiRun {
-                    app_id: 124,
-                    ..snapshot('b', 2, false).run.unwrap()
-                }),
-                ..snapshot('b', 2, false)
-            }),
-        ];
-        for (i, s) in variants.into_iter().enumerate() {
-            assert_eq!(read(&w, &mut row, NOW + i as i64 * POLL, s), "unknown");
-            assert!(row.watch.problem().is_none());
-        }
-        let mut altered = w.clone();
-        altered.goal = "new decision".into();
-        assert!(!poll_due(&altered, &row, NOW + 10 * POLL));
-        assert_eq!(
-            card(&altered, &row, NOW + 10 * POLL).unwrap()["status"],
-            "replaced"
-        );
-        assert!(act(&altered, &mut row, Action::Recheck, NOW + 10 * POLL).is_err());
-    }
-
-    #[test]
-    fn restart_pending_read_and_expiry_do_not_inherit_success_or_repeat_reads() {
-        let w = work();
-        let mut row = adopted(&w);
-        assert_eq!(
-            read(&w, &mut row, NOW, Some(snapshot('a', 1, true))),
-            "healthy"
-        );
-        let before = row.ci.as_ref().unwrap().reads_left;
-        begin_read(&w, &mut row, NOW + POLL).unwrap();
-        let mut restarted: Row =
-            serde_json::from_value(serde_json::to_value(&row).unwrap()).unwrap();
-        assert_eq!(restarted.ci.as_ref().unwrap().reads_left, before - 1);
-        assert_eq!(
-            card(&w, &restarted, NOW + POLL + 1).unwrap()["status"],
-            "unknown"
-        );
-        assert!(!poll_due(&w, &restarted, NOW + POLL + 1));
-        assert!(!poll_due(&w, &restarted, NOW - 1));
-        act(&w, &mut restarted, Action::Recheck, NOW + POLL + 1).unwrap();
-        assert_eq!(
-            read(
-                &w,
-                &mut restarted,
-                NOW + POLL + 1,
-                Some(snapshot('b', 2, false))
-            ),
-            "changed"
-        );
-        assert!(!poll_due(&w, &restarted, NOW + WEEK));
-        assert_eq!(
-            card(&w, &restarted, NOW + WEEK).unwrap()["status"],
-            "stopped"
-        );
-        assert!(act(&w, &mut restarted, Action::Recheck, NOW + WEEK).is_err());
-    }
-}
+mod tests;
