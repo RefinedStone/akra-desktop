@@ -41,6 +41,12 @@ pub trait AkraWorkCodePort: Send + Sync {
             }))
     }
 
+    /// Read the authenticated remote dev HEAD for this exact repository identity.
+    /// Local tracking refs and cached observations cannot prove current remote authority.
+    fn remote_dev_head(&self, _repository: &WorkRepository) -> anyhow::Result<String> {
+        anyhow::bail!("akra_remote_dev_head_unavailable")
+    }
+
     /// None revision means the current remote dev tip. Some means an exact integrated commit.
     fn ci_check(
         &self,

@@ -1385,6 +1385,8 @@ impl ProviderId {
 }
 
 mod goal;
+mod remote_head;
+pub(crate) use remote_head::read_remote_dev_head;
 mod watch;
 pub(crate) use watch::read_ci_check;
 #[cfg(test)]

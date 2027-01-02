@@ -87,6 +87,11 @@ impl Source {
 }
 
 impl AkraWorkCodePort for GitAkraWorkCodeAdapter {
+    fn remote_dev_head(&self, repository: &WorkRepository) -> Result<String> {
+        let root = checked_workspace(&repository.workspace.0)?;
+        crate::adapter::outbound::github::pr_validation::read_remote_dev_head(&root, repository)
+    }
+
     fn watch_file(
         &self,
         workspace: &str,
