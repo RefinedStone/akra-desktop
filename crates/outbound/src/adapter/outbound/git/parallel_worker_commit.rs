@@ -51,6 +51,8 @@ const MAX_CHANGED_PATH_BYTES: usize = 128 * 1024;
 const MAX_CHANGED_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_CHANGED_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 const CHANGED_PATH_DIFF_FILTER: &str = "--diff-filter=ACDMRTUXB";
+const PATHS_CHANGED_WHILE_STAGING: &str =
+    "parallel worker changed path inventory while host staging was in progress";
 const MAX_WORKTREE_SCAN_ENTRIES: usize = 1_000_000;
 const MAX_ATTRIBUTE_BATCH_BYTES: usize = 8 * 1024;
 const MAX_TRACKED_SUBMODULES: usize = 256;
@@ -59,6 +61,13 @@ const MAX_SUBMODULE_PATH_BYTES: usize = 128 * 1024;
 
 pub(super) fn prepare_parallel_worker_commit(
     request: ParallelWorkerCommitRequest<'_>,
+) -> Result<ParallelWorkerCommitOutcome, String> {
+    prepare_parallel_worker_commit_with_hook(request, || {})
+}
+
+fn prepare_parallel_worker_commit_with_hook(
+    request: ParallelWorkerCommitRequest<'_>,
+    before_first_stage: impl FnOnce(),
 ) -> Result<ParallelWorkerCommitOutcome, String> {
     validate_request(&request)?;
     let _autocrlf = HostAutocrlfScope::enter();
@@ -121,7 +130,7 @@ pub(super) fn prepare_parallel_worker_commit(
         request.expected_head_commit_sha,
         1,
     )?;
-    stage_worker_index(workspace, None)?;
+    stage_worker_index_with_hook(workspace, None, before_first_stage)?;
 
     let staged_diff = git_output(
         workspace,
@@ -200,16 +209,27 @@ pub(super) fn prepare_parallel_worker_commit(
 /// checks. Only the observer selects a private index; submodule recursion always
 /// uses each submodule's own index and never inherits this parent override.
 fn stage_worker_index(workspace: &Path, index: Option<&Path>) -> Result<(), WorktreeError> {
+    stage_worker_index_with_hook(workspace, index, || {})
+}
+
+fn stage_worker_index_with_hook(
+    workspace: &Path,
+    index: Option<&Path>,
+    before_stage: impl FnOnce(),
+) -> Result<(), WorktreeError> {
     let head_gitlinks = gitlink_entries_at_head(workspace)?;
     let changed_paths = collect_changed_paths(workspace, index)?;
     let changed_path_snapshot = inspect_changed_path_metadata(workspace, &changed_paths)?;
     reject_external_filters_for_changed_paths(workspace, index)?;
+    before_stage();
     checked_git_output_with_index(workspace, ["add", "-A", "--", "."], None, index)?;
     reject_untracked_special_files(workspace)?;
-    let staged_paths = collect_changed_paths(workspace, index)?;
-    ensure_changed_path_set_unchanged(&changed_paths, &staged_paths)?;
+    // A staged change that the worktree already reverted equals HEAD after staging, so its path leaves the set.
+    if !collect_changed_paths(workspace, index)?.is_subset(&changed_paths) {
+        return Err(PATHS_CHANGED_WHILE_STAGING.to_string().into());
+    }
     ensure_index_gitlinks_match_head(workspace, &head_gitlinks, index)?;
-    let staged_path_snapshot = inspect_changed_path_metadata(workspace, &staged_paths)?;
+    let staged_path_snapshot = inspect_changed_path_metadata(workspace, &changed_paths)?;
     if staged_path_snapshot != changed_path_snapshot {
         return Err(
             "parallel worker changed file identity while host staging was in progress"
@@ -958,23 +978,39 @@ fn changed_path_identity(path: &Path, metadata: &std::fs::Metadata) -> Result<St
     use std::os::unix::fs::MetadataExt;
 
     Ok(format!(
-        "{}:{}:{}:{}:{}:{}:{}",
+        "{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
         metadata.dev(),
         metadata.ino(),
         metadata.nlink(),
         metadata.size(),
+        metadata.mode(),
+        metadata.uid(),
+        metadata.gid(),
         metadata.mtime(),
         metadata.mtime_nsec(),
+        metadata.ctime(),
+        metadata.ctime_nsec(),
         path.display()
     ))
 }
 
 #[cfg(windows)]
 fn changed_path_identity(path: &Path, _metadata: &std::fs::Metadata) -> Result<String, String> {
-    let file = std::fs::File::open(path)
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(crate::private_fs::WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
         .map_err(|error| format!("changed Windows file could not be opened safely: {error}"))?;
-    crate::private_fs::windows_file_identity_key(&file)
-        .map_err(|error| format!("changed Windows file identity could not be read: {error}"))
+    crate::private_fs::validate_windows_path_identity_only(path, &file, false).map_err(
+        |error| format!("changed Windows file identity could not be validated: {error}"),
+    )?;
+    // A stable object key alone misses same-size edits of paths that disappear
+    // from the staged inventory. Include last-write and filesystem change time.
+    let identity = crate::private_fs::windows_file_identity_snapshot(&file)
+        .map_err(|error| format!("changed Windows file identity could not be read: {error}"))?;
+    Ok(format!("{identity:?}"))
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -1063,7 +1099,7 @@ fn ensure_changed_path_set_unchanged(
     if initial_paths == staged_paths {
         Ok(())
     } else {
-        Err("parallel worker changed path inventory while host staging was in progress".to_string())
+        Err(PATHS_CHANGED_WHILE_STAGING.to_string())
     }
 }
 

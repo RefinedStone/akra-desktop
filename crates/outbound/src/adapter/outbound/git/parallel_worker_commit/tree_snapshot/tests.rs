@@ -46,16 +46,20 @@ impl Fixture {
             Path::new(&git(&self.root, &["rev-parse", "--git-path", "index"])),
         )
     }
+    fn commit_request(&self) -> ParallelWorkerCommitRequest<'_> {
+        ParallelWorkerCommitRequest {
+            workspace_directory: self.root.to_str().unwrap(),
+            expected_branch_name: "main",
+            expected_base_commit_sha: &self.base,
+            expected_head_commit_sha: &self.base,
+            commit_message: "host result",
+            commit_timestamp: "2026-11-23T00:00:00Z",
+        }
+    }
+
     fn host_commit(&self) -> String {
         GitParallelModeRuntimeAdapter::new()
-            .prepare_parallel_worker_commit(ParallelWorkerCommitRequest {
-                workspace_directory: self.root.to_str().unwrap(),
-                expected_branch_name: "main",
-                expected_base_commit_sha: &self.base,
-                expected_head_commit_sha: &self.base,
-                commit_message: "host result",
-                commit_timestamp: "2026-11-23T00:00:00Z",
-            })
+            .prepare_parallel_worker_commit(self.commit_request())
             .unwrap()
             .commit_sha
     }
@@ -174,6 +178,135 @@ fn dirty_snapshot_matches_the_actual_host_commit_including_staged_ignored_files(
             &["rev-parse", &format!("{host_commit}^{{tree}}")]
         )
     );
+}
+
+#[test]
+fn a_staged_change_that_the_worktree_reverted_is_no_change() {
+    for name in ["new file", "edit", "removal"] {
+        let fixture = Fixture::new();
+        let root = &fixture.root;
+        let head = git(root, &["rev-parse", "HEAD^{tree}"]);
+        match name {
+            "new file" => {
+                fs::write(root.join("new.txt"), "new\n").unwrap();
+                git(root, &["add", "new.txt"]);
+                fs::remove_file(root.join("new.txt")).unwrap();
+            }
+            "edit" => {
+                fs::write(root.join("README.md"), "edited\n").unwrap();
+                git(root, &["add", "README.md"]);
+                fs::write(root.join("README.md"), "base\n").unwrap();
+            }
+            _ => {
+                git(root, &["rm", "-q", "README.md"]);
+                fs::write(root.join("README.md"), "base\n").unwrap();
+            }
+        }
+        let index = fs::read(fixture.index_path()).unwrap();
+        assert_eq!(fixture.snapshot().unwrap().tree_sha, head, "{name}");
+        assert_eq!(fs::read(fixture.index_path()).unwrap(), index, "{name}");
+
+        // The host commit of a worker keeps its other changes.
+        fs::write(root.join("removed.txt"), "kept change\n").unwrap();
+        let tree = fixture.snapshot().unwrap().tree_sha;
+        let commit = fixture.host_commit();
+        let changed = git(root, &["diff", "--name-only", "HEAD^", &commit]);
+        assert_eq!(changed, "removed.txt", "{name}");
+        let committed = git(root, &["rev-parse", &format!("{commit}^{{tree}}")]);
+        assert_eq!(tree, committed, "{name}");
+    }
+}
+
+#[test]
+fn a_path_that_reverts_during_real_host_staging_prevents_commit() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("README.md");
+    fs::write(&path, "edit\n").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000),
+        ))
+        .unwrap();
+    git(&fixture.root, &["add", "README.md"]);
+    fs::write(fixture.root.join("removed.txt"), "other change\n").unwrap();
+    let refs = git(&fixture.root, &["show-ref"]);
+
+    let result = prepare_parallel_worker_commit_with_hook(fixture.commit_request(), || {
+        // Same object and byte length; returns to HEAD only after the initial inventory.
+        fs::write(&path, "base\n").unwrap();
+    });
+    let error = result.unwrap_err();
+    assert!(error.contains("changed file identity"), "{error}");
+    let paths = collect_changed_paths(&fixture.root, None).unwrap();
+    assert_eq!(paths, BTreeSet::from(["removed.txt".into()]));
+    assert_eq!(git(&fixture.root, &["show-ref"]), refs);
+    assert_eq!(git(&fixture.root, &["rev-parse", "HEAD"]), fixture.base);
+}
+
+#[test]
+fn a_reverted_path_that_changes_during_private_staging_preserves_the_real_index() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("README.md");
+    fs::write(&path, "edit\n").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000),
+        ))
+        .unwrap();
+    git(&fixture.root, &["add", "README.md"]);
+    let bytes = fs::read(fixture.index_path()).unwrap();
+    let temporary = index::TemporaryIndex::new(&bytes).unwrap();
+    let _autocrlf = HostAutocrlfScope::enter();
+    let error = stage_worker_index_with_hook(&fixture.root, Some(temporary.path()), || {
+        fs::write(&path, "base\n").unwrap();
+    })
+    .unwrap_err();
+    assert!(String::from(error).contains("changed file identity"));
+    assert!(
+        collect_changed_paths(&fixture.root, Some(temporary.path()))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(fs::read(fixture.index_path()).unwrap(), bytes);
+    assert_eq!(git(&fixture.root, &["rev-parse", "HEAD"]), fixture.base);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_restored_worktree_value_and_mtime_during_real_staging_prevents_commit() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("README.md");
+    fs::write(&path, "edit\n").unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let refs = git(&fixture.root, &["show-ref"]);
+    let result = prepare_parallel_worker_commit_with_hook(fixture.commit_request(), || {
+        fs::write(&path, "base\n").unwrap();
+        fs::write(&path, "edit\n").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+    });
+    let error = result.unwrap_err();
+    assert!(error.contains("changed file identity"), "{error}");
+    assert_eq!(git(&fixture.root, &["show-ref"]), refs);
+}
+
+#[test]
+fn a_file_that_appears_during_the_observation_is_refused() {
+    let fixture = Fixture::new();
+    let result = snapshot_with_hook(fixture.request(), || {
+        fs::write(fixture.root.join("late.txt"), "late\n").unwrap();
+    });
+    assert!(result.is_err());
 }
 
 #[test]
