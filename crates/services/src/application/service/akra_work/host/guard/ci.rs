@@ -410,7 +410,11 @@ fn card(w: &Work, row: &Row, now: i64) -> Result<Value> {
     let state = row.watch.current_state(&access);
     let status = if changed(w, row) || row.watch.state() == WatchState::Replaced {
         "replaced"
-    } else if ci.until <= now || ci.reads_left == 0 || w.stage != WorkStage::Done {
+    } else if ci.until <= now
+        || ci.reads_left == 0
+        || w.stage != WorkStage::Done
+        || row.watch.state() == WatchState::Revoked
+    {
         "stopped"
     } else if !fresh_read(row, now) {
         "unknown"
@@ -426,7 +430,13 @@ fn card(w: &Work, row: &Row, now: i64) -> Result<Value> {
             _ => "unknown",
         }
     };
-    let current = ci.current.as_ref().filter(|s| same_check(&ci.baseline, s));
+    let visible = ci
+        .current
+        .as_ref()
+        .filter(|_| fresh_read(row, now) && !matches!(status, "replaced" | "stopped"));
+    let current = visible.filter(|s| {
+        matches!(status, "healthy" | "changed" | "paused") && same_check(&ci.baseline, s)
+    });
     let base = ci
         .baseline
         .run
@@ -435,7 +445,7 @@ fn card(w: &Work, row: &Row, now: i64) -> Result<Value> {
     Ok(json!({
         "workId":w.id, "version":row.version, "status":status, "kind":"ci",
         "path":ci.baseline.path, "pointer":"", "baseline":ci.baseline.head,
-        "commit":ci.current.as_ref().map(|s| &s.head), "checkedAt":row.checked_at,
+        "commit":visible.map(|s| &s.head), "checkedAt":row.checked_at,
         "repairsLeft":0, "deadline":0, "ready":false,
         "ci":{"workflowId":ci.baseline.workflow_id.to_string(), "provider":"github-actions",
             "baselineRun":base.id.to_string(), "baselineAttempt":base.attempt,
@@ -445,13 +455,81 @@ fn card(w: &Work, row: &Row, now: i64) -> Result<Value> {
     }))
 }
 
-// Keep the reservation, authority reread, read-only provider request and result CAS together.
-// The host supplies its actual project epoch and clock; tests can race the same phase.
+// A queued job owns a slot but no read budget. The lease remains in the actual
+// blocking worker until the provider returns, including unwind or shutdown.
+const MAX_ACTIVE_CI: usize = 2;
+
+#[derive(Default)]
+pub(in crate::application::service::akra_work) struct CiWorkers {
+    active: std::sync::Mutex<std::collections::BTreeSet<String>>,
+}
+
+struct CiLease {
+    workers: Arc<CiWorkers>,
+    work: String,
+}
+
+impl CiWorkers {
+    fn claim(self: &Arc<Self>, work: &str) -> Option<CiLease> {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if active.len() >= MAX_ACTIVE_CI || !active.insert(work.into()) {
+            return None;
+        }
+        Some(CiLease {
+            workers: self.clone(),
+            work: work.into(),
+        })
+    }
+
+    fn dispatch(
+        self: &Arc<Self>,
+        work: &str,
+        run: impl FnOnce() + Send + 'static,
+        done: impl FnOnce() + Send + 'static,
+    ) -> bool {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return false;
+        };
+        let Some(lease) = self.claim(work) else {
+            return false;
+        };
+        let _job = runtime.spawn_blocking(move || {
+            run();
+            drop(lease);
+            done();
+        });
+        true
+    }
+    pub(in crate::application::service::akra_work) fn busy(&self) -> bool {
+        !self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+    }
+}
+
+impl Drop for CiLease {
+    fn drop(&mut self) {
+        self.workers
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.work);
+    }
+}
+
+// The host supplies its actual project epoch and clock; only local reservation
+// and publication hold the scanner mutex. No provider I/O holds that mutex.
 struct CiRead<'a> {
     ledger: &'a dyn ManyProjectStore,
     store: &'a dyn AkraWorkStorePort,
     fresh: &'a dyn Fn() -> Result<()>,
     now: &'a dyn Fn() -> i64,
+    gate: &'a std::sync::Mutex<()>,
 }
 
 impl CiRead<'_> {
@@ -465,20 +543,35 @@ impl CiRead<'_> {
         (self.fresh)()
     }
 
+    // The enclosing scanner already holds the local gate. Listing never
+    // reserves a read, contacts the provider, or changes the durable ledger.
+    fn cached(&self, w: &Work, row: &Row) -> Result<Value> {
+        self.ensure_current(w, row)?;
+        card(w, row, (self.now)())
+    }
+
     fn poll(
         &self,
         w: &Work,
         row: &mut Row,
-        now: i64,
         fetch: impl FnOnce(&crate::domain::akra_work::WorkRepository, u64) -> Result<Option<CiSnapshot>>,
     ) -> Result<()> {
-        let version = row.version;
-        let workflow = begin_read(w, row, now)?;
-        row.version += 1;
-        (self.fresh)()?;
-        // Persist the charge before I/O. A restart observes an unknown result,
-        // not a previous pass, and waits until the next bounded read.
-        self.ledger.set_watch(w, version, Some(row), false)?;
+        let workflow = {
+            let _turn = self
+                .gate
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // A queued task may have been replaced, revoked or expired. It
+            // spends nothing until the actual worker wins this reservation.
+            self.ensure_current(w, row)?;
+            let version = row.version;
+            let workflow = begin_read(w, row, (self.now)())?;
+            row.version += 1;
+            (self.fresh)()?;
+            // Persist the charge before I/O. A restart observes an unknown result.
+            self.ledger.set_watch(w, version, Some(row), false)?;
+            workflow
+        };
         // A concurrent revoke, decision edit, or new watch can win after the
         // reservation CAS. Re-read authority immediately before provider I/O.
         self.ensure_current(w, row)?;
@@ -489,7 +582,13 @@ impl CiRead<'_> {
             "CI read reservation expired"
         );
         let repository = w.repository.as_ref().context("missing repository")?;
+        // This may block the worker, not the scanner or a different watch.
         let result = fetch(repository, workflow)?;
+        let _turn = self
+            .gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.ensure_current(w, row)?;
         let version = row.version;
         finish_read(w, row, (self.now)(), result)?;
         row.version += 1;
@@ -501,14 +600,56 @@ impl CiRead<'_> {
 }
 
 impl AkraWorkHost {
-    pub(super) fn check_ci(&self, w: Work, mut row: Row, locks: u64) -> Result<Value> {
-        let now = (self.now)();
-        let ledger = self.watch_store()?;
+    pub(super) fn check_ci(&self, w: Work, row: Row, locks: u64) -> Result<Value> {
         let read = CiRead {
-            ledger,
+            ledger: self.watch_store()?,
             store: self.store.as_ref(),
             fresh: &|| self.fresh(locks),
             now: self.now.as_ref(),
+            gate: &self.checking_watches,
+        };
+        read.cached(&w, &row)
+    }
+
+    pub(super) fn schedule_ci(self: &Arc<Self>, w: Work, row: Row, locks: u64) {
+        let invalidated = changed(&w, &row)
+            && !matches!(
+                row.watch.state(),
+                WatchState::Replaced | WatchState::Revoked
+            );
+        if self.planner.get().is_none() || !(invalidated || poll_due(&w, &row, (self.now)())) {
+            return;
+        }
+        let host = self.clone();
+        let changed = self.changes.clone();
+        let work_id = w.id.clone();
+        self.ci_workers.dispatch(
+            &work_id,
+            move || {
+                if let Err(error) = host.observe_ci(w, row, locks) {
+                    tracing::debug!(%error, "CI watch read not published");
+                }
+            },
+            move || {
+                // Wake other due watches skipped by the full pool only after
+                // the actual worker returns, including its blocking provider.
+                changed.send_replace(());
+            },
+        );
+    }
+    fn observe_ci(&self, w: Work, mut row: Row, locks: u64) -> Result<()> {
+        let ledger = self.watch_store()?;
+        let fresh = || {
+            self.fresh(locks)?;
+            ensure!(self.eligible(&w)? == locks, "CI project changed");
+            Ok(())
+        };
+        let read = CiRead {
+            ledger,
+            store: self.store.as_ref(),
+            fresh: &fresh,
+            now: self.now.as_ref(),
+            gate: &self.checking_watches,
         };
         if changed(&w, &row)
             && !matches!(
@@ -516,15 +657,19 @@ impl AkraWorkHost {
                 WatchState::Replaced | WatchState::Revoked
             )
         {
-            let access = access(&w, &row, now)?;
+            let _turn = self
+                .checking_watches
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            read.ensure_current(&w, &row)?;
+            let access = access(&w, &row, (self.now)())?;
             let version = row.version;
             apply(&mut row, &access, WatchEvent::Invalidate)?;
             row.version += 1;
-            self.fresh(locks)?;
+            fresh()?;
             ledger.set_watch(&w, version, Some(&row), false)?;
-            self.changes.send_replace(());
-        } else if poll_due(&w, &row, now) {
-            read.poll(&w, &mut row, now, |repository, workflow| {
+        } else {
+            read.poll(&w, &mut row, |repository, workflow| {
                 Ok(self
                     .planner
                     .get()
@@ -533,10 +678,8 @@ impl AkraWorkHost {
                     .ci_check(repository, workflow, None)
                     .ok())
             })?;
-            self.changes.send_replace(());
         }
-        read.ensure_current(&w, &row)?;
-        card(&w, &row, (self.now)())
+        Ok(())
     }
 }
 

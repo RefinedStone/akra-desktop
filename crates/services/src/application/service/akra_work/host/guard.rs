@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 mod ci;
+pub(in crate::application::service::akra_work) use ci::CiWorkers;
 pub(in crate::application::service::akra_work) mod dispatch;
 #[cfg(test)]
 mod moves_tests;
@@ -590,6 +591,7 @@ impl AkraWorkHost {
             );
             let mut run = false;
             let ci_only = current.as_ref().is_some_and(|r| r.ci.is_some());
+            let ci_recheck = ci_only && q.action == Action::Recheck;
             let next = if q.action == Action::Register {
                 ensure!(version == 0, "already registered");
                 Some(self.adopt(&w, q, now)?)
@@ -687,6 +689,9 @@ impl AkraWorkHost {
             self.fresh(locks)?;
             // A removed check must never authorize a later registration with the same version.
             ledger.set_watch(&w, version, next.as_ref(), run || next.is_none())?;
+            if ci_recheck && let Some(row) = next.as_ref() {
+                self.schedule_ci(w.clone(), row.clone(), locks);
+            }
             self.changes.send_replace(());
             if run {
                 self.start_cycle(&w.id)
@@ -738,6 +743,9 @@ impl AkraWorkHost {
             }
             if self.eligible(&w).is_err() {
                 continue;
+            }
+            if automatic && row.ci.is_some() {
+                self.schedule_ci(w.clone(), row.clone(), locks);
             }
             cards.push(self.check_one(w, row, locks, automatic)?);
         }
