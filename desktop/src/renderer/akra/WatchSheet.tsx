@@ -122,12 +122,12 @@ const statusLabels = {
   reconfirm: "akra.guard.reconfirm",
   healthy: "akra.guard.healthy",
   unknown: "akra.guard.unknown",
-  changed: "akra.guard.changed",
+  changed: "akra.guard.jsonChanged",
   paused: "akra.guard.paused",
   approved: "akra.guard.approved",
   sent: "akra.guard.sent",
   review: "akra.guard.review",
-  merged: "akra.guard.merged",
+  merged: "akra.guard.jsonMerged",
   restored: "akra.guard.restored",
   failed: "akra.guard.failed",
   replaced: "akra.guard.replaced",
@@ -175,20 +175,21 @@ export function WatchSheet({ view, state, back }: { view: WorkView; state: Retur
       {choices.length > 1 && <label>{t("akra.guard.selectCheck")}<select data-testid="akra-watch-select" value={work.id} onChange={e => select(e.target.value)}>
         {choices.map(v => <option key={v.work.id} value={v.work.id}>{shortLabel(v.work.project,36)} · {shortLabel(v.work.goal,72)}</option>)}
       </select></label>}
-      <h2>{card ? t(labelFor(card)) : t("akra.guard.watch")}</h2>
+      <h2>{card ? t(labelFor(card)) : t("akra.guard.watchCompletedWork")}</h2>
       <p>{shortLabel(work.goal,120)}</p>
       {problem || (isCi && !ci) ? <p role="alert">{t("akra.guard.failure")}</p> : !loaded ? <p>{t("akra.guard.loading")}</p> : card && ci ? <>
         <p className="akra-guard-path">{t("akra.guard.ciWorkflow")} #{ci.workflowId} · {card.path}</p>
         <p>{t("akra.guard.ciNotifyOnly")}</p>
         <dl>
-          <dt>{t("akra.guard.base")}</dt><dd><strong>{t("akra.guard.ciRun",{id:ci.baselineRun, attempt:ci.baselineAttempt})}</strong> · <span title={card.baseline}>{card.baseline.slice(0,9)}</span></dd>
+          <dt>{t("akra.guard.ciBaseline")}</dt><dd><strong>{t("akra.guard.ciRun",{id:ci.baselineRun, attempt:ci.baselineAttempt})}</strong> · <span title={card.baseline}>{card.baseline.slice(0,9)}</span></dd>
           <dt>{t("akra.guard.current")}</dt><dd>{ci.currentRun && ci.currentAttempt ? t("akra.guard.ciRun",{id:ci.currentRun, attempt:ci.currentAttempt}) : "?"} · <span title={card.commit ?? undefined}>{card.commit?.slice(0,9) ?? "?"}</span>{card.checkedAt > 0 && <> · {new Date(card.checkedAt).toLocaleString(locale())}</>}</dd>
         </dl>
         <p>{t("akra.guard.ciRemaining",{count:ci.readsLeft,until:new Date(ci.until).toLocaleString(locale())})}</p>
         <button className="akra-link" disabled={busy} onClick={() => act("revoke")}>{t("akra.guard.ciRevoke")}</button>
       </> : card ? <>
         <p className="akra-guard-path">{card.path} · {card.pointer}</p>
-        <dl><dt>{t("akra.guard.base")}</dt><dd><strong>{displayValue(card.expected)}</strong> · {card.baseline.slice(0,9)}</dd>
+        <p>{t("akra.guard.jsonBaselineSource")} {t("akra.guard.jsonBaselineNote")}</p>
+        <dl><dt>{t("akra.guard.jsonBaseline")}</dt><dd><strong>{displayValue(card.expected)}</strong> · {card.baseline.slice(0,9)}</dd>
           <dt>{t("akra.guard.current")}</dt><dd><strong>{displayValue(card.observed)}</strong> · {card.commit?.slice(0,9) ?? "?"} · {card.checkedAt > 0 ? new Date(card.checkedAt).toLocaleString(locale()) : "?"}</dd></dl>
         {decide && <p>{t("akra.guard.scope")}</p>}
         {card.repairsLeft > 0 && <p>{t("akra.guard.remaining",{ count: card.repairsLeft, until: new Date(card.deadline).toLocaleString(locale()) })}</p>}
@@ -210,7 +211,7 @@ export function WatchSheet({ view, state, back }: { view: WorkView; state: Retur
           <p>{t("akra.guard.ciRegister")}</p>
           <label>{t("akra.guard.ciWorkflow")}<input inputMode="numeric" value={workflow} placeholder="123456" onChange={e => setWorkflow(e.target.value)}/></label>
         </> : <>
-          <p>{t("akra.guard.register")}</p>
+          <p>{t("akra.guard.jsonRegister")} {t("akra.guard.jsonBaselineNote")}</p>
           <label>{t("akra.guard.path")}<input value={path} placeholder="preferences.json" onChange={e => setPath(e.target.value)}/></label>
           <label>{t("akra.guard.pointer")}<input value={pointer} placeholder="/rememberModel" onChange={e => setPointer(e.target.value)}/></label>
         </>}
