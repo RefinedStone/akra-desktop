@@ -127,6 +127,12 @@ fn forget_erases_old_target_and_source_but_not_lock_or_unrelated_generation_with
     };
     let store = ledger(&world);
     let (old, row) = seed(&store, "old-target", forgotten.clone(), forgotten.clone());
+    let (before, _) = seed(
+        &store,
+        "old-prepurged",
+        forgotten.clone(),
+        forgotten.clone(),
+    );
     seed(&store, "old-source", key(&memo), forgotten);
     seed(&store, "future", future.clone(), future);
     seed(&store, "unrelated", key(&memo), key(&memo));
@@ -139,7 +145,24 @@ fn forget_erases_old_target_and_source_but_not_lock_or_unrelated_generation_with
             locked: true,
         })
         .unwrap();
-    assert_eq!(ids(&store).len(), 4, "lock is not erase");
+    assert_eq!(ids(&store).len(), 5, "lock is not erase");
+    // A normal watch deletion before the explicit forget replay must clear
+    // its old cell bytes as well. The remaining rows are unchanged.
+    store
+        .many()
+        .unwrap()
+        .set_watch(&before, 1, None, false)
+        .unwrap();
+    assert_eq!(ids(&store).len(), 4);
+    let bytes = std::fs::read(
+        super::super::super::akra_work::work_directory(&world.home.0).join("akra-work.db"),
+    )
+    .unwrap();
+    assert!(
+        !bytes
+            .windows("test-watch-old-prepurged-evidence".len())
+            .any(|window| window == b"test-watch-old-prepurged-evidence")
+    );
     world
         .context()
         .forget(ForgetRequest {
