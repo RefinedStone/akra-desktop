@@ -136,7 +136,10 @@ fn integrated(attempt: &Attempt, sha: String, result: ReceiptResult) -> Receipt 
         line: "fixture integrated proof".into(),
         refs: vec![],
         touches: attempt.chunk_id.iter().cloned().collect(),
-        target: Some(ReceiptTarget::Integrated { sha }),
+        target: Some(ReceiptTarget::Integrated {
+            sha,
+            repair_proof: None,
+        }),
         revision: attempt.revision,
     }
 }

@@ -107,11 +107,11 @@ pub(crate) fn build_host(
         }
     });
     host.start_observing();
-    host.start_planning(
-        bot.clone(),
-        settings.clone(),
-        Arc::new(GitAkraWorkCodeAdapter),
-    );
+    let code: Arc<dyn crate::application::port::outbound::akra_work_code_port::AkraWorkCodePort> =
+        Arc::new(GitAkraWorkCodeAdapter);
+    #[cfg(test)]
+    let code = tests::many_gateway::code().unwrap_or(code);
+    host.start_planning(bot.clone(), settings.clone(), code);
     host.start_listening(bot, settings);
     Ok(Some(host))
 }

@@ -87,7 +87,7 @@ fn current(work: &Work, attempt: &Attempt, progress: &Progress<'_>) -> bool {
                     .as_ref()
                     .is_none_or(|linked| linked.pull == *pull)
         }
-        Some(ReceiptTarget::Integrated { sha }) => {
+        Some(ReceiptTarget::Integrated { sha, .. }) => {
             chunk.is_none()
                 && !sha.trim().is_empty()
                 && work.stage == WorkStage::Checking
@@ -150,7 +150,10 @@ pub fn after_merge(work: &Work, sha: &str, now: i64) -> Next {
         if sha.trim().is_empty() {
             return Next::Wait;
         }
-        return Next::Review(ReceiptTarget::Integrated { sha: sha.into() });
+        return Next::Review(ReceiptTarget::Integrated {
+            sha: sha.into(),
+            repair_proof: None,
+        });
     }
     ready_chunks(work)
 }

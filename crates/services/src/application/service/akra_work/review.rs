@@ -14,7 +14,8 @@ use crate::application::port::outbound::github_pull_request_port::{
     GithubPullRequestObservation as Observation, GithubPullRequestPort,
 };
 use crate::domain::akra_work::attempt::{
-    Attempt, AttemptState, Receipt, ReceiptResult, ReceiptTarget, Role,
+    Attempt, AttemptState, PullRef, Receipt, ReceiptResult, ReceiptTarget, RepairIntegrationProof,
+    Role,
 };
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::next::{Next, Progress, next};
@@ -74,6 +75,10 @@ pub enum ReviewOutcome {
     Blocked(Decision),
     CheckPatch(PatchMatch),
     Merge(Outcome),
+    VerifiedRepairMerge {
+        merge_sha: GithubCommitSha,
+        proof: RepairIntegrationProof,
+    },
 }
 
 impl ReviewOutcome {
@@ -676,6 +681,18 @@ impl ReviewService<'_> {
                 });
             active && !cancel.load(Ordering::Acquire)
         };
+        let repair_merge = current
+            .builder
+            .chunk_id
+            .as_ref()
+            .filter(|id| id.contains("/watch/"))
+            .map(|_| {
+                (
+                    permit.pull.clone(),
+                    permit.base_sha.clone(),
+                    review.id.clone(),
+                )
+            });
         let result = if allowed && !cancel.load(Ordering::Acquire) {
             Some(self.github.merge_if(
                 &GithubPullRequestMergeRequest {
@@ -699,17 +716,97 @@ impl ReviewService<'_> {
             result,
             Some(Ok(Outcome::Unknown
                 | Outcome::Merged { .. }
+                | Outcome::Reconciled { .. }
                 | Outcome::AlreadyMerged { .. }))
-        ) {
-            if !self.release_refused_merge(&current, &review, receipt)?
-                || cancel.load(Ordering::Acquire)
-            {
-                return Ok(ReviewOutcome::Next(Next::Ignore));
-            }
+        ) && (!self.release_refused_merge(&current, &review, receipt)?
+            || cancel.load(Ordering::Acquire))
+        {
+            return Ok(ReviewOutcome::Next(Next::Ignore));
         }
         match result {
-            Some(outcome) => Ok(ReviewOutcome::Merge(outcome?)),
+            Some(outcome) => Ok(confirmed_merge_outcome(outcome?, repair_merge, now())),
             None => Ok(ReviewOutcome::Next(Next::AskPerson)),
+        }
+    }
+}
+
+/// Only a direct acknowledgement binds the exact permitted repair head to
+/// this merge request. Reconciliation remains a normal merged Work outcome.
+fn confirmed_merge_outcome(
+    outcome: Outcome,
+    repair: Option<(PullRef, String, String)>,
+    confirmed_at: i64,
+) -> ReviewOutcome {
+    match (outcome, repair) {
+        (Outcome::Merged { merge_sha }, Some((pull, base_sha, review_attempt_id))) => {
+            ReviewOutcome::VerifiedRepairMerge {
+                merge_sha,
+                proof: RepairIntegrationProof {
+                    pull,
+                    base_sha,
+                    review_attempt_id,
+                    confirmed_at,
+                },
+            }
+        }
+        (outcome, _) => ReviewOutcome::Merge(outcome),
+    }
+}
+
+#[cfg(test)]
+mod repair_merge_proof_tests {
+    use super::*;
+
+    #[test]
+    fn only_direct_repair_acknowledgement_carries_attribution() {
+        let pull = PullRef {
+            repository_id: "R_1".into(),
+            number: 8,
+            head_sha: "a".repeat(40),
+        };
+        let base = "b".repeat(40);
+        let reviewed = "review-1".to_string();
+        let merge_sha = GithubCommitSha::new("c".repeat(40));
+        let repair = || Some((pull.clone(), base.clone(), reviewed.clone()));
+        assert_eq!(
+            confirmed_merge_outcome(
+                Outcome::Merged {
+                    merge_sha: merge_sha.clone()
+                },
+                repair(),
+                9
+            ),
+            ReviewOutcome::VerifiedRepairMerge {
+                merge_sha: merge_sha.clone(),
+                proof: RepairIntegrationProof {
+                    pull: pull.clone(),
+                    base_sha: base.clone(),
+                    review_attempt_id: reviewed.clone(),
+                    confirmed_at: 9
+                }
+            }
+        );
+        let direct = Outcome::Merged {
+            merge_sha: merge_sha.clone(),
+        };
+        assert_eq!(
+            confirmed_merge_outcome(direct.clone(), None, 9),
+            ReviewOutcome::Merge(direct)
+        );
+        for outcome in [
+            Outcome::Reconciled {
+                merge_sha: merge_sha.clone(),
+            },
+            Outcome::AlreadyMerged {
+                head_sha: GithubCommitSha::new("d".repeat(40)),
+                merge_sha: merge_sha.clone(),
+            },
+            Outcome::Unknown,
+        ] {
+            assert_eq!(
+                confirmed_merge_outcome(outcome.clone(), repair(), 9),
+                ReviewOutcome::Merge(outcome)
+            );
         }
     }
 }
