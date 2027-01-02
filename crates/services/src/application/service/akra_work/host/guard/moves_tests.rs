@@ -7,7 +7,7 @@ fn work() -> Work {
     completed_work("work")
 }
 
-struct Code {
+pub(super) struct Code {
     from: String,
     previous_path: String,
     located: Option<(String, String, bool)>,
@@ -38,7 +38,7 @@ impl AkraWorkCodePort for Code {
         }))
     }
 }
-fn code(from: char, previous_path: &str, next: Option<(char, &str, bool)>) -> Code {
+pub(super) fn code(from: char, previous_path: &str, next: Option<(char, &str, bool)>) -> Code {
     Code {
         from: from.to_string().repeat(40),
         previous_path: previous_path.into(),
@@ -202,16 +202,16 @@ fn restoration_cancelled_or_unrelated_pass_does_not_claim_repair() {
     assert_eq!(r.watch.current_state(&passed), Some(WatchState::Passed));
     assert!(!restoration::verified(&w, &r, &passed, &[], &[]));
 }
-struct RecoveryEvidence {
-    work: Work,
-    row: Row,
-    access: WatchAccess,
-    attempts: Vec<crate::domain::akra_work::attempt::Attempt>,
-    receipts: Vec<crate::domain::akra_work::attempt::Receipt>,
+pub(super) struct RecoveryEvidence {
+    pub(super) work: Work,
+    pub(super) row: Row,
+    pub(super) access: WatchAccess,
+    pub(super) attempts: Vec<crate::domain::akra_work::attempt::Attempt>,
+    pub(super) receipts: Vec<crate::domain::akra_work::attempt::Receipt>,
 }
 
 impl RecoveryEvidence {
-    fn fixture(explicit_stop: bool) -> Self {
+    pub(super) fn fixture(explicit_stop: bool) -> Self {
         Self::fixture_at(explicit_stop, false, NOW + 5)
     }
 
@@ -388,7 +388,7 @@ impl RecoveryEvidence {
         }
     }
 
-    fn verified(&self) -> bool {
+    pub(super) fn verified(&self) -> bool {
         restoration::verified(
             &self.work,
             &self.row,

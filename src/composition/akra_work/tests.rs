@@ -211,6 +211,7 @@ mod listen;
 pub(super) mod many_gateway;
 mod plan;
 mod watch_identity;
+mod watch_recurrence;
 use cycle::FakeReviewBot;
 
 pub(crate) struct World {

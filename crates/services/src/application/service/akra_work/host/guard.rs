@@ -21,6 +21,7 @@ use std::sync::Arc;
 mod ci;
 pub(in crate::application::service::akra_work) use ci::CiWorkers;
 pub(in crate::application::service::akra_work) mod dispatch;
+mod follow_up;
 #[cfg(test)]
 mod moves_tests;
 mod patch;
@@ -724,6 +725,7 @@ impl AkraWorkHost {
                             ensure!(
                                 r.watch.current_state(&access) == Some(WatchState::Passed)
                                     && r.repairs_left == 0
+                                    && r.follow_up.is_none()
                                     && !r.failed
                                     && dot.is_some(),
                                 "cannot grant"
@@ -851,6 +853,30 @@ impl AkraWorkHost {
         if r.deadline <= now {
             r.repairs_left = 0
         }
+        // A terminal receipt and a resolved check answer different questions.
+        // Consult the exact Work snapshot before making either claim. The row
+        // and Work CAS below fence a newer attempt or decision.
+        let evidence = (r.follow_up.is_some()
+            || (state == Some(WatchState::Passed)
+                && r.watch.history().last().is_some_and(|p| p.repair.is_some())))
+        .then(|| {
+            self.store
+                .attempts(Some(&w.id))
+                .ok()
+                .zip(self.store.receipts(&w.id).ok())
+                .filter(|_| {
+                    self.store
+                        .work(&w.id)
+                        .is_ok_and(|latest| latest.as_ref() == Some(&w))
+                })
+        })
+        .flatten();
+        let restored = evidence.as_ref().is_some_and(|(attempts, receipts)| {
+            restoration::verified(&w, &r, &access, attempts, receipts)
+        });
+        if let Some((attempts, receipts)) = &evidence {
+            follow_up::release(&w, &mut r, &access, attempts, receipts);
+        }
         if automatic
             && r.repairs_left > 0
             && !r.failed
@@ -866,22 +892,9 @@ impl AkraWorkHost {
             reserve(&mut w, &mut r, &access, false)?;
             run = true;
         }
-        let restored = state == Some(WatchState::Passed)
-            && r.watch.history().last().is_some_and(|p| p.repair.is_some())
-            && self
-                .store
-                .attempts(Some(&w.id))
-                .ok()
-                .zip(self.store.receipts(&w.id).ok())
-                .is_some_and(|(attempts, receipts)| {
-                    restoration::verified(&w, &r, &access, &attempts, &receipts)
-                })
-            && self
-                .store
-                .work(&w.id)
-                .is_ok_and(|latest| latest.as_ref() == Some(&w));
         let mut status = match state {
             Some(WatchState::Passed) if restored => "restored",
+            Some(WatchState::Passed) if follow_up::external_pass(&r, &access) => "external",
             Some(WatchState::Passed) => "healthy",
             Some(WatchState::ReproducedFailure)
                 if r.watch.problem().is_some_and(|p| p.deferred) =>
@@ -892,31 +905,35 @@ impl AkraWorkHost {
             _ if r.watch.state() == WatchState::Replaced => "replaced",
             _ => "unknown",
         };
-        if restored {
-            r.follow_up = None;
-        } else if let Some(id) = &r.follow_up
+        if w.stage == WorkStage::Stopped {
+            status = "stopped";
+        } else if !restored
+            && follow_up::current(&r)
+            && let Some(id) = &r.follow_up
             && let Some(c) = w.chunks.iter().find(|c| &c.id == id)
         {
             status = if state == Some(WatchState::Passed) {
                 "external"
-            } else if w.stage == WorkStage::Stopped || r.deadline <= now || r.dot.is_none() {
+            } else if c.state == ChunkState::Dropped || r.deadline <= now || r.dot.is_none() {
                 "stopped"
+            } else if !run && evidence.is_none() {
+                "unknown"
             } else if c.state == ChunkState::Merged {
-                let sha = self
-                    .store
-                    .receipts(&w.id)?
-                    .into_iter()
-                    .rev()
-                    .find_map(|receipt| {
+                let sha = evidence.as_ref().and_then(|(_, receipts)| {
+                    receipts.iter().rev().find_map(|receipt| {
                         if Some(&receipt.attempt_id) != c.attempt_id.as_ref() {
                             return None;
                         }
-                        match receipt.target? {
+                        match receipt.target.as_ref()? {
                             ReceiptTarget::Integrated { sha, .. } => Some(sha),
                             _ => None,
                         }
-                    });
-                if w.stage == WorkStage::Done && sha.is_some() && sha == access.current_head {
+                    })
+                });
+                if w.stage == WorkStage::Done
+                    && sha.is_some()
+                    && sha == access.current_head.as_ref()
+                {
                     if state == Some(WatchState::ReproducedFailure) {
                         r.failed = true;
                         r.repairs_left = 0;
@@ -924,8 +941,10 @@ impl AkraWorkHost {
                     } else {
                         "unknown"
                     }
-                } else {
+                } else if evidence.is_some() {
                     "merged"
+                } else {
+                    "unknown"
                 }
             } else if state != Some(WatchState::ReproducedFailure) {
                 "unknown"
@@ -937,18 +956,24 @@ impl AkraWorkHost {
                 "reconfirm"
             } else if c.pull.is_some() {
                 "review"
-            } else if self.store.attempts(Some(&w.id))?.iter().any(|a| {
-                Some(&a.id) == c.attempt_id.as_ref()
-                    && a.throw
-                        .as_ref()
-                        .is_some_and(|t| t.messages.iter().any(|m| m.sent.is_some()))
+            } else if evidence.as_ref().is_some_and(|(attempts, _)| {
+                attempts.iter().any(|a| {
+                    Some(&a.id) == c.attempt_id.as_ref()
+                        && a.throw
+                            .as_ref()
+                            .is_some_and(|t| t.messages.iter().any(|m| m.sent.is_some()))
+                })
             }) {
                 "sent"
             } else {
                 "approved"
             };
         }
-        if r.failed && state != Some(WatchState::Passed) {
+        if w.stage != WorkStage::Stopped
+            && r.failed
+            && state != Some(WatchState::Passed)
+            && (r.follow_up.is_none() || follow_up::current(&r))
+        {
             status = "failed"
         }
         if r != old {
@@ -974,10 +999,22 @@ impl AkraWorkHost {
             .map(|(_, v)| v)
         });
         self.fresh(locks)?;
+        let ready = !access.allowed_dots.is_empty()
+            && !r.failed
+            && if let Some(id) = &r.follow_up {
+                follow_up::current(&r)
+                    && w.stage == WorkStage::Doing
+                    && (run || evidence.is_some())
+                    && w.chunks.iter().any(|c| {
+                        &c.id == id && !matches!(c.state, ChunkState::Merged | ChunkState::Dropped)
+                    })
+            } else {
+                w.stage == WorkStage::Done
+            };
         Ok(
             json!({"expected":r.expected,"observed":observed,"workId":w.id,"version":r.version,"status":status,"path":visible_path,"pointer":r.pointer,
             "baseline":r.watch.check().passed_commit,"commit":r.last_commit,"checkedAt":r.checked_at,
-            "repairsLeft":r.repairs_left,"deadline":r.deadline,"ready":!access.allowed_dots.is_empty()}),
+            "repairsLeft":r.repairs_left,"deadline":r.deadline,"ready":ready}),
         )
     }
 
