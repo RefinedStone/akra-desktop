@@ -52,6 +52,55 @@ try {
   assert.ok(await page.getByTestId("new-folder-thread").isVisible());
   passed("default-off leaves existing home and sidebar unchanged");
 
+  // Production preparation is driven by the real renderer, not direct prepare RPCs from the test.
+  await open("feature", "en");
+  await page.evaluate(() => {
+    const f=window.__akraSheetFixture, data=structuredClone(f.source.getSnapshot()), base=data.works[0];
+    const fixture=window.__watchPrewarm={pending:[], batches:[]};
+    const work=(id, project, workspace, stage, generation=1) => ({...structuredClone(base), work:{...base.work,
+      id, project, projectId:{id:project,generation}, stage, questions:[],
+      repository:{id:"R_"+project,workspace,baseBranch:"dev"}}});
+    // Earlier active projects must not starve behind recent completed jobs in the same checkout.
+    data.works=[
+      work("active-a","a","/fixture/a","doing"),
+      work("active-b","b","/fixture/b","checking"),
+      work("stopped","stopped","/fixture/stopped","stopped"),
+      work("old-generation","old","/fixture/old","doing",1),
+      work("locked","locked","/fixture/locked","doing"),
+      work("unreadable","unreadable","/fixture/unreadable","doing"),
+      work("completed-c","c","/fixture/c","done"),
+      work("completed-d","d","/fixture/d","done"),
+      work("current-one","current","/work/sample-booking","done"),
+      work("current-two","current","/work/sample-booking","done"),
+      work("current-three","current","/work/sample-booking","done"),
+    ];
+    data.projects=[...new Set(data.works.map(v=>v.work.project))].map(id=>({id,generation:id==="old"?2:1,
+      name:id==="locked"?null:id,state:"idle",reason:id==="unreadable"?"unreadable":null,
+      workIds:data.works.filter(v=>v.work.project===id).map(v=>v.work.id)}));
+    data.parts=[]; data.others={count:0,working:0}; data.lockChanges=1;
+    data.said=[{...data.said[0],workId:"active-a"}];
+    f.source.prepare=async folder=>{fixture.pending.push(folder);};
+    f.source.watch=async request=>{
+      assertNeverWrite(request);
+      fixture.batches.push(fixture.pending.splice(0));
+      return [];
+    };
+    function assertNeverWrite(request) { if (request.action!=="list") throw Error("unexpected watch mutation"); }
+    f.publish(data);
+  });
+  await page.waitForFunction(()=>window.__watchPrewarm.batches.length>0);
+  const prewarmExpected=["/work/sample-booking","/fixture/b","/fixture/a","/fixture/d"];
+  assert.deepEqual(await page.evaluate(()=>window.__watchPrewarm.batches.at(-1)), prewarmExpected,
+    "selected workspace + three distinct visible workspaces, active first, latest in each tier");
+  await page.evaluate(()=>{
+    window.__watchPrewarm.batches.length=0;
+    window.dispatchEvent(new Event("focus")); // do not focus the user's real desktop
+  });
+  await page.waitForFunction(()=>window.__watchPrewarm.batches.length>0);
+  assert.deepEqual(await page.evaluate(()=>window.__watchPrewarm.batches.at(-1)), prewarmExpected);
+  assert.deepEqual(await page.evaluate(()=>window.__akraSheetFixture.calls),[]);
+  passed("V4 renderer prewarms current plus three distinct visible active-first workspaces on change and focus");
+
   for (const stage of ["feature", "research", "bug", "question"]) {
     await open(stage);
     assert.equal(await page.getByTestId("akra-sheet").count(), stage === "question" ? 0 : 1);
