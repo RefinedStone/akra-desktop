@@ -203,6 +203,7 @@ fn track(
     Ok(Row {
         work_id: w.id.clone(),
         version: 1,
+        adoption_version: Some(w.version),
         path,
         pointer,
         expected,
@@ -385,6 +386,30 @@ fn observe(
     Ok(access)
 }
 
+/// Row versions and problem numbers start again when a check is re-adopted.
+/// Scope a new repair to the durable adoption and the exact adopted check,
+/// not those reusable counters alone. Never rewrite an existing follow-up.
+fn new_repair_identity(w: &Work, row: &Row, problem_id: u64) -> Result<(u64, String)> {
+    use sha2::{Digest, Sha256};
+
+    let adoption = row.adoption_version.unwrap_or(w.version);
+    ensure!(
+        adoption > 0 && adoption <= w.version,
+        "invalid watch adoption"
+    );
+    let scope = serde_json::to_vec(&(row.watch.target(), row.watch.check(), adoption))?;
+    let digest = Sha256::digest(scope);
+    let id = format!(
+        "{}{PREFIX}{adoption}-{digest:x}-{}-{problem_id}",
+        w.id, row.version
+    );
+    ensure!(
+        !w.chunks.iter().any(|chunk| chunk.id == id),
+        "repair identity already used"
+    );
+    Ok((adoption, id))
+}
+
 fn reserve(w: &mut Work, row: &mut Row, access: &WatchAccess, once: bool) -> Result<()> {
     ensure!(
         row.ci.is_none() && !has_relocated(row) && strict_json::supported_scalar(&row.expected),
@@ -416,6 +441,7 @@ fn reserve(w: &mut Work, row: &mut Row, access: &WatchAccess, once: bool) -> Res
         "no grant"
     );
     let problem_id = problem.id;
+    let (adoption_version, id) = new_repair_identity(w, row, problem_id)?;
     let until = if once { now + DAY } else { row.deadline }.min(w.budget.until);
     let approval = Approval {
         target: access.target.clone(),
@@ -426,7 +452,6 @@ fn reserve(w: &mut Work, row: &mut Row, access: &WatchAccess, once: bool) -> Res
         until,
     };
     apply(row, access, WatchEvent::ApproveOnce(approval))?;
-    let id = format!("{}{PREFIX}{}-{problem_id}", w.id, row.version);
     apply(
         row,
         access,
@@ -436,6 +461,9 @@ fn reserve(w: &mut Work, row: &mut Row, access: &WatchAccess, once: bool) -> Res
             builder: builder.clone(),
         },
     )?;
+    // An inactive legacy watch obtains its adoption version in the same
+    // ledger CAS that saves the reservation and its new Work chunk.
+    row.adoption_version = Some(adoption_version);
     w.budget.sends_left = w.budget.sends_left.min(10);
     w.budget.until = until;
     let task = format!(
