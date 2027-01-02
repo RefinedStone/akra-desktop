@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { locale, t } from "../../shared/i18n";
 import type { ReadResult, WorkView } from "../../shared/akraWork";
 import type { AkraSurfaceSource } from "./akraSurface";
@@ -159,8 +159,11 @@ export function WatchSheet({ view, state, back }: { view: WorkView; state: Retur
   const [pointer, setPointer] = useState("");
   const [kind, setKind] = useState<"json" | "ci">("json");
   const [workflow, setWorkflow] = useState("");
+  const workflowHint = useId();
   const workflowId = Number(workflow);
-  const validWorkflow = /^[1-9][0-9]*$/.test(workflow) && Number.isSafeInteger(workflowId);
+  const workflowDigits = /^[1-9][0-9]*$/.test(workflow);
+  const validWorkflow = workflowDigits && Number.isSafeInteger(workflowId);
+  const invalidWorkflow = workflow !== "" && !validWorkflow;
   const isCi = card?.kind === "ci";
   const ci = isCi ? card.ci : undefined;
   const first = useRef<HTMLButtonElement>(null);
@@ -208,8 +211,11 @@ export function WatchSheet({ view, state, back }: { view: WorkView; state: Retur
           <option value="ci">{t("akra.guard.ciKind")}</option>
         </select></label>
         {kind === "ci" ? <>
-          <p>{t("akra.guard.ciRegister")}</p>
-          <label>{t("akra.guard.ciWorkflow")}<input inputMode="numeric" value={workflow} placeholder="123456" onChange={e => setWorkflow(e.target.value)}/></label>
+          <p id={workflowHint}>{t("akra.guard.ciRegister")}</p>
+          <label>{t("akra.guard.ciWorkflow")}<input inputMode="numeric"
+            aria-invalid={invalidWorkflow} aria-describedby={invalidWorkflow ? workflowHint + "-error" : workflowHint}
+            value={workflow} placeholder="123456" onChange={e => setWorkflow(e.target.value)}/></label>
+          {invalidWorkflow && <p id={workflowHint + "-error"} role="alert" data-tone="warn">{t(workflowDigits ? "akra.guard.ciTooLarge" : "akra.guard.ciInvalid")}</p>}
         </> : <>
           <p>{t("akra.guard.jsonRegister")} {t("akra.guard.jsonBaselineNote")}</p>
           <label>{t("akra.guard.path")}<input value={path} placeholder="preferences.json" onChange={e => setPath(e.target.value)}/></label>

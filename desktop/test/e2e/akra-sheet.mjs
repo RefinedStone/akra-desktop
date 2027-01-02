@@ -1080,9 +1080,29 @@ try {
     passed("V4 "+language+" unrelated progress preserves registration input DOM, draft, focus and caret without writes");
     await sheet.locator("select").selectOption("ci");
     // Locate the existing primary registration control; invalid IDs never send.
-    await sheet.locator("input").fill("42x");
-    assert.equal(await register.isEnabled(),false);
-    await sheet.locator("input").fill("42");
+    const workflowInput = sheet.locator("input");
+    assert.equal(await workflowInput.getAttribute("aria-invalid"), "false");
+    for (const invalid of ["42x", "042", "9007199254740992"]) {
+      await workflowInput.fill(invalid);
+      assert.equal(await register.isEnabled(), false);
+      assert.equal(await workflowInput.getAttribute("aria-invalid"), "true");
+      const warning = sheet.getByRole("alert");
+      const tooLarge = invalid === "9007199254740992";
+      assert.match(await warning.innerText(), language === "ko"
+        ? (tooLarge ? /너무 큽니다/ : /워크플로 ID를 확인/)
+        : (tooLarge ? /too large/ : /Check the workflow ID/));
+      assert.equal(await workflowInput.getAttribute("aria-describedby"), await warning.getAttribute("id"));
+    }
+    await workflowInput.clear();
+    assert.equal(await sheet.getByRole("alert").count(), 0);
+    assert.equal(await workflowInput.getAttribute("aria-invalid"), "false");
+    assert.equal(await register.isEnabled(), false);
+    await workflowInput.fill(String(Number.MAX_SAFE_INTEGER));
+    assert.equal(await workflowInput.getAttribute("aria-invalid"), "false");
+    assert.equal(await register.isEnabled(), true);
+    await workflowInput.fill("42");
+    assert.equal(await sheet.getByRole("alert").count(), 0);
+    assert.equal(await workflowInput.getAttribute("aria-invalid"), "false");
     await register.click();
     await sheet.getByText(language==="ko"?"등록한 CI 검사 실패":"The registered CI check failed",{exact:true}).waitFor();
     assert.match(await sheet.innerText(), /#42/);
