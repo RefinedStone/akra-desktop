@@ -6,7 +6,9 @@ mod risk_paths;
 pub use risk_patch::PatchMatch;
 
 use super::{SpecialistInput, SpecialistRequest, SpecialistService};
-use crate::application::port::outbound::akra_work_store_port::{EngineSettingsPort, WorkChange};
+use crate::application::port::outbound::akra_work_store_port::{
+    AkraWorkStoreError, EngineSettingsPort, WorkChange,
+};
 use crate::application::port::outbound::github_pull_request_port::{
     GithubMergeMethod, GithubPullRequestMergeOutcome as Outcome, GithubPullRequestMergeRequest,
     GithubPullRequestObservation as Observation, GithubPullRequestPort,
@@ -488,6 +490,88 @@ impl ReviewService<'_> {
         Ok(ReviewOutcome::Next(action))
     }
 
+    /// Only the live owner of a *definitely refused* merge may release its
+    /// intent. Read the latest Work so unrelated edits are not lost; the CAS
+    /// also protects each read of the attempt and receipt below.
+    fn release_refused_merge(
+        &self,
+        reserved: &Current,
+        review: &Attempt,
+        receipt: &Receipt,
+    ) -> Result<bool> {
+        let ledger = self.specialist.ledger;
+        let before = &reserved.work;
+        let Some(chunk) = before
+            .chunks
+            .iter()
+            .find(|chunk| Some(&chunk.id) == reserved.builder.chunk_id.as_ref())
+        else {
+            return Ok(false);
+        };
+        for _ in 0..3 {
+            let Some(mut latest) = ledger.work(&before.id)? else {
+                return Ok(false);
+            };
+            if latest.version < before.version
+                || latest.stage != WorkStage::Doing
+                || latest.project != before.project
+                || latest.project_id != before.project_id
+                || latest.repository != before.repository
+                || latest.goal != before.goal
+                || latest.check != before.check
+                || latest.revision != before.revision
+                || latest.decisions != before.decisions
+                || !latest.chunks.iter().any(|current| {
+                    current.id == chunk.id
+                        && current.revision == chunk.revision
+                        && current.state == chunk.state
+                        && current.attempt_id == chunk.attempt_id
+                        && current.pull == chunk.pull
+                })
+            {
+                return Ok(false);
+            }
+            let attempts = ledger.attempts(Some(&before.id))?;
+            if !attempts.iter().any(|attempt| attempt == review)
+                || !attempts.iter().any(|builder| {
+                    builder.id == reserved.builder.id
+                        && builder.work_id == reserved.builder.work_id
+                        && builder.chunk_id == reserved.builder.chunk_id
+                        && builder.role == reserved.builder.role
+                        && builder.engine == reserved.builder.engine
+                        && builder.revision == reserved.builder.revision
+                        && builder.started_at == reserved.builder.started_at
+                        && builder.state == reserved.builder.state
+                        && builder.throw == reserved.builder.throw
+                        && builder.linked == reserved.builder.linked
+                })
+                || ledger
+                    .receipts(&before.id)?
+                    .iter()
+                    .rev()
+                    .find(|found| found.attempt_id == review.id)
+                    != Some(receipt)
+            {
+                return Ok(false);
+            }
+            let mut released = review.clone();
+            released.state = AttemptState::Passed;
+            match ledger.save(
+                &mut latest,
+                WorkChange {
+                    attempts: &[released],
+                    ..Default::default()
+                },
+            ) {
+                Ok(()) => return Ok(true),
+                Err(AkraWorkStoreError::Stale) => continue,
+                Err(AkraWorkStoreError::AttemptClosed) => return Ok(false),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(AkraWorkStoreError::Stale.into())
+    }
+
     fn after_review(
         &self,
         request: &ReviewRequest<'_>,
@@ -614,23 +698,11 @@ impl ReviewService<'_> {
                 | Outcome::Merged { .. }
                 | Outcome::AlreadyMerged { .. }))
         ) {
-            if cancel.load(Ordering::Acquire)
-                && self
-                    .specialist
-                    .ledger
-                    .work(request.work_id)?
-                    .is_some_and(|w| w.stage == WorkStage::Stopped)
+            if !self.release_refused_merge(&current, &review, receipt)?
+                || cancel.load(Ordering::Acquire)
             {
                 return Ok(ReviewOutcome::Next(Next::Ignore));
             }
-            review.state = AttemptState::Passed;
-            self.specialist.ledger.save(
-                &mut current.work,
-                WorkChange {
-                    attempts: &[review],
-                    ..Default::default()
-                },
-            )?;
         }
         match result {
             Some(outcome) => Ok(ReviewOutcome::Merge(outcome?)),

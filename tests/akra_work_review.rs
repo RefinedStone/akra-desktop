@@ -1,6 +1,6 @@
 //! No live GitHub, dot account or Codex. Exercise the real SQLite CAS.
 use akra_domain::domain::akra_work::{
-    Work,
+    Said, Work, WorkStage,
     attempt::*,
     engine::{Engine, EngineSettings},
     next::Next,
@@ -12,7 +12,10 @@ use akra_domain::domain::github_review::{
 use akra_outbound::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
 use akra_ports::application::port::outbound::{
     akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest},
-    akra_work_store_port::{AkraWorkStorePort, EngineSettingsPort, WorkChange},
+    akra_work_store_port::{
+        AkraWorkStoreError, AkraWorkStorePort, EngineSettingsPort, ManyProjectStore, StoreResult,
+        WorkChange,
+    },
     github_pr_validation_port::{GithubPrMergeState, GithubPrValidationError as Error},
     github_pull_request_port::*,
 };
@@ -79,8 +82,20 @@ enum MergeBoundaryChange {
     EngineOff,
     BudgetExpired,
     BudgetExpiresWhileCheckingAuthority,
+    WorkVersion,
+    WorkVersionDuringRelease,
+    LedgerReadFails,
+    Stop,
+    ReplaceBuilder,
+    CloseReview,
+    Cancel,
 }
-struct Fake {
+struct Fake<'a> {
+    db: &'a SqliteAkraWorkStore,
+    cancel: AtomicBool,
+    change_after_send: AtomicBool,
+    fail_next_work_read: AtomicBool,
+    change_before_release: AtomicBool,
     authority: AtomicBool,
     expire_on_authority: AtomicBool,
     engine_off: AtomicBool,
@@ -98,7 +113,24 @@ struct Fake {
     sequence: Mutex<VecDeque<GithubPullRequestObservation>>,
 }
 
-impl GithubPullRequestPort for Fake {
+impl Fake<'_> {
+    fn change_work(&self, update: impl FnOnce(&mut Work)) {
+        let mut work = self.db.work("w-1").unwrap().unwrap();
+        update(&mut work);
+        self.db.save(&mut work, WorkChange::default()).unwrap();
+    }
+
+    fn review(&self) -> Attempt {
+        self.db
+            .attempts(Some("w-1"))
+            .unwrap()
+            .into_iter()
+            .find(|attempt| attempt.role == Role::Review)
+            .unwrap()
+    }
+}
+
+impl GithubPullRequestPort for Fake<'_> {
     fn find_opened_since(
         &self,
         _: &str,
@@ -134,6 +166,51 @@ impl GithubPullRequestPort for Fake {
             Some(MergeBoundaryChange::BudgetExpiresWhileCheckingAuthority) => {
                 self.expire_on_authority.store(true, Ordering::Relaxed)
             }
+            Some(MergeBoundaryChange::WorkVersion) => {
+                self.change_work(|work| work.budget.sends_left += 1);
+            }
+            Some(MergeBoundaryChange::WorkVersionDuringRelease) => {
+                self.change_work(|work| work.budget.sends_left += 1);
+                self.change_before_release.store(true, Ordering::Relaxed);
+            }
+            Some(MergeBoundaryChange::LedgerReadFails) => {
+                self.fail_next_work_read.store(true, Ordering::Relaxed);
+            }
+            Some(MergeBoundaryChange::Stop) => {
+                let mut work = self.db.work("w-1").unwrap().unwrap();
+                work.stage = WorkStage::Stopped;
+                let mut review = self.review();
+                review.state = AttemptState::Dropped;
+                self.db
+                    .save(
+                        &mut work,
+                        WorkChange {
+                            attempts: &[review],
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            Some(MergeBoundaryChange::ReplaceBuilder) => {
+                self.change_work(|work| {
+                    work.chunks[1].attempt_id = Some("replacement".into());
+                });
+            }
+            Some(MergeBoundaryChange::CloseReview) => {
+                let mut work = self.db.work("w-1").unwrap().unwrap();
+                let mut review = self.review();
+                review.state = AttemptState::Moved;
+                self.db
+                    .save(
+                        &mut work,
+                        WorkChange {
+                            attempts: &[review],
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            Some(MergeBoundaryChange::Cancel) => self.cancel.store(true, Ordering::Relaxed),
             None => {}
         }
         if allowed() {
@@ -150,6 +227,9 @@ impl GithubPullRequestPort for Fake {
             return Ok(GithubPullRequestMergeOutcome::BlockedByRules);
         }
         self.sent.lock().unwrap().push(r.clone());
+        if self.change_after_send.swap(false, Ordering::Relaxed) {
+            self.change_work(|work| work.budget.sends_left += 1);
+        }
         Ok(if self.merged.load(Ordering::Relaxed) {
             GithubPullRequestMergeOutcome::Merged {
                 merge_sha: Sha::new(MERGED),
@@ -160,7 +240,7 @@ impl GithubPullRequestPort for Fake {
     }
 }
 
-impl EngineSettingsPort for Fake {
+impl EngineSettingsPort for Fake<'_> {
     fn load(&self) -> EngineSettings {
         let mut settings = EngineSettings::default();
         if self.engine_off.load(Ordering::Relaxed) {
@@ -173,7 +253,7 @@ impl EngineSettingsPort for Fake {
     }
 }
 
-impl AkraWorkBotPort for Fake {
+impl AkraWorkBotPort for Fake<'_> {
     fn read(
         &self,
         r: AkraWorkBotRequest<'_>,
@@ -201,7 +281,7 @@ fn scenario(
     change: fn(&mut GithubPullRequestObservation),
     fix: bool,
     budget: u32,
-    test: impl FnOnce(&Fake, &SqliteAkraWorkStore),
+    test: impl FnOnce(&Fake<'_>, &SqliteAkraWorkStore),
 ) {
     let home = std::env::temp_dir()
         .canonicalize()
@@ -236,6 +316,11 @@ fn scenario(
     )
     .unwrap();
     let fake = Fake {
+        db: &db,
+        cancel: AtomicBool::new(false),
+        change_after_send: AtomicBool::new(false),
+        fail_next_work_read: AtomicBool::new(false),
+        change_before_release: AtomicBool::new(false),
         authority: AtomicBool::new(true),
         expire_on_authority: AtomicBool::new(false),
         engine_off: AtomicBool::new(false),
@@ -253,11 +338,70 @@ fn scenario(
         sequence: Mutex::default(),
     };
     test(&fake, &db);
+    drop(fake);
     drop(db);
     std::fs::remove_dir_all(home).unwrap();
 }
 
-fn run(fake: &Fake, db: &SqliteAkraWorkStore, enabled: bool) -> ReviewOutcome {
+// Inject a transient read fault and a real concurrent SQLite write without
+// replacing the production CAS with a permissive in-memory fake.
+struct FaultyLedger<'a> {
+    db: &'a SqliteAkraWorkStore,
+    fail_next_work_read: &'a AtomicBool,
+    change_before_release: &'a AtomicBool,
+}
+
+impl AkraWorkStorePort for FaultyLedger<'_> {
+    fn many(&self) -> Option<&dyn ManyProjectStore> {
+        self.db.many()
+    }
+    fn say(&self, said: &Said) -> StoreResult<u64> {
+        self.db.say(said)
+    }
+    fn said(&self, after: u64) -> StoreResult<Vec<Said>> {
+        self.db.said(after)
+    }
+    fn works(&self) -> StoreResult<Vec<Work>> {
+        self.db.works()
+    }
+    fn work(&self, id: &str) -> StoreResult<Option<Work>> {
+        if self.fail_next_work_read.swap(false, Ordering::Relaxed) {
+            return Err(AkraWorkStoreError::Storage(anyhow::anyhow!(
+                "synthetic transient read failure"
+            )));
+        }
+        self.db.work(id)
+    }
+    fn attempts(&self, work_id: Option<&str>) -> StoreResult<Vec<Attempt>> {
+        self.db.attempts(work_id)
+    }
+    fn receipts(&self, work_id: &str) -> StoreResult<Vec<Receipt>> {
+        self.db.receipts(work_id)
+    }
+    fn save(&self, work: &mut Work, change: WorkChange<'_>) -> StoreResult<()> {
+        if change
+            .attempts
+            .iter()
+            .any(|a| a.role == Role::Review && a.state == AttemptState::Passed)
+            && self.change_before_release.swap(false, Ordering::Relaxed)
+        {
+            let mut latest = self.db.work(&work.id)?.unwrap();
+            latest.budget.sends_left += 1;
+            self.db.save(&mut latest, WorkChange::default())?;
+        }
+        self.db.save(work, change)
+    }
+    fn save_and_say(&self, work: &mut Work, attempts: &[Attempt], said: &Said) -> StoreResult<u64> {
+        self.db.save_and_say(work, attempts, said)
+    }
+}
+
+fn run(fake: &Fake<'_>, db: &SqliteAkraWorkStore, enabled: bool) -> ReviewOutcome {
+    let ledger = FaultyLedger {
+        db,
+        fail_next_work_read: &fake.fail_next_work_read,
+        change_before_release: &fake.change_before_release,
+    };
     let policy = ReviewPolicy {
         enabled,
         development_branch: Some("dev".into()),
@@ -268,7 +412,7 @@ fn run(fake: &Fake, db: &SqliteAkraWorkStore, enabled: bool) -> ReviewOutcome {
             dots: None,
             check_project: None,
             bot: fake,
-            ledger: db,
+            ledger: &ledger,
         },
         github: fake,
         settings: fake,
@@ -281,7 +425,7 @@ fn run(fake: &Fake, db: &SqliteAkraWorkStore, enabled: bool) -> ReviewOutcome {
             target: &Target::new("acme/widgets", 42),
             pull_fixes: 0,
         },
-        &AtomicBool::new(false),
+        &fake.cancel,
         Duration::from_secs(2),
         || fake.clock.load(Ordering::Relaxed),
         || {
@@ -354,6 +498,120 @@ fn lost_authority_engine_off_or_expiry_at_the_merge_send_boundary_never_dispatch
             },
         );
     }
+}
+
+#[test]
+fn refused_merge_releases_only_its_own_reservation_using_the_latest_work() {
+    scenario(
+        |_| {},
+        false,
+        4,
+        |f, db| {
+            *f.before_merge.lock().unwrap() = Some(MergeBoundaryChange::WorkVersion);
+            assert_eq!(
+                run(f, db, true),
+                ReviewOutcome::Merge(GithubPullRequestMergeOutcome::BlockedByRules)
+            );
+            assert!(f.sent.lock().unwrap().is_empty());
+            assert_eq!(f.review().state, AttemptState::Passed);
+            assert_eq!(db.work("w-1").unwrap().unwrap().budget.sends_left, 4);
+            assert_eq!(db.receipts("w-1").unwrap().len(), 1);
+            assert_eq!(
+                run(f, db, true),
+                ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
+            );
+            assert_eq!(run(f, db, true), ReviewOutcome::Next(Next::Wait));
+            assert_eq!(f.sent.lock().unwrap().len(), 1);
+            assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+        },
+    );
+}
+
+#[test]
+fn final_read_failure_and_restore_cas_race_do_not_leave_an_unsent_merge_unknown() {
+    for (change, expected_budget) in [
+        (MergeBoundaryChange::LedgerReadFails, 3),
+        (MergeBoundaryChange::WorkVersionDuringRelease, 5),
+    ] {
+        scenario(
+            |_| {},
+            false,
+            4,
+            |f, db| {
+                *f.before_merge.lock().unwrap() = Some(change);
+                assert_eq!(
+                    run(f, db, true),
+                    ReviewOutcome::Merge(GithubPullRequestMergeOutcome::BlockedByRules)
+                );
+                assert!(f.sent.lock().unwrap().is_empty());
+                assert_eq!(f.review().state, AttemptState::Passed);
+                assert_eq!(
+                    db.work("w-1").unwrap().unwrap().budget.sends_left,
+                    expected_budget
+                );
+                assert_eq!(db.receipts("w-1").unwrap().len(), 1);
+            },
+        );
+    }
+}
+
+#[test]
+fn refusal_does_not_restore_a_stopped_replaced_or_closed_reservation() {
+    for (change, state) in [
+        (MergeBoundaryChange::Stop, AttemptState::Dropped),
+        (MergeBoundaryChange::ReplaceBuilder, AttemptState::Looking),
+        (MergeBoundaryChange::CloseReview, AttemptState::Moved),
+    ] {
+        scenario(
+            |_| {},
+            false,
+            4,
+            |f, db| {
+                *f.before_merge.lock().unwrap() = Some(change);
+                assert_eq!(
+                    run(f, db, true),
+                    ReviewOutcome::Next(Next::Ignore),
+                    "{change:?}"
+                );
+                assert!(f.sent.lock().unwrap().is_empty());
+                assert_eq!(f.review().state, state);
+                let latest = db.work("w-1").unwrap().unwrap();
+                match change {
+                    MergeBoundaryChange::Stop => assert_eq!(latest.stage, WorkStage::Stopped),
+                    MergeBoundaryChange::ReplaceBuilder => {
+                        assert_eq!(latest.chunks[1].attempt_id.as_deref(), Some("replacement"))
+                    }
+                    _ => {}
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn cancellation_releases_a_definitely_unsent_merge_but_an_unknown_send_stays_reserved() {
+    scenario(
+        |_| {},
+        false,
+        4,
+        |f, db| {
+            *f.before_merge.lock().unwrap() = Some(MergeBoundaryChange::Cancel);
+            assert_eq!(run(f, db, true), ReviewOutcome::Next(Next::Ignore));
+            assert!(f.sent.lock().unwrap().is_empty());
+            assert_eq!(f.review().state, AttemptState::Passed);
+            f.cancel.store(false, Ordering::Relaxed);
+            f.change_after_send.store(true, Ordering::Relaxed);
+            assert_eq!(
+                run(f, db, true),
+                ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
+            );
+            assert_eq!(f.review().state, AttemptState::Looking);
+            assert_eq!(run(f, db, true), ReviewOutcome::Next(Next::Wait));
+            assert_eq!(f.sent.lock().unwrap().len(), 1);
+            assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+            assert_eq!(db.work("w-1").unwrap().unwrap().budget.sends_left, 4);
+        },
+    );
 }
 
 #[test]
