@@ -461,7 +461,7 @@ Akra (코드) 가 검사한다. 하나라도 어기면 그 항목만 버리고 �
 | V1 순환 하나 | 저장소 하나에서 큰 일을 한마디로 맡기면 Akra 가 dot 에게 하나씩 던지고, 확인하고, 다음을 시킨다. 사람은 꼭 정할 것만 정한다 | 없음. Epic [#4435](https://github.com/RefinedStone/akra-desktop/issues/4435) 의 순서대로 시작한다. 정말 기대는 두 곳만 기다린다 (아래) |
 | V2 맥락 | 기획 봇이 다른 프로젝트의 지난 결정으로 빈칸을 채운다. 어느 프로젝트든 물으면 출처와 함께 답한다 | #4553: 사용자가 착수를 정함. V1 장부·듣기·기획은 dev 에 있음 |
 | V3 여러 프로젝트 | 말을 쏟아내면 프로젝트마다 순환이 따로 돈다 | [#4638](https://github.com/RefinedStone/akra-desktop/issues/4638) 결과물 3건 완료. N11의 사용자 직접 응답 조건 미충족 (§5.4) |
-| V4 앞서가기와 지키기 | 물을 것을 미리 읽는다. 전제가 바뀌면 끝난 문장을 다시 연다 | V3 |
+| [V4 앞서가기와 지키기](66-akra-v4.md) | 물을 것을 미리 읽는다. 전제가 바뀌면 끝난 문장을 다시 연다 | V3. 화면과 확인 기준을 설계 중이다. |
 | V5 다른 엔진 | Claude 와 Tunnel. 설정의 자리는 V1 부터 있다 | V3 |
 
 **V1 안에서 기다리는 것** (2026-12-29). [#4370](https://github.com/RefinedStone/akra-desktop/issues/4370) 과 [#4372](https://github.com/RefinedStone/akra-desktop/issues/4372) (완료 판정) 는 Akra 가 처음 스스로 합치는 C4
