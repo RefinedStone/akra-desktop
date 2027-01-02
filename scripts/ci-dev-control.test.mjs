@@ -270,6 +270,47 @@ test('lane artifacts reject duplicate or misleading identities before reading pr
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('single and multiple exact lane downloads preserve the required layout and proof hashes', () => {
+  for (const stage of ['pre', 'after']) {
+    for (const lanes of [['node'], ['rust'], ['node', 'rust']]) {
+      const root = mkdtempSync(join(tmpdir(), 'akra-control-layout-'));
+      try {
+        const files = { node: 'desktop/src/renderer/App.tsx', rust: 'crates/issue-core/src/issue_work.rs' };
+        const input = { ...fixture().input, stage, mode: 'incremental', baseSha: main,
+          changes: lanes.map(lane => ({ status: 'M', path: files[lane] })) };
+        const plan = planDev(input);
+        assert.deepEqual(plan.requiredLanes, lanes);
+        const needs = { plan: { result: 'success' } };
+        for (const [lane, job] of Object.entries(LANE_JOBS)) needs[job.id] = {
+          result: lanes.includes(lane) ? 'success' : 'skipped',
+        };
+        const reports = lanes.map(lane => {
+          const result = { schemaVersion: 1, lane, sourceSha: plan.sourceSha, sourceTreeSha: plan.sourceTreeSha,
+            policyDigest: plan.policyDigest, planHash: plan.planHash, status: 'success', conclusion: 'success',
+            tests: { selected: 1, executed: 1, unit: lane === 'node' ? 'validation-commands' : 'test-cases' },
+            commands: [{ conclusion: 'success' }] };
+          return { ...result, resultHash: digest(result) };
+        });
+        const flat = join(root, reports[0].lane + '.json');
+        writeFileSync(flat, JSON.stringify(reports[0]));
+        assert.throws(() => readLaneReports(root, '100', () => 1), /result artifacts must be directories/);
+        rmSync(flat);
+        for (const report of reports) {
+          const artifact = join(root, `ci-dev-result-${report.lane}-100-1`);
+          mkdirSync(artifact);
+          writeFileSync(join(artifact, report.lane + '.json'), JSON.stringify(report));
+        }
+        const read = readLaneReports(root, '100', () => 1);
+        assert.deepEqual(read, reports);
+        assert.doesNotThrow(() => validateLaneReports(plan, read, needs, stage));
+        const corrupt = { ...reports[0], resultHash: '0'.repeat(64) };
+        writeFileSync(join(root, `ci-dev-result-${corrupt.lane}-100-1`, corrupt.lane + '.json'), JSON.stringify(corrupt));
+        assert.throws(() => readLaneReports(root, '100', () => 1), /lane result hash mismatch/);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    }
+  }
+});
+
 test('a partial PR rerun seals the lane that passed in an earlier attempt', async () => {
   const root = mkdtempSync(join(tmpdir(), 'akra-control-test-'));
   const names = ['GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'PLAN_ATTEMPT', 'NEEDS_JSON', 'GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY'];

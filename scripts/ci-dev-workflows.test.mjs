@@ -66,7 +66,12 @@ test('a partial PR rerun reads the plan and each lane report from the attempt th
   }
   for (const lane of ['rust', 'node']) {
     assert.match(job(pr, lane), /\n      attempt: \$\{\{ github\.run_attempt \}\}/);
-    assert.ok(job(pr, 'gate').includes(`name: ci-dev-result-${lane}-\${{ github.run_id }}-\${{ needs.${lane}.outputs.attempt }}`));
+    const artifact = `ci-dev-result-${lane}-\${{ github.run_id }}-\${{ needs.${lane}.outputs.attempt }}`;
+    const step = job(pr, 'gate').split(/(?=^    - )/m).find(step => step.includes(`name: ${artifact}`));
+    assert.ok(step, lane);
+    assert.ok(step.includes(`path: results/${artifact}`), lane);
+    assert.ok(step.includes(`if: needs.${lane}.result == 'success'`), lane);
+    assert.doesNotMatch(step, /pattern:|merge-multiple:|continue-on-error/);
   }
   assert.match(job(pr, 'gate'), /PLAN_ATTEMPT: \$\{\{ needs\.plan\.outputs\.plan_attempt \}\}/);
 });
@@ -107,7 +112,16 @@ test('every after-merge lane uses frozen source and policy SHAs with stale guard
   const gate = job(after, 'gate');
   assert.match(gate, /name: Post-Merge Gate\n    if: always\(\)/);
   for (const name of ['plan', 'rust', 'node', 'platform_windows', 'platform_macos']) assert.match(gate, new RegExp('    - ' + name + '\\n'));
-  assert.match(gate, /merge-multiple: false/);
+  // Independent named downloads keep the artifact directory when exactly one lane succeeds.
+  for (const [lane, producer] of [['rust', 'rust'], ['node', 'node'], ['rust-windows', 'platform_windows'], ['rust-macos', 'platform_macos']]) {
+    const artifact = `ci-dev-result-${lane}-\${{ github.run_id }}-\${{ github.run_attempt }}`;
+    const step = gate.split(/(?=^    - )/m).find(step => step.includes(`name: ${artifact}`));
+    assert.ok(step, lane);
+    assert.ok(step.includes(`path: results/${artifact}`), lane);
+    assert.ok(step.includes(`needs.${producer}.result == 'success'`), lane);
+    assert.match(step, /needs\.plan\.result == 'success' && needs\.plan\.outputs\.plan_attempt == github\.run_attempt/);
+    assert.doesNotMatch(step, /pattern:|merge-multiple:|continue-on-error/);
+  }
   assert.match(gate, /name: ci-dev-plan-\$\{\{ github\.run_id \}\}-\$\{\{ needs\.plan\.outputs\.plan_attempt \}\}/);
   assert.match(gate, /needs\.plan\.outputs\.plan_attempt == github\.run_attempt/);
   assert.match(gate, /PLAN_ATTEMPT: \$\{\{ needs\.plan\.outputs\.plan_attempt \}\}/);

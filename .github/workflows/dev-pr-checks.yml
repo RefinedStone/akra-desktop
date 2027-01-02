@@ -111,7 +111,7 @@ jobs:
       with:
         toolchain: 1.95.0
         components: rustfmt,clippy
-    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         name: ci-dev-plan-${{ github.run_id }}-${{ needs.plan.outputs.plan_attempt }}
         path: ci-state
@@ -190,7 +190,7 @@ jobs:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: 22
-    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         name: ci-dev-plan-${{ github.run_id }}-${{ needs.plan.outputs.plan_attempt }}
         path: ci-state
@@ -263,20 +263,20 @@ jobs:
       run: |-
         node policy/scripts/agent/check-agent-docs.mjs --root source
     - if: needs.plan.result == 'success'
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         name: ci-dev-plan-${{ github.run_id }}-${{ needs.plan.outputs.plan_attempt }}
         path: ci-state
     # A partial rerun keeps the lanes that passed, so each report has the attempt of its own job.
     - name: Download the exact Rust lane report
       if: needs.rust.result == 'success'
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         name: ci-dev-result-rust-${{ github.run_id }}-${{ needs.rust.outputs.attempt }}
         path: results/ci-dev-result-rust-${{ github.run_id }}-${{ needs.rust.outputs.attempt }}
     - name: Download the exact Node lane report
       if: needs.node.result == 'success'
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         name: ci-dev-result-node-${{ github.run_id }}-${{ needs.node.outputs.attempt }}
         path: results/ci-dev-result-node-${{ github.run_id }}-${{ needs.node.outputs.attempt }}
