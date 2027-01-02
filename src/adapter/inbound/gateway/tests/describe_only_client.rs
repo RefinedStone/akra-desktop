@@ -365,12 +365,26 @@ async fn selected_operation_status(
 async fn explicit_turn_selection_reaches_the_fake_runtime_once_for_a_gateway_key() {
     use crate::domain::conversation::{ConversationReasoningEffort, ConversationTurnOptions};
     let folder = KernelTestFolder::new("selected-turn");
-    let gate = TurnGate::default();
+    // ListTasks reads the production SQLite authority directly. Initialize it
+    // before the selected command so an unavailable store cannot masquerade as an empty queue.
+    SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(&folder.workspace()).unwrap();
+    crate::composition::production::build_planning_services_for_workspace(&folder.workspace())
+        .runtime
+        .load_runtime_projection_or_invalid(&folder.workspace());
+    let gate = TurnGate::with_durable_planning();
     let turns = Arc::new(Mutex::new(Vec::new()));
     let kernels = kernels_with_fake_app_server(gate.clone(), turns.clone());
     let mut cli = connect_kernel_client(kernels.clone()).await;
     attach_transient(&mut cli, &folder.workspace()).await;
     let method = "akra/kernel/command";
+    let before = kernel_request(
+        &mut cli,
+        "before-tasks",
+        "akra/kernel/query",
+        json!({"query":{"type":"list_tasks"}}),
+    )
+    .await;
+    assert_eq!(before["result"]["tasks"], json!([]), "{before}");
     let request = |model: &str, effort: &str| {
         json!({
             "command":{"type":"submit_prompt","thread_id":"thread-2","prompt":"review",

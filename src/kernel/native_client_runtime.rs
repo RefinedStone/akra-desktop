@@ -2754,11 +2754,19 @@ pub(crate) mod tests {
     /// 닫혀 있으면 기록한 턴이 끝나지 않는다. 시험이 커널을 바쁘게 둔다 (G2, #2804).
     #[derive(Clone, Default)]
     pub(crate) struct TurnGate {
+        pub(crate) durable_planning: bool,
         state: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
         pub(crate) selections: Arc<std::sync::Mutex<Vec<ConversationTurnOptions>>>,
     }
 
     impl TurnGate {
+        pub(crate) fn with_durable_planning() -> Self {
+            Self {
+                durable_planning: true,
+                ..Self::default()
+            }
+        }
+
         pub(crate) fn closed() -> Self {
             let gate = Self::default();
             *gate.state.0.lock().expect("turn gate should lock") = true;
@@ -3912,11 +3920,19 @@ pub(crate) mod tests {
         gate: TurnGate,
     ) -> (NativeClientRuntime, RecordedTurns, RecordedSteers) {
         // 제품처럼 저장소의 계획을 읽는다. Windows 는 폴더의 계획 파일을 바로 읽지 않는다.
-        let planning = test_planning_services(Arc::new(
-            FilesystemPlanningWorkspaceAdapter::with_repo_scoped_store(Arc::new(
-                crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter::new(),
-            )),
-        ));
+        let db = Arc::new(crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter::new());
+        let planning = if gate.durable_planning {
+            PlanningServices::from_ports(
+                Arc::new(FilesystemPlanningWorkspaceAdapter::with_repo_scoped_store(db.clone())),
+                db.clone(),
+                db,
+                Arc::new(crate::application::port::outbound::planning_worker_port::NoopPlanningWorkerPort),
+            )
+        } else {
+            test_planning_services(Arc::new(
+                FilesystemPlanningWorkspaceAdapter::with_repo_scoped_store(db),
+            ))
+        };
         let parallel = test_parallel_mode_control_plane_composition(planning.clone());
         let parallel_turns = parallel.parallel_mode_turn_service();
         let port = Arc::new(RecordingTurnRuntimePort {
