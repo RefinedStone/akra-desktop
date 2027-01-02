@@ -397,7 +397,7 @@ function audit(s) {
   }
   if (s.label === "progress" || s.label === "cold") {
     assert.deepEqual(s.events.filter(e => ["model", "dot.send", "kernel.handOver"].includes(e.method)), []);
-    assert.equal(s.spoken.length, 30);
+    assert.equal(s.spoken.length, 30 + 3);
     return [];
   }
   const router = s.events.filter(e => e.method === "model" && JSON.parse(e.input.data).projects);
@@ -1027,6 +1027,7 @@ async function progress(s) {
     questions.push({text:stage + " " + ending, answer: stage === "V9" ? "어느 V9" : "확인하지 못했습니다"});
   }
   const times = [];
+  assert.equal(questions.length, 30);
   assert.equal(extraQuestions.length, 3);
   for (const [index,q] of [...questions, ...extraQuestions].entries()) {
     await ui.at("akra-input").fill(q.text);
