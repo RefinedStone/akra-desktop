@@ -1,6 +1,6 @@
 # 66. Akra V4 · 물어보기 전에 진행 근거를 준비하고 끝난 일을 지킨다
 
-상태: **부분 구현**. 등록한 판정 기록과 완료한 작업의 JSON 설정 검사를 지원한다. [실제 판정](../validation/akra-v4-verdict.md)을 참고한다. · 기준일: 2027-01-02 (Asia/Seoul) · 기준 커밋: `c13b758db` (origin/dev) ·
+상태: **부분 구현**. 등록한 판정 기록과 완료한 작업의 JSON 설정 검사, GitHub Actions 결과 알림을 지원한다. [실제 판정](../validation/akra-v4-verdict.md)을 참고한다. · 기준일: 2027-01-02 (Asia/Seoul) · 기준 커밋: `fa4fccbb3` (origin/dev) ·
 
 [계획 65 §4.8과 §5](65-borrowed-context.md#48-확인) · [V3 판정](../validation/akra-v3-verdict.md) · [선택한 화면](#사용자-화면)
 

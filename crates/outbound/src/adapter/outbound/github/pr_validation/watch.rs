@@ -52,6 +52,8 @@ fn verified_run(run: &Value, suite: &Value, head: &str) -> Option<CiRun> {
         && suite_id > 0
         && app_id > 0
         && suite["id"] == suite_id
+        && suite["repository"]["node_id"].as_str().is_some()
+        && suite["repository"]["node_id"] == run["repository"]["node_id"]
         && suite["head_sha"] == head
         && suite["head_branch"] == "dev"
         && suite["app"]["slug"] == "github-actions"
@@ -122,6 +124,7 @@ pub(crate) fn read_ci_check(
     );
     if let Some(runs) = read(&endpoint)
         && let Some(run) = matching_run(&runs, &repository.id.0, workflow_id, &head)
+        && run["path"] == path
         && let Some(id) = run["check_suite_id"].as_u64().filter(|id| *id > 0)
         && let Some(suite) = read(&format!("{prefix}/check-suites/{id}"))
         && let Some(receipt) = verified_run(run, &suite, &head)
@@ -155,7 +158,7 @@ mod tests {
         let run = json!({"id":11,"run_attempt":2,"check_suite_id":20,"workflow_id":7,
             "head_sha":head,"head_branch":"dev","event":"push","repository":{"node_id":"R_1"},
             "head_repository":{"node_id":"R_1"},"status":"completed","conclusion":"success"});
-        let suite = json!({"id":20,"head_sha":head,"head_branch":"dev","app":{"slug":"github-actions","id":15368},"status":"completed","conclusion":"success"});
+        let suite = json!({"id":20,"repository":{"node_id":"R_1"},"head_sha":head,"head_branch":"dev","app":{"slug":"github-actions","id":15368},"status":"completed","conclusion":"success"});
         let runs = |r: Value| json!({"total_count":1,"workflow_runs":[r]});
         assert_eq!(
             matching_run(&runs(run.clone()), "R_1", 7, &head),
@@ -191,6 +194,7 @@ mod tests {
         );
         for (field, value) in [
             ("/id", json!(21)),
+            ("/repository/node_id", json!("R_2")),
             ("/head_sha", json!("bad")),
             ("/head_branch", json!("main")),
             ("/app/slug", json!("other")),
