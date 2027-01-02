@@ -83,7 +83,6 @@ fn single_transition(
     old: &str,
     new: &str,
 ) -> Result<Option<(String, String)>> {
-    const MAX_HISTORY: usize = 256;
     let range = format!("{}..{}", before.commit, after.commit);
     let chain = git(
         &after.workspace,
@@ -96,49 +95,69 @@ fn single_transition(
         ],
         MAX_LISTING_BYTES,
     )?;
-    let changed = git(
-        &after.workspace,
-        &[
-            "rev-list",
-            "--first-parent",
-            "--full-history",
-            "--max-count=2",
-            &range,
-            "--",
-            old,
-            new,
-        ],
-        256,
-    )?;
-    let changed = std::str::from_utf8(&changed)?.lines().collect::<Vec<_>>();
-    if changed.len() != 1 || !is_git_commit_id(changed[0]) {
-        return Ok(None);
-    }
-    let mut expected = after.commit.as_str();
-    let mut found = None;
-    let chain = std::str::from_utf8(&chain)?.lines().collect::<Vec<_>>();
+    bounded_transition(&before.commit, &after.commit, &chain, || {
+        git(
+            &after.workspace,
+            &[
+                "rev-list",
+                "--first-parent",
+                "--full-history",
+                "--max-count=2",
+                &range,
+                "--",
+                old,
+                new,
+            ],
+            256,
+        )
+        .map_err(Into::into)
+    })
+}
+
+/// Validate the complete bounded chain before a path-filtered query: the
+/// latter's output limit does not bound the number of commits it may examine.
+fn bounded_transition(
+    before: &str,
+    after: &str,
+    chain: &[u8],
+    changed: impl FnOnce() -> Result<Vec<u8>>,
+) -> Result<Option<(String, String)>> {
+    const MAX_HISTORY: usize = 256;
+    let chain = std::str::from_utf8(chain)?.lines().collect::<Vec<_>>();
     if chain.len() > MAX_HISTORY {
         return Ok(None);
     }
+    let mut expected = after;
+    let mut transitions = Vec::with_capacity(chain.len());
     for line in chain {
         let ids: Vec<_> = line.split(' ').collect();
         if ids.len() < 2
             || ids[0] != expected
             || !ids
                 .iter()
-                .all(|id| is_git_commit_id(id) && id.len() == before.commit.len())
+                .all(|id| is_git_commit_id(id) && id.len() == before.len())
         {
             return Ok(None);
         }
-        if ids[0] == changed[0] {
-            found = Some((ids[1].to_owned(), ids[0].to_owned()));
-        }
+        transitions.push((ids[1], ids[0], ids.len() == 2));
         expected = ids[1];
     }
-    if expected != before.commit {
+    if expected != before {
         return Ok(None);
     }
-    Ok(found)
+
+    let changed = changed()?;
+    let changed = std::str::from_utf8(&changed)?.lines().collect::<Vec<_>>();
+    if changed.len() != 1 || !is_git_commit_id(changed[0]) {
+        return Ok(None);
+    }
+    // A merge's first-parent diff can conceal deletion and later creation
+    // in its topic history. Until proven across those histories, only an
+    // actual single-parent change establishes an identical source move.
+    Ok(transitions
+        .into_iter()
+        .find(|(_, commit, linear)| *linear && *commit == changed[0])
+        .map(|(parent, commit, _)| (parent.to_owned(), commit.to_owned())))
 }
 
 fn exact_move_pair(before: &Source, after: &Source, path: &str) -> Result<Option<LocatedFile>> {
@@ -284,5 +303,39 @@ mod tests {
             .unwrap()
         );
         assert!(exact_rename(b"R100\0old.json\0", "old.json", "new.json").is_err());
+    }
+
+    #[test]
+    fn history_bound_is_checked_before_the_path_query() {
+        fn oid(i: usize) -> String {
+            format!("{i:040x}")
+        }
+        fn chain(size: usize) -> String {
+            (1..=size)
+                .rev()
+                .map(|i| format!("{} {}\n", oid(i), oid(i - 1)))
+                .collect()
+        }
+        let calls = std::cell::Cell::new(0);
+        let exactly = bounded_transition(&oid(0), &oid(256), chain(256).as_bytes(), || {
+            calls.set(calls.get() + 1);
+            Ok(format!("{}\n", oid(1)).into_bytes())
+        })
+        .unwrap();
+        assert_eq!(exactly, Some((oid(0), oid(1))));
+        let over = bounded_transition(&oid(0), &oid(257), chain(257).as_bytes(), || {
+            calls.set(calls.get() + 1);
+            panic!("unsafe path query beyond the bound")
+        })
+        .unwrap();
+        assert_eq!(over, None);
+        assert_eq!(calls.get(), 1);
+        assert!(
+            bounded_transition(&oid(0), &oid(3), chain(2).as_bytes(), || {
+                panic!("incomplete chain must not reach path query")
+            })
+            .unwrap()
+            .is_none()
+        );
     }
 }
