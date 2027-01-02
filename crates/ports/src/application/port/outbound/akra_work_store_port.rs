@@ -55,6 +55,19 @@ pub struct WatchRecord {
     pub deadline: i64,
 
     pub failed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci: Option<CiWatch>,
+}
+
+/// General checks are notification-only. Old JSON watch rows have no ci field.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CiWatch {
+    pub baseline: super::akra_work_code_port::CiSnapshot,
+    pub current: Option<super::akra_work_code_port::CiSnapshot>,
+    pub decision_digest: String,
+    pub reads_left: u32,
+    pub until: i64,
 }
 
 pub trait ManyProjectStore: Send + Sync {

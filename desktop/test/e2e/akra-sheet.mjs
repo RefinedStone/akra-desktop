@@ -937,6 +937,65 @@ try {
       passed("V3 " + language + " explicit technical IDs, old-work ordering, budget, merged ratio, PR review wait, locks and no automatic send");
     }
   }
+  // The real product watch sheet, with a synthetic CI provider. No external calls.
+  for (const language of ["ko", "en"]) {
+    await open("feature", language);
+    await hidden.window.evaluate(win => win.setSize(945,780));
+    await page.evaluate(() => {
+      const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot());
+      const key = {id:"ci-project",generation:1};
+      const view = data.works[0];
+      view.work = {...view.work,id:"ci-work",version:4,project:"Fixture CI",projectId:key,stage:"done",
+        repository:{id:"R_fixture",workspace:"/fixture/ci",baseBranch:"dev"},questions:[]};
+      data.works = [view]; data.projects=[{...key,name:"Fixture CI",state:"idle",reason:null,workIds:["ci-work"]}];
+      data.parts=[]; data.others={count:0,working:0}; data.lockChanges=1;
+      data.said=[{...data.said[0],workId:"ci-work"}];
+      let rows=[];
+      f.source.watch=async request => {
+        if(request.action==="list") return structuredClone(rows);
+        f.calls.push({method:"akra/work/watch",params:request});
+        if(request.action==="register") rows=[{kind:"ci",workId:"ci-work",version:1,status:"changed",
+          path:".github/workflows/ci.yml",pointer:"",baseline:"a".repeat(40),commit:"b".repeat(40),checkedAt:Date.now(),
+          repairsLeft:0,deadline:0,ready:false,ci:{workflowId:"42",provider:"github-actions",baselineRun:"11",
+            baselineAttempt:1,currentRun:"12",currentAttempt:1,readsLeft:510,until:Date.now()+86400000}}];
+        else if(request.action==="recheck") rows=rows.map(row=>({...row,version:2,status:"healthy",ci:{...row.ci,currentAttempt:2}}));
+        else if(request.action==="revoke") rows=[];
+        else throw Error("unexpected write");
+        return structuredClone(rows);
+      };
+      f.publish(data);
+    });
+    const toggle=page.getByTestId("akra-progress-toggle");
+    if(await toggle.getAttribute("aria-expanded")==="false") await toggle.click();
+    await page.getByTestId("akra-focus-completed").locator("summary").click();
+    await page.getByTestId("akra-focus-work").getByRole("button").click();
+    await page.getByTestId("akra-watch-open").click();
+    let sheet=page.getByTestId("akra-guard");
+    await sheet.locator("select").selectOption("ci");
+    // Locate the existing primary registration control; invalid IDs never send.
+    const register=sheet.locator("button.primary");
+    await sheet.locator("input").fill("42x");
+    assert.equal(await register.isEnabled(),false);
+    await sheet.locator("input").fill("42");
+    await register.click();
+    await sheet.getByText(language==="ko"?"등록한 CI 검사 실패":"The registered CI check failed",{exact:true}).waitFor();
+    assert.match(await sheet.innerText(), /#42/);
+    assert.match(await sheet.innerText(), /#12/);
+    assert.equal(await sheet.locator("button.primary").count(),0,"CI cannot offer a repair or grant");
+    assert.equal(await page.getByTestId("akra-guard-notice").count(),1);
+    await sheet.getByRole("button",{name:language==="ko"?"다시 확인":"Check again",exact:true}).click();
+    await sheet.getByText(language==="ko"?"등록한 CI 검사 통과":"The registered CI check passed",{exact:true}).waitFor();
+    assert.equal(await page.getByTestId("akra-guard-notice").count(),0);
+    await sheet.getByRole("button",{name:language==="ko"?"감시 중단":"Stop watching",exact:true}).click();
+    await sheet.waitFor({state:"hidden"});
+    assert.deepEqual(await page.evaluate(()=>window.__akraSheetFixture.calls.map(c=>c.params)),[
+      {action:"register",workId:"ci-work",workVersion:4,version:0,workflowId:42},
+      {action:"recheck",workId:"ci-work",workVersion:4,version:1},
+      {action:"revoke",workId:"ci-work",workVersion:4,version:2},
+    ]);
+    passed("V4 CI "+language+" registration, notification-only failure, read recheck, revoke and exact RPCs");
+  }
+
   await hidden.assertHidden("complete");
   assert.deepEqual(errors, []);
   assert.deepEqual(await page.evaluate(() => window.__akraScenario.missing), []);

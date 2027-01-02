@@ -1385,6 +1385,8 @@ impl ProviderId {
 }
 
 mod goal;
+mod watch;
+pub(crate) use watch::read_ci_check;
 #[cfg(test)]
 mod tests;
 pub use goal::GoalPullReader;
