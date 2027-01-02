@@ -155,8 +155,13 @@ pub enum GithubMergeMethod {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GithubPullRequestMergeOutcome {
-    /// 예상한 head 가 합쳐졌다. 답을 잃은 뒤 PR 을 다시 읽어 확인한 것도 이것이다.
+    /// The merge endpoint directly acknowledged the expected head as merged.
     Merged {
+        merge_sha: GithubCommitSha,
+    },
+    /// Lost or malformed response followed by a read of a merged identical
+    /// head. The integration is settled, but not attributed to this request.
+    Reconciled {
         merge_sha: GithubCommitSha,
     },
     /// 이 호출이 보내기 전에, 또는 이 호출을 거절한 사이에 다른 쪽이 합쳤다. 합친 head 는 예상과 다를 수 있다.

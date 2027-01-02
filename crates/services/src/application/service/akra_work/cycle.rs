@@ -633,7 +633,7 @@ impl CycleService<'_> {
                 result => result?,
             };
         match reviewed {
-            ReviewOutcome::Merge(Merge::Merged { merge_sha }) => {
+            ReviewOutcome::Merge(Merge::Merged { merge_sha } | Merge::Reconciled { merge_sha }) => {
                 self.merged(built, merge_sha.as_str(), None)
             }
             // 우리가 합친 것이 아니다. 다음 호출이 닫힌 PR 을 읽고 어디에 합쳤는지 본다.
