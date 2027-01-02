@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::sync::{
     Mutex,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
 };
 use std::time::Duration;
 
@@ -73,7 +73,19 @@ fn clean() -> GithubPullRequestObservation {
         }),
     }
 }
+#[derive(Clone, Copy, Debug)]
+enum MergeBoundaryChange {
+    AuthorityRevoked,
+    EngineOff,
+    BudgetExpired,
+    BudgetExpiresWhileCheckingAuthority,
+}
 struct Fake {
+    authority: AtomicBool,
+    expire_on_authority: AtomicBool,
+    engine_off: AtomicBool,
+    clock: AtomicI64,
+    before_merge: Mutex<Option<MergeBoundaryChange>>,
     calls: AtomicUsize,
     malformed: AtomicBool,
     refused: AtomicBool,
@@ -105,6 +117,31 @@ impl GithubPullRequestPort for Fake {
         }
         Ok(observed)
     }
+    fn merge_if(
+        &self,
+        r: &GithubPullRequestMergeRequest,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<GithubPullRequestMergeOutcome, Error> {
+        // Model the production adapter's network checks before its final send.
+        match self.before_merge.lock().unwrap().take() {
+            Some(MergeBoundaryChange::AuthorityRevoked) => {
+                self.authority.store(false, Ordering::Relaxed)
+            }
+            Some(MergeBoundaryChange::EngineOff) => self.engine_off.store(true, Ordering::Relaxed),
+            Some(MergeBoundaryChange::BudgetExpired) => {
+                self.clock.store(i64::MAX, Ordering::Relaxed)
+            }
+            Some(MergeBoundaryChange::BudgetExpiresWhileCheckingAuthority) => {
+                self.expire_on_authority.store(true, Ordering::Relaxed)
+            }
+            None => {}
+        }
+        if allowed() {
+            self.merge(r)
+        } else {
+            Ok(GithubPullRequestMergeOutcome::BlockedByRules)
+        }
+    }
     fn merge(
         &self,
         r: &GithubPullRequestMergeRequest,
@@ -125,7 +162,11 @@ impl GithubPullRequestPort for Fake {
 
 impl EngineSettingsPort for Fake {
     fn load(&self) -> EngineSettings {
-        EngineSettings::default()
+        let mut settings = EngineSettings::default();
+        if self.engine_off.load(Ordering::Relaxed) {
+            settings.on.clear();
+        }
+        settings
     }
     fn save(&self, _: &EngineSettings) -> anyhow::Result<()> {
         unreachable!()
@@ -195,6 +236,11 @@ fn scenario(
     )
     .unwrap();
     let fake = Fake {
+        authority: AtomicBool::new(true),
+        expire_on_authority: AtomicBool::new(false),
+        engine_off: AtomicBool::new(false),
+        clock: AtomicI64::new(10),
+        before_merge: Mutex::default(),
         calls: AtomicUsize::new(0),
         malformed: AtomicBool::new(false),
         refused: AtomicBool::new(false),
@@ -237,8 +283,13 @@ fn run(fake: &Fake, db: &SqliteAkraWorkStore, enabled: bool) -> ReviewOutcome {
         },
         &AtomicBool::new(false),
         Duration::from_secs(2),
-        || 10,
-        || true,
+        || fake.clock.load(Ordering::Relaxed),
+        || {
+            if fake.expire_on_authority.swap(false, Ordering::Relaxed) {
+                fake.clock.store(i64::MAX, Ordering::Relaxed);
+            }
+            fake.authority.load(Ordering::Relaxed)
+        },
     )
     .unwrap()
 }
@@ -267,6 +318,42 @@ fn only_a_current_pass_can_dispatch_and_a_lost_answer_is_not_replayed() {
             assert_eq!(db.receipts("w-1").unwrap().len(), 1);
         },
     );
+}
+
+#[test]
+fn lost_authority_engine_off_or_expiry_at_the_merge_send_boundary_never_dispatches() {
+    for change in [
+        MergeBoundaryChange::AuthorityRevoked,
+        MergeBoundaryChange::EngineOff,
+        MergeBoundaryChange::BudgetExpired,
+        MergeBoundaryChange::BudgetExpiresWhileCheckingAuthority,
+    ] {
+        scenario(
+            |_| {},
+            false,
+            4,
+            |f, db| {
+                *f.before_merge.lock().unwrap() = Some(change);
+                assert_eq!(
+                    run(f, db, true),
+                    ReviewOutcome::Merge(GithubPullRequestMergeOutcome::BlockedByRules),
+                    "{change:?}"
+                );
+                assert!(f.sent.lock().unwrap().is_empty(), "{change:?}");
+                assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+                assert_eq!(db.receipts("w-1").unwrap().len(), 1);
+                assert_eq!(
+                    db.attempts(None)
+                        .unwrap()
+                        .into_iter()
+                        .find(|a| a.role == Role::Review)
+                        .unwrap()
+                        .state,
+                    AttemptState::Passed
+                );
+            },
+        );
+    }
 }
 
 #[test]
