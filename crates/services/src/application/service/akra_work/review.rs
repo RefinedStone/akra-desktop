@@ -567,18 +567,27 @@ impl ReviewService<'_> {
             return Ok(ReviewOutcome::Next(Next::Ignore));
         }
         let still_current = || {
+            // The GitHub adapter may spend time checking remote facts after
+            // the reservation. Recheck live authority at its final send boundary.
+            if !super::host::guard::within_scope(&current.work, self.specialist.dots, fresh)
+                || !self.allowed(&current.work, now(), cancel, &authority)
+            {
+                return false;
+            }
+            // The authority and scope checks may themselves take time or
+            // update the ledger. Read the work and deadline after them.
             let active = self
                 .specialist
                 .ledger
                 .work(request.work_id)
                 .is_ok_and(|work| {
                     work.is_some_and(|w| {
-                        w.version == current.work.version && w.stage == WorkStage::Doing
+                        w.version == current.work.version
+                            && w.stage == WorkStage::Doing
+                            && w.budget.can_send(now())
                     })
                 });
-            active
-                && !cancel.load(Ordering::Acquire)
-                && super::host::guard::within_scope(&current.work, self.specialist.dots, fresh)
+            active && !cancel.load(Ordering::Acquire)
         };
         let result = if allowed && !cancel.load(Ordering::Acquire) {
             Some(self.github.merge_if(
