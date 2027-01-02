@@ -706,6 +706,7 @@ try {
     const parts = page.getByTestId("akra-part-choice");
     await parts.last().waitFor();
     assert.equal(await parts.count(), 2);
+    await parts.first().getByText("어느 프로젝트에 관한 내용인가요?", { exact: true }).waitFor();
     assert.equal(await answers.count(), 0);
     await inputV3.fill("지우면 안 되는 초안");
     await jumps.last().click();
@@ -724,8 +725,10 @@ try {
     assert.match(await page.getByTestId("akra-sheet").innerText(), /새로 말씀/);
     await select.selectOption("job-0");
     const correction = page.getByTestId("akra-correct");
-    await correction.locator("summary", { hasText: "담당 프로젝트 변경" }).click();
-    await correction.getByText(/다른 프로젝트를 선택하면 현재 작업이 중단됩니다/).waitFor();
+    const changeProject = correction.locator("summary", { hasText: "담당 프로젝트 변경" });
+    await changeProject.focus();
+    await changeProject.press("Enter");
+    await correction.getByText("다른 프로젝트를 선택하면 현재 작업이 중단됩니다. 이미 만든 PR과 병합한 변경 사항은 기존 작업에 남습니다.", { exact: true }).waitFor();
     await page.getByTestId("akra-correct").getByText("말랭이", { exact: true }).click();
     assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.calls.at(-1).params), {
       text: "말랭이", workspace: null, assignment: { partId: { number: 1, order: 0 }, version: 3,
