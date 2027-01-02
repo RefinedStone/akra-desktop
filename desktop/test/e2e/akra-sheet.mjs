@@ -56,7 +56,7 @@ try {
   await open("feature", "en");
   await page.evaluate(() => {
     const f=window.__akraSheetFixture, data=structuredClone(f.source.getSnapshot()), base=data.works[0];
-    const fixture=window.__watchPrewarm={pending:[], batches:[]};
+    const fixture=window.__watchPrewarm={pending:[], batches:[], unexpectedWrites:[]};
     const work=(id, project, workspace, stage, generation=1) => ({...structuredClone(base), work:{...base.work,
       id, project, projectId:{id:project,generation}, stage, questions:[],
       repository:{id:"R_"+project,workspace,baseBranch:"dev"}}});
@@ -81,23 +81,27 @@ try {
     data.said=[{...data.said[0],workId:"active-a"}];
     f.source.prepare=async folder=>{fixture.pending.push(folder);};
     f.source.watch=async request=>{
-      assertNeverWrite(request);
+      if (request.action!=="list") {
+        fixture.unexpectedWrites.push(structuredClone(request));
+        throw Error("unexpected watch mutation");
+      }
       fixture.batches.push(fixture.pending.splice(0));
       return [];
     };
-    function assertNeverWrite(request) { if (request.action!=="list") throw Error("unexpected watch mutation"); }
     f.publish(data);
   });
   await page.waitForFunction(()=>window.__watchPrewarm.batches.length>0);
   const prewarmExpected=["/work/sample-booking","/fixture/b","/fixture/a","/fixture/d"];
   assert.deepEqual(await page.evaluate(()=>window.__watchPrewarm.batches.at(-1)), prewarmExpected,
     "selected workspace + three distinct visible workspaces, active first, latest in each tier");
+  assert.deepEqual(await page.evaluate(()=>window.__watchPrewarm.unexpectedWrites),[],"prewarming cannot mutate a watch on snapshot change");
   await page.evaluate(()=>{
     window.__watchPrewarm.batches.length=0;
     window.dispatchEvent(new Event("focus")); // do not focus the user's real desktop
   });
   await page.waitForFunction(()=>window.__watchPrewarm.batches.length>0);
   assert.deepEqual(await page.evaluate(()=>window.__watchPrewarm.batches.at(-1)), prewarmExpected);
+  assert.deepEqual(await page.evaluate(()=>window.__watchPrewarm.unexpectedWrites),[],"prewarming cannot mutate a watch on focus");
   assert.deepEqual(await page.evaluate(()=>window.__akraSheetFixture.calls),[]);
   passed("V4 renderer prewarms current plus three distinct visible active-first workspaces on change and focus");
 
