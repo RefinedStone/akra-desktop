@@ -24,6 +24,7 @@ fn entry(project: &Project, root: &str, at: i64) -> Entry {
         sha: "1234".into(),
         at,
         places: project.places.clone(),
+        complete_index: true,
         stages: vec![],
     }
 }
@@ -124,6 +125,12 @@ fn global_question_needs_prepared_coverage_but_explicit_project_does_not() {
         &entries,
         9
     ));
+    entries.get_mut(&key(&b)).unwrap().complete_index = false;
+    assert!(!complete_scope(
+        &selected_projects(&catalogue, None, None),
+        &entries,
+        11
+    ));
 }
 
 #[test]
@@ -175,9 +182,10 @@ fn old_checkout_identity_cannot_be_used_as_historical_evidence() {
         workspace: e.root.clone().into(),
         base_branch: e.branch.clone().into(),
     };
-    assert!(work_checkout(&e, &work_repo));
+    assert!(work_checkout(&e, &work_repo, "owner/a"));
+    assert!(!work_checkout(&e, &work_repo, "owner/old"));
     work_repo.base_branch = "main".into();
-    assert!(!work_checkout(&e, &work_repo));
+    assert!(!work_checkout(&e, &work_repo, "owner/a"));
 }
 
 #[test]
@@ -187,4 +195,93 @@ fn freshness_is_bounded_and_clock_rollback_does_not_make_evidence_current() {
     assert!(!fresh(WEEK, 0));
     assert!(!fresh(0, 1));
     assert!(!fresh(i64::MAX, i64::MIN));
+}
+
+struct ScopePorts {
+    unavailable: Option<String>,
+    changed: Option<String>,
+    reads: std::sync::Mutex<Vec<String>>,
+}
+impl AkraWorkProjectPort for ScopePorts {
+    fn lock_changes(&self) -> u64 {
+        0
+    }
+    fn local(&self, key: &ProjectKey) -> Result<(String, String, String), RepositoryIssue> {
+        if self.unavailable.as_ref() == Some(&key.id) {
+            return Err(RepositoryIssue::ReadFailed);
+        }
+        Ok((
+            format!("owner/{}", key.id),
+            format!("C:/dev/{}", key.id),
+            "dev".into(),
+        ))
+    }
+    fn resolve(
+        &self,
+        _: &ProjectKey,
+        _: Option<&WorkRepository>,
+    ) -> Result<(String, WorkRepository), RepositoryIssue> {
+        panic!("no remote lookup allowed")
+    }
+}
+impl AkraWorkCodePort for ScopePorts {
+    fn paths(&self, _: &WorkRepository) -> Result<Vec<String>> {
+        panic!("no repository scan")
+    }
+    fn read(
+        &self,
+        _: &WorkRepository,
+        _: &[String],
+    ) -> Result<Vec<crate::application::port::outbound::akra_work_code_port::CodeFile>> {
+        panic!("no arbitrary document read")
+    }
+    fn read_at(
+        &self,
+        root: &str,
+        revision: &str,
+        path: &str,
+    ) -> Result<Option<crate::application::port::outbound::akra_work_code_port::PinnedFile>> {
+        use crate::application::port::outbound::akra_work_code_port::PinnedFile;
+        assert_eq!(revision, "origin/dev");
+        assert_eq!(path, INDEX);
+        self.reads.lock().unwrap().push(root.into());
+        let name = root.rsplit('/').next().unwrap();
+        let sha = if self.changed.as_deref() == Some(name) {
+            "5678"
+        } else {
+            "1234"
+        };
+        Ok(Some(PinnedFile {
+            commit: sha.into(),
+            text: String::new(),
+        }))
+    }
+}
+
+#[test]
+fn singleton_stage_does_not_use_stale_or_unreadable_nonmatching_project() {
+    let a = project("a", "C:/dev/a");
+    let b = project("b", "C:/dev/b");
+    let catalogue = vec![a.clone(), b.clone()];
+    let entries = BTreeMap::from([
+        (key(&a), entry(&a, "C:/dev/a", 10)),
+        (key(&b), entry(&b, "C:/dev/b", 10)),
+    ]);
+    let keys = entries.keys().cloned().collect();
+    let selected = selected_projects(&catalogue, None, None);
+    for (unavailable, changed, expected) in [
+        (None, None, true),
+        (None, Some("b".to_owned()), false),
+        (Some("b".to_owned()), None, false),
+    ] {
+        let ports = ScopePorts {
+            unavailable,
+            changed,
+            reads: Default::default(),
+        };
+        let verified = verify_scope(&ports, Some(&ports), &entries, &keys, 11);
+        assert_eq!(verified[&key(&a)], Verification::Current);
+        assert_eq!(current_scope(&selected, &verified), expected);
+        assert!(ports.reads.lock().unwrap().iter().any(|r| r == "C:/dev/a"));
+    }
 }

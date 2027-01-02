@@ -35,18 +35,15 @@ impl AkraWorkProjectPort for Projects {
 
     fn local(&self, key: &ProjectKey) -> Result<(String, String, String), Issue> {
         let before = self.lock_changes();
-        let project = self.selected(key)?;
+        let project = self.selected(key, true)?;
         if project.locked {
             return Err(Issue::ProjectUnavailable);
         }
         let checkout = original(&project)?;
         let root = Path::new(&checkout.root);
         let name = target(root)?;
-        let branch = super::current_process_config_for_workspace(root)
-            .map_err(|_| Issue::BranchUnreadable)?
-            .and_then(super::chosen_branch)
-            .unwrap_or_else(|| "dev".into());
-        if before != self.lock_changes() || project != self.selected(key)? {
+        let branch = local_branch(root)?;
+        if before != self.lock_changes() || project != self.selected(key, true)? {
             return Err(Issue::Changed);
         }
         Ok((name, checkout.root, branch))
@@ -58,12 +55,12 @@ impl AkraWorkProjectPort for Projects {
         expected: Option<&WorkRepository>,
     ) -> Result<(String, WorkRepository), Issue> {
         let before = self.lock_changes();
-        let project = self.selected(key)?;
+        let project = self.selected(key, false)?;
         let found = resolve_selected(&project, expected, |origin| {
             repository::read_repository(&self.home, origin).map_err(repository_issue)
         })?;
         // GitHub 을 기다리는 동안 잊거나 잠갔을 수 있다. 맥락을 끈 뒤에도 쓰지 않는다.
-        if self.selected(key)? != project || self.lock_changes() != before {
+        if self.selected(key, false)? != project || self.lock_changes() != before {
             return Err(Issue::ProjectUnavailable);
         }
         Ok(found)
@@ -71,12 +68,18 @@ impl AkraWorkProjectPort for Projects {
 }
 
 impl Projects {
-    fn selected(&self, key: &ProjectKey) -> Result<Project, Issue> {
+    fn selected(&self, key: &ProjectKey, read_only: bool) -> Result<Project, Issue> {
         if !self.context.status().is_ok_and(|s| s.enabled) {
             return Err(Issue::ProjectUnavailable);
         }
-        self.context
-            .known()
+        // Local progress/guard checks must not queue collection of other talks.
+        // Resolution for a new work retains the ordinary catalogue read.
+        let known = if read_only {
+            self.context.known_for_display()
+        } else {
+            self.context.known()
+        };
+        known
             .map_err(|_| Issue::ProjectUnavailable)?
             .into_iter()
             .find(|p| p.id == key.id && p.generation == key.generation)
@@ -202,6 +205,37 @@ fn run_git(root: &Path, args: &[&str]) -> Result<std::process::Output, Issue> {
         subprocess::configured_subprocess_timeout(),
     )
     .map_err(|_| Issue::NotGitHub)
+}
+
+/// Explicit project configuration has the same priority as work_repository.
+/// A local symbolic origin/HEAD is evidence of the last known default branch;
+/// no remote lookup or guessed dev/main is permitted in a read-only check.
+fn local_branch(root: &Path) -> Result<String, Issue> {
+    let config =
+        super::current_process_config_for_workspace(root).map_err(|_| Issue::BranchUnreadable)?;
+    branch_from_local_ref(root, config.and_then(super::chosen_branch))
+}
+
+fn branch_from_local_ref(root: &Path, configured: Option<String>) -> Result<String, Issue> {
+    if let Some(branch) = configured {
+        return Ok(branch);
+    }
+    let read = run_git(
+        root,
+        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+    )
+    .map_err(|_| Issue::BranchUnreadable)?;
+    if !read.status.success() {
+        return Err(Issue::BranchUnreadable);
+    }
+    let reference = std::str::from_utf8(&read.stdout)
+        .map_err(|_| Issue::BranchUnreadable)?
+        .trim_end_matches(['\r', '\n']);
+    let branch = reference
+        .strip_prefix("refs/remotes/origin/")
+        .filter(|branch| !branch.is_empty() && *branch != "HEAD")
+        .ok_or(Issue::BranchUnreadable)?;
+    Ok(branch.to_owned())
 }
 
 fn delivery_remote(root: &Path) -> Result<String, Issue> {
