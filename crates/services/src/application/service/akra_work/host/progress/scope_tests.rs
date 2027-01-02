@@ -1,0 +1,190 @@
+use super::*;
+use crate::application::port::outbound::akra_work_project_port::RepositoryIssue;
+use crate::domain::akra_work::WorkRepository;
+
+fn project(id: &str, root: &str) -> Project {
+    Project {
+        id: id.into(),
+        name: id.into(),
+        aliases: vec![],
+        places: vec![ProjectPlace::Repository {
+            repository_id: id.into(),
+            workspace: root.into(),
+        }],
+        locked: false,
+        generation: 1,
+    }
+}
+
+fn entry(project: &Project, root: &str, at: i64) -> Entry {
+    Entry {
+        repo: format!("owner/{}", project.id),
+        root: root.into(),
+        branch: "dev".into(),
+        sha: "1234".into(),
+        at,
+        places: project.places.clone(),
+        stages: vec![],
+    }
+}
+
+#[test]
+fn old_generation_moved_project_and_locked_checkout_are_not_evidence() {
+    let a = project("a", "C:/dev/a");
+    let b = project("b", "C:/dev/b");
+    let cached = BTreeMap::from([
+        (key(&a), entry(&a, "C:/dev/a", 10)),
+        (key(&b), entry(&b, "C:/dev/b", 10)),
+    ]);
+    let mut locked = a.clone();
+    locked.locked = true;
+    let mut moved = a.clone();
+    moved.places = project("replacement", "C:/dev/a").places;
+    let mut next = a.clone();
+    next.generation += 1;
+    for catalogue in [
+        vec![locked, b.clone()],
+        vec![moved, b.clone()],
+        vec![next, b.clone()],
+        vec![b.clone()],
+    ] {
+        let mut entries = cached.clone();
+        retain_authorized(
+            &mut entries,
+            &selected_projects(&catalogue, None, None),
+            &catalogue,
+            None,
+        );
+        assert_eq!(entries.keys().cloned().collect::<Vec<_>>(), vec![key(&b)]);
+    }
+}
+
+#[test]
+fn ambiguous_workspace_including_locked_alias_is_not_a_selection() {
+    let a = project("a", "C:/dev/a");
+    let mut b = project("b", r"C:\dev\a");
+    b.locked = true;
+    let catalogue = vec![a.clone(), b];
+    let mut entries = BTreeMap::from([(key(&a), entry(&a, "C:/dev/a", 10))]);
+    let selected = selected_projects(&catalogue, None, Some("C:/dev/a"));
+    assert_eq!(selected.len(), 2);
+    retain_authorized(&mut entries, &selected, &catalogue, Some("C:/dev/a"));
+    assert!(entries.is_empty());
+}
+
+#[test]
+fn locked_alias_on_another_registered_path_does_not_borrow_evidence() {
+    let a = project("a", "C:/dev/a");
+    let mut alias = project("b", "C:/dev/alias");
+    alias.locked = true;
+    alias.places = vec![ProjectPlace::Repository {
+        repository_id: "a".into(),
+        workspace: "C:/dev/alias".into(),
+    }];
+    let catalogue = vec![a.clone(), alias];
+    let mut entries = BTreeMap::from([(key(&a), entry(&a, "C:/dev/a", 10))]);
+    retain_authorized(
+        &mut entries,
+        &selected_projects(&catalogue, Some("a"), None),
+        &catalogue,
+        None,
+    );
+    assert!(entries.is_empty());
+}
+
+#[test]
+fn global_question_needs_prepared_coverage_but_explicit_project_does_not() {
+    let a = project("a", "C:/dev/a");
+    let b = project("b", "C:/dev/b");
+    let catalogue = vec![a.clone(), b.clone()];
+    let mut entries = BTreeMap::from([(key(&a), entry(&a, "C:/dev/a", 10))]);
+    assert!(!complete_scope(
+        &selected_projects(&catalogue, None, None),
+        &entries,
+        11
+    ));
+    assert!(complete_scope(
+        &selected_projects(&catalogue, Some("a"), None),
+        &entries,
+        11
+    ));
+    entries.insert(key(&b), entry(&b, "C:/dev/b", 10));
+    assert!(complete_scope(
+        &selected_projects(&catalogue, None, None),
+        &entries,
+        11
+    ));
+    assert!(!complete_scope(
+        &selected_projects(&catalogue, None, None),
+        &entries,
+        WEEK + 10
+    ));
+    assert!(!complete_scope(
+        &selected_projects(&catalogue, None, None),
+        &entries,
+        9
+    ));
+}
+
+#[test]
+fn catalogue_change_during_lookup_is_detected_even_without_lock_change() {
+    let a = project("a", "C:/dev/a");
+    let mut moved = a.clone();
+    moved.places = project("a", "C:/dev/other").places;
+    assert!(!same_scope(&[&a], &[&moved]));
+    assert!(same_scope(&[&a], &[&a]));
+    assert!(!same_scope(&[&a], &[]));
+}
+
+struct Local(Option<(String, String, String)>);
+impl AkraWorkProjectPort for Local {
+    fn lock_changes(&self) -> u64 {
+        0
+    }
+    fn local(&self, _: &ProjectKey) -> Result<(String, String, String), RepositoryIssue> {
+        self.0.clone().ok_or(RepositoryIssue::Changed)
+    }
+    fn resolve(
+        &self,
+        _: &ProjectKey,
+        _: Option<&WorkRepository>,
+    ) -> Result<(String, WorkRepository), RepositoryIssue> {
+        panic!("progress must never resolve a remote repository")
+    }
+}
+
+#[test]
+fn old_checkout_identity_cannot_be_used_as_historical_evidence() {
+    let p = project("a", "C:/dev/a");
+    let e = entry(&p, "C:/dev/a", 10);
+    assert!(same_checkout(
+        &Local(Some(("owner/a".into(), r"C:\dev\a".into(), "dev".into()))),
+        &key(&p),
+        &e
+    ));
+    for changed in [
+        None,
+        Some(("owner/other".into(), e.root.clone(), e.branch.clone())),
+        Some((e.repo.clone(), "C:/dev/other".into(), e.branch.clone())),
+        Some((e.repo.clone(), e.root.clone(), "main".into())),
+    ] {
+        assert!(!same_checkout(&Local(changed), &key(&p), &e));
+    }
+    let mut work_repo = WorkRepository {
+        id: "repo-id".into(),
+        workspace: e.root.clone().into(),
+        base_branch: e.branch.clone().into(),
+    };
+    assert!(work_checkout(&e, &work_repo));
+    work_repo.base_branch = "main".into();
+    assert!(!work_checkout(&e, &work_repo));
+}
+
+#[test]
+fn freshness_is_bounded_and_clock_rollback_does_not_make_evidence_current() {
+    assert!(fresh(0, 0));
+    assert!(fresh(WEEK - 1, 0));
+    assert!(!fresh(WEEK, 0));
+    assert!(!fresh(0, 1));
+    assert!(!fresh(i64::MAX, i64::MIN));
+}
