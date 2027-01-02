@@ -1,3 +1,4 @@
+import { WatchSheet, useWatches } from "./WatchSheet";
 import { StageSettings } from "./StageSettings";
 import type { EngineSettingsController } from "../views/engineSettings";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
@@ -204,6 +205,8 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
   const snapshot = useMemo(() => displayProjects(read), [read]);
   const many = snapshot.projects !== undefined;
   const target = many ? null : workspace;
+  const watches = useWatches(source, snapshot, workspace);
+  const openWatch = (id: string) => { watches.select(id); setPanelOverride(true); setStructure(false); };
   const [selected, setSelected] = useState("");
   const latest = activeWork(snapshot);
   const chosen = snapshot.works.find(view => view.work.id === selected);
@@ -338,6 +341,9 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
           data-testid="akra-progress-toggle" onClick={() => setPanelOverride(!panelOpen)}>{t(panelOpen ? "akra.focus.hideProgress" : "akra.focus.showProgress")}</button>}
         {context && <button type="button" aria-pressed={map} onClick={() => { setStructure(!map); if (!map && many) setPanelOverride(true); }} data-testid="akra-map-toggle">{t(map ? "akra.map.close" : "akra.map.open")}</button>}
       </div>
+      {watches.decisions.length > 0 && <nav className="akra-decision-nav akra-decision-single" data-testid="akra-guard-notice">
+        <button type="button" onClick={() => openWatch(watches.decisions[0]!.workId)}>{t("akra.guard.notice", { count: watches.decisions.length })}</button>
+      </nav>}
       {many && <DecisionLinks decisions={humanDecisions} />}
       {!many && (chosen || choices.some(view => view !== latest)) &&
         <select className="akra-work-select" aria-label={t("akra.selectWork")} data-testid="akra-work-select"
@@ -388,7 +394,9 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
         </div>}
       </form>
     </section>
-    {many ? <ProjectTabs snapshot={snapshot} editing={editing} stage={stageLabel} context={context}
+    {many && watches.chosen && !map ? <WatchSheet key={watches.chosen.work.id} view={watches.chosen} state={watches}
+      back={() => { watches.select(undefined); input.current?.focus({ preventScroll: true }); }} />
+      : many ? <ProjectTabs snapshot={snapshot} editing={editing} stage={stageLabel} context={context}
       engineSettings={engineSettings} structure={map} onBack={() => { setStructure(false); if (narrow) setPanelOverride(false); input.current?.focus({ preventScroll: true }); }}
       busy={() => !!draft || ime.composing.current || !following.current}>
       {(view, project) => {
@@ -401,6 +409,11 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
         if (map && context && source.context) return <ContextMap said={snapshot.said} works={view ? [view] : []}
           projects={project ? [project] : []} context={context} source={source.context} />;
         return view ? <Sheet key={view.work.id} view={view} name={label(project)} source={source} context={context}>
+          {watches.supported && project?.name && view.work.projectId && view.work.repository?.baseBranch === "dev"
+            && (view.work.stage === "done" || watches.cards.some(c => c.workId === view.work.id)) &&
+            <button type="button" data-testid="akra-watch-open" onClick={() => openWatch(view.work.id)}>
+              {t(watches.cards.some(c => c.workId === view.work.id) ? "akra.guard.manage" : "akra.guard.watch")}
+            </button>}
           {project?.name && <Correction snapshot={snapshot} work={view.work} source={source} />}
           {projectPieces}
         </Sheet> : <section className="akra-column akra-sheet" aria-label={t("akra.context.title")}>

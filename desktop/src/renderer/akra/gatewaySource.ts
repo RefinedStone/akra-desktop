@@ -366,6 +366,8 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
 
   const context = connectContext(client, openTalk);
   const source: AkraSurfaceSource = {
+    prepare: workspace => client.requestBounded("akra/work/prepare", { workspace }, waitMs),
+    watch: params => client.requestBounded("akra/work/watch", params, waitMs),
     context,
     getSnapshot: () => snapshot,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },

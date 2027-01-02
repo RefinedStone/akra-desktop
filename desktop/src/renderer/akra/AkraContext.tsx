@@ -34,6 +34,9 @@ function Source({ piece, status, open }: { piece: Piece | ReadPiece; status: Pie
   if (state === "missing" || status === "sourceMissing") return <span role="status" data-testid="akra-source-missing">{label} · {t("akra.context.sourceMissing")}</span>;
   // 다른 원본의 이름은 아직 모양이 정해지지 않았다. 무엇에서 왔는지만 보인다.
   const known = piece.sourceKind === "talk" ? talkPlace(piece.sourceRef) : piece.sourceKind === "said" ? saidNumber(piece.sourceRef) : null;
+  if (piece.sourceKind === "document" && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/blob\/[a-f0-9]{40,64}\/docs\/validation\/[\w.-]+\.md#L\d+$/.test(piece.sourceRef)) {
+    return <button type="button" className="akra-link" data-testid="akra-verdict" onClick={() => window.akra.github.openExternal(piece.sourceRef)}>{label} ↗</button>;
+  }
   if (known === null) return <span>{label}</span>;
   const press = async () => {
     setState("opening");

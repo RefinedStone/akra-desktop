@@ -1,0 +1,30 @@
+[
+  {
+    "plan": 65,
+    "stage": "V1",
+    "issue": 4435,
+    "document": "akra-v1-replay-verdict.md",
+    "line": 5
+  },
+  {
+    "plan": 65,
+    "stage": "V2",
+    "issue": 4810,
+    "document": "akra-v2-mac-citations.md",
+    "line": 5
+  },
+  {
+    "plan": 65,
+    "stage": "V3",
+    "issue": 4649,
+    "document": "akra-v3-verdict.md",
+    "line": 5
+  },
+  {
+    "plan": 65,
+    "stage": "V4",
+    "issue": 0,
+    "document": "akra-v4-verdict.md",
+    "line": 3
+  }
+]

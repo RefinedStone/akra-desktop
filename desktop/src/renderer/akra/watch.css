@@ -1,0 +1,11 @@
+.akra-guard { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; gap: var(--space-2); padding: var(--space-3); overflow-wrap: anywhere; }
+.akra-guard > .akra-scroll { min-height: 0; flex: 1; overflow-y: auto; padding: 0; }
+.akra-guard h2 { font-size: var(--text-l); line-height: 1.4; margin: 0; }
+.akra-guard p { margin: var(--space-2) 0; line-height: 1.55; }
+.akra-guard dl { display: grid; grid-template-columns: auto 1fr; gap: var(--space-2); font-size: var(--text-s); }
+.akra-guard dd { margin: 0; }
+.akra-guard dt { color: var(--text-2); }
+.akra-guard label, .akra-guard input { display: block; box-sizing: border-box; width: 100%; margin-block: var(--space-2); }
+.akra-guard-path { padding: var(--space-2); background: var(--surface-2); border-inline-start: 2px solid var(--accent); }
+.akra-guard > .akra-options { flex: none; display: flex; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: var(--space-2); }
+.akra-guard button { white-space: normal; max-width: 100%; }
