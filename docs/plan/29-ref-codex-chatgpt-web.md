@@ -1,6 +1,6 @@
 # 참고: codex-chatgpt-web 의 숨긴 브라우저 호출 조사
 
-상태: 조사 기록. 현재 제품 동작을 설명하지 않는다. 차용 순서는 **제안**이다. · 조사일: 2026-12-04 ·
+상태: **조사 기록**. 현재 제품 동작을 설명하지 않는다. 차용 순서는 **제안**이다. · 조사일: 2026-12-04 ·
 상위: [plan 29 위임 실행](29-akra-delegated-execution.md) · 관련: [D3](29-d3-chatgpt-chat-backend.md),
 [D7](29-d7-akra-tunnel-core.md)
 

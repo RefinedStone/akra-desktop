@@ -1131,7 +1131,7 @@ async fn gateway_expected_labels_reach_common_readiness_without_execution_author
                 .map(String::as_str)
                 .collect::<Vec<_>>();
             keys.sort_unstable();
-            assert_eq!(keys, ["action", "actionSummary", "gate", "summary"]);
+            assert_eq!(keys, ["action", "actionSummary", "gate", "off", "summary"]);
         }
     }
     assert_eq!(world.github.writes_to(7), 0);

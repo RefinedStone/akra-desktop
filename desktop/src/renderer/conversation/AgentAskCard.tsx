@@ -5,6 +5,7 @@ import { createContext, type FormEvent, useContext, useState } from "react";
 
 import { agentAnswerMessage } from "../../shared/agentAnswer";
 import { initialElicitationValue, validateElicitation } from "../../shared/elicitation";
+import { t } from "../../shared/i18n";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import { type AgentAsk, askFromItem } from "./agentAsk";
 import { ElicitationFieldList } from "./ServerRequestForms";
@@ -25,7 +26,7 @@ export const AgentAnswerContext = createContext<AgentAnswerChannel>({ answered: 
 export function AgentAskCard({ item }: { item: Extract<ThreadItem, { type: "mcpToolCall" }> }) {
   const ask = askFromItem(item);
   if (ask) return <AskForm key={ask.askId} ask={ask} />;
-  return item.status === "inProgress" ? null : <p className="muted agent-ask-note" data-testid="agent-ask-invalid">에이전트의 물음을 그릴 수 없습니다.</p>;
+  return item.status === "inProgress" ? null : <p className="muted agent-ask-note" data-testid="agent-ask-invalid">{t("conversation.askUnreadable")}</p>;
 }
 
 type AskPhase = "idle" | "sending" | "sent";
@@ -61,11 +62,11 @@ function AskForm({ ask }: { ask: AgentAsk }) {
     );
   };
   return (
-    <section className="agent-ask" role="group" aria-label="에이전트가 물음" data-testid="agent-ask" data-ask-id={ask.askId} data-state={done ? "answered" : "open"}>
-      <header className="agent-ask-head">에이전트가 물음</header>
+    <section className="agent-ask" role="group" aria-label={t("conversation.agentAsks")} data-testid="agent-ask" data-ask-id={ask.askId} data-state={done ? "answered" : "open"}>
+      <header className="agent-ask-head">{t("conversation.agentAsks")}</header>
       <p className="agent-ask-message">{ask.message}</p>
       {done ? (
-        <p className="muted" data-testid="agent-ask-answered">답했습니다. 답은 대화 기록에 있습니다.</p>
+        <p className="muted" data-testid="agent-ask-answered">{t("conversation.answered")}</p>
       ) : (
         <form noValidate onSubmit={submit}>
           <fieldset className="agent-ask-fields" disabled={phase !== "idle" || !send}>
@@ -74,11 +75,11 @@ function AskForm({ ask }: { ask: AgentAsk }) {
               setError(null);
             }} />
           </fieldset>
-          <p className="muted agent-ask-warning">답은 대화 기록에 남습니다. 비밀 값을 넣지 마세요.</p>
+          <p className="muted agent-ask-warning">{t("conversation.answerKept")}</p>
           {error && <p role="alert" data-testid="agent-ask-error">{error}</p>}
           {send
-            ? <button type="submit" className="button primary" disabled={phase !== "idle"} data-testid="agent-ask-submit">{phase === "sending" ? "보내는 중…" : "답 보내기"}</button>
-            : <p className="muted">이 대화에서는 답을 보낼 수 없습니다.</p>}
+            ? <button type="submit" className="button primary" disabled={phase !== "idle"} data-testid="agent-ask-submit">{phase === "sending" ? t("conversation.sending") : t("conversation.sendAnswer")}</button>
+            : <p className="muted">{t("conversation.answerNotAllowed")}</p>}
         </form>
       )}
     </section>

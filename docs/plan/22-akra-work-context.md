@@ -1,6 +1,6 @@
 # 22. 작업 컨텍스트 (work context)
 
-상태: 1단계 완료 (스레드의 외부 문서 수집과 Desktop 목록) · 기준일: 2026-11-11 ·
+상태: **부분 구현**. 1단계 완료 (스레드의 외부 문서 수집과 Desktop 목록) · 기준일: 2026-11-11 ·
 관련: plan 18(kernel 프로토콜), plan 20(observe-and-offer), plan 21(MCP hub)
 
 ## 한 줄 요약

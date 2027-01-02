@@ -1,4 +1,5 @@
 // Legacy migration is the sole remaining provider credential responsibility in Electron main.
+import { t } from "../shared/i18n";
 import {
   isProvider, parseConnectionRef, parseDisconnectRequest, parseLegacyTarget, parseOperationRequest, publicRecord,
   type CredentialOperationRequest, type DisconnectRequest, type LegacyDisconnectPreparation, type LegacyAvailability, type LegacyMigrationResult,
@@ -159,6 +160,6 @@ export class ProviderCredentialMigration {
       const result = await this.dependencies.source.run({ command: "validateLink", reference, url: raw.url }, undefined, signal);
       if (signal?.aborted || result.kind !== "validatedLink" || result.url !== raw.url) throw new Error();
       await this.dependencies.openExternal(result.url);
-    } catch { throw new Error("현재 연결에서 확인한 이슈 주소만 열 수 있습니다."); }
+    } catch { throw new Error(t("main.issueNotConnected")); }
   }
 }

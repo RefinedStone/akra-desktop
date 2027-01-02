@@ -8,15 +8,20 @@ use anyhow::{Context, Result, bail, ensure};
 use rand::RngCore;
 use serde_json::{Map, Value, json};
 
-use crate::adapter::inbound::kernel_protocol::{
-    CommandRequest, KernelQuery, TURN_MODEL_ID_PATTERN, valid_turn_model_id,
-};
 use crate::application::port::inbound::kernel_command_port::KernelCommandPort;
 use crate::composition::production;
+use crate::composition::production::gateway_threads::InitialThreadSettings;
 use crate::domain::kernel_spec::{CommandEffect, CommandState, KernelCallError};
 use crate::domain::pr_review::ReviewMode;
+use crate::kernel_protocol::{
+    CommandRequest, KernelQuery, TURN_MODEL_ID_PATTERN, valid_turn_model_id,
+};
+
+mod workspace;
 
 pub(super) const SPEC: &str = include_str!("../../../../schema/akra-kernel-spec.json");
+
+mod goals;
 
 #[derive(Debug)]
 struct Invocation {
@@ -30,11 +35,12 @@ enum Request {
     Command(CommandRequest),
     Query(KernelQuery),
     Conversation(ConversationCommand),
+    Workspace(workspace::Operation),
 }
 
 #[derive(Debug)]
 enum ConversationCommand {
-    Create,
+    Create(Option<InitialThreadSettings>),
     List { cursor: Option<String> },
     Read { thread_id: String },
 }
@@ -49,6 +55,11 @@ pub(super) fn describe(args: &[OsString], stdout: &mut impl Write) -> Result<i32
 }
 
 pub(super) fn run(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
+    if let [scope, rest @ ..] = args
+        && scope == "goal"
+    {
+        return goals::run(rest, stdout);
+    }
     run_with(args, execute, stdout)
 }
 
@@ -120,14 +131,31 @@ fn run_with(
         .ok()
         .and_then(|invocation| match &invocation.request {
             Request::Command(request) => request.idempotency_key.clone(),
-            Request::Query(_) | Request::Conversation(_) => None,
+            Request::Query(_) | Request::Conversation(_) | Request::Workspace(_) => None,
         });
-    render(invocation.and_then(execute), sent_key.as_deref(), stdout)
+    let preparing = matches!(
+        &invocation,
+        Ok(Invocation {
+            request: Request::Workspace(workspace::Operation::Prepare(_)),
+            ..
+        })
+    );
+    let result = invocation.and_then(execute);
+    // A preserved allocation is readable, but is not a successful preparation.
+    let incomplete = preparing
+        && result
+            .as_ref()
+            .is_ok_and(|record| record["state"] != "prepared");
+    let code = render(result, sent_key.as_deref(), stdout)?;
+    Ok(if incomplete { 1 } else { code })
 }
 
 fn execute(invocation: Invocation) -> Result<Value> {
     if let Request::Conversation(command) = invocation.request {
         return execute_conversation(command, &invocation.workspace);
+    }
+    if let Request::Workspace(command) = invocation.request {
+        return command.execute(crate::composition::conversation_workspace::build().as_ref());
     }
     let port = production::build_kernel_command_port(&invocation.workspace)?;
     // Resolve and validate the repository before any launch. Never replay a command on a
@@ -151,6 +179,7 @@ fn execute_with_port(invocation: Invocation, port: &dyn KernelCommandPort) -> Re
         ),
         Request::Query(query) => port.query(serde_json::to_value(query)?, invocation.wait),
         Request::Conversation(_) => bail!("conversation commands require a Gateway relay"),
+        Request::Workspace(_) => bail!("workspace commands require the local workspace service"),
     }
 }
 
@@ -160,18 +189,31 @@ fn execute_conversation(
 ) -> Result<Value> {
     use production::gateway_threads::{GatewayThreadCreationUnknown, connect};
 
-    let (gateway, workspace) = connect(workspace, matches!(command, ConversationCommand::Create))?;
+    let (gateway, workspace) =
+        connect(workspace, matches!(command, ConversationCommand::Create(_)))?;
+    let mut applied = None;
     let thread = match command {
-        ConversationCommand::Create => match gateway.create_cli_gateway_thread(&workspace) {
-            Ok(thread) => thread,
-            Err(error) if error.is::<GatewayThreadCreationUnknown>() => {
-                return Ok(json!({
-                    "state": "unknown",
-                    "next": "Run akra kernel thread list_threads with the same --workspace and choose the intended ID."
-                }));
+        ConversationCommand::Create(settings) => {
+            match gateway.create_cli_gateway_thread(&workspace, settings.as_ref()) {
+                Ok(thread) => {
+                    applied = settings;
+                    thread
+                }
+                Err(error) if settings.is_some() && error.is::<GatewayThreadCreationUnknown>() => {
+                    return Ok(json!({
+                        "state":"unknown", "turn_submitted":false,
+                        "next":"Creation or initial settings unconfirmed. Do not retry creation. Run akra kernel thread list_threads with the same --workspace and choose the intended ID; verify settings before sending."
+                    }));
+                }
+                Err(error) if error.is::<GatewayThreadCreationUnknown>() => {
+                    return Ok(json!({
+                        "state": "unknown",
+                        "next": "Run akra kernel thread list_threads with the same --workspace and choose the intended ID."
+                    }));
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) => return Err(error),
-        },
+        }
         ConversationCommand::Read { thread_id } => {
             gateway.read_cli_gateway_thread(&workspace, &thread_id)?
         }
@@ -194,9 +236,12 @@ fn execute_conversation(
             );
         }
     };
-    Ok(
-        json!({ "state": "observed", "thread_id": thread.thread_id, "workspace": thread.cwd, "title": thread.title }),
-    )
+    let mut receipt = json!({ "state": "observed", "thread_id": thread.thread_id, "workspace": thread.cwd, "title": thread.title });
+    if let Some(settings) = applied {
+        receipt["initial_settings"] = json!({"model":settings.model, "effort":settings.effort});
+        receipt["turn_submitted"] = json!(false);
+    }
+    Ok(receipt)
 }
 
 fn render(result: Result<Value>, sent_key: Option<&str>, stdout: &mut impl Write) -> Result<i32> {
@@ -236,6 +281,11 @@ fn render(result: Result<Value>, sent_key: Option<&str>, stdout: &mut impl Write
 }
 
 fn parse(args: &[OsString]) -> Result<Invocation> {
+    parse_in_thread(args, std::env::var("CODEX_THREAD_ID").ok())
+}
+
+/// `codex_thread` 는 이 명령을 실행한 Codex 턴의 thread id 이다 (`CODEX_THREAD_ID`). 없으면 없다.
+fn parse_in_thread(args: &[OsString], codex_thread: Option<String>) -> Result<Invocation> {
     let words = args
         .iter()
         .map(|word| {
@@ -254,22 +304,37 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
     while index < words.len() {
         let word = words[index];
         if let Some(flag) = word.strip_prefix("--") {
+            // A cursor is an ADE request ID. Keep --human, -c, and other option-like IDs
+            // inside a single token so neither startup parsing nor this loop reinterprets them.
+            let (flag, attached) = match flag.split_once('=') {
+                Some((name @ ("request-id" | "after"), value))
+                    if positional.first() == Some(&"workspace") =>
+                {
+                    (name, Some(value))
+                }
+                _ => (flag, None),
+            };
             ensure!(seen.insert(flag), "duplicate option --{flag}");
             match flag {
                 "json" => {}
                 "wait" => wait = true,
                 _ => {
-                    index += 1;
-                    let value = words.get(index).context("option requires a value")?;
-                    ensure!(!value.starts_with("--"), "option --{flag} requires a value");
+                    let value = if let Some(value) = attached {
+                        value
+                    } else {
+                        index += 1;
+                        let value = words.get(index).context("option requires a value")?;
+                        ensure!(!value.starts_with("--"), "option --{flag} requires a value");
+                        *value
+                    };
                     match flag {
                         "workspace" => workspace = PathBuf::from(value),
-                        "idempotency-key" => key = Some((*value).to_string()),
+                        "idempotency-key" => key = Some(value.to_string()),
                         _ => {
                             ensure!(flag != "type", "--type is not an input field");
                             let name = flag.replace('-', "_");
                             ensure!(!fields.contains_key(&name), "duplicate field {name}");
-                            fields.insert(name, Value::String((*value).to_string()));
+                            fields.insert(name, Value::String(value.to_string()));
                         }
                     }
                 }
@@ -278,6 +343,22 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
             positional.push(word);
         }
         index += 1;
+    }
+    if let ["workspace", verb] = positional.as_slice() {
+        ensure!(
+            seen.contains("workspace") && !workspace.as_os_str().is_empty(),
+            "workspace command requires --workspace"
+        );
+        ensure!(
+            !wait && key.is_none(),
+            "workspace commands do not accept --wait or --idempotency-key"
+        );
+        let operation = workspace::parse(verb, &workspace, fields)?;
+        return Ok(Invocation {
+            workspace,
+            request: Request::Workspace(operation),
+            wait,
+        });
     }
     if let [
         "thread",
@@ -293,7 +374,16 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
             "thread {verb} does not accept --wait or --idempotency-key"
         );
         let command = match *verb {
-            "create_thread" => ConversationCommand::Create,
+            "create_thread" => {
+                let settings = match (fields.remove("model"), fields.remove("effort")) {
+                    (None, None) => None,
+                    (Some(Value::String(model)), Some(Value::String(effort))) => {
+                        Some(InitialThreadSettings::new(model, effort)?)
+                    }
+                    _ => bail!("create_thread requires --model and --effort together"),
+                };
+                ConversationCommand::Create(settings)
+            }
             "list_threads" => ConversationCommand::List {
                 cursor: fields
                     .remove("cursor")
@@ -390,6 +480,15 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
             serde_json::from_str(text).with_context(|| format!("{name} requires a JSON value"))?
         };
         input.insert(name, value);
+    }
+    // plan 45 §5.7: Akra 가 실행한 Codex 턴이 보낸 위임은 그 대화에 묶는다. 대화 글에 식별자를 넣지 않는다.
+    if scope == Some("delegation")
+        && name == "submit_delegation"
+        && !input.contains_key("source_thread_id")
+        && let Some(thread) = codex_thread.filter(|thread| !thread.trim().is_empty())
+    {
+        input.insert("source_thread_id".into(), json!(thread));
+        input.entry("origin").or_insert_with(|| json!("agent_turn"));
     }
     let input = Value::Object(input);
     validate(&entry["input"], &input, &spec, name)?;
@@ -632,15 +731,16 @@ mod tests {
             assert_eq!(parsed.workspace, cwd);
             assert!(matches!(
                 (&parsed.request, kind),
-                (Request::Conversation(ConversationCommand::Create), "create")
-                    | (
-                        Request::Conversation(ConversationCommand::List { .. }),
-                        "list"
-                    )
-                    | (
-                        Request::Conversation(ConversationCommand::Read { .. }),
-                        "read"
-                    )
+                (
+                    Request::Conversation(ConversationCommand::Create(None)),
+                    "create"
+                ) | (
+                    Request::Conversation(ConversationCommand::List { .. }),
+                    "list"
+                ) | (
+                    Request::Conversation(ConversationCommand::Read { .. }),
+                    "read"
+                )
             ));
         }
         for words in [
@@ -680,6 +780,76 @@ mod tests {
         ] {
             assert!(parse(&arguments(&words)).is_err(), "{words:?}");
         }
+    }
+
+    #[test]
+    fn empty_thread_settings_are_an_explicit_creation_only_pair() {
+        let parse_settings = |verb, flags: &[&str]| {
+            let mut words = vec!["thread", verb, "--workspace", "."];
+            words.extend_from_slice(flags);
+            parse(&arguments(&words))
+        };
+        let pair = ["--model", "gpt-test", "--effort", "ultra"];
+        let parsed = parse_settings("create_thread", &pair).unwrap();
+        assert!(
+            matches!(parsed.request, Request::Conversation(ConversationCommand::Create(Some(s)))
+            if s.model == "gpt-test" && s.effort == "ultra")
+        );
+        for flags in [
+            &pair[..2],
+            &pair[2..],
+            &["--model", "", "--effort", "high"],
+            &["--model", "gpt-test", "--effort", "high\n"],
+            &[
+                "--model",
+                "gpt-test",
+                "--effort",
+                "high",
+                "--sandbox",
+                "workspace-write",
+            ],
+            &[
+                "--model",
+                "gpt-test",
+                "--effort",
+                "high",
+                "--thread-id",
+                "existing",
+            ],
+            &[
+                "--model",
+                "gpt-test",
+                "--effort",
+                "high",
+                "--prompt",
+                "do not send",
+            ],
+            &[
+                "--model",
+                "gpt-test",
+                "--effort",
+                "high",
+                "--idempotency-key",
+                "retry",
+            ],
+        ] {
+            assert!(parse_settings("create_thread", flags).is_err(), "{flags:?}");
+        }
+        assert!(parse_settings("list_threads", &pair).is_err());
+        assert!(
+            parse_settings(
+                "read_thread",
+                &[
+                    "--thread-id",
+                    "existing",
+                    "--model",
+                    "gpt-test",
+                    "--effort",
+                    "high"
+                ]
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1139,6 +1309,58 @@ mod tests {
             *port.requests.lock().unwrap(),
             vec![json!({"query":{"type":"delegation","id":"job-1"},"wait":true})]
         );
+    }
+
+    #[test]
+    fn a_dot_submit_from_a_codex_turn_is_bound_to_that_thread() {
+        use crate::domain::delegation::{DelegationOrigin, DotSettings};
+
+        let submit = |extra: &[&str], thread: Option<&str>| {
+            let mut words = vec![
+                "delegation",
+                "submit",
+                "--instruction",
+                "Survey",
+                "--backend",
+                "dot_room",
+                "--dot-settings",
+                r#"{"effort":"high"}"#,
+            ];
+            words.extend_from_slice(extra);
+            words.push("--json");
+            let Request::Command(request) =
+                parse_in_thread(&arguments(&words), thread.map(str::to_owned))
+                    .unwrap()
+                    .request
+            else {
+                panic!("submit is a command");
+            };
+            let crate::kernel_protocol::KernelCommand::SubmitDelegation {
+                source_thread_id,
+                origin,
+                dot_settings,
+                ..
+            } = request.command
+            else {
+                panic!("submit_delegation");
+            };
+            (source_thread_id, origin, dot_settings)
+        };
+        let (thread, origin, settings) = submit(&[], Some("thread-9"));
+        assert_eq!(thread.as_deref(), Some("thread-9"));
+        assert_eq!(origin, Some(DelegationOrigin::AgentTurn));
+        assert_eq!(
+            settings,
+            Some(DotSettings {
+                model: None,
+                effort: Some("high".into()),
+            })
+        );
+        // 적은 대화가 먼저이다. Codex 턴 밖에서는 묶지 않는다.
+        let (thread, origin, _) = submit(&["--source-thread-id", "thread-1"], Some("thread-9"));
+        assert_eq!((thread.as_deref(), origin), (Some("thread-1"), None));
+        assert_eq!(submit(&[], None).0, None);
+        assert_eq!(submit(&[], Some(" ")).0, None);
     }
 
     #[test]

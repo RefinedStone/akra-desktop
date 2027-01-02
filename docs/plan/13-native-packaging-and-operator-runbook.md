@@ -1,5 +1,7 @@
 # Native Packaging and Release
 
+상태: **완료**. 현재 배포 계약이다.
+
 [한국어](../ko/reference/release.md)
 
 This is the current operator, bundle, and publication contract for the Rust client.
@@ -75,7 +77,9 @@ akra
 ```
 
 On Windows PowerShell, change to the workspace and run `akra`; the bundle launcher is `akra.cmd`.
-The native binary may also be run directly.
+The native binary may also be run directly. In candidates after fullscreen retirement, no arguments
+prints help and exits 0 without starting a Gateway. Use Desktop for interactive work, and
+`akra gateway --help` for Gateway lifecycle commands. An older published release can behave differently.
 
 Useful configuration:
 
@@ -90,15 +94,29 @@ files directly.
 
 ## Smoke Check
 
-1. On Linux, require `codex sandbox -C "$PWD" -P :read-only /usr/bin/true` to pass.
-2. Start Akra from a real workspace and confirm startup diagnostics.
-3. Open a prior session or a new draft and stream one prompt.
-4. Open `:planning` and `:queue` when planning is in scope.
-5. If GitHub polling is configured, confirm the shell shows the expected review state.
-6. Exit and confirm terminal restoration.
+These are acceptance steps for a release candidate, not a report of a completed installation.
+Use a disposable Git workspace and fresh, separate `AKRA_HOME` and `CODEX_HOME`. Remove any inherited
+`AKRA_GATEWAY_ENDPOINT` and use no live credentials or provider account. Do not run against an existing
+profile. If verifying the bundled daemon, do not override `AKRA_GATEWAY_BIN` or use a companion daemon.
 
-Platform-facing changes record evidence with the helpers described in
-[Platform Validation Matrix](12-platform-validation-matrix.md).
+1. Where applicable on Linux, verify the Codex sandbox with
+   `codex sandbox -C "$PWD" -P :read-only /usr/bin/true` from the disposable workspace.
+2. Run the candidate's `akra` and `akra --help` with no input. Check that both print help and
+   exit 0 without creating configuration or starting a daemon, and that terminal mode is unchanged.
+   `akra describe --json` prints the kernel contract; `akra gateway --help` lists lifecycle commands.
+3. With an isolated local provider fixture, run `akra gateway start --json` and check the endpoint
+   belongs to the test profile. Run it again and check `reused: true`. `akra-gateway`, when included
+   as a separate executable, instead runs the foreground daemon with no arguments.
+4. Inspect only the test workspace with `akra doctor <workspace> --human`,
+   `akra queue <workspace> --json`, and
+   `akra kernel query planning --workspace <workspace> --json`. Replace the placeholder with the
+   absolute test path. An empty workspace need not have planning records. Do not initialize, submit a
+   model turn, resume a real conversation, or publish anything for this check.
+5. Run `akra gateway stop --json` with the same isolated profile. Check the daemon stopped; if it reports
+   `gateway_busy`, report the live dependency rather than forcing it.
+
+Record the candidate SHA, OS, launcher/binary used, and each observed result. Source and fixture checks do
+not certify an installed upgrade. See [terminal CLI verification](https://github.com/RefinedStone/akra-desktop/blob/dev/docs/validation/tui-r6-removal.md).
 
 ## Publication Contract
 
@@ -119,15 +137,17 @@ The tag workflow is `.github/workflows/release-native-assets.yml`.
   for those reports on verified release tags. The signer uses the SHA-256 that the report generator
   verified. Run `scripts/verify_native_attestation.sh --sbom --tag <tag> --commit <sha> <archive>`
   against the downloaded release archive to check the signed CycloneDX report.
-- The `v*` push trigger is broader than the stable version validator. It does not protect the tag
-  ref. The `publish-npm` job references `environment: npm-release` and `secrets.NPM_TOKEN`;
-  those references do not prove a reviewer or deployment tag policy, the secret's source, or its
-  registry scope.
+- `v*` 푸시 조건은 태그를 보호하지 않는다. 태그를 만들기 전에 배포 정책과 npm 설정을 확인한다.
+  `publish-npm`은 GitHub가 제공하는 Ubuntu 러너와 `npm-release` 환경을 사용한다.
+  [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)으로 GitHub OIDC를 사용한다.
 - Platform packages publish before the main package. Immutable versions first use the
   `release-staging` dist-tag; the workflow then converges `latest` and `platform` forward without
   allowing an older concurrent run to move them backward.
-- Publication uses one verified `npm pack --json` tarball per package, `--provenance`, pinned npm
-  registry routing, and no lifecycle scripts. Token exposure is limited to auth/publish steps.
+- 패키지마다 검증한 `npm pack --json` 압축 파일 하나를 게시한다. `--provenance`를 사용한다.
+  레지스트리 주소를 고정한다. 수명 주기 스크립트를 실행하지 않는다.
+  npm 11.21.3은 게시와 [태그 변경](https://docs.npmjs.com/adding-dist-tags-to-packages/)에 OIDC를 지원한다.
+  사전 검사에서는 인증 정보를 저장하지 않고 교환을 확인한다. 각 쓰기 작업은 인증을 다시 받는다.
+  교환에 성공해도 두 쓰기 권한이 모두 있다는 뜻은 아니다.
 - Rerunning the same tag verifies already-published versions and same-named release assets
   byte-for-byte before completing missing mutations.
 - GitHub Release creation waits until all npm packages succeed. A failure after partial npm
@@ -208,11 +228,13 @@ Before rollout or tag creation, the repository owner must confirm:
    self-review allowed, administrator bypass disabled, and only the intended tags permitted.
    Do not substitute the proposed two-person policy for the current approval. Confirm flags not exposed by
    the API in Settings; stop if required evidence remains unavailable.
-3. The intended `NPM_TOKEN` secret location and precedence are known. Confirm least-privilege npm
-   write access for the main and platform packages through registry-side policy, not by reading
-   the token, assuming scope from a name, or attempting a publish. If environment approval is
-   intended to gate access to the credential, confirm there is no unintended repository- or
-   organization-level source that can supply it outside that gate.
+3. [npm 설정](https://www.npmjs.com/package/@refinedstone/akra/access)에서 `@refinedstone/akra`의 게시자를 확인한다.
+   실행기와 세 플랫폼 버전은 이 패키지를 공유한다. GitHub Actions를 선택한다.
+   소유자는 `RefinedStone`, 저장소는 `akra-desktop`이다.
+   파일은 `release-native-assets.yml`, 환경은 `npm-release`다.
+   **Allow npm publish**와 **Allow npm dist-tag**를 모두 허용한다.
+   새 설정은 이틀 이내에 첫 게시를 완료해야 한다. 기존 `NPM_TOKEN`은 사용하지 않는다.
+   사전 확인 중에는 시험 버전을 게시하거나 인증 정보를 공개하지 않는다.
 4. The frozen candidate SHA is contained in freshly fetched `origin/prerelease`. In the candidate
    checkout, fetch `git fetch --no-tags origin prerelease` and require
    `git merge-base --is-ancestor "$sha" refs/remotes/origin/prerelease` to succeed. Check the

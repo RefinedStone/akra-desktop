@@ -1,4 +1,4 @@
-import { readdir, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { TunnelDelegation } from "../shared/tunnelMonitor";
@@ -25,14 +25,22 @@ export function openClaim(entries: string[]): number {
   return generation && !entries.includes(`released-${generation}`) ? generation : 0;
 }
 
-export function leaseDelegation(holder: number, ownPid: number, alive: (pid: number) => boolean): TunnelDelegation {
+export function leaseDelegation(holder: number, ownPid: unknown, alive: (pid: number) => boolean): TunnelDelegation {
   if (!Number.isSafeInteger(holder) || holder <= 0) return "unknown";
   try { if (!alive(holder)) return "waiting"; } catch { return "unknown"; }
   return holder === ownPid ? "this_app" : "other_app";
 }
 
-/** Reads the lease files only. It never takes the lease, so the observation has no side effects. */
-export async function observeDelegation(home: string, enabled: boolean, alive = pidAlive): Promise<TunnelDelegation> {
+/** Same rule as `selectChatHome`: published jobs mean that the driver leases only Desktop's own home. */
+export function chatLeaseHome(sourceHome: string, ownHome: string): Promise<string> {
+  return access(join(ownHome, "chat-jobs-v1")).then(() => ownHome, () => sourceHome);
+}
+
+/**
+ * Reads the lease files only. It never takes the lease, so the observation has no side effects.
+ * `webHostPid` is the process that takes the lease for this app.
+ */
+export async function observeDelegation(home: string, enabled: boolean, webHostPid: unknown, alive = pidAlive): Promise<TunnelDelegation> {
   if (!enabled) return "off";
   const directory = join(home, "host-lease-v1");
   try {
@@ -46,7 +54,7 @@ export async function observeDelegation(home: string, enabled: boolean, alive = 
       const generation = openClaim(entries);
       if (!generation) return "waiting";
       const holder = Number(await readFile(join(directory, "claim-" + generation), "utf8"));
-      const result = leaseDelegation(holder, process.pid, alive);
+      const result = leaseDelegation(holder, webHostPid, alive);
       if (openClaim(await readdir(directory)) === generation) return result;
     }
     return "unknown";

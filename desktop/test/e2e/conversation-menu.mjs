@@ -45,11 +45,17 @@ try {
   });
   await message.locator("p").click({ button: "right" });
   await page.getByTestId("conversation-menu").waitFor({ timeout: 5_000 });
+  check("the menu covers the text below it", await page.getByTestId("conversation-menu").evaluate((menu) => getComputedStyle(menu).backgroundColor.startsWith("rgb(")));
   check("the menu offers message copy and find", (await page.getByTestId("conversation-menu-copy-message").count()) === 1
     && (await page.getByTestId("conversation-menu-find").count()) === 1);
   await page.getByTestId("conversation-menu-quote").click();
   const draft = await input.inputValue();
   check("the quote follows the existing draft", draft.startsWith("내 메모\n\n> ") && draft.includes(chosen.split("\n")[0]), JSON.stringify(draft));
+  await page.waitForFunction(() => document.activeElement?.matches("[data-testid=composer-input]"));
+  await page.keyboard.press("ControlOrMeta+z");
+  check("undo takes the quote back out", (await page.getByTestId("composer-input").inputValue()) === "내 메모");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  check("redo puts the quote in again", (await page.getByTestId("composer-input").inputValue()) === draft);
 
   // 링크 위의 메뉴는 운영체제 메뉴 대신 링크 주소 복사를 준다.
   await message.locator("p").evaluate((element) => {

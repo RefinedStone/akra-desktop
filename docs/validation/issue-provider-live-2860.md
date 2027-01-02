@@ -25,9 +25,9 @@ Atlassian Rovo에서 접근 가능한 Jira Cloud 연결 한 개를 사용했다.
   첫 댓글의 본문도 ADF `doc` 버전 1이었다. 검색 응답의 상태 ID는 문자열이었고
   상세의 수정 시각에서 `+0900` 형식을 확인했다.
   [Jira Cloud REST API의 ADF 필드](https://developer.atlassian.com/cloud/jira/platform/rest/v3/)
-- [기존 페이지 시험](../../src/adapter/outbound/jira/issue_source/tests/pagination.rs)은
+- [기존 페이지 시험](../../crates/outbound/src/adapter/outbound/jira/issue_source/tests/pagination.rs)은
   다음 토큰 전달과 마지막 페이지 처리를 포함한다.
-  [관찰 시험](../../src/adapter/outbound/jira/issue_source/tests/observations.rs)은 합성
+  [관찰 시험](../../crates/outbound/src/adapter/outbound/jira/issue_source/tests/observations.rs)은 합성
   `+0900` 값의 원문 보존과 이미지 블록의 `UnsupportedAdf` 표시를 확인한다.
 
 이 증거는 Rovo의 읽기 결과다. 공급자 쓰기와 모델 턴은 각각 0회였다. Akra 경유

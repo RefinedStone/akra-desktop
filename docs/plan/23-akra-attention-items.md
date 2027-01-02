@@ -1,6 +1,6 @@
 # 23. 주의 항목 (attention items)
 
-상태: **Proposed**. 현재 제품 동작을 설명하지 않는다. 세부 계약과 단계는 아직 없다. · 기준일: 2026-11-12 (Asia/Seoul) ·
+상태: **제안**. 현재 제품 동작을 설명하지 않는다. 세부 계약과 단계는 아직 없다. · 기준일: 2026-11-12 (Asia/Seoul) ·
 기준 커밋: `a6cc327e` (`origin/prerelease`) ·
 관련: [plan 17 Akra Desktop](17-akra-desktop/README.md), [plan 18 kernel](18-akra-kernel-architecture.md),
 [plan 19 kernel 성질 목표](19-akra-kernel-quality-goals.md), [plan 20 관찰-제안](20-akra-observe-and-offer.md),

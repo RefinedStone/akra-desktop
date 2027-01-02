@@ -2,7 +2,7 @@ use super::*;
 use crate::application::port::outbound::issue_automation_store_port::IssueExecutionSaveResult;
 use crate::application::port::outbound::issue_feedback_store_port::IssueFeedbackStorePort;
 use crate::application::service::issue_collection::IssueDetailSnapshotChanged;
-use crate::application::service::issue_feedback::tests::support::{FakeStore, pending_record};
+use crate::application::service::issue_feedback::test_support::{FakeStore, pending_record};
 use crate::domain::issue_automation::collection::IssueFeedbackDetailReason;
 use crate::domain::issue_automation::feedback::IssueFeedbackIntentState;
 use std::sync::atomic::AtomicUsize;
@@ -129,7 +129,7 @@ fn execution_detail_snapshot_retries_catalog_change_with_current_lineage_and_fee
     assert_eq!(feedback.integration, Some(integration.clone()));
     let execution = ready(detail);
     assert_eq!(execution.state, IssueExecutionState::Done);
-    assert_eq!(execution.state_label, "통합 완료");
+    assert_eq!(execution.state_label, "Merged");
     assert_eq!(execution.execution_attempts, 2);
     assert_eq!(
         execution.review_pull_request_url,

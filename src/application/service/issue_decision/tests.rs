@@ -1,19 +1,23 @@
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use super::*;
 use crate::adapter::outbound::db::SqliteIssueAutomationStoreAdapter;
+use crate::application::port::inbound::stored_command_port::StoredCommandContext;
+use crate::application::port::inbound::stored_command_port::issue_confirmation::{
+    IssueConfirmationError, IssueConfirmationTarget,
+};
 use crate::application::port::outbound::issue_automation_policy_source_port::IssueAutomationPolicySourcePort;
+use crate::application::port::outbound::issue_automation_store_port::{
+    IssueAutomationStorePort, IssueDecisionCommit,
+};
 use crate::application::port::outbound::issue_policy_source_port::IssuePolicySourcePort;
 use crate::application::port::outbound::issue_source_port::{
     IssueDiscoveryPage, IssueDiscoveryRequest, IssueDiscoveryTarget,
 };
 use crate::application::service::issue_automation_policy::IssueAutomationPolicyService;
 use crate::application::service::issue_collection::IssueCollectionCancellation;
-use crate::application::service::issue_policy::issue_policy_version;
-use crate::application::service::issue_triage::{IssueTriageRunOutcome, IssueTriagedFact};
+use crate::application::service::issue_policy::{IssuePolicyService, issue_policy_version};
+use crate::application::service::issue_triage::{
+    IssueTriageRunOutcome, IssueTriageService, IssueTriagedFact,
+};
 use crate::domain::issue_automation::IssueAutomationSnapshot;
 use crate::domain::issue_automation::collection::{
     IssueCollectionMode, IssueCollectionPage, IssueCollectionQuery,
@@ -21,10 +25,17 @@ use crate::domain::issue_automation::collection::{
 use crate::domain::issue_automation::decision::*;
 use crate::domain::issue_automation::policy::IssueAutomationGate;
 use crate::domain::issue_automation::source::*;
-use crate::domain::issue_policy::IssueDisclosurePolicy;
+use crate::domain::issue_policy::{IssueDisclosurePolicy, IssuePolicy};
 use crate::domain::issue_work::{
-    IssueComparisonBasis, IssueFieldHash, IssueProjectScope, IssueProvider, IssueSharedCopy,
+    IssueComparisonBasis, IssueFieldHash, IssueProjectScope, IssueProvider, IssueReference,
+    IssueSharedCopy,
 };
+use anyhow::{Result, bail};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
 const GATED_POLICY: &str = r#"
 [binding.github]
 mode = "gated"
@@ -630,7 +641,7 @@ fn human_caller(service: &IssueDecisionService, id: &str, option: &str) -> Store
     let preview = service.prepare_confirmation(id, option).unwrap();
     let mut context = caller();
     context.human_confirmation = Some(
-        VerifiedHumanConfirmation::from_verified(
+        VerifiedHumanConfirmation::verified_in_test(
             preview.target,
             format!("desktop-confirmation:{}", "e".repeat(32)),
         )
@@ -790,7 +801,7 @@ fn verified_confirmation_cannot_move_to_another_choice_request_workspace_or_revi
         }
         let mut context = caller();
         context.human_confirmation = Some(
-            VerifiedHumanConfirmation::from_verified(
+            VerifiedHumanConfirmation::verified_in_test(
                 altered,
                 format!("desktop-confirmation:{}", "f".repeat(32)),
             )

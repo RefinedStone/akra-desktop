@@ -1,16 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { execute, locate } = vi.hoisted(() => ({ execute: vi.fn(), locate: vi.fn() }));
-vi.mock("node:child_process", () => ({ execFile: execute }));
+const { execute, locate, spawn } = vi.hoisted(() => ({ execute: vi.fn(), locate: vi.fn(), spawn: vi.fn() }));
+vi.mock("node:child_process", () => ({ execFile: execute, spawn }));
 vi.mock("../src/main/gatewayExecutablePath", () => ({ resolveGatewayExecutablePath: locate }));
 
-import { resolveGatewayLaunchContext, webHostGatewayOptions } from "../src/main/gatewayEndpoint";
+import { resolveGatewayLaunchContext, startGatewayDaemon, webHostGatewayOptions } from "../src/main/gatewayEndpoint";
 
 type Done = (error: Error | null, stdout: string, stderr: string) => void;
 const endpoint = "\\\\.\\pipe\\akra-gateway-S-1-5-21-1-2-3-1000-" + "a".repeat(64);
 const binary = "C:/Akra/akra-gateway.exe";
 const env = () => ({ USERPROFILE: "C:/Users/fixture", AKRA_HOME: "C:/profiles/one", AKRA_GATEWAY_BIN: binary });
 beforeEach(() => {
+  spawn.mockReset().mockReturnValue({ on: vi.fn(), unref: vi.fn() });
   locate.mockReset().mockImplementation((command: string) => command);
   execute.mockReset().mockImplementation((_command: string, _args: string[], _options: unknown, done: Done) => {
     queueMicrotask(() => done(null, endpoint + "\n", ""));
@@ -56,6 +57,16 @@ describe("supervised Web Host startup", () => {
 });
 
 describe("native Gateway launch context", () => {
+  it("marks only a started Windows daemon and leaves the captured profile unchanged", async () => {
+    const launch = await resolveGatewayLaunchContext("C:/repo", { platform: "win32", cwd: "C:/launch", env: env() });
+    startGatewayDaemon(launch, "win32");
+    startGatewayDaemon(launch, "linux");
+    expect(spawn.mock.calls[0]?.[2].env).toEqual({ ...env(), AKRA_DESKTOP_GATEWAY: "1" });
+    expect(spawn.mock.calls[1]?.[2].env).toEqual(env());
+    expect(launch.env).toEqual(env());
+    expect(execute.mock.calls[0]?.[2].env).toEqual(env());
+  });
+
   it("captures the chosen binary, case-insensitive Windows environment and cwd before async lookup", async () => {
     let complete!: Done;
     execute.mockImplementation((_command: string, _args: string[], _options: unknown, done: Done) => { complete = done; return {}; });

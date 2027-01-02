@@ -14,7 +14,7 @@ const NEVER = [
   "src/renderer/conversation/ApprovalPrompt.tsx",
   "src/renderer/conversation/McpWriteApprovals.tsx",
   "src/renderer/conversation/ServerRequestForms.tsx",
-  "src/renderer/conversation/NextTurnSettings.tsx",
+  "src/renderer/conversation/NextTurnChips.tsx",
   "src/renderer/kernel/IssueDecisionCards.tsx",
   "src/renderer/kernel/TaskCriterionWaiverView.tsx",
   "src/renderer/work/IssueDraftPanel.tsx",

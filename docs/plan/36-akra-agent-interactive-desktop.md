@@ -1,6 +1,6 @@
 # 36. 에이전트 양방향 화면 조작 (interactive Desktop)
 
-상태: **Proposed**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-03 (Asia/Seoul) ·
+상태: **제안**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-03 (Asia/Seoul) ·
 기준 커밋: `b3e663e7` (`origin/dev`) ·
 관련: [plan 17 Akra Desktop](17-akra-desktop/README.md),
 [R9 에이전트 브라우저](17-akra-desktop/roadmap/R9-agent-browser-and-screenshots.md),

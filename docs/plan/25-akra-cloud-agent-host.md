@@ -1,6 +1,6 @@
 # 25. 클라우드 에이전트 호스트 (Akra 안에서 클라우드 에이전트와 대화)
 
-상태: **Proposed**. 현재 제품 동작을 설명하지 않는다. 시작 조건(§1)이 아직 충족되지 않았다. · 기준일: 2026-11-13 (Asia/Seoul) ·
+상태: **제안**. 현재 제품 동작을 설명하지 않는다. 시작 조건(§1)이 아직 충족되지 않았다. · 기준일: 2026-11-13 (Asia/Seoul) ·
 기준 커밋: `1736d22a` (`origin/prerelease`) ·
 관련: [plan 17 Akra Desktop](17-akra-desktop/README.md) ([결정 D-03, D-05, D-11, D-13](17-akra-desktop/03-decisions.md),
 [R7 Claude 백엔드](17-akra-desktop/roadmap/R7-claude-backend.md)), [plan 18 kernel](18-akra-kernel-architecture.md),

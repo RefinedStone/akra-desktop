@@ -28,8 +28,47 @@ export function admitCoverageCache({ receipt, usage, restore }) {
     reason: proposedBytes === 0 ? "no-eligible-miss" : !available ? "usage-unavailable" : fits ? "within-budget" : "shared-cache-budget" };
 }
 
+// Estimate a repeat of a measured two-entry miss without reserving or writing a cache.
+function previewCoverageCache({ receipt, usage }) {
+  if (receipt?.schema !== "akra.sonar-coverage-cache/1" ||
+      !/^[0-9a-f]{40}$/.test(receipt.sourceSha ?? "") ||
+      !/^[0-9a-f]{64}$/.test(receipt.contractDigest ?? "") ||
+      !/^[1-9][0-9]*$/.test(receipt.runId ?? "") || !/^[1-9][0-9]*$/.test(receipt.attempt ?? "") ||
+      receipt.seal !== "success" || receipt.workspacePrune !== "success" ||
+      receipt.instrument?.exitCode !== 0 || receipt.instrument.commit !== receipt.sourceSha ||
+      receipt.instrument.runId !== receipt.runId || receipt.instrument.attempt !== receipt.attempt ||
+      receipt.bytes?.kind !== "regular-file-length" ||
+      !kinds.every(kind => receipt.restore?.[kind] === "miss")) {
+    throw new Error("preflight requires a successful sealed Rust coverage receipt with both cache misses");
+  }
+  const admission = admitCoverageCache({ receipt, usage, restore: receipt.restore });
+  if (!kinds.every(kind => admission.candidates[kind] > 0)) {
+    throw new Error("preflight requires both missed entries to be eligible and within their measured caps");
+  }
+  const maxUsageBytes = admission.ceilingBytes - admission.headroomBytes - admission.proposedBytes;
+  const status = admission.usageBytes === null ? "usage-unavailable" :
+    kinds.every(kind => admission.allowed[kind]) ? "fits-snapshot" : "blocked";
+  return { schema: "akra.sonar-coverage-cache-preflight/1", status,
+    measured: { sourceSha: receipt.sourceSha, runId: receipt.runId, attempt: receipt.attempt,
+      contractDigest: receipt.contractDigest },
+    currentUsageBytes: admission.usageBytes, estimatedEntryBytes: admission.proposedBytes, maxUsageBytes,
+    additionalFreeBytes: admission.usageBytes === null ? null : Math.max(0, admission.usageBytes - maxUsageBytes) };
+}
+
+function preflight(receiptPath, usagePath) {
+  if (!receiptPath || !usagePath) throw new Error(
+    "usage: sonar-cache-admission.mjs --preflight <cache.json> <live-repository-usage.json>");
+  const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+  let usage = null;
+  try { usage = JSON.parse(readFileSync(usagePath, "utf8")); } catch { /* unknown, never fits */ }
+  const result = previewCoverageCache({ receipt, usage });
+  console.log(JSON.stringify(result, null, 2));
+  if (result.status !== "fits-snapshot") process.exitCode = 2;
+}
+
 function main() {
-  const [receiptPath, usagePath] = process.argv.slice(2);
+  const [receiptPath, usagePath, preflightUsagePath] = process.argv.slice(2);
+  if (receiptPath === "--preflight") return preflight(usagePath, preflightUsagePath);
   if (!receiptPath || !usagePath || !process.env.GITHUB_OUTPUT) throw new Error("usage: sonar-cache-admission.mjs <cache.json> <usage.json>");
   const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
   let usage = null;

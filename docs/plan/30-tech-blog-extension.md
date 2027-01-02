@@ -1,5 +1,7 @@
 # Akra ADE 기술 블로그 확장
 
+상태: **완료**. 현재 동작을 설명한다.
+
 Akra Desktop의 `akra.tech-blog`는 저장소 커널이 관리하는 기본 제공 확장이다. Desktop과 Gateway를 함께 업데이트한 뒤 설정의 확장 항목에서 켠다. 기존 `scripts/tech_blog.py`의 독립 실행도 지원한다.
 
 ## Desktop에서 글 만들기

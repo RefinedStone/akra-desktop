@@ -1,1 +1,0 @@
-session=<session> window=<window> pane=<pane> id=<pane-id> tty=<tty> pid=<pid> cmd=bash

@@ -7,11 +7,6 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-use crate::adapter::inbound::kernel_protocol::{
-    CommandRejection, CommandRequest, CommandResponse, IssueAutomationPolicyState,
-    IssueAutomationState, IssueState, IssuesState, KernelCommand, KernelCommandInput,
-    KernelProtocolError, KernelQuery, KernelQueryAnswer, PlanningState, ResetTarget, reason_next,
-};
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::filesystem::{
     FilesystemPlanningWorkspaceAdapter, KernelLockHolder, RepositoryKernelLock,
@@ -36,7 +31,7 @@ use crate::application::service::planning::repair::reset::PlanningResetService;
 use crate::application::service::planning::runtime::validation::PlanningValidationService;
 use crate::domain::issue_automation::collection::IssueCollectionQuery;
 use crate::domain::kernel_event::{
-    COMMAND_KINDS, CommandMemory, CommandRecall, KernelEvent, MAX_KERNEL_EVENT_PAGE, OperationEnd,
+    COMMAND_KINDS, CommandMemory, CommandRecall, KernelEvent, MAX_KERNEL_EVENT_PAGE,
     OperationReceipt, OperationStatus, RecordedKernelEvent, command_failure_detail,
 };
 use crate::domain::kernel_spec::{
@@ -44,6 +39,13 @@ use crate::domain::kernel_spec::{
 };
 use crate::domain::planning::{
     PlanningAuthorityLocation, PlanningResetRequest, PlanningResetTarget, PriorityQueueService,
+};
+use crate::kernel::native_client_runtime::journal::KernelJournal;
+use crate::kernel::stored_command_recording::{StoredCommandRecordEnd, StoredFollowUp};
+use crate::kernel_protocol::{
+    CommandRejection, CommandRequest, CommandResponse, IssueAutomationPolicyState,
+    IssueAutomationState, IssueState, IssuesState, KernelCommand, KernelCommandInput,
+    KernelProtocolError, KernelQuery, KernelQueryAnswer, PlanningState, ResetTarget, reason_next,
 };
 
 /// 커널 기록의 호출자 이름이다 (설계 §3.5). 입구마다 하나이다.
@@ -85,7 +87,7 @@ pub(crate) fn build_with_gateway(
         UnreachableAnswers {
             no_gateway: unreachable_answer("The Akra Gateway is not running. Start it.")?,
             held_elsewhere: unreachable_answer(
-                "Another process (a TUI) runs the kernel of this repository. Use that process, or close it.",
+                "Another Akra process runs the kernel of this repository. Use that process, or close it.",
             )?,
             gateway_too_old: unreachable_answer(
                 "The running Akra Gateway is an older version than this program. Restart the Gateway.",
@@ -158,16 +160,15 @@ impl CommandOnlyKernel {
         }
     }
 
-    fn drain_task_evidence_outbox(&self, log: &dyn KernelEventLogPort, last_sequence: &mut i64) {
+    fn drain_task_evidence_outbox(&self, journal: &mut KernelJournal) {
         let service = super::task_evidence::build(&self.workspace);
         // command-only에는 host cycle이 없다. 내구 원장의 총 receipt 상한만큼만 복구하고,
         // 실패한 사건은 ACK하지 않아 다음 명령이나 live kernel 부착에서 다시 읽는다.
         let max_batches = crate::domain::planning::evidence::MAX_TASK_EVIDENCE_RECEIPTS as usize
-            / super::task_evidence_outbox::TASK_EVIDENCE_OUTBOX_BATCH
+            / crate::kernel::task_evidence_outbox::TASK_EVIDENCE_OUTBOX_BATCH
             + 1;
         for _ in 0..max_batches {
-            let result =
-                super::task_evidence_outbox::drain(&service, log, &self.workspace, last_sequence);
+            let result = crate::kernel::task_evidence_outbox::drain(&service, journal);
             if result.retry {
                 tracing::warn!("task evidence remains in the command-only durable outbox");
                 break;
@@ -281,6 +282,7 @@ impl KernelCommandPort for CommandOnlyKernel {
                 | KernelCommandKind::SetIssueBindingPaused
                 | KernelCommandKind::RetryIssueAccountQuota
                 | KernelCommandKind::DecidePrCreationOffer
+                | KernelCommandKind::HandOverWork
         ) {
             return unreachable_answer("This command requires the running repository kernel.");
         }
@@ -313,7 +315,7 @@ impl KernelCommandPort for CommandOnlyKernel {
                     .is_some_and(|held| held.owner == Some(KernelLockHolder::LegacyTui)) =>
             {
                 return unreachable_answer(
-                    "The repository kernel owns this workspace. Stop the legacy TUI and send this command through the Akra Gateway.",
+                    "An older Akra version runs the kernel of this repository. Close it and send this command through the Akra Gateway.",
                 );
             }
             /*
@@ -338,10 +340,9 @@ impl KernelCommandPort for CommandOnlyKernel {
         let mut descriptor = descriptor.context("stored mutation must have a descriptor")?;
         descriptor.caller = Some(self.caller.to_string());
         let log = super::production::kernel_event_log_port();
-        let mut last_sequence = log.last_kernel_event_sequence(&self.workspace)?;
-        self.drain_task_evidence_outbox(log.as_ref(), &mut last_sequence);
-        let memory =
-            CommandMemory::from_events(log.load_kernel_events(&self.workspace, &COMMAND_KINDS)?);
+        let mut journal = KernelJournal::command_only(log, &self.workspace)?;
+        self.drain_task_evidence_outbox(&mut journal);
+        let memory = CommandMemory::from_events(journal.load(&COMMAND_KINDS)?);
         if let Some(key) = &descriptor.idempotency_key {
             match memory.recall(key, &descriptor.fingerprint) {
                 CommandRecall::Same(receipt) => {
@@ -353,129 +354,26 @@ impl KernelCommandPort for CommandOnlyKernel {
                 CommandRecall::Unknown => {}
             }
         }
-        let op_id = last_sequence
-            .checked_add(1)
-            .context("kernel event sequence exhausted")?;
-        let completed_sequence = op_id
-            .checked_add(1)
-            .context("kernel event sequence exhausted")?;
-        let record = |sequence, event| RecordedKernelEvent {
-            sequence,
-            recorded_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-            event,
-        };
-        let caller = descriptor.caller.clone();
-        log.append_kernel_events(
-            &self.workspace,
-            &[record(
-                op_id,
-                KernelEvent::CommandReceived {
-                    op_id,
-                    command: kind.name().to_string(),
-                    thread_id: descriptor.thread_id.clone(),
-                    fingerprint: descriptor.fingerprint,
-                    idempotency_key: descriptor.idempotency_key,
-                    completion: Some(kind.spec().completion),
-                    caller: descriptor.caller,
-                },
-            )],
-        )?;
-        let end = self.run(work);
-        // 끝을 적는다. 거절은 `command_rejected`, 성공과 실패는 `command_completed` 이다.
-        let closing = match &end {
-            WorkEnd::Rejected(rejection) => KernelEvent::CommandRejected {
-                op_id,
-                thread_id: descriptor.thread_id,
-                reason: rejection.reason,
-            },
-            WorkEnd::Done(result) => KernelEvent::CommandCompleted {
-                task_mutation: result
-                    .as_ref()
-                    .and_then(StoredCommandResult::task_mutation_record),
-                op_id,
-                thread_id: descriptor.thread_id,
-                result: OperationEnd::Done,
-                reason: None,
-                detail: None,
-            },
-            WorkEnd::Failed(error) => KernelEvent::CommandCompleted {
-                task_mutation: None,
-                op_id,
-                thread_id: descriptor.thread_id,
-                result: OperationEnd::Failed,
-                reason: None,
-                detail: Some(failure_text(error)),
-            },
-        };
-        let mut completed = vec![record(completed_sequence, closing)];
-        if let WorkEnd::Done(Some(StoredCommandResult::IssueAutomationModeChanged {
-            previous,
-            projection,
-            changed: true,
-        })) = &end
-        {
-            let sequence = completed_sequence
-                .checked_add(1)
-                .context("kernel event sequence exhausted")?;
-            completed.push(record(
-                sequence,
-                KernelEvent::issue_automation_mode_changed(
-                    *previous,
-                    projection.state.config.mode,
-                    projection.state.epoch,
-                    projection.state.revision,
-                    caller.as_deref(),
-                ),
-            ));
-        }
-        if let WorkEnd::Done(Some(StoredCommandResult::IssueDecisionResolved {
-            fact,
-            changed: true,
-            catalog_revision,
-            ..
-        })) = &end
-        {
-            let sequence = completed_sequence
-                .checked_add(1)
-                .context("kernel event sequence exhausted")?;
-            completed.push(record(
-                sequence,
-                KernelEvent::issue_decision_resolved(fact, *catalog_revision),
-            ));
-        }
-        if let WorkEnd::Done(Some(StoredCommandResult::IssueDecisionRequested {
-            fact,
-            changed: true,
-            catalog_revision,
-        })) = &end
-        {
-            let sequence = completed_sequence
-                .checked_add(1)
-                .context("kernel event sequence exhausted")?;
-            completed.push(record(
-                sequence,
-                KernelEvent::issue_decision_requested(fact, *catalog_revision),
-            ));
-        }
-        if let WorkEnd::Done(Some(StoredCommandResult::IssueIntervened { receipt })) = &end {
-            for event in KernelEvent::issue_intervened(receipt) {
-                let sequence = completed_sequence
-                    .checked_add(completed.len() as i64)
-                    .context("kernel event sequence exhausted")?;
-                completed.push(record(sequence, event));
+        let drain_evidence = match &work {
+            CommandOnlyWork::Stored(command) => {
+                StoredFollowUp::for_command(command) == StoredFollowUp::Evidence
             }
-        }
-        log.append_kernel_events(&self.workspace, &completed)?;
-        last_sequence = completed
-            .last()
-            .map_or(completed_sequence, |record| record.sequence);
-        if matches!(
-            kind,
-            KernelCommandKind::PrepareEvidence
-                | KernelCommandKind::RecordEvidence
-                | KernelCommandKind::WaiveCriterion
-        ) {
-            self.drain_task_evidence_outbox(log.as_ref(), &mut last_sequence);
+            CommandOnlyWork::Reset { .. } => false,
+        };
+        let op_id = journal.receive_command(&descriptor)?;
+        let end = self.run(work);
+        let failure_detail;
+        let record_end = match &end {
+            WorkEnd::Done(result) => StoredCommandRecordEnd::Done(result.as_ref()),
+            WorkEnd::Rejected(rejection) => StoredCommandRecordEnd::Rejected(rejection.reason),
+            WorkEnd::Failed(error) => {
+                failure_detail = failure_text(error);
+                StoredCommandRecordEnd::Failed(&failure_detail)
+            }
+        };
+        journal.finish_command_only(op_id, &descriptor, record_end)?;
+        if drain_evidence {
+            self.drain_task_evidence_outbox(&mut journal);
         }
         work_answer(end, is_reset, op_id)
     }
@@ -505,6 +403,12 @@ impl CommandOnlyKernel {
                 Box::new(super::task_result::query(&self.workspace, task_id)?),
             ))?);
         }
+        if let Some(attempt_id) = query.handed_attempt_id().map_err(protocol_error)? {
+            return Ok(serde_json::to_value(super::handed_work::query(
+                &self.workspace,
+                attempt_id,
+            ))?);
+        }
         if let Some(task_id) = query.task_usage_id().map_err(protocol_error)? {
             return Ok(serde_json::to_value(KernelQueryAnswer::TaskUsage(
                 super::task_usage::query(&self.workspace, task_id)?,
@@ -532,7 +436,7 @@ impl CommandOnlyKernel {
         }
         if matches!(
             query,
-            KernelQuery::Delegations {}
+            KernelQuery::Delegations { .. }
                 | KernelQuery::DelegationMyTurn {}
                 | KernelQuery::Delegation { .. }
                 | KernelQuery::DelegationResult { .. }
@@ -543,8 +447,18 @@ impl CommandOnlyKernel {
                 location.runtime_dir.into(),
             );
             return Ok(serde_json::to_value(match query {
-                KernelQuery::Delegations {} => KernelQueryAnswer::Delegations {
-                    delegations: store.list()?,
+                KernelQuery::Delegations {
+                    source_thread_id,
+                    backend,
+                    before_id,
+                } => KernelQueryAnswer::Delegations {
+                    delegations: store.list_filtered(
+                        &crate::domain::delegation::DelegationListFilter {
+                            source_thread_id,
+                            backend,
+                            before_id,
+                        },
+                    )?,
                 },
                 KernelQuery::Delegation { id } => KernelQueryAnswer::Delegation {
                     delegation: store.detail(&id)?,
@@ -558,6 +472,11 @@ impl CommandOnlyKernel {
                 _ => unreachable!(),
             })?);
         }
+        if matches!(query, KernelQuery::DotBackend {}) {
+            return Ok(serde_json::to_value(KernelQueryAnswer::DotBackend {
+                dot_room: None,
+            })?);
+        }
         if matches!(query, KernelQuery::DelegationBackends {}) {
             return Ok(serde_json::to_value(
                 KernelQueryAnswer::DelegationBackends {
@@ -566,6 +485,7 @@ impl CommandOnlyKernel {
                     chatgpt_chat: crate::domain::delegation::ChatBackendStatus::unavailable(
                         "gateway_unavailable",
                     ),
+                    dot_room: None,
                 },
             )?);
         }
@@ -800,7 +720,7 @@ fn reset_failure(state: OperationState, records: &[RecordedKernelEvent]) -> anyh
 }
 
 /// The start of the error of a query that only a running Gateway kernel can answer.
-const UNREACHABLE_QUERY: &str = "kernel_unreachable: no kernel that the Akra Gateway runs answers this query (the Gateway is not running, or a TUI runs the kernel)";
+const UNREACHABLE_QUERY: &str = "kernel_unreachable: no kernel that the Akra Gateway runs answers this query (the Gateway is not running, or another Akra process runs the kernel)";
 
 fn protocol_error(error: KernelProtocolError) -> anyhow::Error {
     KernelCallError {
@@ -824,7 +744,7 @@ mod tests {
     use super::*;
     use crate::application::port::outbound::planning_worker_port::NoopPlanningWorkerPort;
     use crate::application::service::planning::PlanningServices;
-    use crate::domain::kernel_event::QueuedThreadPrompt;
+    use crate::domain::kernel_event::{OperationEnd, QueuedThreadPrompt};
     use crate::domain::kernel_spec::OperationState;
     use crate::domain::planning::ManualPromptMainSessionHandoff;
     use serde_json::json;
@@ -928,6 +848,26 @@ mod tests {
         assert_eq!(still_off["epoch"], epoch);
         assert_eq!(planning_revision(&kernel), planning_before);
         let log = super::super::production::kernel_event_log_port();
+        let op_id = off["operation"]["op_id"].as_i64().unwrap();
+        assert_eq!(
+            off["operation"],
+            json!({"op_id": op_id, "state": "accepted", "next": {"query": "history", "after": op_id}}),
+        );
+        let ordered = kernel.records(log.as_ref()).unwrap();
+        assert_eq!(
+            ordered
+                .iter()
+                .filter(|record| (op_id..=op_id + 3).contains(&record.sequence))
+                .map(|record| (record.sequence, record.event.kind()))
+                .collect::<Vec<_>>(),
+            [
+                (op_id, "command_received"),
+                (op_id + 1, "command_completed"),
+                (op_id + 2, "issue_automation_mode_changed"),
+                (op_id + 3, "command_received"),
+            ],
+            "the command-only journal closes the operation before the mode event"
+        );
         let changes = log
             .load_kernel_events(&kernel.workspace, &["issue_automation_mode_changed"])
             .expect("stored issue mode audit");
@@ -1322,7 +1262,7 @@ mod tests {
         let preview = service.prepare_waiver(&request).unwrap();
         let context = StoredCommandContext {
             human_confirmation: Some(
-                VerifiedHumanConfirmation::from_verified(
+                VerifiedHumanConfirmation::verified_in_test(
                     preview.target,
                     format!("desktop-confirmation:{}", "a".repeat(32)),
                 )

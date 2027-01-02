@@ -59,42 +59,6 @@ function Invoke-ExternalStep {
     }
 }
 
-function Test-TuiLayering {
-    Write-Host "`n==> TUI layering"
-    $appDirectory = Join-Path $repoRoot "src\adapter\inbound\tui\app"
-    $rules = @(
-        @{
-            Description = "raw panel blocks belong in theme.rs"
-            Pattern = 'Block::default\('
-            Allowed = '[/\\]theme\.rs:'
-        },
-        @{
-            Description = "raw selected/list highlight symbols belong in theme.rs"
-            Pattern = '\.highlight_symbol\([^A]'
-            Allowed = '[/\\]theme\.rs:'
-        },
-        @{
-            Description = "raw brand/status colors belong in theme.rs"
-            Pattern = 'Color::|\.bg\('
-            Allowed = '[/\\](theme|history_insertion|shell_rendering_contract_tests)\.rs:'
-        }
-    )
-
-    foreach ($rule in $rules) {
-        $rawMatches = @(& rg -n --glob "*.rs" $rule.Pattern $appDirectory)
-        $searchExit = $LASTEXITCODE
-        if ($searchExit -gt 1) {
-            throw "ripgrep failed while checking TUI layering"
-        }
-        $violations = @($rawMatches | Where-Object { $_ -notmatch $rule.Allowed })
-        if ($violations.Count -gt 0) {
-            $details = $violations -join "`n"
-            throw "TUI layering violation: $($rule.Description)`n$details"
-        }
-    }
-    Write-Host "tui layering check passed"
-}
-
 function Invoke-NodeAdminChecks {
     Invoke-ExternalStep "kernel skill matches spec" "node" @("scripts/generate-kernel-skill.mjs", "--check")
     Invoke-ExternalStep "validation tool argument checks" "node" @(
@@ -223,6 +187,7 @@ function Invoke-WindowsPortableChecks {
         "private_fs::shared_directory_tests::",
         "adapter::outbound::issue_code_validator::windows::",
         "sqlite_issue_automation_restart_registry::tests::",
+        "adapter::outbound::text_embedder::",
         "application::service::issue_coordinator::tests::autonomy::",
         "composition::issue_collection::restart_registry_tests::",
         "composition::repository_kernel::restart_tests::",
@@ -240,7 +205,7 @@ function Invoke-WindowsPortableChecks {
         "application::service::issue_coordinator::tests::jira::",
         "application::service::issue_feedback::tests::jira::",
         "sqlite_issue_automation_store::feedback::tests::jira::",
-        "adapter::inbound::kernel_protocol::issue_automation::triage::tests::",
+        "kernel_protocol::issue_automation::triage::tests::",
         "application::port::outbound::planning_work_order_repository_port::tests::jira_",
         "application::service::parallel_mode::tests::pool::lease::malformed_jira_branch_keys_",
         "application::service::parallel_mode::distributor::delivery::github::tests::jira_pr_metadata_",
@@ -277,20 +242,20 @@ function Invoke-WindowsPortableChecks {
         "sqlite_planning_authority_adapter::tests::task_evidence::",
         "domain::planning::verification::",
         "domain::kernel_event::task_verification::",
-        "adapter::inbound::kernel_protocol::task_verification::",
+        "kernel_protocol::task_verification::",
         "kernel_events::tests::task_evidence_receipts_survive_ack_loss_retention_and_reject_changed_payload",
         "task_evidence_outbox::tests::host_verification_",
         "application::service::task_verification::tests::",
         "application::service::task_evidence::tests::verification::",
-        "composition::native_client_runtime::task_verification_tests::",
+        "kernel::native_client_runtime::task_verification_tests::",
         "composition::kernel_command_execution::tests::task_verification::",
         "composition::production::delivery_evidence::tests::",
         "domain::planning::delivery_evidence::",
         "application::service::task_delivery_evidence::tests::",
-        "composition::kernel_host::simulation::issue_decision::human_confirmation::autonomy::",
+        "kernel::kernel_host::simulation::issue_decision::human_confirmation::autonomy::",
         "sqlite_issue_automation_store::autonomy::tests::",
         "application::service::issue_coordinator::tests::auto_delivery::",
-        "adapter::inbound::kernel_protocol::issue_autonomy::",
+        "kernel_protocol::issue_autonomy::",
         "domain::issue_automation::arbiter::tests::arbiter_input_fingerprints_reject_missing_or_unbounded_provenance",
         "domain::issue_automation::arbiter::tests::arbiter_legacy_input_json_keeps_its_bytes_until_a_binding_generation_exists",
         "application::service::issue_binding_admission::tests::",
@@ -303,9 +268,9 @@ function Invoke-WindowsPortableChecks {
         "application::service::issue_intervention::tests::issue_intervention_reserves_internal_autonomy_and_binding_pause_command_ids",
         "sqlite_planning_authority_adapter::work_orders::tests::permits::action::",
         "adapter::outbound::issue_assessment_model::tests::denied_actual_dispatch_never_falls_back_to_an_unguarded_backend",
-        "adapter::inbound::kernel_protocol::issue_binding_pause::",
-        "composition::native_client_runtime::tests::binding_pause::",
-        "composition::kernel_host::simulation::issue_decision::human_confirmation::binding_pause::",
+        "kernel_protocol::issue_binding_pause::",
+        "kernel::native_client_runtime::tests::binding_pause::",
+        "kernel::kernel_host::simulation::issue_decision::human_confirmation::binding_pause::",
         "kernel_events::tests::binding_pause_receipt_deduplicates_after_retention_and_rejects_changed_payload",
         "sqlite_planning_authority_adapter::work_orders::tests::permits::delivery_review::auto_delivery::",
         "sqlite_planning_authority_adapter::work_orders::tests::permits::delivery_evidence::",
@@ -337,6 +302,8 @@ function Invoke-WindowsPortableChecks {
             "parallel_mode::tests::pool::lease::task_evidence::",
             "trusted_executable::fingerprint::tests::",
             "adapter::outbound::git::task_verification::tests::",
+            "adapter::outbound::git::workspace::tests::",
+            "adapter::outbound::storage_analysis::volume_tests::storage_analysis_scan_of_a_drive_path_skips_its_own_index",
             "parallel_mode::tests::pool::lease::task_verification::",
             "application::service::parallel_mode::orchestrator_loop::tests::automatic_verification::",
             "application::service::post_turn_evaluation::tests::automatic_verification::",
@@ -375,7 +342,7 @@ try {
     }
     if ($Mode -in @("Full", "Rust")) {
         Invoke-ExternalStep "Crate boundaries" "node" @("scripts/check_crate_boundaries.mjs")
-        Test-TuiLayering
+        Invoke-ExternalStep "Terminal CLI entry points" "cargo" @("test", "--locked", "--test", "cli_terminal_entry", "--all-features")
         Invoke-ExternalStep "Headless kernel boundaries" "cargo" @("test", "--locked", "--test", "kernel_headless_boundaries", "--all-features")
         Invoke-ExternalStep "Rust formatting" "cargo" @("fmt", "--all", "--", "--check")
     }

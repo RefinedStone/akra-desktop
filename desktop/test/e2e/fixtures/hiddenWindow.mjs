@@ -121,3 +121,12 @@ export async function observeHiddenWindow(application, page) {
   await assertHidden("initial owned window");
   return { window, assertHidden, captureViewport };
 }
+
+/** 숨긴 창은 1초에 한 번만 그릴 때가 있다. 프레임을 받는 곳이 있으면 보이는 창처럼 계속 그린다. */
+export function drawAlways(app) {
+  return app.evaluate(({ BrowserWindow }) => {
+    const { webContents } = BrowserWindow.getAllWindows()[0];
+    webContents.setBackgroundThrottling(false);
+    webContents.beginFrameSubscription(false, () => {});
+  });
+}

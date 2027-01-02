@@ -1,6 +1,6 @@
 # 29-D5. 위임 실행: 기능 바인딩과 PR 자동 리뷰
 
-상태: **Proposed**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-11-21 · 기준 커밋: `33a12b72` (`origin/prerelease`) ·
+상태: **완료**. 상위 plan 29 §14.1 이 구현됨으로 기록한다. · 기준일: 2026-11-21 · 기준 커밋: `33a12b72` (`origin/prerelease`) ·
 상위: [plan 29 위임 실행](29-akra-delegated-execution.md) (§10) ·
 선행: [D2](29-d2-codex-thread-backend.md) 또는 [D3](29-d3-chatgpt-chat-backend.md), [D4](29-d4-routing-and-fallback.md)
 

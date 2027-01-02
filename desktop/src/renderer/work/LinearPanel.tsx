@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import type { LinearBridge, LinearFilters, LinearIssue, LinearSummary } from "../../shared/linear";
 import { providerConnectionKey, useProviderConnection } from "./useProviderConnection";
 import "./LinearPanel.css";
 
 const NO_FILTERS: LinearFilters = { teamId: null, projectId: null, currentCycle: false };
-const PRIORITY = ["우선순위 없음", "긴급", "높음", "보통", "낮음"];
+const PRIORITY = [t("work.priorityNone"), t("work.priorityUrgent"), t("work.priorityHigh"), t("work.priorityMedium"), t("work.priorityLow")];
 
 function message(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
-  return text.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
+  return error instanceof Error ? error.message : String(error);
 }
 
 function IssueRow({
@@ -55,22 +55,25 @@ function IssueRow({
         <span className="linear-identifier">{issue.identifier}</span> {issue.title}
       </button>
       <div className="work-meta">
-        <span className="muted">{PRIORITY[issue.priority] ?? `우선순위 ${issue.priority}`}</span>
+        <span className="muted">{PRIORITY[issue.priority] ?? t("work.priority", { priority: issue.priority })}</span>
         {issue.project && <span className="muted">{issue.project.name}</span>}
         <button
           type="button"
           disabled={disabled || busy}
           onClick={() => void act(() => onHandOff(issue))}
-          aria-label={`${issue.identifier} 스레드로 넘기기`}
+          aria-label={t("work.issueToThread", { id: issue.identifier })}
           data-testid="linear-hand-off"
         >
-          {busy ? "읽는 중…" : "스레드로 넘기기"}
+          {busy ? t("common.loading") : t("work.toThread")}
         </button>
       </div>
       {error && <div className="error" role="alert" data-testid="linear-error">{error}</div>}
     </li>
   );
 }
+
+/** 마지막에 고른 필터이다. 다른 연결에는 쓰지 않는다. 패널을 닫거나 다른 탭에 갔다 와도 남고, 앱을 끄면 잊는다. */
+let lastFilters: { readonly scope: string; readonly filters: LinearFilters } | null = null;
 
 export function LinearPanel({ linear, onHandOff }: { linear: LinearBridge; onHandOff(issue: LinearIssue): Promise<void> }) {
   const connection = useProviderConnection(linear);
@@ -89,8 +92,18 @@ export function LinearPanel({ linear, onHandOff }: { linear: LinearBridge; onHan
     setLoading(true);
     setListError(null);
     try {
-      const next = await linear.summary(nextFilters, refresh);
-      if (mounted.current && request.current === id) setSummary(next);
+      let next = await linear.summary(nextFilters, refresh);
+      if (!mounted.current || request.current !== id) return;
+      // 고른 팀이나 프로젝트의 이슈가 더 없으면 고를 칸에도 없다. 화면은 "모두" 이고 목록은 비므로 그 필터를 푼다.
+      const here = (choices: readonly { readonly id: string }[], chosen: string | null) => choices.some((choice) => choice.id === chosen) ? chosen : null;
+      const possible = { ...nextFilters, teamId: here(next.teams, nextFilters.teamId), projectId: here(next.projects, nextFilters.projectId) };
+      if (possible.teamId !== nextFilters.teamId || possible.projectId !== nextFilters.projectId) {
+        setFilters(possible);
+        if (lastFilters) lastFilters = { ...lastFilters, filters: possible };
+        next = await linear.summary(possible, false);
+        if (!mounted.current || request.current !== id) return;
+      }
+      setSummary(next);
     } catch (cause) {
       if (mounted.current && request.current === id) {
         setSummary(null);
@@ -104,13 +117,18 @@ export function LinearPanel({ linear, onHandOff }: { linear: LinearBridge; onHan
   useEffect(() => {
     mounted.current = true;
     request.current++;
-    setSummary(null); setFilters(NO_FILTERS); setListError(null);
+    const kept = lastFilters !== null && lastFilters.scope === scope ? lastFilters.filters : NO_FILTERS;
+    setSummary(null); setFilters(kept); setListError(null);
     setLoading(Boolean(scope));
-    if (scope) void load(NO_FILTERS, true);
+    if (scope) void load(kept, true);
     return () => { mounted.current = false; request.current++; };
   }, [linear, load, scope]);
 
-  const filter = (next: LinearFilters) => { setFilters(next); void load(next, false); };
+  const filter = (next: LinearFilters) => {
+    if (scope) lastFilters = { scope, filters: next };
+    setFilters(next);
+    void load(next, false);
+  };
   const groups = new Map<string, { name: string; issues: LinearIssue[] }>();
   for (const issue of summary?.issues ?? []) {
     const group = groups.get(issue.state.id) ?? { name: issue.state.name, issues: [] };
@@ -125,62 +143,62 @@ export function LinearPanel({ linear, onHandOff }: { linear: LinearBridge; onHan
         <strong>Linear</strong>
         {active && <span className="muted linear-viewer">{active.metadata.accountName}</span>}
         {active && <span className="work-actions">
-          <button type="button" onClick={() => void load(filters, true)} disabled={busy || loading} data-testid="linear-refresh">새로 고침</button>
-          <button type="button" onClick={() => void run(() => linear.connect())} disabled={busy || !connection.canConnect} data-testid="linear-reconnect">연결 변경</button>
-          <button type="button" onClick={() => void run(() => linear.disconnect())} data-testid="linear-disconnect">연결 해제</button>
+          <button type="button" onClick={() => void load(filters, true)} disabled={busy || loading} data-testid="linear-refresh">{t("common.refresh")}</button>
+          <button type="button" onClick={() => void run(() => linear.connect())} disabled={busy || !connection.canConnect} data-testid="linear-reconnect">{t("work.changeConnection")}</button>
+          <button type="button" onClick={() => void run(() => linear.disconnect())} data-testid="linear-disconnect">{t("work.disconnect")}</button>
         </span>}
       </div>
-      {!state && !error && <p className="muted work-section" role="status">연결 상태 확인 중…</p>}
+      {!state && !error && <p className="muted work-section" role="status">{t("work.checkingConnection")}</p>}
       {state && !active && <div className="work-section work-form" data-testid="linear-connect">
-        <p className="muted">개인 API 키로 배정된 이슈를 읽습니다. 키는 별도 시스템 창에서 입력하고 OS 키 저장소에 보관합니다.</p>
-        <p className="muted">회사 데이터 정책을 확인한 뒤 Linear 설정의 Security &amp; access → Personal API keys에서 만든 키로 연결하세요.</p>
+        <p className="muted">{t("work.linearHint")}</p>
+        <p className="muted">{t("work.linearKeyHint")}</p>
         <button type="button" disabled={busy || !connection.canConnect} onClick={() => void run(() => linear.connect())} data-testid="linear-connect-submit">
-          {busy ? "확인 중…" : "시스템 창에서 연결"}
+          {busy ? t("common.checking") : t("work.connectInWindow")}
         </button>
-        {!connection.canConnect && <p className="muted" role="status">이 환경에서는 새 자격 증명을 입력할 수 없습니다.</p>}
+        {!connection.canConnect && <p className="muted" role="status">{t("work.noCredentialInput")}</p>}
       </div>}
       {connection.canMigrate && <div className="work-section">
         <button type="button" disabled={busy} onClick={() => void run(() => linear.migrateLegacy())} data-testid="linear-migrate">
-          {connection.legacy.kind === "pending" ? "기존 연결 이관 확인" : "기존 연결 옮기기"}
+          {connection.legacy.kind === "pending" ? t("work.checkMigration") : t("work.migrate")}
         </button>
-        <p className="muted">저장한 키를 다시 입력하지 않고 옮깁니다.</p>
+        <p className="muted">{t("work.migrateKeyHint")}</p>
       </div>}
       {connection.canCleanLegacy && <div className="work-section" role="status">
-        <p className="muted">연결은 해제되어 있습니다. 저장된 기존 연결을 정리할 수 있습니다.</p>
-        <button type="button" disabled={busy} onClick={() => void run(() => linear.disconnect())} data-testid="linear-disconnect-legacy">남은 기존 연결 삭제</button>
+        <p className="muted">{t("work.legacyLeft")}</p>
+        <button type="button" disabled={busy} onClick={() => void run(() => linear.disconnect())} data-testid="linear-disconnect-legacy">{t("work.deleteLegacy")}</button>
       </div>}
       {(busy || connection.pending) && <div className="work-section" role="status">
-        연결 작업을 확인하고 있습니다.
-        <button type="button" onClick={() => void run(() => linear.cancel())} data-testid="linear-cancel">작업 취소</button>
+        {t("work.checkingOperation")}
+        <button type="button" onClick={() => void run(() => linear.cancel())} data-testid="linear-cancel">{t("work.cancelOperation")}</button>
       </div>}
-      {state?.operation?.cleanupPending && <p className="muted work-section" role="status">{state.operation.kind === "disconnect" ? "연결은 해제했습니다. 저장소에서 자격 증명을 지우는 작업이 남아 있습니다." : "현재 연결은 유지됩니다. 이전 자격 증명 정리가 남아 있습니다."}</p>}
+      {state?.operation?.cleanupPending && <p className="muted work-section" role="status">{state.operation.kind === "disconnect" ? t("work.cleanupAfterDisconnect") : t("work.cleanupOld")}</p>}
       {error && <div className="error work-section" role="alert" data-testid="linear-error">{error}</div>}
       {(error || connection.pending || state?.operation?.cleanupPending) && <div className="work-section">
-        <button type="button" onClick={() => void run(() => linear.retry())} data-testid="linear-retry">{state?.operation?.kind === "disconnect" && state.operation.cleanupPending ? "삭제 다시 시도" : "상태 확인"}</button>
+        <button type="button" onClick={() => void run(() => linear.retry())} data-testid="linear-retry">{state?.operation?.kind === "disconnect" && state.operation.cleanupPending ? t("work.retryDelete") : t("work.checkStateAgain")}</button>
       </div>}
       {active && (
-        <div className="work-section linear-filters" aria-label="이슈 필터">
+        <div className="work-section linear-filters" aria-label={t("work.issueFilter")}>
           <label>
-            팀
+            {t("work.team")}
             <select
               value={filters.teamId ?? ""}
               disabled={busy}
               onChange={(event) => filter({ ...filters, teamId: event.target.value || null })}
               data-testid="linear-team"
             >
-              <option value="">모든 팀</option>
+              <option value="">{t("work.allTeams")}</option>
               {summary?.teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
             </select>
           </label>
           <label>
-            프로젝트
+            {t("common.project")}
             <select
               value={filters.projectId ?? ""}
               disabled={busy}
               onChange={(event) => filter({ ...filters, projectId: event.target.value || null })}
               data-testid="linear-project"
             >
-              <option value="">모든 프로젝트</option>
+              <option value="">{t("work.allProjects")}</option>
               {summary?.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
             </select>
           </label>
@@ -192,19 +210,19 @@ export function LinearPanel({ linear, onHandOff }: { linear: LinearBridge; onHan
               onChange={(event) => filter({ ...filters, currentCycle: event.target.checked })}
               data-testid="linear-cycle"
             />
-            현재 사이클
+            {t("work.currentCycle")}
           </label>
         </div>
       )}
-      {loading && <p className="muted work-section" role="status" data-testid="linear-loading">읽는 중…</p>}
+      {loading && <p className="muted work-section" role="status" data-testid="linear-loading">{t("common.loading")}</p>}
       {active && !loading && summary && (
         <div className="work-scroll">
           <div className="work-section">
-            <h3>나에게 배정된 이슈 ({summary.issues.length})</h3>
-            <p className="muted">최근 수정된 미완료 이슈 최대 {summary.limit}개에서 표시합니다.</p>
+            <h3>{t("work.myIssues", { count: summary.issues.length })}</h3>
+            <p className="muted">{t("work.issuesLimit", { limit: summary.limit })}</p>
             {summary.issues.length === 0 && (
               <p className="muted" role="status" data-testid={summary.totalCached === 0 ? "linear-empty" : "linear-filtered-empty"}>
-                {summary.totalCached === 0 ? "배정된 미완료 이슈가 없습니다." : "필터에 맞는 이슈가 없습니다. 다른 필터를 선택하세요."}
+                {summary.totalCached === 0 ? t("work.noIssues") : t("work.noFilterMatch")}
               </p>
             )}
           </div>

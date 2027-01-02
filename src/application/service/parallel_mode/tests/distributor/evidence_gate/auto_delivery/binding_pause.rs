@@ -507,6 +507,28 @@ fn a_paused_issue_queue_head_does_not_stop_an_unrelated_ordinary_task() {
         .unwrap()
         .unwrap();
 
+    let queued = SqlitePlanningAuthorityAdapter::load_runtime_projections(&workspace)
+        .unwrap()
+        .distributor_queue_records
+        .into_iter()
+        .find(|record| record.task_id == "ordinary-task")
+        .unwrap();
+    let mut deferred = queued.clone();
+    deferred.queue_state = ParallelModeQueueItemState::Blocked;
+    deferred.integration_note = "pull request ensure failed: gh is offline".to_string();
+    deferred.retry_not_before = Some("2020-01-01T00:00:00Z".to_string());
+    SqlitePlanningAuthorityAdapter::upsert_runtime_distributor_queue_record(&workspace, &deferred)
+        .unwrap();
+    assert!(
+        service
+            .pending_distributor_retry_signature(&workspace)
+            .unwrap()
+            .is_some_and(|signature| signature.contains(&deferred.queue_item_id)),
+        "the paused head must not hide the due retry behind it"
+    );
+    SqlitePlanningAuthorityAdapter::upsert_runtime_distributor_queue_record(&workspace, &queued)
+        .unwrap();
+
     service.process_distributor_queue(&workspace).unwrap();
 
     let operations = fixture.inner.operations();

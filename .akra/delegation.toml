@@ -1,0 +1,8 @@
+# 저장소 위임 정책이다. 사용자 정책 ($AKRA_HOME/delegation.toml) 을 좁히기만 한다.
+# dot_room 은 이 저장소의 일을 사용자의 dot 메시지 방 (클라우드) 으로 보낸다. 사용자 정책과
+# 이 파일이 모두 `enabled = true` 를 적어야 경로에 든다 (plan 43 §5.4). dot, 작업공간, subagent
+# 설정은 사용자 정책에만 둔다.
+schema_version = 1
+
+[backend.dot_room]
+enabled = true

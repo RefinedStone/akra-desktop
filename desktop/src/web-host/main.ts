@@ -12,6 +12,7 @@ import { resolveGatewayLaunchContext, webHostGatewayOptions } from "../main/gate
 import { ManagedTunnelBundle } from "../main/managedTunnelBundle";
 import { keepCredentialIdentity } from "../main/userDataMigration";
 import { CHAT_CONVERSATION } from "../shared/delegatedChat";
+import { webHostId } from "./webHostId";
 
 function send(message: object): Promise<void> {
   return new Promise(resolve => {
@@ -63,8 +64,9 @@ async function main(): Promise<void> {
   let driver: ReturnType<typeof createDelegatedWebDriver> | undefined;
   let retired = Promise.resolve();
   let closing = false;
+  const stopHostId = webHostId(join(ownerData, "web-host-id"));
   const connection = connectDelegatedChat(
-    await webHostGatewayOptions(launch),
+    { ...await webHostGatewayOptions(launch), stopHostId },
     async (...args) => (await registeredDriver()).dispatch(...args),
   );
 
@@ -74,7 +76,7 @@ async function main(): Promise<void> {
     if (closing || !signal || signal.aborted) throw new Error("Web Host registration is unavailable");
     if (!driver) {
       const owner = createDelegatedWebDriver({
-        window, launch, desktopData,
+        window, launch, desktopData, stopHostId,
         tunnelStatus: async () => delegatedTunnelStatus(home, (await bundle?.installed().catch(() => undefined))?.artifactHome),
       });
       driver = owner;

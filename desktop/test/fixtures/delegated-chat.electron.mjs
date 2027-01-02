@@ -21,6 +21,7 @@ void app.whenReady().then(async () => {
   // All fixture requests, including any unexpected navigation, terminate in this handler.
   partition.protocol.handle("https", (request) => {
     requested.push(request.url);
+    if (request.url === "https://chatgpt.com/api/auth/session") return Response.json({ account: { id: "fixture-account" } });
     return new Response(`<!doctype html><title>Login fixture</title><button id="login">Login</button><textarea id="fixture-input"></textarea>
       <a id="escape" href="https://outside.fixture.invalid/">outside</a>`, {
       headers: { "Content-Type": "text/html" },
@@ -57,6 +58,21 @@ void app.whenReady().then(async () => {
       await page.evaluate(() => document.querySelector("#prompt-textarea p").prepend("typed"));
       assert.equal((await probe()).draft, true);
       assert.equal(await page.evaluate(() => document.querySelector("#prompt-textarea p").textContent), "typedsuggestion");
+      // The page reads its own account and clicks in one task (#3787).
+      const click = () => { document.title = "Stopped " + location.pathname; return { clicked: true }; };
+      const permit = (signal = new AbortController().signal) => ({ signal, expiresAtMs: Date.now() + 5_000 });
+      assert.equal(page.evaluateBoundStop, undefined, "a page without an account cannot stop");
+      const other = createDelegatedChatPage(host, "other-account");
+      assert.deepEqual(await other.evaluateBoundStop(click, {}, permit()), { clicked: false });
+      const owned = createDelegatedChatPage(host, "fixture-account");
+      const revoked = new AbortController();
+      const late = owned.evaluateBoundStop(click, {}, permit(revoked.signal));
+      revoked.abort();
+      assert.deepEqual(await late, { clicked: false });
+      await assert.rejects(owned.evaluateBoundStop(click, {}, permit(revoked.signal)), /chat_stop_revoked/);
+      assert.equal(await page.evaluate(() => document.title), "Login fixture");
+      assert.deepEqual(await owned.evaluateBoundStop(click, {}, permit()), { clicked: true });
+      assert.equal(await page.evaluate(() => document.title), "Stopped /");
       await page.evaluate(() => document.querySelector("#fixture-input").focus());
       await page.insertText("first generation");
       powerMonitor.emit("lock-screen");

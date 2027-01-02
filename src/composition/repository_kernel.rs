@@ -18,6 +18,7 @@ mod restart_tests;
 mod storage;
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
@@ -26,7 +27,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::adapter::outbound::app_server::SharedAppServer;
 
-use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
+use crate::adapter::outbound::db::{SqlitePlanningAuthorityAdapter, StoredPlanning};
 use crate::adapter::outbound::filesystem::{
     RepositoryKernelLock, RepositoryKernelLockAdapter, RepositoryKernelOwner,
 };
@@ -36,14 +37,17 @@ use crate::application::port::outbound::{
 };
 use crate::application::service::issue_binding_admission::IssueBindingAdmission;
 use crate::application::service::issue_collection::IssueCollectionService;
+use crate::application::service::planning::PlanningValidationService;
 #[cfg(test)]
 use crate::composition::issue_collection::build_for_kernel_test_with_admission as build_issue_collection;
-use crate::composition::kernel_host::{KernelCallError, KernelClientHandle, KernelHost};
-use crate::composition::native_client_runtime::NativeClientRuntime;
 use crate::composition::production;
 use crate::core::attention::RepositoryAttentionSources;
 use crate::domain::issue_automation::IssueAutomationAutonomy;
 use crate::domain::issue_automation::autonomy::IssueAutonomyProjection;
+use crate::domain::planning::{PlanningWorkspaceFiles, RuntimeProjection};
+use crate::kernel::kernel_host::{KernelCallError, KernelClientHandle, KernelHost};
+use crate::kernel::native_client_runtime::NativeClientRuntime;
+use crate::kernel::repository_observer::RepositoryObservation;
 
 /// 클라이언트도 남은 일도 없는 커널을 내리기까지 기다리는 시간이다 (10분). 잠깐 떠났다 돌아오는 클라이언트가
 /// 커널을 다시 만들지 않게 한다.
@@ -191,15 +195,107 @@ fn is_permanently_invalid_restart_candidate(error: &anyhow::Error) -> bool {
         format!("{error:#}").contains("restart workspace has no existing repository incarnation");
     missing_workspace || replaced_repository
 }
+
+/// A running kernel reports an invalid plan. The rules are the same as in its runtime projection.
+fn stored_planning_is_valid(planning: &StoredPlanning, root: &Path) -> bool {
+    let validation = PlanningValidationService::new();
+    let Ok(tasks) = serde_json::to_string(&planning.tasks) else {
+        return false;
+    };
+    let mut result = validation.validate_workspace_files(PlanningWorkspaceFiles {
+        directions: &planning.directions,
+        task_authority_json: &tasks,
+        result_output_markdown: &planning.result_output,
+    });
+    validation.validate_direction_supporting_files(
+        &planning.directions,
+        // On Unix a supporting file can stay in the workspace. On Windows only the store counts.
+        |path| {
+            let in_workspace = || crate::secure_fs::read_optional_file(root, Path::new(path));
+            planning.documents.contains_key(path)
+                || (cfg!(not(windows)) && matches!(in_workspace(), Ok(Some(_))))
+        },
+        &mut result.report,
+    );
+    result.is_valid()
+}
+
+/// A stopped kernel changes nothing, so the stores are the complete answer unless they hold work that only a running
+/// kernel can judge.
+fn stopped_attention_sources(
+    target: IssueAutomationRestartEntry,
+) -> Result<RepositoryAttentionSources> {
+    let location = SqlitePlanningAuthorityAdapter::resolve_authority_location_for_read(
+        &target.workspace_root,
+    )?
+    .context("repository kernel location is missing")?;
+    if RepositoryKernelLockAdapter::another_process_may_hold(&location)? {
+        bail!("another process may run the repository kernel");
+    }
+    let planning = SqlitePlanningAuthorityAdapter::stored_planning(&location)?;
+    let root = Path::new(&location.canonical_repo_root);
+    if SqlitePlanningAuthorityAdapter::attention_needs_running_kernel(&location)?
+        || planning.is_some_and(|planning| !stored_planning_is_valid(&planning, root))
+    {
+        bail!("repository kernel is not running");
+    }
+    // The list itself leaves unreadable offers out. Without a kernel that would look like nothing waits.
+    super::pr_creation_offer::attention_items(PathBuf::from(&location.runtime_dir))?;
+    Ok(RepositoryAttentionSources {
+        repository_key: target.repository_key,
+        workspace_root: target.workspace_root,
+        planning: Box::new(RuntimeProjection::uninitialized()),
+        thread_activity: Vec::new(),
+        pr_validation: None,
+        decisions: Vec::new(),
+        recent_turns: Vec::new(),
+    })
+}
+
+fn running_inbox(
+    kernel: &Option<RepositoryKernel>,
+) -> Result<crate::kernel::kernel_host::KernelInbox> {
+    Ok(kernel
+        .as_ref()
+        .context("repository kernel is not running")?
+        .host
+        .reader())
+}
+
 impl RepositoryKernelRegistry {
     /// Resolve existing authority only. A fleet read must never create an entry or retain a client.
+    /// `None` means that no kernel ever ran for this folder, so nothing can wait in it.
     pub(crate) fn fleet_attention_sources(
         &self,
         workspace: &str,
-    ) -> Result<RepositoryAttentionSources> {
-        let (target, reader) = self.running_kernel(workspace)?;
+    ) -> Result<Option<RepositoryAttentionSources>> {
+        self.ensure_running()?;
+        let target = match production::issue_automation_restart_target(workspace) {
+            Ok(Some(target)) => target,
+            // Automatic restart covers Git repositories only, but a folder outside Git can have a kernel too.
+            Ok(None) => match production::existing_folder_kernel_target(workspace)? {
+                Some(target) => target,
+                None => return Ok(None),
+            },
+            Err(error) if is_permanently_invalid_restart_candidate(&error) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let entry = self.entry_of(&target);
+        // A person waits for this answer, so a busy entry is an error and not a wait.
+        let reader = match &entry {
+            Some(entry) => entry
+                .kernel
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("repository kernel is transitioning"))?
+                .as_ref()
+                .map(|kernel| kernel.host.reader()),
+            None => None,
+        };
+        let Some(reader) = reader else {
+            return stopped_attention_sources(target).map(Some);
+        };
         let (view, live) = reader.attention_view(Duration::from_secs(2))?;
-        Ok(RepositoryAttentionSources {
+        Ok(Some(RepositoryAttentionSources {
             repository_key: target.repository_key,
             workspace_root: target.workspace_root,
             planning: view.snapshot.planning_parallel.planning_runtime,
@@ -207,9 +303,10 @@ impl RepositoryKernelRegistry {
             pr_validation: view.parallel.supervisor.and_then(|s| s.pr_validation),
             decisions: live.decisions,
             recent_turns: live.recent_turns,
-        })
+        }))
     }
-    /// Record a client turn end in an already running kernel (#2818). Never starts a kernel or waits for it.
+    /// Record a client turn end in an already running kernel (#2818). Never starts a kernel. Call it on a worker:
+    /// it waits while another call holds the repository entry, because nothing repeats a dropped observation.
     pub(crate) fn record_observed_turn_end(
         &self,
         workspace: &str,
@@ -217,49 +314,45 @@ impl RepositoryKernelRegistry {
         turn_id: String,
         outcome: crate::domain::kernel_event::TurnEndOutcome,
     ) -> Result<()> {
-        let (_, inbox) = self.running_kernel(workspace)?;
+        let (_, entry) = self.running_entry(workspace)?;
+        let inbox = running_inbox(&entry.lock())?;
         inbox.record_observed_turn_end(thread_id, turn_id, outcome)?;
         Ok(())
     }
 
     /// Record correlated PR creation evidence in an already running kernel (#2819). Never starts a kernel.
+    /// It waits for a busy entry in the same way as `record_observed_turn_end`.
     pub(crate) fn record_pr_creation_observed(
         &self,
         workspace: &str,
         observation: crate::domain::pr_creation_offer::PrCreationObservation,
         poll: crate::domain::pr_creation_offer::PrPollEvidence,
     ) -> Result<()> {
-        let (_, inbox) = self.running_kernel(workspace)?;
+        let (_, entry) = self.running_entry(workspace)?;
+        let inbox = running_inbox(&entry.lock())?;
         inbox.record_pr_creation_observed(observation, poll)?;
         Ok(())
     }
 
-    fn running_kernel(
+    fn running_entry(
         &self,
         workspace: &str,
-    ) -> Result<(
-        crate::application::port::outbound::issue_automation_restart_registry_port::IssueAutomationRestartEntry,
-        super::kernel_host::KernelInbox,
-    )>{
+    ) -> Result<(IssueAutomationRestartEntry, Arc<RepositoryKernelEntry>)> {
         self.ensure_running()?;
         let target = production::issue_automation_restart_target(workspace)?
             .context("repository kernel identity unavailable")?;
         let entry = self
-            .repositories
+            .entry_of(&target)
+            .context("repository kernel is not running")?;
+        Ok((target, entry))
+    }
+
+    fn entry_of(&self, target: &IssueAutomationRestartEntry) -> Option<Arc<RepositoryKernelEntry>> {
+        self.repositories
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get(&target.repository_key)
             .cloned()
-            .context("repository kernel is not running")?;
-        let reader = entry
-            .kernel
-            .try_lock()
-            .map_err(|_| anyhow::anyhow!("repository kernel is transitioning"))?
-            .as_ref()
-            .context("repository kernel is not running")?
-            .host
-            .reader();
-        Ok((target, reader))
     }
 
     /// Restore one discovered repository without creating a client. The registry is only a locator.
@@ -804,7 +897,9 @@ fn assemble_recovered_kernel_with_runtime(
     }
     let mut runtime = build_runtime()?;
     runtime.attach_kernel_event_log(production::kernel_event_log_port(), workspace_dir);
-    runtime.attach_repository_observer(production::repository_state_port());
+    runtime.attach_feature(Box::new(RepositoryObservation::new(
+        production::repository_state_port(),
+    )));
     runtime.attach_issue_collection(issues)?;
     start_repository_kernel(lock, runtime, workspace_dir)
 }
@@ -843,7 +938,7 @@ pub(crate) mod tests {
     use std::sync::atomic::AtomicU64;
 
     use crate::adapter::outbound::filesystem::RepositoryKernelLockHeld;
-    use crate::composition::native_client_runtime::tests::recording_runtime_for_test;
+    use crate::kernel::native_client_runtime::tests::recording_runtime_for_test;
 
     /// 그 저장소의 커널 자리를 잠근다. 돌려준 송신자를 버리면 풀린다. 커널 만들기가 오래 걸리는 경우를 흉내 낸다.
     pub(crate) fn hold_repository_for_test(
@@ -891,17 +986,54 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_supporting_file_counts_only_when_a_kernel_could_read_it() {
+        use crate::application::service::planning::{
+            PlanningBootstrapMode, PlanningBootstrapService,
+        };
+        let folder = temp_folder("supporting-file");
+        let root = Path::new(&folder.path);
+        let plan =
+            PlanningBootstrapService::new().build_artifacts_for_mode(PlanningBootstrapMode::Simple);
+        let [prompt] = plan.supplemental_files.as_slice() else {
+            panic!("the default plan has one supporting file");
+        };
+        let mut planning = StoredPlanning {
+            directions: plan.directions,
+            tasks: plan.task_authority,
+            result_output: plan.result_output_markdown,
+            documents: BTreeMap::new(),
+        };
+        planning.directions.queue_idle.prompt_path = prompt.active_path.clone();
+        assert!(!stored_planning_is_valid(&planning, root));
+        let file = root.join(&prompt.active_path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, &prompt.body).unwrap();
+        assert_eq!(stored_planning_is_valid(&planning, root), cfg!(unix));
+        std::fs::write(&file, [0xff, 0xfe]).unwrap();
+        assert!(!stored_planning_is_valid(&planning, root));
+        let body = prompt.body.clone();
+        planning.documents.insert(prompt.active_path.clone(), body);
+        assert!(stored_planning_is_valid(&planning, root));
+    }
+
+    #[test]
     fn assembly_binds_execution_workspace_without_a_view() {
         let (mut runtime, _turns) = recording_runtime_for_test();
-        assert_eq!(runtime.execution_workspace(), None);
+        assert_eq!(runtime.execution_workspace_for_test(), None);
         assert_eq!(runtime.parallel_view_for_test(), None);
         assert!(runtime.bind_repository_workspace("").is_err());
         runtime.bind_repository_workspace("/repo/worktree").unwrap();
-        assert_eq!(runtime.execution_workspace(), Some("/repo/worktree"));
+        assert_eq!(
+            runtime.execution_workspace_for_test(),
+            Some("/repo/worktree")
+        );
         assert_eq!(runtime.parallel_view_for_test(), None);
         assert!(!runtime.supervisor_subscription_for_test());
         assert!(runtime.bind_repository_workspace("/another/repo").is_err());
-        assert_eq!(runtime.execution_workspace(), Some("/repo/worktree"));
+        assert_eq!(
+            runtime.execution_workspace_for_test(),
+            Some("/repo/worktree")
+        );
     }
 
     #[test]
@@ -1225,6 +1357,54 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_observed_turn_end_waits_for_a_busy_repository_entry() {
+        let folder = temp_folder("observed-turn-busy");
+        let repo = git_repository(&folder).display().to_string();
+        let registry = std::sync::Arc::new(RepositoryKernelRegistry::default());
+        let (client, _) = registry.attach(&repo).expect("a client attaches");
+        let release = hold_repository_for_test(&registry, &repo);
+
+        let (recorded, finished) = std::sync::mpsc::channel();
+        let recording = registry.clone();
+        let workspace = repo.clone();
+        std::thread::spawn(move || {
+            let _ = recorded.send(recording.record_observed_turn_end(
+                &workspace,
+                "thread-1".to_string(),
+                "turn-1".to_string(),
+                crate::domain::kernel_event::TurnEndOutcome::Failed,
+            ));
+        });
+        assert!(
+            finished
+                .recv_timeout(std::time::Duration::from_millis(500))
+                .is_err(),
+            "the observation must not be dropped while the entry is busy"
+        );
+        drop(release);
+        finished
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the wait ends with the entry lock")
+            .expect("the running kernel takes the observation");
+
+        // The host answers in input order, so the event is recorded before this answer.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let sources = loop {
+            match registry.fleet_attention_sources(&repo) {
+                Ok(sources) => break sources.expect("the kernel runs"),
+                Err(error) => assert!(std::time::Instant::now() < deadline, "{error:#}"),
+            }
+        };
+        assert!(
+            sources
+                .recent_turns
+                .iter()
+                .any(|record| record.event.thread_id() == "thread-1")
+        );
+        drop(client);
+    }
+
+    #[test]
     fn an_idle_kernel_unloads_and_the_next_attach_starts_it_again() {
         let folder = temp_folder("idle-unload");
         let registry = RepositoryKernelRegistry::default();
@@ -1394,7 +1574,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_production_kernel_runs_without_a_screen() {
-        // The host only ticks: no startup checks run, so no app-server starts.
+        // The host only ticks, so no app-server starts.
         let folder = temp_folder("production");
         let kernel = build_kernel_for_workspace(&folder.path, None).expect("kernel should start");
         let client = kernel.attach().expect("a client attaches");

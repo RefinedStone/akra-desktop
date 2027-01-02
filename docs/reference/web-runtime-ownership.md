@@ -40,12 +40,11 @@
   관리형 로컬 Tunnel의 시작·중지 권한을 원격 등록 연결에 부여하지 않는다.
   원격 Tool Host는 [Plan 38의 connector 경로](../plan/38-remote-tool-host.md)를 사용한다.
 
-## 사용자 단위 Tunnel 관리 프로세스
+## 사용자 단위 Tunnel 관리 서비스
 
-빌드된 Desktop 실행 파일은 로컬 실행 관리자가 상속시킨 IPC 연결에서
-`--akra-tunnel-service` 모드를 연다. 이 모드는 창을 만들지 않으며 자체 OS 잠금·절전
-이벤트를 구독한다. 홈과 client state directory별로 관리 임대를 하나만 유지한다. 클라이언트가
-연결을 닫아도 이미 시작한 프로필의 복구 감시는 유지된다.
+로컬 실행 관리자(`--akra-runtime-supervisor`)가 자기 프로세스에서 이 서비스를 연다. 서비스는
+창을 만들지 않으며 OS 잠금·절전 이벤트를 구독한다. 홈과 client state directory별로 관리 임대를
+하나만 유지한다. 클라이언트가 연결을 닫아도 이미 시작한 프로필의 복구 감시는 유지된다.
 
 서비스는 설치 절차가 검증한 동봉 런타임에서만 제어 IPC를 연다. 런타임은 PID와 프로세스
 생성 시각을 복구 의도에 연결한다. 같은 프로필의 외부 launcher 소유권과 상태 미확인을 구분한다.
@@ -78,6 +77,34 @@ Gateway는 시작할 때 미완료 웹 턴의 관찰을 재개한다. Web Host�
 기존 Codex 요청은 일반 relay 연결을 사용한다. 제어 연결에서 Codex 요청을 보내면 재시도
 가능 오류를 반환한다. 위임 결과와 진행 콜백은 현재 등록과 기존 커널의 작업 토큰으로 검사한다.
 
+### 계정에 묶인 턴 중단
+
+Web Host는 프로필마다 고정된 ID를 `web-host-owner/web-host-id`에 두고 등록할 때 `boundStopHostId`로 알린다.
+이 ID는 연결마다 바뀌는 등록 ID와 다르므로, Web Host를 다시 시작해도 이전 턴을 멈출 수 있다. 이 필드를 모르는
+Gateway가 등록을 거절하면 Web Host는 필드 없이 다시 등록한다. 그때는 아래 기능이 꺼진다.
+
+실행 계정이 정해진 턴은 전송할 때 `Web Host ID · 계정 지문 · 대화 · 턴` 범위에 묶인다. 그 뒤에는 같은 범위를 담은
+`stopBound`만 그 턴을 멈춘다. 이 요청은 15초 뒤에 만료된다.
+
+- 페이지 안의 스크립트가 자기 계정을 조회한다. 이어서 같은 작업 안에서 계정, 취소 표시, 만료, 대화 URL, 요청 표식과
+  중단 버튼을 확인하고 클릭한다. 확인과 클릭 사이에는 `await`가 없다. 하나라도 다르면 클릭하지 않는다.
+- 사용자가 페이지를 가져가거나, 컴퓨터가 잠들거나, 등록이 끊기면 남은 클릭을 취소한다.
+- 중단은 페이지를 새로 열거나 이동하지 않는다. 열린 승인 확인 창은 그 턴의 카드일 때만 닫는다.
+
+**접수와 확인은 다르다.** Core는 클릭을 접수한 뒤 페이지에서 턴이 끝난 것을 볼 때만 `stopped`로 답한다. Akra는 그 답이나
+이어서 본 페이지의 종료만 "사용자가 멈춤"으로 기록한다. 만료 전에 끝을 보지 못하면 `unconfirmed`이다.
+`approval_cancelled`, `unconfirmed`, `replayed`는 끝났는지 모르는 상태로 남긴다. `stale`, `expired`, `denied`나 잃어버린
+답은 같은 범위로 최대 다섯 번 다시 시도한다. Core는 턴마다 클릭을 한 번만 허용하므로 다시 시도해도 두 번 누르지 않는다.
+어떤 경우에도 이전 `stop`으로 바꿔 보내지 않는다. 종료를 확인하지 못한 턴은
+페이지를 계속 차지한다. 다음 전송은 그 턴이 끝나거나 10초 동안 실행 표시가 없을 때 시작한다.
+
+**남은 한계**
+
+- 실행 계정이 정해지지 않은 턴, 이전 버전이 보낸 턴과 위임 작업은 `jobId`만 받는 이전 `stop`을 쓴다.
+- 승인과 관찰 요청은 범위를 받지 않는다. 범위를 버리고 전달하지 않고 거절한다.
+- 계정 확인은 페이지가 받은 `/api/auth/session` 응답이다. ChatGPT 서버가 중단을 처리하는 순간의 계정은 Akra가 볼 수 없다.
+- 격리된 시험으로 확인했다. 실제 ChatGPT 계정의 턴으로는 아직 확인하지 않았다.
+
 ## 실행기 인수와 종료
 
 Desktop과 CLI는 같은 사용자 프로필 전용 런타임 연결을 사용한다. 실행기는 독립 Web Host를
@@ -99,6 +126,33 @@ Desktop의 위임 설정은 기존 경로에 저장한다. 새 브라우저는 �
 이전 프로필은 원래 경로에 보존한다. 인수가 거절되면 기존 등록과 기록을 보존한다.
 이전 Desktop으로 되돌리려면 같은 사용자 프로필에서 실행기를 명시적으로 종료한 뒤 이전
 설치를 연다. 진행 중인 작업은 실행기를 종료하기 전에 상태를 확인한다.
+
+## ADE 종료와 재접속 (#3720)
+
+ADE와 CLI의 새 ChatGPT 목표는 모두 `goal/plan`을 사용한다. Gateway는 현재 계정과 Web Host
+등록을 확인하고 첫 전송 전에 실행 계정을 저장한다. 이 확인에 실패하면 예전 `goal/control`
+방식으로 우회하지 않는다. 계획 접수 뒤에는 창이 하나도 없어도 준비된 독립 실행기가 승인 범위에서
+다음 단계를 처리한다. 준비되지 않은 호스트, 사람의 승인이나 확인이 필요한 작업은 기다린다.
+다시 접속할 때는 **기존 대화와 목표의 기록**을 확인한다. 같은 작업을 새로 요청하지 않는다.
+독립 실행기가 있는 목표 지원 호스트에서 일반 대화도 첫 전송 전에 확인된 계정을 고정한다.
+이전 URL만 있고 당시 계정을 확인하지 못하는 대화는 준비 완료로 표시하지 않는다. 이 경우
+로그인 상태를 확인하고 새 대화에서 목표를 시작한다. 같은 호스트의 빈 대화로 명시적 인계 시
+기존 목표의 계정을 대상 대화에 함께 저장하고 실제 전송 직전에 현재 실행 계정을 다시 확인한다.
+
+- 창을 닫으면 해당 창이 맡은 내장 브라우저의 실행 중인 대화·응답 대기, 화면 조작 요청,
+  외부 CLI의 처리 중인 요청·승인 대기, 열려 있는 터미널과 메모리에 남은 예약 입력을 경고한다.
+  미전송 예약은 일시 중지 상태도 포함한다. 숨기면 유지되지만 창을 닫으면 목록이 지워진다.
+  본문·첨부는 종료 검사로 보내지 않고 개수만 전달한다. 단순히 CLI와
+  짝을 맺은 것만으로는 경고하지 않는다. 종료 시 창별로 묶어 모든 작업 종류와 건수를 표시한다.
+  단순히 브라우저 탭이 열려 있거나 별도 Web Host에서 일하는 경우에는 경고하지 않는다.
+- 취소하면 창과 작업을 유지한다. Windows·macOS에서 트레이 아이콘을 준비할 수 있으면
+  창을 숨기고 아이콘 메뉴에서 다시 열 수 있다. 화면 요청 응답은 지연될 수 있다.
+  숨기면 외부 CLI의 화면 연결을 끊으며 대기 중인 외부 CLI 작업도 끝난다. Vault를
+  다시 잠근다. 트레이는 절전·권한 제한을 해제하거나 자동으로 승인을 대신하지 않는다.
+- Electron userData 폴더마다 앱 하나만 실행한다. 앱을 다시 켜면 새 프로세스는 바로 끝나고, 이미 열린
+  앱이 트레이로 숨긴 창을 다시 보이거나 마지막에 쓴 창을 앞으로 가져온다.
+- 실제 종료는 해당 창의 브라우저 연결·터미널을 정리한다. 재접속해도 종료된 셸을 복구하거나
+  전송 여부가 불분명한 브라우저 동작을 반복하지 않는다. OS 강제 종료는 대화 상자를 보장하지 않는다.
 
 ## 작업에 연결한 웹 대화
 
@@ -173,8 +227,11 @@ Tunnel 관측이 있으면 `localAdvisory`를 참고 정보로 반환한다. 원
 
 ```sh
 npm --prefix desktop run build
-node desktop/test/fixtures/tunnel-user-service.mjs
+node --experimental-strip-types desktop/test/e2e/desktop-exit.mjs
+node --experimental-strip-types desktop/test/e2e/chatgpt-goals.mjs
+cargo test --locked --lib ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resending
 node desktop/test/fixtures/independent-web-host.mjs
+node desktop/test/fixtures/web-host-kill-recovery.mjs
 npm --prefix desktop run test:delegated-chat-window
 cargo build --locked --bin akra --bin akra-gateway
 node desktop/test/fixtures/gateway-local-control.mjs target/debug/akra-gateway
@@ -184,7 +241,7 @@ cargo test --locked --lib common_web_conversation_port
 npm --prefix desktop test -- test/tunnelUserService.test.ts test/managedTunnelControl.test.ts test/delegatedChatDriverLifecycle.test.ts test/delegatedChatController.test.ts
 cargo test --locked --lib delegation_driver_registration_and_replies_are_connection_bound
 cargo test --locked --lib delegation_lost_submit_ack_is_observed_without_resend_and_result_survives_restart
-cargo test --locked --lib composition::kernel_host::simulation
+cargo test --locked --lib kernel::kernel_host::simulation
 cargo test --locked --test architecture_boundaries -- --exact web_execution_stays_outside_kernel_and_domain only_composition_imports_the_chatgpt_shim_host
 ```
 

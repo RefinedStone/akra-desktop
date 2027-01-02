@@ -18,12 +18,15 @@ pub(super) struct VerifiedConversation {
 struct State {
     pending: BTreeMap<String, Pending>,
     ambiguous: BTreeSet<String>,
+    /// The newest open request that can verify a thread. An older answer cannot.
+    verifying: Option<String>,
     thread: Option<String>,
     cwd: Option<String>,
+    /// The thread and its cwd from before a start or fork, until the client leaves that thread.
+    previous: Option<(String, Option<String>)>,
     tracking_lost: bool,
 }
 struct Pending {
-    epoch: u64,
     expected_thread: Option<String>,
     verifies: bool,
 }
@@ -44,20 +47,26 @@ impl StorageConversationContext {
         if state.tracking_lost {
             return;
         }
-        if matches!(method, "thread/unsubscribe" | "thread/archive") {
-            let requested = value["params"]["threadId"].as_str();
-            if requested.is_some_and(|thread| Self::matches_thread(&state, thread)) {
-                self.advance(&mut state);
-            }
+        if matches!(method, "thread/unsubscribe" | "thread/archive")
+            && let Some(thread) = value["params"]["threadId"].as_str()
+        {
+            self.leave(&mut state, thread, method == "thread/unsubscribe");
         }
         if method == "turn/start"
-            && value["params"]["threadId"].as_str() == state.thread.as_deref()
+            && let Some(thread) = value["params"]["threadId"].as_str()
             && let Some(cwd) = value["params"]["cwd"].as_str()
-            && state.cwd.as_deref() != Some(cwd)
         {
             // A turn can override the workspace. Wait for a new upstream thread snapshot
             // before approving any more repository metadata for this connection.
-            state.cwd = None;
+            if state.thread.as_deref() == Some(thread) && state.cwd.as_deref() != Some(cwd) {
+                state.cwd = None;
+            }
+            if let Some((id, known)) = &mut state.previous
+                && id == thread
+                && known.as_deref() != Some(cwd)
+            {
+                *known = None;
+            }
         }
         let Some(id) = value
             .get("id")
@@ -95,15 +104,16 @@ impl StorageConversationContext {
             None
         };
         let verifies = verifies && (method != "thread/resume" || expected_thread.is_some());
-        let epoch = if verifies {
-            self.advance(&mut state)
-        } else {
-            self.epoch.load(Ordering::Acquire)
-        };
+        if verifies {
+            if expected_thread.is_some() {
+                // A resume moves the client. A start or fork moves it only when it succeeds.
+                self.advance(&mut state);
+            }
+            state.verifying = Some(id.clone());
+        }
         state.pending.insert(
             id,
             Pending {
-                epoch,
                 expected_thread,
                 verifies,
             },
@@ -122,11 +132,9 @@ impl StorageConversationContext {
             if matches!(
                 method,
                 "thread/closed" | "thread/archived" | "thread/deleted"
-            ) && value["params"]["threadId"]
-                .as_str()
-                .is_some_and(|thread| Self::matches_thread(&state, thread))
+            ) && let Some(thread) = value["params"]["threadId"].as_str()
             {
-                self.advance(&mut state);
+                self.leave(&mut state, thread, false);
             }
             return;
         }
@@ -138,10 +146,11 @@ impl StorageConversationContext {
         let Some(pending) = state.pending.remove(&id) else {
             return;
         };
-        if !pending.verifies
-            || pending.epoch != self.epoch.load(Ordering::Acquire)
-            || value.get("error").is_some()
-        {
+        if !pending.verifies || state.verifying.as_ref() != Some(&id) {
+            return;
+        }
+        state.verifying = None;
+        if value.get("error").is_some() {
             return;
         }
         let Some(thread) = value
@@ -158,6 +167,9 @@ impl StorageConversationContext {
         {
             return;
         }
+        let previous = state.thread.take().map(|id| (id, state.cwd.take()));
+        self.advance(&mut state);
+        state.previous = previous;
         state.thread = Some(thread.to_owned());
         state.cwd = value
             .pointer("/result/thread/cwd")
@@ -188,6 +200,23 @@ impl StorageConversationContext {
         self.advance(&mut state);
         Self::lose_tracking(&mut state);
     }
+    /// `thread` ended for this client. An unsubscribed new thread that the client did not open
+    /// gives the authority back to the thread that is still open.
+    fn leave(&self, state: &mut State, thread: &str, unsubscribed: bool) {
+        let previous = state.previous.take_if(|(id, _)| id != thread);
+        let source = previous
+            .clone()
+            .filter(|_| unsubscribed && state.thread.as_deref() == Some(thread));
+        if Self::matches_thread(state, thread) {
+            self.advance(state);
+        } else {
+            state.previous = previous;
+        }
+        if let Some((id, cwd)) = source {
+            state.thread = Some(id);
+            state.cwd = cwd;
+        }
+    }
     fn matches_thread(state: &State, thread: &str) -> bool {
         state.thread.as_deref() == Some(thread)
             || state.pending.values().any(|pending| {
@@ -201,13 +230,17 @@ impl StorageConversationContext {
         state.tracking_lost = true;
         state.pending.clear();
         state.ambiguous.clear();
+        state.verifying = None;
         state.thread = None;
         state.cwd = None;
+        state.previous = None;
     }
-    fn advance(&self, state: &mut State) -> u64 {
+    fn advance(&self, state: &mut State) {
+        state.verifying = None;
         state.thread = None;
         state.cwd = None;
-        self.epoch.fetch_add(1, Ordering::AcqRel) + 1
+        state.previous = None;
+        self.epoch.fetch_add(1, Ordering::AcqRel);
     }
 }
 
@@ -358,6 +391,62 @@ mod correlation_regressions {
         request(&c, 5, "thread/fork", "source");
         c.upstream_message(r#"{"id":5,"error":{"code":-32600,"message":"turn not found"}}"#);
         assert!(c.current().is_none());
+    }
+    #[test]
+    fn a_new_thread_that_did_not_open_keeps_the_open_thread_verified() {
+        let answer = |c: &StorageConversationContext, id: u64, thread: &str| {
+            c.upstream_message(
+                &json!({"id":id,"result":{"thread":{"id":thread,"cwd":format!("/{thread}")}}})
+                    .to_string(),
+            );
+        };
+        let current = |c: &StorageConversationContext| c.current().map(|v| (v.thread_id, v.cwd));
+        let open = Some(("open".to_owned(), Some("/open".to_owned())));
+        let unsubscribe = |c: &StorageConversationContext, id: u64, thread: &str| {
+            request(c, id, "thread/unsubscribe", thread);
+        };
+        for method in ["thread/start", "thread/fork"] {
+            let c = StorageConversationContext::default();
+            request(&c, 1, "thread/resume", "open");
+            answer(&c, 1, "open");
+            let epoch = c.current().unwrap().epoch;
+            request(&c, 2, method, "open");
+            assert_eq!(current(&c), open, "{method} has no answer yet");
+            c.upstream_message(r#"{"id":2,"error":{"code":-32601}}"#);
+            assert_eq!(current(&c), open, "{method} was refused");
+            assert_eq!(c.current().unwrap().epoch, epoch);
+
+            request(&c, 3, method, "open");
+            answer(&c, 3, "new");
+            assert_eq!(c.current().unwrap().thread_id, "new");
+            unsubscribe(&c, 4, "new");
+            assert_eq!(current(&c), open, "{method} was not opened");
+            assert!(c.current().unwrap().epoch > epoch);
+
+            // A new thread after the client left the source gives nothing back.
+            request(&c, 5, method, "open");
+            answer(&c, 5, "second");
+            unsubscribe(&c, 6, "open");
+            unsubscribe(&c, 7, "second");
+            assert!(c.current().is_none());
+        }
+    }
+    #[test]
+    fn a_changed_workspace_of_the_source_stays_unverified_after_a_fork() {
+        let c = StorageConversationContext::default();
+        request(&c, 1, "thread/resume", "open");
+        c.upstream_message(
+            &json!({"id":1,"result":{"thread":{"id":"open","cwd":"/open"}}}).to_string(),
+        );
+        request(&c, 2, "thread/fork", "open");
+        response(&c, 2, "new");
+        c.client_message(
+            &json!({"id":3,"method":"turn/start","params":{"threadId":"open","cwd":"/other"}})
+                .to_string(),
+        );
+        request(&c, 4, "thread/unsubscribe", "new");
+        let current = c.current().unwrap();
+        assert_eq!((current.thread_id.as_str(), current.cwd), ("open", None));
     }
     #[test]
     fn overflowing_outstanding_correlation_fails_closed_until_reconnect() {

@@ -1,9 +1,9 @@
 //! 승인 → 영속 이슈 checkpoint → 실제 SQLite task 접수. provider/모델은 호출하지 않는다.
 use super::*;
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
-use crate::application::port::inbound::stored_command_port::{
-    StoredCommandContext,
-    issue_confirmation::{IssueConfirmationError, VerifiedHumanConfirmation},
+use crate::application::port::inbound::stored_command_port::StoredCommandContext;
+use crate::application::port::inbound::stored_command_port::issue_confirmation::{
+    IssueConfirmationError, VerifiedHumanConfirmation,
 };
 use crate::application::port::outbound::planning_task_repository_port::{
     PlanningDirectionAuthorityCommit, PlanningTaskAuthorityCommit, PlanningTaskRepositoryPort,
@@ -42,10 +42,10 @@ fn confirmation(h: &Harness, criteria: &[IssueWorkCriterion]) -> StoredCommandCo
         )
         .unwrap();
     assert!(preview.display.detail.contains(&criteria[0].scenario));
-    assert!(preview.display.detail.contains("명령"));
+    assert!(preview.display.detail.contains("Channel: Command"));
     StoredCommandContext {
         human_confirmation: Some(
-            VerifiedHumanConfirmation::from_verified(
+            VerifiedHumanConfirmation::verified_in_test(
                 preview.target,
                 format!("desktop-confirmation:{}", "c".repeat(32)),
             )

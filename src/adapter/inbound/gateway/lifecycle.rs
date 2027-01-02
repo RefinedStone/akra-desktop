@@ -14,7 +14,7 @@ use tokio::task::JoinSet;
 use tokio::time::timeout;
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 
-use super::{Delegations, hosts::GatewayHosts};
+use super::{hosts::GatewayHosts, session::GatewayServices};
 use crate::composition::repository_kernel::{KERNEL_IDLE_UNLOAD_AFTER, RepositoryKernelRegistry};
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -100,15 +100,19 @@ impl IdleDeadline {
 pub(super) async fn no_work(
     hosts: &GatewayHosts,
     kernels: &Arc<RepositoryKernelRegistry>,
-    delegations: &Arc<Delegations>,
+    services: &GatewayServices,
 ) -> bool {
     let hosts = hosts.clone();
     let kernels = kernels.clone();
-    let delegations = delegations.clone();
+    let delegations = services.delegations.clone();
+    let goals = services.goals.clone();
+    let akra_work = services.akra_work.clone();
     let check = tokio::task::spawn_blocking(move || {
-        delegations.can_stop_gateway()
+        !delegations.has_pending_work()
             && kernels.can_stop_gateway(Instant::now())
             && !hosts.has_pending_work()
+            && !goals.is_some_and(|(_, goals)| goals.has_pending_work())
+            && !akra_work.is_some_and(|work| work.has_pending_work())
     });
     // A blocked read, failed worker or inaccessible store is not evidence of idleness.
     matches!(timeout(STOP_TIMEOUT, check).await, Ok(Ok(true)))
@@ -161,19 +165,17 @@ mod tests {
         let (entered, ready) = oneshot::channel();
         let (release, resume) = std::sync::mpsc::channel();
         let (saved, completed) = oneshot::channel();
-        let worker = activity
-            .scope(async move {
-                spawn(async move {
-                    spawn_blocking(move || {
-                        entered.send(()).unwrap();
-                        resume.recv_timeout(Duration::from_secs(5)).unwrap();
-                        saved.send(()).unwrap();
-                    })
-                    .await
-                    .unwrap();
+        let worker = ACTIVITY.sync_scope(activity.clone(), || {
+            spawn(async move {
+                spawn_blocking(move || {
+                    entered.send(()).unwrap();
+                    resume.recv_timeout(Duration::from_secs(5)).unwrap();
+                    saved.send(()).unwrap();
                 })
+                .await
+                .unwrap();
             })
-            .await;
+        });
         assert!(!activity.is_idle(), "reserved even before first poll");
         timeout(STOP_TIMEOUT, ready).await.unwrap().unwrap();
         worker.abort();

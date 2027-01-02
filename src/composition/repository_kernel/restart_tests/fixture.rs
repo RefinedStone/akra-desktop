@@ -1,5 +1,5 @@
 use super::super::*;
-use super::{Phase, Progress};
+use super::{Phase, Progress, RESTART_WAIT};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 
@@ -24,7 +24,6 @@ use crate::application::service::issue_decision::IssueDecisionService;
 use crate::application::service::issue_intervention::IssueInterventionService;
 use crate::application::service::issue_policy::{IssuePolicyService, issue_policy_version};
 use crate::application::service::issue_triage::IssueTriageService;
-use crate::composition::native_client_runtime::tests::{RecordedTurns, recording_runtime_for_test};
 use crate::domain::issue_automation::IssueAutomationSnapshot;
 use crate::domain::issue_automation::autonomy::IssueAutonomyLevel;
 use crate::domain::issue_automation::coordinator::{IssueWorkCheckpoint, IssueWorkOrder};
@@ -35,6 +34,7 @@ use crate::domain::issue_work::{
     IssueComparisonBasis, IssueFieldHash, IssueProjectScope, IssueProvider, IssueReference,
     IssueSharedCopy,
 };
+use crate::kernel::native_client_runtime::tests::{RecordedTurns, recording_runtime_for_test};
 
 const GATED_POLICY: &str = r#"
 [binding.github]
@@ -264,6 +264,7 @@ impl Fixture {
     }
 
     fn from_existing(root: PathBuf, cleanup: bool) -> Self {
+        crate::test_utils::install_test_runtime_roots();
         let workspace = root.join("repository").display().to_string();
         let location =
             SqlitePlanningAuthorityAdapter::resolve_existing_repository_kernel_location(&workspace)
@@ -388,7 +389,7 @@ impl Fixture {
             None
         } else {
             Some(
-                VerifiedHumanConfirmation::from_verified(
+                VerifiedHumanConfirmation::verified_in_test(
                     autonomy
                         .prepare_confirmation(&command, level)
                         .unwrap()
@@ -589,7 +590,7 @@ pub(super) fn git_path(path: &Path) -> String {
         .replace('\\', "/")
 }
 pub(super) fn wait_until(mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + RESTART_WAIT;
     while !condition() {
         assert!(
             Instant::now() < deadline,

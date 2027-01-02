@@ -1,6 +1,5 @@
 use crate::core::app::{
     AppCommand, AppSnapshot, CoreController, CoreDispatchOutcome, CoreEffect, CoreInput,
-    ParallelModeProjection, RevisionedPlanningParallelProjection,
 };
 
 use super::input_mailbox::CoreInputReceiver;
@@ -15,6 +14,16 @@ pub(crate) struct CoreRuntime<E> {
     controller: CoreController,
     effect_executor: E,
     input_receiver: CoreInputReceiver,
+    // A read-only binding, not another command bus or an execution authority.
+    parallel_mode_source: Option<Box<dyn Fn() -> bool + Send>>,
+    // 기록의 저장을 기다리는 효과이다 (#3934). 기록이 없는 호스트는 `None` 이고 효과를 바로 낸다.
+    held_effects: Option<Vec<HeldCoreEffect>>,
+}
+
+/// Correlation ownership is captured with the effect, before another dispatch changes state.
+pub(crate) struct HeldCoreEffect {
+    pub(crate) effect: CoreEffect,
+    pub(crate) operation: Option<(i64, String)>,
 }
 
 pub(crate) trait CoreEffectExecutor {
@@ -65,36 +74,22 @@ where
             controller,
             effect_executor,
             input_receiver,
+            parallel_mode_source: None,
+            held_effects: None,
         }
+    }
+
+    pub(crate) fn bind_parallel_mode_source(&mut self, source: impl Fn() -> bool + Send + 'static) {
+        self.parallel_mode_source = Some(Box::new(source));
     }
 
     pub(crate) fn snapshot(&self) -> AppSnapshot {
         self.controller.snapshot()
     }
 
-    pub(crate) fn revisioned_planning_parallel_projection(
-        &self,
-    ) -> RevisionedPlanningParallelProjection {
-        self.controller.revisioned_planning_parallel_projection()
-    }
-
-    pub(crate) fn parallel_mode_projection(&self) -> ParallelModeProjection {
-        self.controller.parallel_mode_projection()
-    }
-
     /// core 에 끝나지 않은 일이 있다 (plan 18 K3-5).
     pub(crate) fn has_remaining_work(&self) -> bool {
         self.controller.has_remaining_work()
-    }
-
-    /// 시작 점검이 성공한 작업 공간이다 (plan 18 K2-6). 호스트가 GitHub 리뷰 폴링 설정 시작에 쓴다.
-    pub(crate) fn startup_ready_workspace(&self) -> Option<String> {
-        self.controller.startup_ready_workspace()
-    }
-
-    /// core 의 다음 시계 일의 마감 시각이다 (plan 19 Q3-4). 호스트는 이 시각까지만 잔다.
-    pub(crate) fn next_deadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
-        self.controller.next_deadline(now)
     }
 
     /// 호스트가 다음에 할 턴 뒤 일이다 (plan 19 Q2-2). 호스트는 매 dispatch 뒤에 이것을 묻는다.
@@ -110,6 +105,23 @@ where
     /// core 가 쌓은 판단 사건을 꺼낸다 (plan 19 Q3-2). 호스트가 dispatch 뒤에 꺼내 사건 기록에 쓴다.
     pub(crate) fn take_kernel_records(&mut self) -> Vec<crate::core::app::KernelEvent> {
         self.controller.take_kernel_records()
+    }
+
+    /// 이제부터 `waits_for_its_record` 인 효과를 내지 않고 모은다 (#3934). 호스트가 기록을 저장한 뒤에 낸다.
+    pub(crate) fn hold_effects_until_recorded(&mut self) {
+        self.held_effects.get_or_insert_default();
+    }
+
+    pub(crate) fn take_held_effects(&mut self) -> Vec<HeldCoreEffect> {
+        self.held_effects
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    /// 모아 둔 효과 하나를 낸다. 바로 끝난 효과의 완료는 호스트가 다시 dispatch 한다.
+    pub(crate) fn run_held_effect(&self, effect: CoreEffect) -> Option<CoreInput> {
+        self.effect_executor.run_effect(effect)
     }
 
     pub(crate) fn dispatch_command(&mut self, command: AppCommand) -> CoreDispatchOutcome {
@@ -145,9 +157,23 @@ where
     }
 
     pub(crate) fn dispatch_input(&mut self, input: CoreInput) -> CoreDispatchOutcome {
+        // Linearization point for admission: AFTER receiving the input, including immediate
+        // completions. Never hold the control-plane lock across a reducer or an effect.
+        if let Some(read) = &self.parallel_mode_source {
+            self.controller.observe_parallel_mode(read());
+        }
         let mut outcome = self.controller.handle_input(input);
         let effects = outcome.effects.clone();
         for effect in effects {
+            if let Some(held) = &mut self.held_effects
+                && effect.waits_for_its_record()
+            {
+                held.push(HeldCoreEffect {
+                    operation: self.controller.effect_operation(&effect),
+                    effect,
+                });
+                continue;
+            }
             let Some(immediate_input) = self.effect_executor.run_effect(effect) else {
                 continue;
             };
@@ -165,17 +191,6 @@ where
     ) -> crate::core::app::TurnSubmissionCorrelation {
         self.controller.begin_test_turn_submission()
     }
-
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn test_post_turn_evaluation_is_in_flight(
-        &self,
-        thread_id: &str,
-        completed_turn_id: &str,
-    ) -> bool {
-        self.controller
-            .test_post_turn_evaluation_is_in_flight(thread_id, completed_turn_id)
-    }
 }
 
 #[cfg(test)]
@@ -187,18 +202,13 @@ mod tests {
     use super::*;
     use crate::core::app::{
         AppEvent, ApprovalDecisionAdmission, ApprovalDecisionCorrelation, CoreEffectCompletion,
-        CorePromptOrigin, GithubReviewPollCorrelation, GithubReviewPollingSetupCorrelation,
-        GithubReviewPollingSetupMode, GithubReviewPollingSetupRequest,
-        GithubReviewPollingSetupResult, ManualPromptPreparationAdmission,
-        ManualPromptPreparationIntent, PlanningRuntimeRefreshCorrelation,
-        PlanningRuntimeRefreshSnapshot, QueueAuthorityLoadCorrelation, QueueAuthoritySnapshot,
-        QueueMutationCommitSnapshot, QueueMutationCorrelation, QueueMutationIntent,
-        QueueMutationKind, QueueMutationResult, QueueMutationTarget, ReviewCenterLoadCorrelation,
-        ReviewCenterSnapshot, SessionRenameAdmission, SessionRenameCorrelation,
-        StartupAttachmentSnapshot, StartupCheckCorrelation, StartupDiagnosticSnapshot,
-        StartupReadySnapshot, StartupSnapshot, StopRequestAdmission, StopRequestAttempt,
-        StopRequestCorrelation, TurnSteerAdmission, TurnSteerCorrelation, TurnStreamEvent,
-        TurnSubmissionAdmission, TurnSubmissionCorrelation, TurnSubmissionRequest,
+        CorePromptOrigin, ManualPromptPreparationAdmission, ManualPromptPreparationIntent,
+        PlanningRuntimeRefreshCorrelation, PlanningRuntimeRefreshSnapshot,
+        SessionCatalogLoadCorrelation, SessionCatalogLoadIntent, SessionCatalogReadySnapshot,
+        SessionCatalogSnapshot, SessionRenameAdmission, SessionRenameCorrelation,
+        StopRequestAdmission, StopRequestAttempt, StopRequestCorrelation, TurnSteerAdmission,
+        TurnSteerCorrelation, TurnStreamEvent, TurnSubmissionAdmission, TurnSubmissionCorrelation,
+        TurnSubmissionRequest,
     };
     use crate::core::runtime::input_mailbox::{CORE_INPUT_CHANNEL_CAPACITY, core_input_channel};
     use crate::domain::conversation::{
@@ -206,15 +216,11 @@ mod tests {
         ConversationApprovalRequestIdentity, ConversationApprovalRequestKind,
         ConversationTurnSteerRequest,
     };
-    use crate::domain::github_review::{
-        GithubPullRequestActivitySnapshot, GithubPullRequestPollResult, GithubPullRequestPollState,
-        GithubPullRequestTarget,
-    };
     use crate::domain::planning::{
         ManualPromptCorrelation, ManualPromptRequest, PlanningWorkerPanelState,
         PlanningWorkerStatus, PostTurnAutoFollowSkipReason, PostTurnContext,
         PostTurnContinuationAction, PostTurnContinuationGate, PostTurnExecution, PostTurnOutcome,
-        PostTurnProvenance, PostTurnRequest, RuntimeProjection, TaskStatus,
+        PostTurnProvenance, PostTurnRequest, RuntimeProjection,
     };
     use crate::domain::turn_terminal::{
         ConversationTurnApplicationDelivery, ConversationTurnTerminalReceipt,
@@ -314,49 +320,6 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct ImmediateReviewCenterExecutor;
-
-    impl CoreEffectExecutor for ImmediateReviewCenterExecutor {
-        fn run_effect(&self, effect: CoreEffect) -> Option<CoreInput> {
-            let CoreEffect::LoadReviewCenter { correlation } = effect else {
-                return None;
-            };
-            Some(CoreInput::EffectCompleted(
-                CoreEffectCompletion::ReviewCenterLoaded {
-                    correlation,
-                    snapshot: ReviewCenterSnapshot {
-                        current_thread_reviews: Ok(Vec::new()),
-                        pending_inbox: Ok(Vec::new()),
-                        recent_history: Ok(Vec::new()),
-                    },
-                },
-            ))
-        }
-    }
-
-    #[derive(Clone, Default)]
-    struct ImmediateQueueAuthorityExecutor;
-
-    impl CoreEffectExecutor for ImmediateQueueAuthorityExecutor {
-        fn run_effect(&self, effect: CoreEffect) -> Option<CoreInput> {
-            let CoreEffect::LoadQueueAuthority { correlation } = effect else {
-                return None;
-            };
-            Some(CoreInput::EffectCompleted(
-                CoreEffectCompletion::QueueAuthorityLoaded {
-                    correlation,
-                    result: Ok(Box::new(QueueAuthoritySnapshot {
-                        runtime_projection:
-                            crate::domain::planning::RuntimeProjection::uninitialized(),
-                        planning_revision: 0,
-                        tasks: Vec::new(),
-                    })),
-                },
-            ))
-        }
-    }
-
-    #[derive(Clone, Default)]
     struct ImmediatePlanningRuntimeExecutor;
 
     impl CoreEffectExecutor for ImmediatePlanningRuntimeExecutor {
@@ -370,34 +333,6 @@ mod tests {
                     result: Ok(Box::new(PlanningRuntimeRefreshSnapshot::new(
                         crate::domain::planning::RuntimeProjection::invalid("loaded"),
                     ))),
-                },
-            ))
-        }
-    }
-
-    #[derive(Clone, Default)]
-    struct ImmediateQueueMutationExecutor;
-
-    impl CoreEffectExecutor for ImmediateQueueMutationExecutor {
-        fn run_effect(&self, effect: CoreEffect) -> Option<CoreInput> {
-            let CoreEffect::ExecuteQueueMutation { correlation } = effect else {
-                return None;
-            };
-            Some(CoreInput::EffectCompleted(
-                CoreEffectCompletion::QueueMutationCompleted {
-                    correlation,
-                    result: Box::new(QueueMutationResult {
-                        mutation: Ok(QueueMutationCommitSnapshot {
-                            committed_planning_revision: 8,
-                            committed_task_ids: vec!["task-1".to_string()],
-                        }),
-                        authority: Ok(QueueAuthoritySnapshot {
-                            runtime_projection:
-                                crate::domain::planning::RuntimeProjection::uninitialized(),
-                            planning_revision: 8,
-                            tasks: Vec::new(),
-                        }),
-                    }),
                 },
             ))
         }
@@ -459,81 +394,36 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Default)]
-    struct ImmediateGithubReviewPollExecutor;
-
-    impl CoreEffectExecutor for ImmediateGithubReviewPollExecutor {
-        fn run_effect(&self, effect: CoreEffect) -> Option<CoreInput> {
-            match effect {
-                CoreEffect::SetupGithubReviewPolling {
-                    correlation,
-                    request,
-                } => {
-                    let target = request
-                        .mode
-                        .explicit_target()
-                        .expect("test setup should be explicit")
-                        .clone();
-                    Some(CoreInput::EffectCompleted(
-                        CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                            correlation,
-                            result: Ok(GithubReviewPollingSetupResult::Active { target }),
-                        },
-                    ))
-                }
-                CoreEffect::PollGithubReview { correlation, .. } => {
-                    let target = correlation.target.clone();
-                    Some(CoreInput::EffectCompleted(
-                        CoreEffectCompletion::GithubReviewPollCompleted {
-                            correlation,
-                            result: Ok(Box::new(GithubPullRequestPollResult {
-                                snapshot: GithubPullRequestActivitySnapshot {
-                                    target,
-                                    title: "Review poll".to_string(),
-                                    url: "https://github.com/acme/widgets/pull/42".to_string(),
-                                    head_branch: "feature".to_string(),
-                                    base_branch: "prerelease".to_string(),
-                                    events: Vec::new(),
-                                },
-                                changes: Vec::new(),
-                                next_state: GithubPullRequestPollState {
-                                    latest_submitted_at: Some("2026-07-19T10:00:00Z".to_string()),
-                                    seen_events_at_latest_timestamp: Vec::new(),
-                                },
-                            })),
-                        },
-                    ))
-                }
-                _ => None,
-            }
-        }
-    }
-
     #[test]
     fn dispatch_command_updates_state_and_runs_returned_effects() {
         let (_tx, rx) = core_input_channel();
         let effects = RecordingEffectExecutor::default();
         let mut runtime = CoreRuntime::new(effects.clone(), rx);
 
-        let outcome = runtime.dispatch_command(AppCommand::RunStartupChecks {
-            workspace_directory: "/tmp/workspace".to_string(),
-        });
+        let outcome = runtime.dispatch_command(AppCommand::LoadSessionCatalog(
+            SessionCatalogLoadIntent::refresh(10, "/tmp/workspace"),
+        ));
 
-        assert_eq!(outcome.snapshot.startup, StartupSnapshot::Loading);
+        assert_eq!(
+            outcome.snapshot.session_catalog,
+            SessionCatalogSnapshot::Loading
+        );
         assert_eq!(
             outcome.events,
-            vec![AppEvent::StartupChanged {
-                correlation: StartupCheckCorrelation::new(1, "/tmp/workspace"),
-                snapshot: StartupSnapshot::Loading,
-            }]
+            vec![AppEvent::SessionCatalogChanged(
+                SessionCatalogSnapshot::Loading
+            )]
         );
         assert_eq!(
             effects.recorded_effects(),
-            vec![CoreEffect::RunStartupChecks {
-                correlation: StartupCheckCorrelation::new(1, "/tmp/workspace"),
+            vec![CoreEffect::LoadSessionCatalog {
+                correlation: SessionCatalogLoadCorrelation::new(1, 10, "/tmp/workspace"),
             }]
         );
-        assert_eq!(runtime.snapshot().startup, StartupSnapshot::Loading);
+        assert_eq!(
+            runtime.snapshot().session_catalog,
+            SessionCatalogSnapshot::Loading
+        );
     }
 
     #[test]
@@ -866,72 +756,6 @@ mod tests {
     }
 
     #[test]
-    fn immediate_github_review_poll_emits_started_before_completed() {
-        let (_tx, rx) = core_input_channel();
-        let mut runtime = CoreRuntime::new(ImmediateGithubReviewPollExecutor, rx);
-        let target = GithubPullRequestTarget::new("acme/widgets", 42);
-        let setup_correlation = GithubReviewPollingSetupCorrelation::new(1, "/workspace");
-        runtime.dispatch_command(AppCommand::SetupGithubReviewPolling(
-            GithubReviewPollingSetupRequest::new(
-                "/workspace",
-                GithubReviewPollingSetupMode::Explicit {
-                    target: target.clone(),
-                },
-                std::time::Duration::from_secs(60),
-            ),
-        ));
-        let correlation = GithubReviewPollCorrelation::new(1, target.clone());
-        let t0 = std::time::Instant::now();
-
-        let outcome = runtime.dispatch_input(CoreInput::Tick { now: t0 });
-
-        assert_eq!(
-            outcome.effects,
-            vec![CoreEffect::PollGithubReview {
-                setup_correlation: setup_correlation.clone(),
-                correlation: correlation.clone(),
-                previous_state: None,
-            }]
-        );
-        assert!(matches!(
-            outcome.events.as_slice(),
-            [
-                AppEvent::GithubReviewPollStarted {
-                    correlation: started,
-                },
-                AppEvent::GithubReviewPollCompleted {
-                    correlation: completed,
-                    result: Ok(result),
-                },
-            ] if started == &correlation
-                && completed == &correlation
-                && result.snapshot.target == target
-        ));
-
-        let too_early = runtime.dispatch_input(CoreInput::Tick {
-            now: t0 + std::time::Duration::from_secs(59),
-        });
-        assert!(
-            too_early.effects.is_empty(),
-            "the next poll waits one interval"
-        );
-        let next = runtime.dispatch_input(CoreInput::Tick {
-            now: t0 + std::time::Duration::from_secs(61),
-        });
-        assert!(matches!(
-            next.effects.as_slice(),
-            [CoreEffect::PollGithubReview {
-                setup_correlation: next_setup,
-                correlation: GithubReviewPollCorrelation { generation: 2, .. },
-                previous_state: Some(GithubPullRequestPollState {
-                    latest_submitted_at: Some(latest),
-                    ..
-                }),
-            }] if next_setup == &setup_correlation && latest == "2026-07-19T10:00:00Z"
-        ));
-    }
-
-    #[test]
     fn prepare_manual_prompt_command_runs_prepare_effect_without_snapshot_change() {
         let (_tx, rx) = core_input_channel();
         let effects = RecordingEffectExecutor::default();
@@ -1113,118 +937,6 @@ mod tests {
     }
 
     #[test]
-    fn immediate_review_center_effect_is_started_before_loaded_and_advances_generation() {
-        let (_tx, rx) = core_input_channel();
-        let mut runtime = CoreRuntime::new(ImmediateReviewCenterExecutor, rx);
-        let snapshot = ReviewCenterSnapshot {
-            current_thread_reviews: Ok(Vec::new()),
-            pending_inbox: Ok(Vec::new()),
-            recent_history: Ok(Vec::new()),
-        };
-        let first_correlation =
-            ReviewCenterLoadCorrelation::new(1, "/tmp/workspace", Some("thread-1".to_string()));
-
-        let first = runtime.dispatch_command(AppCommand::LoadReviewCenter {
-            workspace_directory: "/tmp/workspace".to_string(),
-            active_thread_id: Some("thread-1".to_string()),
-        });
-
-        assert_eq!(
-            first.events,
-            vec![
-                AppEvent::ReviewCenterLoadStarted {
-                    correlation: first_correlation.clone(),
-                },
-                AppEvent::ReviewCenterLoaded {
-                    correlation: first_correlation.clone(),
-                    snapshot: snapshot.clone(),
-                },
-            ]
-        );
-        assert_eq!(
-            first.effects,
-            vec![CoreEffect::LoadReviewCenter {
-                correlation: first_correlation,
-            }]
-        );
-
-        let second_correlation =
-            ReviewCenterLoadCorrelation::new(2, "/tmp/workspace", Some("thread-1".to_string()));
-        let second = runtime.dispatch_command(AppCommand::LoadReviewCenter {
-            workspace_directory: "/tmp/workspace".to_string(),
-            active_thread_id: Some("thread-1".to_string()),
-        });
-        assert_eq!(
-            second.events,
-            vec![
-                AppEvent::ReviewCenterLoadStarted {
-                    correlation: second_correlation.clone(),
-                },
-                AppEvent::ReviewCenterLoaded {
-                    correlation: second_correlation,
-                    snapshot,
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn immediate_queue_authority_effect_is_started_before_loaded_and_advances_generation() {
-        let (_tx, rx) = core_input_channel();
-        let mut runtime = CoreRuntime::new(ImmediateQueueAuthorityExecutor, rx);
-        let snapshot = QueueAuthoritySnapshot {
-            runtime_projection: crate::domain::planning::RuntimeProjection::uninitialized(),
-            planning_revision: 0,
-            tasks: Vec::new(),
-        };
-        let first_correlation =
-            QueueAuthorityLoadCorrelation::new(1, "/tmp/workspace", Some("thread-1".to_string()));
-
-        let first = runtime.dispatch_command(AppCommand::LoadQueueAuthority {
-            workspace_directory: "/tmp/workspace".to_string(),
-            active_thread_id: Some("thread-1".to_string()),
-        });
-
-        assert_eq!(
-            first.events,
-            vec![
-                AppEvent::QueueAuthorityLoadStarted {
-                    correlation: first_correlation.clone(),
-                },
-                AppEvent::QueueAuthorityLoaded {
-                    correlation: first_correlation.clone(),
-                    result: Ok(Box::new(snapshot.clone())),
-                },
-            ]
-        );
-        assert_eq!(
-            first.effects,
-            vec![CoreEffect::LoadQueueAuthority {
-                correlation: first_correlation,
-            }]
-        );
-
-        let second_correlation =
-            QueueAuthorityLoadCorrelation::new(2, "/tmp/workspace", Some("thread-1".to_string()));
-        let second = runtime.dispatch_command(AppCommand::LoadQueueAuthority {
-            workspace_directory: "/tmp/workspace".to_string(),
-            active_thread_id: Some("thread-1".to_string()),
-        });
-        assert_eq!(
-            second.events,
-            vec![
-                AppEvent::QueueAuthorityLoadStarted {
-                    correlation: second_correlation.clone(),
-                },
-                AppEvent::QueueAuthorityLoaded {
-                    correlation: second_correlation,
-                    result: Ok(Box::new(snapshot)),
-                },
-            ]
-        );
-    }
-
-    #[test]
     fn immediate_planning_runtime_effect_is_started_before_refreshed() {
         let (_tx, rx) = core_input_channel();
         let mut runtime = CoreRuntime::new(ImmediatePlanningRuntimeExecutor, rx);
@@ -1262,71 +974,6 @@ mod tests {
         assert!(
             std::sync::Arc::ptr_eq(&outcome.snapshot, &current.snapshot),
             "immediate completion must return the runtime's final shared snapshot"
-        );
-    }
-
-    #[test]
-    fn immediate_queue_mutation_effect_is_started_before_completed_and_reopens_the_gate() {
-        let (_tx, rx) = core_input_channel();
-        let mut runtime = CoreRuntime::new(ImmediateQueueMutationExecutor, rx);
-        let intent = QueueMutationIntent {
-            workspace_directory: "/tmp/workspace".to_string(),
-            active_thread_id: Some("thread-1".to_string()),
-            kind: QueueMutationKind::RemoveSelected,
-            expected_planning_revision: 7,
-            targets: vec![QueueMutationTarget {
-                task_id: "task-1".to_string(),
-                expected_status: TaskStatus::Ready,
-                expected_updated_at: "2026-07-19T00:00:00Z".to_string(),
-            }],
-            receipt_at_start: None,
-        };
-        let first_correlation = QueueMutationCorrelation::new(1, intent.clone());
-
-        let first =
-            runtime.dispatch_command(AppCommand::SubmitQueueMutation(Box::new(intent.clone())));
-
-        assert_eq!(
-            first.effects,
-            vec![CoreEffect::ExecuteQueueMutation {
-                correlation: first_correlation.clone(),
-            }]
-        );
-        assert!(matches!(
-            first.events.as_slice(),
-            [
-                AppEvent::QueueMutationStarted {
-                    correlation: started,
-                },
-                AppEvent::QueueMutationCompleted {
-                    correlation: completed,
-                    result,
-                },
-            ] if started == &first_correlation
-                && completed == &first_correlation
-                && matches!(
-                    &result.mutation,
-                    Ok(QueueMutationCommitSnapshot {
-                        committed_planning_revision: 8,
-                        committed_task_ids,
-                    }) if committed_task_ids == &["task-1".to_string()]
-                )
-                && matches!(
-                    &result.authority,
-                    Ok(QueueAuthoritySnapshot {
-                        planning_revision: 8,
-                        ..
-                    })
-                )
-        ));
-
-        let second =
-            runtime.dispatch_command(AppCommand::SubmitQueueMutation(Box::new(intent.clone())));
-        assert_eq!(
-            second.effects,
-            vec![CoreEffect::ExecuteQueueMutation {
-                correlation: QueueMutationCorrelation::new(2, intent),
-            }]
         );
     }
 
@@ -1432,41 +1079,22 @@ mod tests {
         let (tx, rx) = core_input_channel();
         let effects = RecordingEffectExecutor::default();
         let mut runtime = CoreRuntime::new(effects.clone(), rx);
-        runtime.dispatch_command(AppCommand::RunStartupChecks {
-            workspace_directory: "/tmp/workspace".to_string(),
-        });
-        let ready = StartupReadySnapshot {
-            cwd: "/tmp/workspace".to_string(),
-            workspace_path: "/tmp/workspace".to_string(),
-            can_continue: true,
-            codex_binary: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "/usr/bin/codex".to_string(),
-            },
-            workspace: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "git repo: /tmp/workspace".to_string(),
-            },
-            app_server_initialize: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "initialized".to_string(),
-            },
-            account: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "authenticated".to_string(),
-            },
-            attachment: StartupAttachmentSnapshot {
-                mode_label: "provider-launched".to_string(),
-                recovery_anchor_label: "provider-thread-id".to_string(),
-            },
-            warnings: Vec::new(),
-            schema_snapshot: "embedded schema".to_string(),
-        };
+        runtime.dispatch_command(AppCommand::LoadSessionCatalog(
+            SessionCatalogLoadIntent::refresh(10, "/tmp/workspace"),
+        ));
+        let ready = SessionCatalogReadySnapshot::from_catalog(
+            crate::domain::recent_sessions::RecentSessions {
+                items: Vec::new(),
+                warnings: Vec::new(),
+                next_cursor: None,
+            }
+            .into(),
+        );
 
         tx.send(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: StartupCheckCorrelation::new(1, "/tmp/workspace"),
-                result: Ok(Box::new(ready.clone())),
+            CoreEffectCompletion::SessionCatalogLoaded {
+                correlation: SessionCatalogLoadCorrelation::new(1, 10, "/tmp/workspace"),
+                result: Ok(ready.clone()),
             },
         ))
         .unwrap();
@@ -1474,39 +1102,21 @@ mod tests {
         let outcomes = runtime.drain_pending_inputs(8);
 
         assert_eq!(outcomes.len(), 1);
-        // 시작 점검 Ready 뒤에 core 가 세션 목록 첫 페이지 로드를 이어서 시작한다 (plan 18 K1-3).
         assert_eq!(
-            outcomes[0].events.first(),
-            Some(&AppEvent::StartupChanged {
-                correlation: StartupCheckCorrelation::new(1, "/tmp/workspace"),
-                snapshot: StartupSnapshot::Ready(Box::new(ready.clone())),
-            })
-        );
-        assert!(
-            outcomes[0]
-                .events
-                .iter()
-                .any(|event| matches!(event, AppEvent::SessionCatalogChanged(_))),
-            "{:?}",
-            outcomes[0].events
+            outcomes[0].events,
+            vec![AppEvent::SessionCatalogChanged(
+                SessionCatalogSnapshot::Ready(ready.clone())
+            )]
         );
         assert_eq!(
-            runtime.snapshot().startup,
-            StartupSnapshot::Ready(Box::new(ready))
+            runtime.snapshot().session_catalog,
+            SessionCatalogSnapshot::Ready(ready)
         );
-        let recorded = effects.recorded_effects();
         assert_eq!(
-            recorded.first(),
-            Some(&CoreEffect::RunStartupChecks {
-                correlation: StartupCheckCorrelation::new(1, "/tmp/workspace"),
-            })
-        );
-        assert!(
-            matches!(
-                recorded.as_slice(),
-                [_, CoreEffect::LoadSessionCatalog { .. }]
-            ),
-            "{recorded:?}"
+            effects.recorded_effects(),
+            vec![CoreEffect::LoadSessionCatalog {
+                correlation: SessionCatalogLoadCorrelation::new(1, 10, "/tmp/workspace"),
+            }]
         );
     }
 

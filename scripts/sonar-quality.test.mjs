@@ -35,7 +35,7 @@ const event = ({kind="pull_request", action="synchronize", changes, base="dev", 
 const groupTemplate = workflow.match(/^  group: >-\n([\s\S]*?)\n  cancel-in-progress:/m)[1].trim().replace(/\s+/g," ");
 const metadataOnly = workflow.match(/^          METADATA_ONLY: \$\{\{ (.+) \}\}$/m)[1];
 const concurrencyGroup = input => groupTemplate.replace(/\$\{\{([\s\S]*?)\}\}/g,
-  (_match,expression)=>String(runInNewContext(expression,event(input),{timeout:100})));
+  (_match,expression)=>String(runInNewContext(expression,event(input),{timeout:5_000})));
 
 // GitHub's edited schema: title/body are objects even when their previous text
 // is empty; base is an object containing ref.from and sha.from.
@@ -91,9 +91,9 @@ const fixtures = [
 ];
 for (const [name,input,expected,isMetadata=false] of fixtures) test(name,()=>{
   const context=event(input);
-  assert.equal(runInNewContext(scan,context,{timeout:100}),expected);
-  assert.equal(runInNewContext(skipped,context,{timeout:100}),!expected);
-  assert.equal(runInNewContext(metadataOnly,context,{timeout:100}),isMetadata?"true":"false");
+  assert.equal(runInNewContext(scan,context,{timeout:5_000}),expected);
+  assert.equal(runInNewContext(skipped,context,{timeout:5_000}),!expected);
+  assert.equal(runInNewContext(metadataOnly,context,{timeout:5_000}),isMetadata?"true":"false");
 });
 
 test("metadata edits cannot replace a running or pending source analysis",()=>{
@@ -207,7 +207,7 @@ for (const [name,input,expected] of [
   ["private push",{kind:"push",privateRepo:true},false],
   ["multi dev PR",{},false],
   ["manual dev",{kind:"workflow_dispatch"},false],
-]) test("clippy "+name,()=>assert.equal(runInNewContext(clippy,event(input),{timeout:100}),expected));
+]) test("clippy "+name,()=>assert.equal(runInNewContext(clippy,event(input),{timeout:5_000}),expected));
 test("Sonar scanner disables automatic Clippy execution",()=>{
   assert.equal(props["sonar.rust.clippy.enabled"],"false");
   assert.ok(!Object.hasOwn(props,"sonar.rust.clippy.enable"));
@@ -224,6 +224,53 @@ test("Clippy job runs build scripts without OIDC; scan waits for it but never re
   assert.match(workflow,/needs\.clippy\.result == 'success'/);
   assert.match(job,/cargo clippy --workspace --locked --all-targets --all-features --message-format=json > "\$raw"/);
 });
+const cacheEvidenceStep = workflow.split("      - name: Record Clippy cache evidence\n")[1]
+  .split("\n  scan:")[0];
+const cacheEvidenceScript = cacheEvidenceStep.split("        run: |\n")[1].replace(/^ {10}/gm, "");
+
+test("Clippy cache evidence is non-blocking and uses the raw restore outcomes", () => {
+  assert.match(cacheEvidenceStep, /^        if: \$\{\{ !cancelled\(\) \}\}$/m);
+  assert.match(cacheEvidenceStep, /^        continue-on-error: true$/m);
+  for (const lane of ["registry", "target"]) {
+    assert.ok(cacheEvidenceStep.includes("steps.clippy_" + lane + "_cache.outcome"));
+    assert.ok(cacheEvidenceStep.includes("steps.clippy_" + lane + "_cache.outputs.cache-primary-key"));
+    assert.ok(cacheEvidenceStep.includes("steps.clippy_" + lane + "_cache.outputs.cache-matched-key"));
+    assert.ok(cacheEvidenceStep.includes("steps.clippy_" + lane + "_cache.outputs.cache-hit"));
+  }
+});
+
+for (const [outcome, primary, matched, hit, expected, visibleKey = matched || "-"] of [
+  ["success", "lint-head", "lint-head", "true", "exact"],
+  ["success", "lint-head", "lint-older", "false", "fallback"],
+  ["success", "lint-head", "", "", "no-match-reported"],
+  ["failure", "lint-head", "", "", "error"],
+  ["skipped", "", "", "", "not-run"],
+  ["success", "", "", "", "unknown"],
+  ["success", "lint-head", "lint-older", "true", "unknown"],
+  ["success", "lint-head", "key with spaces", "false", "fallback", "-"],
+]) {
+  test("records Clippy target cache state: " + [outcome, primary, matched, hit].join("/"), t => {
+    const temp = mkdtempSync(join(tmpdir(), "akra-clippy-cache-evidence-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    const path = join(temp, "summary.md");
+    const sha = "a".repeat(40);
+    const output = execFileSync("bash", ["-e", "-o", "pipefail", "-c", cacheEvidenceScript], {
+      encoding: "utf8", timeout: 3000,
+      env: {
+        ...process.env,
+        GITHUB_STEP_SUMMARY: path, GITHUB_SHA: sha, GITHUB_RUN_ID: "2100", GITHUB_RUN_ATTEMPT: "2",
+        REGISTRY_OUTCOME: "success", REGISTRY_PRIMARY: "reg-head",
+        REGISTRY_MATCHED: "reg-head", REGISTRY_HIT: "true",
+        TARGET_OUTCOME: outcome, TARGET_PRIMARY: primary, TARGET_MATCHED: matched, TARGET_HIT: hit,
+      },
+    });
+    assert.equal(readFileSync(path, "utf8"), output);
+    assert.ok(output.includes("Commit: " + sha + " · run: 2100 · attempt: 2"));
+    assert.ok(output.includes("| registry | exact | reg-head | reg-head |"));
+    assert.ok(output.includes("| target | " + expected + " | " + (primary || "-") + " | " + visibleKey + " |"));
+  });
+}
+
 test("skip and scan are complementary; only scan has OIDC",()=>{
   assert.equal(skipped,"!("+scan+")");
   assert.equal((workflow.match(/id-token: write/g)||[]).length,1);

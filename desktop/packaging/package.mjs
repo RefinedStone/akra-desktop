@@ -12,7 +12,7 @@ const desktop = fileURLToPath(new URL("../", import.meta.url));
 const repository = resolve(desktop, "..");
 const [gatewayFile, tunnelReceipt, outputDir, ...extra] = process.argv.slice(2);
 if (!gatewayFile || !tunnelReceipt || !outputDir || extra.length || !process.env.npm_execpath) {
-  throw new Error("Use npm run package:tunnel -- <gateway> <tunnel-runtime.json> <output-directory>");
+  throw new Error("Use npm run package:tunnel -- <gateway> <tunnel-runtime.json> <output-directory> (akra must sit beside the Gateway)");
 }
 const platform = process.platform;
 const architecture = process.arch;
@@ -33,8 +33,11 @@ if (!receipt || receipt.schemaVersion !== 1 || receipt.platform !== platform || 
 
 const archive = join(dirname(receiptPath), receipt.source);
 const gateway = resolve(gatewayFile);
-if (!(await lstat(archive)).isFile() || !(await lstat(gateway)).isFile()) {
-  throw new Error("The Tunnel archive and Gateway must be regular files");
+// Cargo builds both bins into one folder. The Gateway puts its own folder on a turn's PATH when `akra` is there (plan 45).
+const cliName = platform === "win32" ? "akra.exe" : "akra";
+const cli = join(dirname(gateway), cliName);
+if (!(await lstat(archive)).isFile() || !(await lstat(gateway)).isFile() || !(await lstat(cli)).isFile()) {
+  throw new Error("The Tunnel archive, Gateway and the akra CLI beside it must be regular files");
 }
 const output = resolve(outputDir);
 const outputParent = dirname(output);
@@ -52,17 +55,19 @@ try {
   const resources = join(work, "resources");
   const gatewayName = platform === "win32" ? "akra-gateway.exe" : "akra-gateway";
   const bundledArchive = join(resources, receipt.source);
-  const bundledGateway = join(resources, "bin", gatewayName);
-  await mkdir(dirname(bundledGateway), { recursive: true });
-  await copyFile(gateway, bundledGateway);
-  await checkGatewayBinary(bundledGateway, platform, architecture);
+  await mkdir(join(resources, "bin"), { recursive: true });
+  for (const [from, name] of [[gateway, gatewayName], [cli, cliName]]) {
+    const bundled = join(resources, "bin", name);
+    await copyFile(from, bundled);
+    await checkGatewayBinary(bundled, platform, architecture);
+    if (platform === "darwin") await chmod(bundled, 0o755);
+  }
   await copyFile(archive, bundledArchive);
   const hash = createHash("sha256");
   for await (const bytes of createReadStream(bundledArchive)) hash.update(bytes);
   if (hash.digest("hex") !== receipt.sha256 || (await lstat(bundledArchive)).size !== receipt.bytes) {
     throw new Error("Tunnel archive does not match the release receipt");
   }
-  if (platform === "darwin") await chmod(bundledGateway, 0o755);
   await writeFile(join(resources, "tunnel-runtime.json"), receiptBytes);
   await copyFile(join(repository, "LICENSE"), join(resources, "LICENSE"));
   await cp(join(repository, "THIRD_PARTY_NOTICES"), join(resources, "THIRD_PARTY_NOTICES"), { recursive: true });

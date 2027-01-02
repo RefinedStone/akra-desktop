@@ -1,7 +1,6 @@
 use super::super::*;
-use crate::application::service::parallel_mode::{
-    ParallelModeAutomationGuard, ParallelModeOrchestratorTrigger,
-};
+use crate::application::service::parallel_mode::ParallelModeOrchestratorTrigger;
+use crate::application::service::parallel_mode::automation_guard::ParallelModeAutomationGuard;
 
 const TEST_COORDINATION_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -330,6 +329,58 @@ fn stale_guarded_enqueue_preflight_does_not_block_or_mutate_replacement_generati
     assert_eq!(replacement_detail.completion_state_label, "in_progress");
     assert!(projection.distributor_queue_records.is_empty());
     assert!(load_distributor_queue_records(&test_parallel_runtime(), &repo.pool_root()).is_empty());
+}
+
+#[test]
+fn an_unavailable_pool_lock_keeps_the_reason_of_a_blocked_delivery() {
+    let repo = TempGitRepo::new("recovery-pool-lock-unavailable");
+    let github = FakeGithubAutomationPort::with_inspect_state("CLOSED");
+    let inspect_state = github.inspect_state.clone();
+    // Recovery reads the closed pull request again just before it takes the lock.
+    // A folder in place of the lock file makes that attempt fail at once.
+    let lock_path = repo.pool_root().join(".allocation-lock");
+    let blocked_lock_path = lock_path.clone();
+    github.set_boundary_hook(
+        FakeGithubAutomationBoundary::IntegrationPushReadiness,
+        move || {
+            fs::remove_file(&blocked_lock_path).expect("the pool lock file should be free");
+            fs::create_dir(&blocked_lock_path).expect("the pool lock blocker should be created");
+        },
+    );
+    let service = test_parallel_mode_service_with_github(Arc::new(github));
+    super::blocked::enqueue_single_commit_ready_result(&service, &repo, "turn-pool-lock");
+    let load = || {
+        SqlitePlanningAuthorityAdapter::load_runtime_projections(&repo.workspace_dir())
+            .expect("authoritative runtime projection should remain readable")
+            .distributor_queue_records
+            .remove(0)
+    };
+    service
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("the delivery should wait for the closed pull request");
+    let mut waiting = load();
+    waiting.retry_attempts = 1;
+    waiting.retry_not_before = Some("2999-01-01T00:00:00Z".to_string());
+    SqlitePlanningAuthorityAdapter::upsert_runtime_distributor_queue_record(
+        &repo.workspace_dir(),
+        &waiting,
+    )
+    .expect("deferred fixture should persist");
+    *inspect_state.lock().unwrap() = Some("OPEN".to_string());
+
+    service
+        .distributor_service
+        .recover_runtime_state(&repo.workspace_dir())
+        .expect("recovery should continue without the lock");
+
+    assert!(lock_path.is_dir(), "the lock attempt must have failed");
+    let kept = load();
+    assert!(
+        kept.integration_note.contains("is not open"),
+        "{}",
+        kept.integration_note
+    );
+    assert_eq!(kept.integration_note, waiting.integration_note);
 }
 
 #[test]
@@ -718,6 +769,35 @@ fn prepare_missing_commit_ready_result(
 }
 
 #[test]
+fn a_dirty_commit_ready_result_does_not_hold_back_a_clean_one() {
+    let repo = TempGitRepo::new("commit-ready-recovery-dirty-sibling");
+    let service =
+        test_parallel_mode_service_with_github(Arc::new(FakeGithubAutomationPort::ready()));
+    let dirty =
+        prepare_missing_commit_ready_result(&service, &repo, "task-dirty", "agent-dirty", "dirty");
+    let clean =
+        prepare_missing_commit_ready_result(&service, &repo, "task-clean", "agent-clean", "clean");
+    fs::write(
+        Path::new(&dirty.worktree_path).join("operator-dirty.txt"),
+        "operator inspection in progress\n",
+    )
+    .expect("dirty recovery fixture should write");
+
+    service
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("the clean result should not wait for the dirty one");
+
+    let queued_sessions =
+        SqlitePlanningAuthorityAdapter::load_runtime_projections(&repo.workspace_dir())
+            .expect("runtime projection should load")
+            .distributor_queue_records
+            .into_iter()
+            .map(|record| record.session_key)
+            .collect::<Vec<_>>();
+    assert_eq!(queued_sessions, vec![clean.session_key()]);
+}
+
+#[test]
 fn stale_base_enqueue_rejects_source_that_already_incorporated_the_advanced_target() {
     let repo = TempGitRepo::new("commit-ready-recovery-source-drift");
     let service =
@@ -1078,6 +1158,52 @@ fn passive_readiness_inspection_does_not_recover_or_mutate_refresh_orders() {
         .expect("refresh claim should remain readable"),
         PlanningAuthorityOfficialRefreshClaimStatus::Acquired,
         "a dashboard/readiness GET must not run distributor recovery"
+    );
+}
+
+#[test]
+fn readiness_recovery_keeps_the_refresh_order_of_a_live_worker() {
+    let repo = TempGitRepo::new("live-refresh-order");
+    let service = test_parallel_mode_service();
+    let lease = service
+        .acquire_slot_lease(
+            &repo.workspace_dir(),
+            sample_lease_request("task-1", "Task One", "agent-1", "task-one"),
+        )
+        .expect("slot lease should be acquired");
+    service
+        .mark_workspace_slot_running(&lease.worktree_path)
+        .expect("slot should transition to running");
+    let contract = service
+        .begin_workspace_official_completion(
+            &lease.worktree_path,
+            "turn-live-refresh",
+            None,
+            Some("Completed and waiting for its refresh turn."),
+            Some("cargo test passed"),
+            None,
+        )
+        .expect("official completion should be captured")
+        .expect("the running slot should report its completion");
+    service
+        .mark_workspace_official_completion_refreshing(&lease.worktree_path)
+        .expect("ledger refreshing should be recorded");
+
+    service.inspect_readiness(
+        &repo.workspace_dir(),
+        &PlanningRuntimeProjection::ready("prompt".into(), "queue".into(), None)
+            .with_workspace_present(true),
+    );
+
+    assert_eq!(
+        SqlitePlanningAuthorityAdapter::acquire_official_refresh_claim(
+            &repo.workspace_dir(),
+            contract.refresh_order,
+            "live-worker",
+        )
+        .expect("the refresh claim should be readable"),
+        PlanningAuthorityOfficialRefreshClaimStatus::Acquired,
+        "recovery must not skip the order of a worker that still waits for its turn"
     );
 }
 

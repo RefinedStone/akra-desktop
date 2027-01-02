@@ -1,9 +1,10 @@
+import { t } from "../../shared/i18n";
 import type { IssueDecisionRequestState } from "./protocol";
 
 const REASON_LABEL = {
-  protected_path: "보호 경로 변경",
-  diff_too_large: "변경량 한도 초과",
-  binary_diff: "바이너리 변경",
+  protected_path: t("kernel.protectedPath"),
+  diff_too_large: t("kernel.diffTooLarge"),
+  binary_diff: t("kernel.binaryDiff"),
 } as const;
 
 /** 저장된 결정의 근거를 표시한다. 위험도나 전달 허가는 클라이언트에서 판정하지 않는다. */
@@ -15,8 +16,8 @@ export function issueDeliveryReview(request: IssueDecisionRequestState) {
   return {
     baseSha: range.base_commit_sha,
     sourceSha: range.source_commit_sha,
-    files: `${review.changed_files.toLocaleString("ko-KR")}개`,
-    lines: review.changed_lines == null ? "미확인 · 바이너리 포함" : `${review.changed_lines.toLocaleString("ko-KR")}줄 (추가 + 삭제)`,
+    files: t("kernel.count", { count: review.changed_files }),
+    lines: review.changed_lines == null ? t("kernel.linesUnknown") : t("kernel.linesChanged", { count: review.changed_lines }),
     reasons: review.reasons.map((code) => ({ code, label: REASON_LABEL[code] })),
   };
 }

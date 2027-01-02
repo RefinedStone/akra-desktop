@@ -1,19 +1,32 @@
 # Contributing to Akra ADE
 
-Akra ADE is source-available under the [Akra ADE Source License](LICENSE). It is not open source.
+Bug reports, workflow suggestions and documentation corrections are welcome in English or Korean.
+Akra ADE is [source-available](LICENSE). External pull requests are closed without review until
+the project publishes contribution terms.
 
-## What is welcome now
+## Choose the right place
 
-- Bug reports and suggestions in GitHub issues.
-- Requests for permission that the license requires, such as redistribution. Open an issue and
-  describe what you want to do. Permission is valid only when akra dev studio gives it in writing.
+| What you need | Where to go |
+| --- | --- |
+| Help with setup or usage | [Discussions](https://github.com/RefinedStone/akra-desktop/discussions) |
+| An unexpected result | [Report a bug](https://github.com/RefinedStone/akra-desktop/issues/new?template=bug.yml) |
+| A workflow improvement or documentation correction | [Suggest a change](https://github.com/RefinedStone/akra-desktop/issues/new?template=suggestion.yml) |
+| A suspected vulnerability | [Private reporting instructions](SECURITY.md) |
 
-## Pull requests
+Search [existing issues](https://github.com/RefinedStone/akra-desktop/issues) first.
+For a regression, include the last working version if you know it. For a source checkout,
+`git rev-parse --short HEAD` identifies your revision. The published native launcher and the
+[source build of Desktop](docs/reference/product-status.md) can behave differently.
 
-External pull requests are not accepted yet. The contribution terms are not decided. Until they are
-published here, a pull request from outside the project is closed without review.
+Use a small example repository and made-up prompts. Remove account details, credentials,
+private paths, source code and customer data from screenshots and logs. A short description
+of the observed result is usually enough. Never upload raw session recordings.
 
-## Your own extensions
+## Permission requests
 
-Settings, repository extensions, skills, and other works that run with Akra ADE but do not contain
-its source code are yours. The license does not restrict them.
+[Open a blank issue](https://github.com/RefinedStone/akra-desktop/issues/new) and describe
+the intended use and distribution. Leave confidential details out. Permission is valid only
+when akra dev studio grants it in writing.
+
+You can make and share settings, repository extensions and skills that run with Akra ADE
+and contain none of its source code. See the [license](LICENSE) for the full terms.

@@ -23,6 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
+      plan_attempt: ${{ github.run_attempt }}
+      transfer_inventory: ${{ steps.plan.outputs.transfer_inventory }}
       rust_required: ${{ steps.plan.outputs.rust_required }}
       node_required: ${{ steps.plan.outputs.node_required }}
       windows_required: ${{ steps.plan.outputs.windows_required }}
@@ -48,7 +50,7 @@ jobs:
         path: source
         fetch-depth: 0
         persist-credentials: false
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: 22
     - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff
@@ -79,6 +81,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.rust_required == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      attempt: ${{ github.run_attempt }}
     timeout-minutes: 35
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/dev
@@ -90,7 +94,8 @@ jobs:
       with:
         ref: ${{ needs.plan.outputs.policy_sha }}
         path: policy
-        fetch-depth: 1
+        # Only selected, trusted test transfers need the policy's ancestor history.
+        fetch-depth: ${{ needs.plan.outputs.transfer_inventory == 'true' && '0' || '1' }}
         persist-credentials: false
     - name: Check out source
       uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -99,7 +104,7 @@ jobs:
         path: source
         fetch-depth: 1
         persist-credentials: false
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: 22
     - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff
@@ -108,7 +113,7 @@ jobs:
         components: rustfmt,clippy
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        name: ci-dev-plan-${{ github.run_id }}-${{ needs.plan.outputs.plan_attempt }}
         path: ci-state
     - name: Prepare compatible Rust cache
       id: cache
@@ -160,6 +165,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.node_required == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      attempt: ${{ github.run_attempt }}
     timeout-minutes: 15
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/dev
@@ -180,13 +187,18 @@ jobs:
         path: source
         fetch-depth: 1
         persist-credentials: false
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: 22
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        name: ci-dev-plan-${{ github.run_id }}-${{ needs.plan.outputs.plan_attempt }}
         path: ci-state
+    # The parallel test files run cargo. rustup must not install the pinned toolchain inside them.
+    - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff
+      with:
+        toolchain: 1.95.0
+        components: rustfmt,clippy
     - name: Install required search tool
       shell: bash
       run: |-
@@ -239,24 +251,39 @@ jobs:
         path: source
         fetch-depth: 1
         persist-credentials: false
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: 22
+    - name: Check plan screens and approval
+      shell: bash
+      run: |-
+        node policy/desktop/scripts/check-plan-screens.mjs --root source
+    - name: Check agent documents and skills
+      shell: bash
+      run: |-
+        node policy/scripts/agent/check-agent-docs.mjs --root source
     - if: needs.plan.result == 'success'
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        name: ci-dev-plan-${{ github.run_id }}-${{ needs.plan.outputs.plan_attempt }}
         path: ci-state
-    - name: Download exact lane reports
-      if: needs.plan.result == 'success' && (needs.rust.result == 'success' || needs.node.result == 'success')
+    # A partial rerun keeps the lanes that passed, so each report has the attempt of its own job.
+    - name: Download the exact Rust lane report
+      if: needs.rust.result == 'success'
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        pattern: ci-dev-result-*-${{ github.run_id }}-${{ github.run_attempt }}
-        path: results
-        merge-multiple: false
+        name: ci-dev-result-rust-${{ github.run_id }}-${{ needs.rust.outputs.attempt }}
+        path: results/ci-dev-result-rust-${{ github.run_id }}-${{ needs.rust.outputs.attempt }}
+    - name: Download the exact Node lane report
+      if: needs.node.result == 'success'
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: ci-dev-result-node-${{ github.run_id }}-${{ needs.node.outputs.attempt }}
+        path: results/ci-dev-result-node-${{ github.run_id }}-${{ needs.node.outputs.attempt }}
     - name: Verify the complete planned result set
       env:
         NEEDS_JSON: ${{ toJSON(needs) }}
+        PLAN_ATTEMPT: ${{ needs.plan.outputs.plan_attempt }}
         GH_TOKEN: ${{ github.token }}
       shell: bash
       run: |-

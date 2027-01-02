@@ -10,8 +10,10 @@ The local impact planner and the tiered Dev CI planner have different execution 
 `agent-plan.mjs` defaults to `origin/dev`, includes dirty worktree inputs, and keeps its existing
 full fallback for root consumers, unknown paths and incomplete dependency information.
 `ci-dev-plan.mjs` uses the pre/after lane policy described in the
-[branch and CI contract](ci-branch-strategy.md). A Dev lane result does not replace the local
-gate, and local full fallback does not mean every Dev PR must run the prerelease full suite.
+[branch and CI contract](ci-branch-strategy.md). The local gate runs when the user asks for it; before
+that, agents run the tests related to the change ([AGENTS.md](../../AGENTS.md)). A Dev lane result does
+not stand for a local run, and local full fallback does not mean every Dev PR must run the prerelease
+full suite.
 
 The [2026-12-07 evidence record](../validation/ci-tiered-acceptance-20261207.md) links an actual
 native full run and a separate Dev incremental run. It does not establish local Windows/POSIX

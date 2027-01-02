@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { AkraBridge, GitDiffSnapshot } from "../../shared/bridge";
 import type { GitDiffContextResult } from "../../shared/gitDiffContext";
+import { t } from "../../shared/i18n";
 import type { DiffSelection } from "./diffCoordinates";
+import { lineName } from "./fileAttachment";
 
 export const CONTEXT_REASON = {
-  size_limit: "파일 크기 제한 (면당 1 MiB)",
-  binary: "바이너리 원문",
-  unsupported_entry: "일반 텍스트 파일이 아닌 항목 (submodule·링크 등)",
-  invalid_utf8: "UTF-8 원문을 확인할 수 없음",
-  snapshot_expired: "원문 cache 소실 · 새로 읽어 다시 선택하십시오",
-  scope_mismatch: "다른 저장소 또는 비교 기준",
-  range_limit: "요청 한도 초과 (200행·64 KiB) 또는 없는 행",
+  size_limit: t("conversation.contextTooLarge"),
+  binary: t("conversation.contextBinary"),
+  unsupported_entry: t("conversation.contextNotFile"),
+  invalid_utf8: t("conversation.contextNotUtf8"),
+  snapshot_expired: t("conversation.contextExpired"),
+  scope_mismatch: t("conversation.contextOther"),
+  range_limit: t("conversation.contextRange"),
 } as const;
 
 export function SnapshotContext({ cwd, snapshot, selection, git, whitespace, reveal }: {
@@ -56,21 +58,20 @@ export function SnapshotContext({ cwd, snapshot, selection, git, whitespace, rev
     : state?.status === "unavailable" ? CONTEXT_REASON[state.reason] : null;
   const lines = state?.status === "available" ? state.text.split("\n") : [];
   if (lines.at(-1) === "") lines.pop();
-  return <div ref={panel} className="snapshot-context" data-testid="snapshot-context">
+  return <div ref={panel} className="snapshot-context" data-testid="snapshot-context" data-snapshot={snapshot.snapshotId}>
     <div className="review-toolbar">
-      <strong>{selection.side === "old" ? "이전 면" : "이후 면"} · {selection.startLine}–{selection.endLine}</strong>
-      <span className="muted">원래 snapshot · {snapshot.snapshotId.slice(0, 12)}</span>
+      <strong>{selection.side === "old" ? t("conversation.old") : t("conversation.new")} {lineName(selection.startLine, selection.endLine)}</strong>
       <button type="button" className="button" disabled={info?.status !== "complete" ||
         selection.endLine - selection.startLine + 1 + (padding + 10) * 2 > 200}
-        onClick={() => setPadding((value) => value + 10)}>앞뒤 10행 더 보기</button>
+        onClick={() => setPadding((value) => value + 10)}>{t("conversation.moreLines")}</button>
     </div>
-    {info === undefined && <p>원문 미제공 · 과거 patch를 현재 파일로 채우지 않습니다.</p>}
-    {info?.status === "complete" && info.lineCount === 0 && <p>이 면에는 파일 행이 없습니다.</p>}
-    {reason && <p role="status">원문을 더 불러올 수 없음: {reason}</p>}
+    {info === undefined && <p>{t("conversation.aroundUnreadable")}</p>}
+    {info?.status === "complete" && info.lineCount === 0 && <p>{t("conversation.noLinesHere")}</p>}
+    {reason && <p role="status">{t("conversation.aroundUnreadableBecause", { reason })}</p>}
     {error && <p role="alert">{error}</p>}
-    {info?.status === "complete" && info.lineCount > 0 && state === null && !error && <p>원래 문맥을 읽는 중…</p>}
+    {info?.status === "complete" && info.lineCount > 0 && state === null && !error && <p>{t("conversation.readingAround")}</p>}
     {state?.status === "available" && <>
-      {!state.current && <p role="status">선택 후 변경됨 · 원래 코드를 유지합니다.</p>}
+      {!state.current && <p role="status">{t("conversation.changedThenCode")}</p>}
       <pre>{lines.map((text, index) => {
         const line = state.startLine + index;
         return <div key={line} data-context-line={line} data-selected={line >= selection.startLine && line <= selection.endLine}>

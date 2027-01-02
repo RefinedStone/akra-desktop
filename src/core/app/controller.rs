@@ -1,24 +1,18 @@
 mod state;
 
 use self::state::AppState;
-use super::conversation_preferences::ConversationPreferenceFeatureReducer;
 use super::conversation_turn_reducer::{
     ConversationLoadAdmission, ConversationTurnFeatureReducer, LoadedConversationStreamIdentity,
     StopEffectIntent,
 };
-use super::github_review_reducer::{GithubReviewFeatureReducer, GithubReviewPollingSetupAdmission};
-use super::planning_reducer::{ManualPromptCompletionDisposition, PlanningFeatureReducer};
-use super::read_model_reducer::ReadModelFeatureReducer;
+use super::planning_reducer::PlanningFeatureReducer;
 use super::session_reducer::{SessionCatalogLoadReduction, SessionFeatureReducer};
-use super::startup_reducer::StartupFeatureReducer;
 use super::{
     AppCommand, AppEvent, AppSnapshot, ApprovalDecisionAdmission, ConversationLoadCorrelation,
-    CoreEffect, CoreEffectCompletion, CoreInput, ParallelModeProjection,
-    PlanningEditorMutationRequest, PlanningWorkspaceOperationAdmission,
-    PlanningWorkspaceOperationIntent, PlanningWorkspaceOperationKind,
-    RevisionedPlanningParallelProjection, SessionCatalogLoadIntent, SessionRenameAcceptedSnapshot,
-    SessionRenameAdmission, StartupCheckCorrelation, StopRequestAdmission, StopRequestAttempt,
-    TurnSteerAdmission, TurnStreamEvent, TurnSubmissionAdmission, TurnSubmissionCorrelation,
+    CoreEffect, CoreEffectCompletion, CoreInput, PlanningWorkspaceOperationAdmission,
+    PlanningWorkspaceResetIntent, SessionCatalogLoadIntent, SessionRenameAcceptedSnapshot,
+    SessionRenameAdmission, StopRequestAdmission, StopRequestAttempt, TurnSteerAdmission,
+    TurnStreamEvent, TurnSubmissionAdmission, TurnSubmissionCorrelation,
 };
 #[cfg(test)]
 use super::{
@@ -39,13 +33,9 @@ pub struct CoreDispatchOutcome {
 #[derive(Debug, Clone)]
 pub(in crate::core) struct CoreController {
     state: AppState,
-    startup: StartupFeatureReducer,
     session_feature: SessionFeatureReducer,
     conversation_turn: ConversationTurnFeatureReducer,
-    read_models: ReadModelFeatureReducer,
     planning: PlanningFeatureReducer,
-    github_review: GithubReviewFeatureReducer,
-    conversation_preferences: ConversationPreferenceFeatureReducer,
 }
 
 impl CoreController {
@@ -59,13 +49,9 @@ impl CoreController {
         conversation_turn.set_turn_concurrency(policy);
         Self {
             state: AppState::new(),
-            startup: StartupFeatureReducer::new(),
             session_feature: SessionFeatureReducer::new(),
             conversation_turn,
-            read_models: ReadModelFeatureReducer::new(),
             planning: PlanningFeatureReducer::new(),
-            github_review: GithubReviewFeatureReducer::new(),
-            conversation_preferences: ConversationPreferenceFeatureReducer::new(),
         }
     }
 
@@ -73,22 +59,35 @@ impl CoreController {
         self.state.snapshot()
     }
 
+    /// Read the correlation owner; the journal must not infer it from an unrelated last record.
+    pub(in crate::core) fn effect_operation(&self, effect: &CoreEffect) -> Option<(i64, String)> {
+        match effect {
+            CoreEffect::PrepareManualPrompt(request) => {
+                let addressed = self
+                    .planning
+                    .addressed_thread_prompt(&request.correlation)?;
+                Some((addressed.op_id?, addressed.thread_id))
+            }
+            CoreEffect::SubmitTurn {
+                correlation,
+                request,
+            } => Some((
+                self.conversation_turn.operation_of_turn(*correlation)?,
+                request.thread_id.clone().unwrap_or_default(),
+            )),
+            CoreEffect::SteerTurn {
+                correlation,
+                request,
+            } => Some((
+                self.conversation_turn.operation_of_steer(*correlation)?,
+                request.thread_id.clone(),
+            )),
+            _ => None,
+        }
+    }
+
     fn shared_snapshot(&self) -> Arc<AppSnapshot> {
         self.state.shared_snapshot()
-    }
-
-    pub(in crate::core) fn revisioned_planning_parallel_projection(
-        &self,
-    ) -> RevisionedPlanningParallelProjection {
-        self.state.revisioned_planning_parallel_projection()
-    }
-
-    /// core 의 다음 시계 일(`Tick` 이 할 일)의 마감 시각이다 (plan 19 Q3-4). 지금은 GitHub 리뷰 폴링뿐이다.
-    pub(in crate::core) fn next_deadline(
-        &self,
-        now: std::time::Instant,
-    ) -> Option<std::time::Instant> {
-        self.github_review.next_deadline(now)
     }
 
     /// 호스트가 다음에 할 턴 뒤 일이다 (plan 19 Q2-2, Q2-3). 스냅샷을 복사하지 않는다.
@@ -128,20 +127,6 @@ impl CoreController {
             }
     }
 
-    /// 시작 점검이 성공해 계속할 수 있으면 그 작업 공간이다 (plan 18 K2-6). 전체 스냅샷을 복사하지 않는다.
-    pub(in crate::core) fn startup_ready_workspace(&self) -> Option<String> {
-        match &self.state.shared_snapshot().startup {
-            super::StartupSnapshot::Ready(ready) if ready.can_continue => {
-                Some(ready.workspace_path.clone())
-            }
-            _ => None,
-        }
-    }
-
-    pub(in crate::core) fn parallel_mode_projection(&self) -> ParallelModeProjection {
-        self.state.parallel_mode_projection()
-    }
-
     /// core 에 끝나지 않은 일이 있다 (plan 18 K3-5). 어느 thread 의 턴·승인·자동 후속·평가, 또는 planning 작업이다.
     /// 커널을 내려도 되는지 볼 때 쓴다. 스냅샷을 복사하지 않는다.
     pub(in crate::core) fn has_remaining_work(&self) -> bool {
@@ -149,6 +134,11 @@ impl CoreController {
             || self.planning.has_work_in_flight()
             || self.session_feature.has_active_rename()
             || self.session_feature.has_thread_lookups()
+    }
+
+    /// Execution projection only. The repository owner supplies it before reducing an input.
+    pub(in crate::core) fn observe_parallel_mode(&mut self, enabled: bool) {
+        self.planning.set_host_parallel_mode(enabled);
     }
 
     pub(in crate::core) fn handle_input(&mut self, input: CoreInput) -> CoreDispatchOutcome {
@@ -337,16 +327,6 @@ impl CoreController {
                 effects: Vec::new(),
                 snapshot: self.shared_snapshot(),
             },
-            CoreInput::Command(AppCommand::RunStartupChecks {
-                workspace_directory,
-            }) => {
-                let correlation = self.startup.begin(workspace_directory);
-                self.state.mark_startup_loading();
-                self.startup_changed_outcome(
-                    correlation.clone(),
-                    vec![CoreEffect::RunStartupChecks { correlation }],
-                )
-            }
             CoreInput::Command(AppCommand::LoadSessionCatalog(intent)) => {
                 self.admit_session_catalog_load(intent)
             }
@@ -393,58 +373,6 @@ impl CoreController {
                 }
                 outcome
             }
-            CoreInput::Command(AppCommand::LoadParallelPeekConversation { thread_id }) => {
-                let correlation = self.read_models.begin_parallel_peek_load(thread_id);
-                CoreDispatchOutcome {
-                    events: Vec::new(),
-                    effects: vec![CoreEffect::LoadParallelPeekConversation { correlation }],
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::Command(AppCommand::LoadReviewCenter {
-                workspace_directory,
-                active_thread_id,
-            }) => {
-                let correlation = self
-                    .read_models
-                    .begin_review_center_load(workspace_directory, active_thread_id);
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::ReviewCenterLoadStarted {
-                        correlation: correlation.clone(),
-                    }],
-                    effects: vec![CoreEffect::LoadReviewCenter { correlation }],
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::Command(AppCommand::LoadQueueAuthority {
-                workspace_directory,
-                active_thread_id,
-            }) => {
-                let correlation = self
-                    .read_models
-                    .begin_queue_authority_load(workspace_directory, active_thread_id);
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::QueueAuthorityLoadStarted {
-                        correlation: correlation.clone(),
-                    }],
-                    effects: vec![CoreEffect::LoadQueueAuthority { correlation }],
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::Command(AppCommand::LoadDirectionsMaintenance {
-                workspace_directory,
-            }) => {
-                let correlation = self
-                    .read_models
-                    .begin_directions_maintenance_load(workspace_directory);
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::DirectionsMaintenanceLoadStarted {
-                        correlation: correlation.clone(),
-                    }],
-                    effects: vec![CoreEffect::LoadDirectionsMaintenance { correlation }],
-                    snapshot: self.shared_snapshot(),
-                }
-            }
             CoreInput::Command(AppCommand::RefreshPlanningRuntime {
                 workspace_directory,
             }) => {
@@ -462,58 +390,8 @@ impl CoreController {
                     snapshot: self.shared_snapshot(),
                 }
             }
-            CoreInput::Command(AppCommand::ResetPlanningWorkspace(intent)) => self
-                .begin_planning_workspace_operation(PlanningWorkspaceOperationIntent::reset(
-                    intent,
-                )),
-            CoreInput::Command(AppCommand::StageSimplePlanningDraft {
-                workspace_directory,
-            }) => self.begin_planning_workspace_operation(
-                PlanningWorkspaceOperationIntent::stage_simple_draft(workspace_directory),
-            ),
-            CoreInput::Command(AppCommand::StagePlanningEditor {
-                workspace_directory,
-                target,
-            }) => self.begin_planning_workspace_operation(
-                PlanningWorkspaceOperationIntent::stage_editor(workspace_directory, target),
-            ),
-            CoreInput::Command(AppCommand::MutatePlanningEditor {
-                workspace_directory,
-                request,
-            }) => self.begin_planning_editor_mutation(workspace_directory, request),
-            CoreInput::Command(AppCommand::LoadSimplePlanningEditor {
-                workspace_directory,
-                draft_name,
-                source_session,
-            }) => self.begin_planning_workspace_operation(
-                PlanningWorkspaceOperationIntent::load_simple_editor(
-                    workspace_directory,
-                    draft_name,
-                    source_session,
-                ),
-            ),
-            CoreInput::Command(AppCommand::PromoteSimplePlanningDraft {
-                workspace_directory,
-                draft_name,
-                source_session,
-            }) => self.begin_planning_workspace_operation(
-                PlanningWorkspaceOperationIntent::promote_simple_draft(
-                    workspace_directory,
-                    draft_name,
-                    source_session,
-                ),
-            ),
-            CoreInput::Command(AppCommand::SubmitQueueMutation(intent)) => {
-                let Some(correlation) = self.planning.begin_queue_mutation(*intent) else {
-                    return self.unchanged_outcome();
-                };
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::QueueMutationStarted {
-                        correlation: correlation.clone(),
-                    }],
-                    effects: vec![CoreEffect::ExecuteQueueMutation { correlation }],
-                    snapshot: self.shared_snapshot(),
-                }
+            CoreInput::Command(AppCommand::ResetPlanningWorkspace(intent)) => {
+                self.begin_planning_workspace_operation(intent)
             }
             CoreInput::Command(AppCommand::PrepareManualPrompt(intent)) => {
                 let reduction = self.planning.begin_manual_prompt_preparation(*intent);
@@ -533,21 +411,6 @@ impl CoreController {
             CoreInput::Command(AppCommand::SubmitThreadPrompt(submission)) => {
                 self.begin_thread_prompt(*submission, false)
             }
-            CoreInput::Command(AppCommand::SetParallelModeEnabled(enabled)) => {
-                self.planning.set_host_parallel_mode(enabled);
-                self.unchanged_outcome()
-            }
-            CoreInput::Command(AppCommand::CancelManualPromptPreparation) => {
-                let Some(correlation) = self.planning.cancel_manual_prompt_preparation() else {
-                    return self.unchanged_outcome();
-                };
-                CoreDispatchOutcome {
-                    events: Vec::new(),
-                    effects: vec![CoreEffect::CancelManualPromptPreparation { correlation }],
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::Command(AppCommand::CreateGatewayConversation) => self.unchanged_outcome(),
             CoreInput::Command(AppCommand::SubmitTurn(request)) => {
                 let admission = self.conversation_turn.admit_turn_submission(&request);
                 let effects = match &admission {
@@ -625,29 +488,12 @@ impl CoreController {
                     snapshot: self.shared_snapshot(),
                 }
             }
-            CoreInput::Command(AppCommand::PersistConversationPreferences(request)) => {
-                let effects = self
-                    .conversation_preferences
-                    .enqueue(*request)
-                    .into_iter()
-                    .map(|correlation| CoreEffect::PersistConversationPreferences { correlation })
-                    .collect();
-                CoreDispatchOutcome {
-                    events: Vec::new(),
-                    effects,
-                    snapshot: self.shared_snapshot(),
-                }
-            }
             CoreInput::Command(AppCommand::SetAutoFollowMaxTurns { value }) => {
                 self.conversation_turn.set_auto_follow_max_turns(value);
                 self.unchanged_outcome()
             }
             CoreInput::Command(AppCommand::PausePostTurnContinuation) => {
                 self.conversation_turn.pause_post_turn_continuation();
-                self.unchanged_outcome()
-            }
-            CoreInput::Command(AppCommand::SetParallelPostTurnRearm { rearmed }) => {
-                self.conversation_turn.set_parallel_post_turn_rearm(rearmed);
                 self.unchanged_outcome()
             }
             CoreInput::Command(AppCommand::ResolvePostTurnContinuation {
@@ -690,43 +536,7 @@ impl CoreController {
             CoreInput::Command(AppCommand::RestoreQueuedThreadPrompts(prompts)) => {
                 self.restore_queued_thread_prompts(prompts)
             }
-            CoreInput::Command(AppCommand::SetupGithubReviewPolling(request)) => {
-                let GithubReviewPollingSetupAdmission::Started { correlation } =
-                    self.github_review.begin_setup(request.clone())
-                else {
-                    return self.unchanged_outcome();
-                };
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::GithubReviewPollingSetupStarted {
-                        correlation: correlation.clone(),
-                    }],
-                    effects: vec![CoreEffect::SetupGithubReviewPolling {
-                        correlation,
-                        request,
-                    }],
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::Tick { now } => {
-                let Some(admission) = self.github_review.tick(now) else {
-                    return self.unchanged_outcome();
-                };
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::GithubReviewPollStarted {
-                        correlation: admission.correlation.clone(),
-                    }],
-                    effects: vec![CoreEffect::PollGithubReview {
-                        setup_correlation: admission.setup_correlation,
-                        correlation: admission.correlation,
-                        previous_state: admission.previous_state,
-                    }],
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::Command(AppCommand::SetConversationTurnOptions(turn_options)) => {
-                self.conversation_turn.set_turn_options(turn_options);
-                self.unchanged_outcome()
-            }
+            CoreInput::Tick => self.unchanged_outcome(),
             CoreInput::Command(AppCommand::SubmitAutoFollowTurn(submission)) => {
                 self.submit_auto_follow_turn(*submission)
             }
@@ -760,34 +570,6 @@ impl CoreController {
                     }
                     None => self.unchanged_outcome(),
                 }
-            }
-            CoreInput::EffectCompleted(CoreEffectCompletion::StartupChecksLoaded {
-                correlation,
-                result,
-            }) => {
-                if !self.startup.accept(&correlation) {
-                    return self.unchanged_outcome();
-                }
-                // 시작 점검이 끝나면 core 가 세션 목록 첫 페이지를 이어서 읽는다 (plan 18 K1-3).
-                // 이전에는 TUI 가 Ready 투영을 보고 같은 명령을 다시 보냈다.
-                let session_catalog_intent = match &result {
-                    Ok(ready) if ready.can_continue => {
-                        Some(SessionCatalogLoadIntent::ensure_loaded(
-                            super::SESSION_CATALOG_PAGE_SIZE,
-                            ready.workspace_path.clone(),
-                        ))
-                    }
-                    Ok(_) | Err(_) => None,
-                };
-                self.state.apply_startup_result(result);
-                let mut outcome = self.startup_changed_outcome(correlation, Vec::new());
-                if let Some(intent) = session_catalog_intent {
-                    let catalog = self.admit_session_catalog_load(intent);
-                    outcome.events.extend(catalog.events);
-                    outcome.effects.extend(catalog.effects);
-                    outcome.snapshot = catalog.snapshot;
-                }
-                outcome
             }
             CoreInput::EffectCompleted(CoreEffectCompletion::SessionCatalogLoaded {
                 correlation,
@@ -883,73 +665,6 @@ impl CoreController {
                     stop_effects_from_intents(reduction.stop_effects),
                 )
             }
-            CoreInput::EffectCompleted(CoreEffectCompletion::ParallelPeekConversationLoaded {
-                correlation,
-                result,
-            }) => {
-                if !self.read_models.accept_parallel_peek_load(&correlation) {
-                    return self.unchanged_outcome();
-                }
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::ParallelPeekConversationLoaded {
-                        correlation,
-                        result,
-                    }],
-                    effects: Vec::new(),
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::EffectCompleted(CoreEffectCompletion::ReviewCenterLoaded {
-                correlation,
-                snapshot,
-            }) => {
-                if !self.read_models.accept_review_center_load(&correlation) {
-                    return self.unchanged_outcome();
-                }
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::ReviewCenterLoaded {
-                        correlation,
-                        snapshot,
-                    }],
-                    effects: Vec::new(),
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::EffectCompleted(CoreEffectCompletion::QueueAuthorityLoaded {
-                correlation,
-                result,
-            }) => {
-                if !self.read_models.accept_queue_authority_load(&correlation) {
-                    return self.unchanged_outcome();
-                }
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::QueueAuthorityLoaded {
-                        correlation,
-                        result,
-                    }],
-                    effects: Vec::new(),
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::EffectCompleted(CoreEffectCompletion::DirectionsMaintenanceLoaded {
-                correlation,
-                result,
-            }) => {
-                if !self
-                    .read_models
-                    .accept_directions_maintenance_load(&correlation)
-                {
-                    return self.unchanged_outcome();
-                }
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::DirectionsMaintenanceLoaded {
-                        correlation,
-                        result,
-                    }],
-                    effects: Vec::new(),
-                    snapshot: self.shared_snapshot(),
-                }
-            }
             CoreInput::EffectCompleted(CoreEffectCompletion::PlanningRuntimeLoaded {
                 correlation,
                 result,
@@ -981,218 +696,22 @@ impl CoreController {
                 correlation,
                 result,
             }) => {
-                if !matches!(
-                    &correlation.operation,
-                    PlanningWorkspaceOperationKind::Reset { .. }
-                ) || !self.planning.accept_workspace_operation(&correlation)
-                {
+                if !self.planning.accept_workspace_operation(&correlation) {
                     return self.unchanged_outcome();
                 }
                 let result = result.and_then(|snapshot| {
-                    if correlation.reset_target() == Some(snapshot.target) {
+                    if correlation.target == snapshot.target {
                         Ok(snapshot)
                     } else {
                         Err(format!(
                             "planning workspace reset completion target mismatch: expected {}, received {}",
-                            correlation
-                                .reset_target()
-                                .map(|target| target.label())
-                                .unwrap_or("non-reset operation"),
+                            correlation.target.label(),
                             snapshot.target.label(),
                         ))
                     }
                 });
                 CoreDispatchOutcome {
                     events: vec![AppEvent::PlanningWorkspaceResetCompleted {
-                        correlation,
-                        result,
-                    }],
-                    effects: Vec::new(),
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::EffectCompleted(CoreEffectCompletion::PlanningSimpleDraftStaged {
-                correlation,
-                result,
-            }) => {
-                if !matches!(
-                    &correlation.operation,
-                    PlanningWorkspaceOperationKind::StageSimpleDraft
-                ) || !self.planning.accept_workspace_operation(&correlation)
-                {
-                    return self.unchanged_outcome();
-                }
-                let result = result.and_then(|snapshot| {
-                    let expected = correlation
-                        .editor_session_identity(snapshot.session_identity.draft_name.clone());
-                    if matches!(
-                        &correlation.operation,
-                        PlanningWorkspaceOperationKind::StageSimpleDraft
-                    ) && !snapshot.session_identity.draft_name.is_empty()
-                        && snapshot.session_identity == expected
-                    {
-                        Ok(snapshot)
-                    } else {
-                        Err("planning simple draft stage completion identity mismatch".to_string())
-                    }
-                });
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::PlanningSimpleDraftStaged {
-                        correlation,
-                        result,
-                    }],
-                    effects: Vec::new(),
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::EffectCompleted(CoreEffectCompletion::PlanningEditorStaged {
-                correlation,
-                result,
-            }) => {
-                let Some(expected_target) = correlation.editor_stage_target() else {
-                    return self.unchanged_outcome();
-                };
-                if let Ok(snapshot) = &result {
-                    let draft_name = snapshot.session.session_identity.draft_name.as_str();
-                    let expected_session =
-                        correlation.editor_session_identity(draft_name.to_string());
-                    if draft_name.trim().is_empty()
-                        || &snapshot.target != expected_target
-                        || snapshot.session.session_identity != expected_session
-                    {
-                        return self.unchanged_outcome();
-                    }
-                }
-                if !self.planning.accept_workspace_operation(&correlation) {
-                    return self.unchanged_outcome();
-                }
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::PlanningEditorStaged {
-                        correlation,
-                        result,
-                    }],
-                    effects: Vec::new(),
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::EffectCompleted(CoreEffectCompletion::PlanningEditorMutationCompleted {
-                correlation,
-                result,
-            }) => {
-                let Some(expected_identity) = correlation.editor_mutation_identity().cloned()
-                else {
-                    return self.unchanged_outcome();
-                };
-                if !self.planning.accept_workspace_operation(&correlation) {
-                    return self.unchanged_outcome();
-                }
-                let result = result.and_then(|result| {
-                    if result.identity() == &expected_identity
-                        && result.action() == expected_identity.action
-                        && !result.draft_name().trim().is_empty()
-                        && result.draft_name() == expected_identity.draft_name
-                    {
-                        Ok(result)
-                    } else {
-                        Err("planning editor mutation completion identity mismatch".to_string())
-                    }
-                });
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::PlanningEditorMutationCompleted {
-                        correlation,
-                        result,
-                    }],
-                    effects: Vec::new(),
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::EffectCompleted(CoreEffectCompletion::PlanningSimpleEditorLoaded {
-                correlation,
-                result,
-            }) => {
-                if !matches!(
-                    &correlation.operation,
-                    PlanningWorkspaceOperationKind::LoadSimpleEditor { .. }
-                ) || !self.planning.accept_workspace_operation(&correlation)
-                {
-                    return self.unchanged_outcome();
-                }
-                let result = result.and_then(|snapshot| {
-                    let expected_draft = correlation.draft_name().unwrap_or_default();
-                    let expected = correlation.editor_session_identity(expected_draft.to_string());
-                    let source_matches = correlation.source_session().is_some_and(|source| {
-                        source.workspace_directory == correlation.workspace_directory
-                            && source.draft_name == expected_draft
-                    });
-                    if matches!(
-                        &correlation.operation,
-                        PlanningWorkspaceOperationKind::LoadSimpleEditor { .. }
-                    ) && source_matches
-                        && snapshot.session_identity == expected
-                    {
-                        Ok(snapshot)
-                    } else {
-                        Err("planning simple editor completion identity mismatch".to_string())
-                    }
-                });
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::PlanningSimpleEditorLoaded {
-                        correlation,
-                        result,
-                    }],
-                    effects: Vec::new(),
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::EffectCompleted(CoreEffectCompletion::PlanningSimpleDraftPromoted {
-                correlation,
-                result,
-            }) => {
-                if !matches!(
-                    &correlation.operation,
-                    PlanningWorkspaceOperationKind::PromoteSimpleDraft { .. }
-                ) || !self.planning.accept_workspace_operation(&correlation)
-                {
-                    return self.unchanged_outcome();
-                }
-                let result = result.and_then(|snapshot| {
-                    let expected_draft = correlation.draft_name().unwrap_or_default();
-                    let source_matches = correlation.source_session().is_some_and(|source| {
-                        source.workspace_directory == correlation.workspace_directory
-                            && source.draft_name == expected_draft
-                    });
-                    if matches!(
-                        &correlation.operation,
-                        PlanningWorkspaceOperationKind::PromoteSimpleDraft { .. }
-                    ) && source_matches
-                        && snapshot.draft_name == expected_draft
-                    {
-                        Ok(snapshot)
-                    } else {
-                        Err(
-                            "planning simple draft promotion completion identity mismatch"
-                                .to_string(),
-                        )
-                    }
-                });
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::PlanningSimpleDraftPromoted {
-                        correlation,
-                        result,
-                    }],
-                    effects: Vec::new(),
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::EffectCompleted(CoreEffectCompletion::QueueMutationCompleted {
-                correlation,
-                result,
-            }) => {
-                if !self.planning.complete_queue_mutation(&correlation) {
-                    return self.unchanged_outcome();
-                }
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::QueueMutationCompleted {
                         correlation,
                         result,
                     }],
@@ -1301,86 +820,21 @@ impl CoreController {
                     snapshot: self.shared_snapshot(),
                 }
             }
-            CoreInput::EffectCompleted(
-                CoreEffectCompletion::ConversationPreferencesPersisted {
-                    correlation,
-                    result,
-                },
-            ) => {
-                let Some(settlement) = self.conversation_preferences.complete(&correlation) else {
-                    return self.unchanged_outcome();
-                };
-                let effects = settlement
-                    .next
-                    .into_iter()
-                    .map(|correlation| CoreEffect::PersistConversationPreferences { correlation })
-                    .collect();
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::ConversationPreferencesPersisted {
-                        correlation,
-                        result,
-                    }],
-                    effects,
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::EffectCompleted(
-                CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                    correlation,
-                    result,
-                },
-            ) => {
-                let Some(result) = self.github_review.complete_setup(&correlation, result) else {
-                    return self.unchanged_outcome();
-                };
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::GithubReviewPollingSetupCompleted {
-                        correlation,
-                        result,
-                    }],
-                    effects: Vec::new(),
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::EffectCompleted(CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation,
-                result,
-            }) => {
-                let Some(result) = self.github_review.complete_poll(&correlation, result) else {
-                    return self.unchanged_outcome();
-                };
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::GithubReviewPollCompleted {
-                        correlation,
-                        result,
-                    }],
-                    effects: Vec::new(),
-                    snapshot: self.shared_snapshot(),
-                }
-            }
             CoreInput::EffectCompleted(CoreEffectCompletion::ManualPromptPrepared(result)) => {
                 let addressed = self.planning.addressed_thread_prompt(result.correlation());
-                let Some(disposition) = self
+                if !self
                     .planning
                     .complete_manual_prompt_preparation(result.correlation())
-                else {
-                    return CoreDispatchOutcome {
-                        events: Vec::new(),
-                        effects: Vec::new(),
-                        snapshot: self.shared_snapshot(),
-                    };
-                };
-                if let Some(addressed) = addressed {
-                    return self.submit_prepared_thread_prompt(addressed, *result, disposition);
+                {
+                    return self.unchanged_outcome();
                 }
-                let snapshot = self.shared_snapshot();
+                if let Some(addressed) = addressed {
+                    return self.submit_prepared_thread_prompt(addressed, *result);
+                }
                 CoreDispatchOutcome {
-                    events: (disposition == ManualPromptCompletionDisposition::Publish)
-                        .then_some(AppEvent::ManualPromptPrepared(result))
-                        .into_iter()
-                        .collect(),
+                    events: vec![AppEvent::ManualPromptPrepared(result)],
                     effects: Vec::new(),
-                    snapshot,
+                    snapshot: self.shared_snapshot(),
                 }
             }
             CoreInput::EffectCompleted(CoreEffectCompletion::PostTurnEvaluationCompleted {
@@ -1561,85 +1015,13 @@ impl CoreController {
 
     fn begin_planning_workspace_operation(
         &mut self,
-        intent: PlanningWorkspaceOperationIntent,
+        intent: PlanningWorkspaceResetIntent,
     ) -> CoreDispatchOutcome {
-        if intent
-            .operation
-            .source_session()
-            .is_some_and(|source_session| {
-                source_session.workspace_directory != intent.workspace_directory
-                    || intent.operation.draft_name() != Some(source_session.draft_name.as_str())
-            })
-        {
-            return self.unchanged_outcome();
-        }
         let admission = self.planning.begin_workspace_operation(intent);
         let effects = match &admission {
             PlanningWorkspaceOperationAdmission::Started { correlation } => {
-                let effect = match &correlation.operation {
-                    PlanningWorkspaceOperationKind::Reset { .. } => {
-                        CoreEffect::ResetPlanningWorkspace {
-                            correlation: correlation.clone(),
-                        }
-                    }
-                    PlanningWorkspaceOperationKind::StageSimpleDraft => {
-                        CoreEffect::StageSimplePlanningDraft {
-                            correlation: correlation.clone(),
-                        }
-                    }
-                    PlanningWorkspaceOperationKind::StageEditor { .. } => {
-                        CoreEffect::StagePlanningEditor {
-                            correlation: correlation.clone(),
-                        }
-                    }
-                    PlanningWorkspaceOperationKind::MutateEditor { .. } => {
-                        unreachable!("editor mutations carry a redacted effect payload")
-                    }
-                    PlanningWorkspaceOperationKind::LoadSimpleEditor { .. } => {
-                        CoreEffect::LoadSimplePlanningEditor {
-                            correlation: correlation.clone(),
-                        }
-                    }
-                    PlanningWorkspaceOperationKind::PromoteSimpleDraft { .. } => {
-                        CoreEffect::PromoteSimplePlanningDraft {
-                            correlation: correlation.clone(),
-                        }
-                    }
-                };
-                vec![effect]
-            }
-            PlanningWorkspaceOperationAdmission::Coalesced { .. }
-            | PlanningWorkspaceOperationAdmission::Busy { .. } => Vec::new(),
-        };
-        CoreDispatchOutcome {
-            events: vec![AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                admission,
-            )],
-            effects,
-            snapshot: self.shared_snapshot(),
-        }
-    }
-
-    fn begin_planning_editor_mutation(
-        &mut self,
-        workspace_directory: String,
-        request: Box<PlanningEditorMutationRequest>,
-    ) -> CoreDispatchOutcome {
-        let identity = &request.identity;
-        if identity.draft_name.trim().is_empty()
-            || identity.source_session.workspace_directory != workspace_directory
-            || identity.source_session.draft_name != identity.draft_name
-        {
-            return self.unchanged_outcome();
-        }
-        let admission = self.planning.begin_workspace_operation(
-            PlanningWorkspaceOperationIntent::mutate_editor(workspace_directory, identity.clone()),
-        );
-        let effects = match &admission {
-            PlanningWorkspaceOperationAdmission::Started { correlation } => {
-                vec![CoreEffect::MutatePlanningEditor {
+                vec![CoreEffect::ResetPlanningWorkspace {
                     correlation: correlation.clone(),
-                    request,
                 }]
             }
             PlanningWorkspaceOperationAdmission::Coalesced { .. }
@@ -2001,11 +1383,10 @@ impl CoreController {
         &mut self,
         addressed: super::planning_reducer::AddressedThreadPrompt,
         result: crate::domain::planning::ManualPromptOutcome,
-        disposition: ManualPromptCompletionDisposition,
     ) -> CoreDispatchOutcome {
         let super::planning_reducer::AddressedThreadPrompt { thread_id, op_id } = addressed;
         let workspace_directory = result.correlation().workspace_directory.clone();
-        let (outcome, effects, record) = match prepared_thread_prompt_handoff(result, disposition) {
+        let (outcome, effects, record) = match prepared_thread_prompt_handoff(result) {
             Ok((handoff, task_id)) => self.submit_thread_prompt_handoff(
                 super::planning_reducer::QueuedThreadPrompt {
                     thread_id: thread_id.clone(),
@@ -2413,20 +1794,6 @@ impl CoreController {
         correlation
     }
 
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn test_post_turn_evaluation_is_in_flight(
-        &self,
-        thread_id: &str,
-        completed_turn_id: &str,
-    ) -> bool {
-        self.conversation_turn
-            .active_post_turn_evaluation_correlation()
-            .is_some_and(|active| {
-                active.thread_id == thread_id && active.completed_turn_id == completed_turn_id
-            })
-    }
-
     fn unchanged_outcome(&self) -> CoreDispatchOutcome {
         CoreDispatchOutcome {
             events: Vec::new(),
@@ -2451,22 +1818,6 @@ impl CoreController {
             outcome.snapshot = self.shared_snapshot();
         }
         outcome
-    }
-
-    fn startup_changed_outcome(
-        &self,
-        correlation: StartupCheckCorrelation,
-        effects: Vec<CoreEffect>,
-    ) -> CoreDispatchOutcome {
-        let snapshot = self.shared_snapshot();
-        CoreDispatchOutcome {
-            events: vec![AppEvent::StartupChanged {
-                correlation,
-                snapshot: snapshot.startup.clone(),
-            }],
-            effects,
-            snapshot,
-        }
     }
 
     fn session_catalog_changed_outcome(&self, effects: Vec<CoreEffect>) -> CoreDispatchOutcome {
@@ -2608,7 +1959,6 @@ fn post_turn_route(resolution: super::PostTurnRouteResolution) -> kernel_event::
 
 fn prepared_thread_prompt_handoff(
     result: crate::domain::planning::ManualPromptOutcome,
-    disposition: ManualPromptCompletionDisposition,
 ) -> Result<
     (
         crate::domain::planning::ManualPromptMainSessionHandoff,
@@ -2619,9 +1969,6 @@ fn prepared_thread_prompt_handoff(
     use super::{ManualPromptHandoff, ThreadPromptPreparationFailure as Failure};
     use crate::domain::planning::ManualPromptOutcome;
 
-    if disposition == ManualPromptCompletionDisposition::SuppressCancelled {
-        return Err(Failure::Cancelled);
-    }
     match result {
         ManualPromptOutcome::PromptReady {
             transcript_text,
@@ -2664,55 +2011,35 @@ mod tests {
     use crate::application::service::planning::PlanningRuntimeProjection;
     use crate::core::app::{
         ApprovalAuthorityPhase, ApprovalReviewPersistenceCorrelation, AutoFollowPhase,
-        ConversationPreferencePersistenceRequest, ConversationPreferenceThreadTarget,
         ConversationReadySnapshot, ConversationSnapshot, CorePromptOrigin,
-        DirectionsMaintenanceDirectionSnapshot, DirectionsMaintenanceLoadCorrelation,
-        DirectionsMaintenanceSummarySnapshot, DirectionsSupportingFileStatus,
-        GithubReviewPollCorrelation, GithubReviewPollingSetupCorrelation,
-        GithubReviewPollingSetupMode, GithubReviewPollingSetupRequest,
-        GithubReviewPollingSetupResult, ManualPromptPreparationAdmission,
-        ManualPromptPreparationIntent, ParallelPeekLoadCorrelation, PlanningDoctorSnapshot,
-        PlanningEditorFileSnapshot, PlanningEditorMutationAction, PlanningEditorMutationIdentity,
-        PlanningEditorMutationRequest, PlanningEditorMutationResult, PlanningEditorMutationTarget,
-        PlanningEditorSessionIdentity, PlanningEditorSessionSnapshot, PlanningEditorStageSnapshot,
-        PlanningEditorStageTarget, PlanningRuntimeRefreshCorrelation,
-        PlanningRuntimeRefreshSnapshot, PlanningSimpleDraftPromotionSnapshot,
-        PlanningSimpleDraftStageSnapshot, PlanningWorkspaceOperationCorrelation,
+        ManualPromptPreparationAdmission, ManualPromptPreparationIntent, PlanningDoctorSnapshot,
+        PlanningRuntimeRefreshCorrelation, PlanningRuntimeRefreshSnapshot,
         PlanningWorkspaceResetIntent, PlanningWorkspaceResetSnapshot, PlanningWorkspaceResetTarget,
-        QueueAuthorityLoadCorrelation, QueueAuthorityLoadError, QueueAuthoritySnapshot,
-        QueueMutationCommitSnapshot, QueueMutationCorrelation, QueueMutationIntent,
-        QueueMutationKind, QueueMutationResult, QueueMutationTarget, ReviewCenterLoadCorrelation,
-        ReviewCenterSnapshot, SessionCatalogLoadCorrelation, SessionCatalogReadySnapshot,
-        SessionCatalogSnapshot, TurnSubmissionRequest,
+        SessionCatalogLoadCorrelation, SessionCatalogReadySnapshot, SessionCatalogSnapshot,
+        TurnSubmissionRequest,
     };
     use crate::core::app::{
-        PostTurnAuthoritySnapshot, PostTurnRouteResolution, StartupAttachmentSnapshot,
-        StartupDiagnosticSnapshot, StartupReadySnapshot, StartupSnapshot, TurnStreamEvent,
-        TurnStreamSnapshot, TurnStreamTerminalSnapshot, TurnStreamUpdate,
+        PostTurnAuthoritySnapshot, PostTurnRouteResolution, TurnStreamEvent, TurnStreamSnapshot,
+        TurnStreamTerminalSnapshot, TurnStreamUpdate,
     };
     use crate::domain::conversation::{
         ConversationApprovalDecision, ConversationApprovalRequest,
         ConversationApprovalRequestIdentity, ConversationApprovalRequestKind,
         ConversationApprovalResolution, ConversationApprovalReview,
         ConversationApprovalReviewStatus, ConversationMessage, ConversationMessageKind,
-        ConversationReasoningEffort, ConversationSnapshot as DomainConversationSnapshot,
-        ConversationTurnOptions, ConversationTurnSteerRequest,
+        ConversationSnapshot as DomainConversationSnapshot, ConversationTurnSteerRequest,
     };
     use crate::domain::conversation_item_lifecycle::{
         ConversationItemKind, ConversationItemLifecycleConsistency,
         ConversationItemLifecycleObservation, ConversationItemLifecyclePhase,
         ConversationItemLifecycleSource, ConversationItemOutcome,
     };
-    use crate::domain::github_review::{
-        GithubPullRequestActivitySnapshot, GithubPullRequestPollResult, GithubPullRequestPollState,
-        GithubPullRequestTarget,
-    };
     use crate::domain::parallel_mode::{ParallelModeReadinessSnapshot, ParallelModeReadinessState};
     use crate::domain::planning::{
         ManualPromptCorrelation, ManualPromptOutcome, ManualPromptRequest,
         PlanningWorkerPanelState, PlanningWorkerStatus, PostTurnContext, PostTurnContinuationGate,
         PostTurnContinuationPermit, PostTurnRequest, QueueIdlePolicy, RESULT_OUTPUT_FILE_PATH,
-        RuntimeProjection, TaskStatus, TurnSnapshotCapture,
+        RuntimeProjection, TurnSnapshotCapture,
     };
     use crate::domain::recent_sessions::{RecentSessions, SessionRenameRequest};
     use crate::domain::session_summary::SessionSummary;
@@ -2741,23 +2068,6 @@ mod tests {
         }
     }
 
-    fn startup_check_correlation(generation: u64) -> StartupCheckCorrelation {
-        StartupCheckCorrelation::new(generation, "/tmp/workspace")
-    }
-
-    fn startup_check_correlation_for(
-        generation: u64,
-        workspace_directory: &str,
-    ) -> StartupCheckCorrelation {
-        StartupCheckCorrelation::new(generation, workspace_directory)
-    }
-
-    fn run_startup_checks_command(workspace_directory: &str) -> CoreInput {
-        CoreInput::Command(AppCommand::RunStartupChecks {
-            workspace_directory: workspace_directory.to_string(),
-        })
-    }
-
     fn ensure_session_catalog_command(limit: usize, workspace_directory: &str) -> CoreInput {
         CoreInput::Command(AppCommand::LoadSessionCatalog(
             SessionCatalogLoadIntent::ensure_loaded(limit, workspace_directory),
@@ -2783,69 +2093,6 @@ mod tests {
         thread_id: &str,
     ) -> ConversationLoadCorrelation {
         ConversationLoadCorrelation::new(generation, thread_id)
-    }
-
-    fn parallel_peek_load_correlation(
-        generation: u64,
-        thread_id: &str,
-    ) -> ParallelPeekLoadCorrelation {
-        ParallelPeekLoadCorrelation::new(generation, thread_id)
-    }
-
-    fn review_center_load_correlation(
-        generation: u64,
-        workspace_directory: &str,
-        active_thread_id: Option<&str>,
-    ) -> ReviewCenterLoadCorrelation {
-        ReviewCenterLoadCorrelation::new(
-            generation,
-            workspace_directory,
-            active_thread_id.map(str::to_string),
-        )
-    }
-
-    fn empty_review_center_snapshot() -> ReviewCenterSnapshot {
-        ReviewCenterSnapshot {
-            current_thread_reviews: Ok(Vec::new()),
-            pending_inbox: Ok(Vec::new()),
-            recent_history: Ok(Vec::new()),
-        }
-    }
-
-    fn queue_authority_load_correlation(
-        generation: u64,
-        workspace_directory: &str,
-        active_thread_id: Option<&str>,
-    ) -> QueueAuthorityLoadCorrelation {
-        QueueAuthorityLoadCorrelation::new(
-            generation,
-            workspace_directory,
-            active_thread_id.map(str::to_string),
-        )
-    }
-
-    fn directions_maintenance_load_correlation(
-        generation: u64,
-        workspace_directory: &str,
-    ) -> DirectionsMaintenanceLoadCorrelation {
-        DirectionsMaintenanceLoadCorrelation::new(generation, workspace_directory)
-    }
-
-    fn directions_maintenance_summary() -> Box<DirectionsMaintenanceSummarySnapshot> {
-        Box::new(DirectionsMaintenanceSummarySnapshot {
-            directions: vec![DirectionsMaintenanceDirectionSnapshot {
-                id: "direction-1".to_string(),
-                title: "Direction 1".to_string(),
-                detail_doc_path: Some("docs/direction-1.md".to_string()),
-                detail_doc_status: DirectionsSupportingFileStatus::Ready,
-            }],
-            missing_detail_doc_count: 0,
-            broken_detail_doc_count: 0,
-            queue_idle_policy: QueueIdlePolicy::ReviewAndEnqueue,
-            queue_idle_prompt_path: Some("prompts/review.md".to_string()),
-            queue_idle_prompt_status: DirectionsSupportingFileStatus::Ready,
-            parse_error: None,
-        })
     }
 
     fn planning_runtime_refresh_correlation(
@@ -2905,105 +2152,12 @@ mod tests {
         }
     }
 
-    fn empty_queue_authority_snapshot() -> QueueAuthoritySnapshot {
-        QueueAuthoritySnapshot {
-            runtime_projection: RuntimeProjection::uninitialized(),
-            planning_revision: 0,
-            tasks: Vec::new(),
-        }
-    }
-
-    fn queue_mutation_intent(
-        workspace_directory: &str,
-        active_thread_id: Option<&str>,
-        kind: QueueMutationKind,
-    ) -> QueueMutationIntent {
-        QueueMutationIntent {
-            workspace_directory: workspace_directory.to_string(),
-            active_thread_id: active_thread_id.map(str::to_string),
-            kind,
-            expected_planning_revision: 7,
-            targets: vec![QueueMutationTarget {
-                task_id: "task-1".to_string(),
-                expected_status: TaskStatus::Ready,
-                expected_updated_at: "2026-07-19T00:00:00Z".to_string(),
-            }],
-            receipt_at_start: None,
-        }
-    }
-
-    fn successful_queue_mutation_result() -> Box<QueueMutationResult> {
-        Box::new(QueueMutationResult {
-            mutation: Ok(QueueMutationCommitSnapshot {
-                committed_planning_revision: 8,
-                committed_task_ids: vec!["task-1".to_string()],
-            }),
-            authority: Ok(empty_queue_authority_snapshot()),
-        })
-    }
-
     fn session_rename_correlation(
         generation: u64,
         thread_id: &str,
         name: &str,
     ) -> SessionRenameCorrelation {
         SessionRenameCorrelation::new(generation, SessionRenameRequest::new(thread_id, name))
-    }
-
-    fn assert_wrong_planning_completion_kind_keeps_active_lease(
-        command: AppCommand,
-        wrong_completion: impl FnOnce(PlanningWorkspaceOperationCorrelation) -> CoreEffectCompletion,
-        exact_completion: impl FnOnce(PlanningWorkspaceOperationCorrelation) -> CoreEffectCompletion,
-    ) {
-        let mut controller = CoreController::new();
-        let started = controller.handle_input(CoreInput::Command(command));
-        let [
-            AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation },
-            ),
-        ] = started.events.as_slice()
-        else {
-            panic!("planning workspace operation should start");
-        };
-        let correlation = correlation.clone();
-
-        let rejected = controller.handle_input(CoreInput::EffectCompleted(wrong_completion(
-            correlation.clone(),
-        )));
-        assert!(rejected.events.is_empty());
-        assert!(rejected.effects.is_empty());
-
-        let busy = controller.handle_input(CoreInput::Command(AppCommand::ResetPlanningWorkspace(
-            PlanningWorkspaceResetIntent::new("/workspace", PlanningWorkspaceResetTarget::Queue),
-        )));
-        assert!(matches!(
-            busy.events.as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Busy {
-                    active_correlation,
-                    ..
-                }
-            )] if active_correlation == &correlation
-        ));
-        assert!(busy.effects.is_empty());
-
-        let settled =
-            controller.handle_input(CoreInput::EffectCompleted(exact_completion(correlation)));
-        assert_eq!(settled.events.len(), 1);
-        assert!(settled.effects.is_empty());
-
-        let restarted = controller.handle_input(CoreInput::Command(
-            AppCommand::ResetPlanningWorkspace(PlanningWorkspaceResetIntent::new(
-                "/workspace",
-                PlanningWorkspaceResetTarget::Queue,
-            )),
-        ));
-        assert!(matches!(
-            restarted.events.as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation }
-            )] if correlation.generation == 2
-        ));
     }
 
     #[test]
@@ -3074,13 +2228,12 @@ mod tests {
         let busy = controller.handle_input(CoreInput::Command(AppCommand::ResetPlanningWorkspace(
             requested_reset.clone(),
         )));
-        let requested = PlanningWorkspaceOperationIntent::reset(requested_reset);
         assert_eq!(
             busy.events,
             vec![AppEvent::PlanningWorkspaceOperationAdmissionResolved(
                 PlanningWorkspaceOperationAdmission::Busy {
                     active_correlation: first.clone(),
-                    requested,
+                    requested: requested_reset,
                 },
             )]
         );
@@ -3200,940 +2353,6 @@ mod tests {
                 PlanningWorkspaceOperationAdmission::Started { correlation }
             )] if correlation.generation == 2
         ));
-    }
-
-    #[test]
-    fn simple_stage_coalesces_and_stale_aba_panic_or_wrong_identity_fail_closed() {
-        let mut controller = CoreController::new();
-        let command = AppCommand::StageSimplePlanningDraft {
-            workspace_directory: "/workspace".to_string(),
-        };
-        let started = controller.handle_input(CoreInput::Command(command.clone()));
-        let [
-            AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation },
-            ),
-        ] = started.events.as_slice()
-        else {
-            panic!("simple stage should start");
-        };
-        let first = correlation.clone();
-        assert_eq!(
-            started.effects,
-            vec![CoreEffect::StageSimplePlanningDraft {
-                correlation: first.clone(),
-            }]
-        );
-
-        let duplicate = controller.handle_input(CoreInput::Command(command.clone()));
-        assert_eq!(
-            duplicate.events,
-            vec![AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Coalesced {
-                    correlation: first.clone(),
-                },
-            )]
-        );
-        assert!(duplicate.effects.is_empty());
-
-        let source = PlanningEditorSessionIdentity::new(9, "/workspace", "draft-a");
-        let busy =
-            controller.handle_input(CoreInput::Command(AppCommand::PromoteSimplePlanningDraft {
-                workspace_directory: "/workspace".to_string(),
-                draft_name: "draft-a".to_string(),
-                source_session: source,
-            }));
-        assert!(matches!(
-            busy.events.as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Busy {
-                    active_correlation,
-                    requested,
-                }
-            )] if active_correlation == &first
-                && matches!(
-                    &requested.operation,
-                    PlanningWorkspaceOperationKind::PromoteSimpleDraft { .. }
-                )
-        ));
-
-        let mut stale = first.clone();
-        stale.generation = 99;
-        assert!(
-            controller
-                .handle_input(CoreInput::EffectCompleted(
-                    CoreEffectCompletion::PlanningSimpleDraftStaged {
-                        correlation: stale,
-                        result: Err("stale".to_string()),
-                    },
-                ))
-                .events
-                .is_empty()
-        );
-
-        let wrong = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::PlanningSimpleDraftStaged {
-                correlation: first.clone(),
-                result: Ok(Box::new(PlanningSimpleDraftStageSnapshot {
-                    session_identity: PlanningEditorSessionIdentity::new(
-                        77,
-                        "/workspace",
-                        "draft-a",
-                    ),
-                    staged_file_count: 3,
-                    validation_report: Default::default(),
-                })),
-            },
-        ));
-        assert!(matches!(
-            wrong.events.as_slice(),
-            [AppEvent::PlanningSimpleDraftStaged {
-                correlation,
-                result: Err(error),
-            }] if correlation == &first
-                && error == "planning simple draft stage completion identity mismatch"
-        ));
-
-        let restarted = controller.handle_input(CoreInput::Command(command.clone()));
-        let [
-            AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation },
-            ),
-        ] = restarted.events.as_slice()
-        else {
-            panic!("stage should reopen after a mismatched completion");
-        };
-        let second = correlation.clone();
-        assert_eq!(second.generation, 2);
-        assert!(
-            controller
-                .handle_input(CoreInput::EffectCompleted(
-                    CoreEffectCompletion::PlanningSimpleDraftStaged {
-                        correlation: first,
-                        result: Err("aba".to_string()),
-                    },
-                ))
-                .events
-                .is_empty()
-        );
-
-        let panic_completion = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::PlanningSimpleDraftStaged {
-                correlation: second.clone(),
-                result: Err("planning simple draft stage worker panicked".to_string()),
-            },
-        ));
-        assert!(matches!(
-            panic_completion.events.as_slice(),
-            [AppEvent::PlanningSimpleDraftStaged {
-                correlation,
-                result: Err(error),
-            }] if correlation == &second
-                && error == "planning simple draft stage worker panicked"
-        ));
-        assert!(matches!(
-            controller
-                .handle_input(CoreInput::Command(command))
-                .events
-                .as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation }
-            )] if correlation.generation == 3
-        ));
-    }
-
-    #[test]
-    fn editor_stage_requires_exact_target_workspace_generation_draft_and_completion_kind() {
-        let mut controller = CoreController::new();
-        let target = PlanningEditorStageTarget::PlanningManual;
-        let command = AppCommand::StagePlanningEditor {
-            workspace_directory: "/workspace".to_string(),
-            target: target.clone(),
-        };
-        let started = controller.handle_input(CoreInput::Command(command.clone()));
-        let [
-            AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation },
-            ),
-        ] = started.events.as_slice()
-        else {
-            panic!("planning editor stage should start");
-        };
-        let first = correlation.clone();
-        assert_eq!(
-            started.effects,
-            vec![CoreEffect::StagePlanningEditor {
-                correlation: first.clone(),
-            }]
-        );
-        assert_eq!(
-            controller
-                .handle_input(CoreInput::Command(command.clone()))
-                .events,
-            vec![AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Coalesced {
-                    correlation: first.clone(),
-                },
-            )]
-        );
-        assert!(matches!(
-            controller
-                .handle_input(CoreInput::Command(AppCommand::StagePlanningEditor {
-                    workspace_directory: "/workspace".to_string(),
-                    target: PlanningEditorStageTarget::QueueIdlePrompt,
-                }))
-                .events
-                .as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Busy {
-                    active_correlation,
-                    ..
-                }
-            )] if active_correlation == &first
-        ));
-
-        let snapshot = |target: PlanningEditorStageTarget,
-                        identity: PlanningEditorSessionIdentity| {
-            Box::new(PlanningEditorStageSnapshot {
-                target,
-                session: PlanningEditorSessionSnapshot {
-                    session_identity: identity,
-                    draft_directory: "/workspace/drafts/draft-a".to_string(),
-                    editable_files: Vec::new(),
-                    validation_report: Default::default(),
-                    source_planning_revision: None,
-                },
-            })
-        };
-        for malformed in [
-            snapshot(
-                PlanningEditorStageTarget::QueueIdlePrompt,
-                first.editor_session_identity("draft-a"),
-            ),
-            snapshot(
-                target.clone(),
-                PlanningEditorSessionIdentity::new(first.generation + 1, "/workspace", "draft-a"),
-            ),
-            snapshot(
-                target.clone(),
-                PlanningEditorSessionIdentity::new(first.generation, "/other", "draft-a"),
-            ),
-            snapshot(target.clone(), first.editor_session_identity("")),
-        ] {
-            let rejected = controller.handle_input(CoreInput::EffectCompleted(
-                CoreEffectCompletion::PlanningEditorStaged {
-                    correlation: first.clone(),
-                    result: Ok(malformed),
-                },
-            ));
-            assert!(rejected.events.is_empty());
-            assert_eq!(
-                controller
-                    .handle_input(CoreInput::Command(command.clone()))
-                    .events,
-                vec![AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                    PlanningWorkspaceOperationAdmission::Coalesced {
-                        correlation: first.clone(),
-                    },
-                )],
-                "malformed success must not release the active editor-stage lease"
-            );
-        }
-
-        let exact = snapshot(target.clone(), first.editor_session_identity("draft-a"));
-        assert_eq!(
-            controller
-                .handle_input(CoreInput::EffectCompleted(
-                    CoreEffectCompletion::PlanningEditorStaged {
-                        correlation: first.clone(),
-                        result: Ok(exact.clone()),
-                    },
-                ))
-                .events,
-            vec![AppEvent::PlanningEditorStaged {
-                correlation: first.clone(),
-                result: Ok(exact),
-            }]
-        );
-        assert!(
-            controller
-                .handle_input(CoreInput::EffectCompleted(
-                    CoreEffectCompletion::PlanningEditorStaged {
-                        correlation: first.clone(),
-                        result: Err("duplicate".to_string()),
-                    },
-                ))
-                .events
-                .is_empty()
-        );
-
-        let restarted = controller.handle_input(CoreInput::Command(command.clone()));
-        let [
-            AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation },
-            ),
-        ] = restarted.events.as_slice()
-        else {
-            panic!("editor stage should restart after exact settlement");
-        };
-        let second = correlation.clone();
-        assert_eq!(second.generation, first.generation + 1);
-        assert!(
-            controller
-                .handle_input(CoreInput::EffectCompleted(
-                    CoreEffectCompletion::PlanningEditorStaged {
-                        correlation: first,
-                        result: Err("aba".to_string()),
-                    },
-                ))
-                .events
-                .is_empty()
-        );
-        assert!(matches!(
-            controller
-                .handle_input(CoreInput::EffectCompleted(
-                    CoreEffectCompletion::PlanningEditorStaged {
-                        correlation: second.clone(),
-                        result: Err("planning editor stage worker panicked".to_string()),
-                    },
-                ))
-                .events
-                .as_slice(),
-            [AppEvent::PlanningEditorStaged {
-                correlation,
-                result: Err(error),
-            }] if correlation == &second
-                && error == "planning editor stage worker panicked"
-        ));
-        assert!(matches!(
-            controller
-                .handle_input(CoreInput::Command(command))
-                .events
-                .as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation }
-            )] if correlation.generation == second.generation + 1
-        ));
-    }
-
-    #[test]
-    fn editor_mutation_accepts_exact_payload_then_settles_malformed_results_for_retry() {
-        let workspace = "/workspace";
-        let source = PlanningEditorSessionIdentity::new(31, workspace, "draft-a");
-        let identity = PlanningEditorMutationIdentity::new(
-            PlanningEditorMutationAction::Save,
-            PlanningEditorMutationTarget::Planning,
-            "draft-a",
-            source.clone(),
-            4,
-        );
-        let request = || {
-            Box::new(PlanningEditorMutationRequest {
-                identity: identity.clone(),
-                editable_files: vec![PlanningEditorFileSnapshot {
-                    active_path: "active.md".to_string(),
-                    staged_path: "staged.md".to_string(),
-                    body: "body".to_string(),
-                }],
-            })
-        };
-        let command = || AppCommand::MutatePlanningEditor {
-            workspace_directory: workspace.to_string(),
-            request: request(),
-        };
-
-        let mut invalid_controller = CoreController::new();
-        let invalid =
-            invalid_controller.handle_input(CoreInput::Command(AppCommand::MutatePlanningEditor {
-                workspace_directory: workspace.to_string(),
-                request: Box::new(PlanningEditorMutationRequest {
-                    identity: PlanningEditorMutationIdentity::new(
-                        PlanningEditorMutationAction::Save,
-                        PlanningEditorMutationTarget::Planning,
-                        "draft-a",
-                        PlanningEditorSessionIdentity::new(31, "/other", "draft-a"),
-                        4,
-                    ),
-                    editable_files: Vec::new(),
-                }),
-            }));
-        assert!(invalid.events.is_empty());
-        assert!(invalid.effects.is_empty());
-
-        let mut controller = CoreController::new();
-        let started = controller.handle_input(CoreInput::Command(command()));
-        let [
-            AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation },
-            ),
-        ] = started.events.as_slice()
-        else {
-            panic!("editor mutation should start");
-        };
-        let mut active = correlation.clone();
-        let first = active.clone();
-        assert!(matches!(
-            started.effects.as_slice(),
-            [CoreEffect::MutatePlanningEditor {
-                correlation,
-                request: effect_request,
-            }] if correlation == &active
-                && effect_request.identity == identity
-                && effect_request.editable_files[0].body == "body"
-        ));
-        assert!(matches!(
-            controller
-                .handle_input(CoreInput::Command(command()))
-                .events
-                .as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Coalesced { correlation }
-            )] if correlation == &active
-        ));
-        let mut newer_revision = request();
-        newer_revision.identity.buffer_revision += 1;
-        assert!(matches!(
-            controller
-                .handle_input(CoreInput::Command(AppCommand::MutatePlanningEditor {
-                    workspace_directory: workspace.to_string(),
-                    request: newer_revision,
-                }))
-                .events
-                .as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Busy {
-                    active_correlation,
-                    ..
-                }
-            )] if active_correlation == &active
-        ));
-
-        let malformed = [
-            PlanningEditorMutationResult::Saved {
-                identity: PlanningEditorMutationIdentity {
-                    buffer_revision: identity.buffer_revision + 1,
-                    ..identity.clone()
-                },
-                draft_name: "draft-a".to_string(),
-                validation_report: Default::default(),
-            },
-            PlanningEditorMutationResult::Promoted {
-                identity: identity.clone(),
-                draft_name: "draft-a".to_string(),
-                promoted_file_count: 1,
-                validation_report: Default::default(),
-                committed_planning_revision: None,
-            },
-            PlanningEditorMutationResult::Saved {
-                identity: identity.clone(),
-                draft_name: "wrong-draft".to_string(),
-                validation_report: Default::default(),
-            },
-        ];
-        for (index, malformed) in malformed.into_iter().enumerate() {
-            let settled = controller.handle_input(CoreInput::EffectCompleted(
-                CoreEffectCompletion::PlanningEditorMutationCompleted {
-                    correlation: active.clone(),
-                    result: Ok(Box::new(malformed)),
-                },
-            ));
-            assert!(matches!(
-                settled.events.as_slice(),
-                [AppEvent::PlanningEditorMutationCompleted {
-                    correlation,
-                    result: Err(error),
-                }] if correlation == &active
-                    && error == "planning editor mutation completion identity mismatch"
-            ));
-            if index + 1 < 3 {
-                let restarted = controller.handle_input(CoreInput::Command(command()));
-                let [
-                    AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                        PlanningWorkspaceOperationAdmission::Started { correlation },
-                    ),
-                ] = restarted.events.as_slice()
-                else {
-                    panic!("malformed exact completion must reopen admission");
-                };
-                active = correlation.clone();
-                if index == 0 {
-                    assert!(
-                        controller
-                            .handle_input(CoreInput::EffectCompleted(
-                                CoreEffectCompletion::PlanningEditorMutationCompleted {
-                                    correlation: first.clone(),
-                                    result: Err("aba".to_string()),
-                                },
-                            ))
-                            .events
-                            .is_empty()
-                    );
-                }
-            }
-        }
-        assert!(matches!(
-            controller
-                .handle_input(CoreInput::Command(command()))
-                .events
-                .as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation }
-            )] if correlation.generation > first.generation
-        ));
-    }
-
-    #[test]
-    fn simple_editor_load_and_promotion_require_exact_draft_and_session_identity() {
-        let mut controller = CoreController::new();
-        let source = PlanningEditorSessionIdentity::new(41, "/workspace", "draft-a");
-        let load_command = AppCommand::LoadSimplePlanningEditor {
-            workspace_directory: "/workspace".to_string(),
-            draft_name: "draft-a".to_string(),
-            source_session: source.clone(),
-        };
-        let started = controller.handle_input(CoreInput::Command(load_command.clone()));
-        let [
-            AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation },
-            ),
-        ] = started.events.as_slice()
-        else {
-            panic!("simple editor load should start");
-        };
-        let first_load = correlation.clone();
-        assert_eq!(
-            started.effects,
-            vec![CoreEffect::LoadSimplePlanningEditor {
-                correlation: first_load.clone(),
-            }]
-        );
-
-        let wrong_load = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::PlanningSimpleEditorLoaded {
-                correlation: first_load.clone(),
-                result: Ok(Box::new(PlanningEditorSessionSnapshot {
-                    session_identity: first_load.editor_session_identity("draft-b"),
-                    draft_directory: "/workspace/drafts/draft-b".to_string(),
-                    editable_files: Vec::new(),
-                    validation_report: Default::default(),
-                    source_planning_revision: None,
-                })),
-            },
-        ));
-        assert!(matches!(
-            wrong_load.events.as_slice(),
-            [AppEvent::PlanningSimpleEditorLoaded {
-                correlation,
-                result: Err(error),
-            }] if correlation == &first_load
-                && error == "planning simple editor completion identity mismatch"
-        ));
-
-        let restarted = controller.handle_input(CoreInput::Command(load_command));
-        let [
-            AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation },
-            ),
-        ] = restarted.events.as_slice()
-        else {
-            panic!("simple editor load should restart");
-        };
-        let second_load = correlation.clone();
-        let editor = Box::new(PlanningEditorSessionSnapshot {
-            session_identity: second_load.editor_session_identity("draft-a"),
-            draft_directory: "/workspace/drafts/draft-a".to_string(),
-            editable_files: vec![PlanningEditorFileSnapshot {
-                active_path: "planning/result-output.md".to_string(),
-                staged_path: "drafts/draft-a/planning/result-output.md".to_string(),
-                body: "operator payload".to_string(),
-            }],
-            validation_report: Default::default(),
-            source_planning_revision: None,
-        });
-        let loaded = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::PlanningSimpleEditorLoaded {
-                correlation: second_load.clone(),
-                result: Ok(editor.clone()),
-            },
-        ));
-        assert_eq!(
-            loaded.events,
-            vec![AppEvent::PlanningSimpleEditorLoaded {
-                correlation: second_load,
-                result: Ok(editor),
-            }]
-        );
-
-        let promote_command = AppCommand::PromoteSimplePlanningDraft {
-            workspace_directory: "/workspace".to_string(),
-            draft_name: "draft-a".to_string(),
-            source_session: source,
-        };
-        let promote_started = controller.handle_input(CoreInput::Command(promote_command.clone()));
-        let [
-            AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation },
-            ),
-        ] = promote_started.events.as_slice()
-        else {
-            panic!("simple draft promotion should start");
-        };
-        let first_promote = correlation.clone();
-        assert_eq!(
-            promote_started.effects,
-            vec![CoreEffect::PromoteSimplePlanningDraft {
-                correlation: first_promote.clone(),
-            }]
-        );
-        let wrong_promotion = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::PlanningSimpleDraftPromoted {
-                correlation: first_promote.clone(),
-                result: Ok(Box::new(PlanningSimpleDraftPromotionSnapshot {
-                    draft_name: "draft-b".to_string(),
-                    promoted_file_count: 2,
-                    validation_report: Default::default(),
-                })),
-            },
-        ));
-        assert!(matches!(
-            wrong_promotion.events.as_slice(),
-            [AppEvent::PlanningSimpleDraftPromoted {
-                correlation,
-                result: Err(error),
-            }] if correlation == &first_promote
-                && error == "planning simple draft promotion completion identity mismatch"
-        ));
-
-        let restarted = controller.handle_input(CoreInput::Command(promote_command));
-        assert!(matches!(
-            restarted.events.as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation }
-            )] if correlation.generation == first_promote.generation + 1
-        ));
-    }
-
-    #[test]
-    fn malformed_simple_authoring_source_sessions_are_rejected_before_admission() {
-        let mut controller = CoreController::new();
-
-        for command in [
-            AppCommand::LoadSimplePlanningEditor {
-                workspace_directory: "/workspace".to_string(),
-                draft_name: "draft-a".to_string(),
-                source_session: PlanningEditorSessionIdentity::new(
-                    41,
-                    "/other-workspace",
-                    "draft-a",
-                ),
-            },
-            AppCommand::PromoteSimplePlanningDraft {
-                workspace_directory: "/workspace".to_string(),
-                draft_name: "draft-a".to_string(),
-                source_session: PlanningEditorSessionIdentity::new(42, "/workspace", "other-draft"),
-            },
-        ] {
-            let rejected = controller.handle_input(CoreInput::Command(command));
-            assert!(rejected.events.is_empty());
-            assert!(rejected.effects.is_empty());
-        }
-
-        let valid =
-            controller.handle_input(CoreInput::Command(AppCommand::LoadSimplePlanningEditor {
-                workspace_directory: "/workspace".to_string(),
-                draft_name: "draft-a".to_string(),
-                source_session: PlanningEditorSessionIdentity::new(43, "/workspace", "draft-a"),
-            }));
-        assert!(matches!(
-            valid.events.as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation }
-            )] if correlation.generation == 1
-        ));
-        assert!(matches!(
-            valid.effects.as_slice(),
-            [CoreEffect::LoadSimplePlanningEditor { correlation }]
-                if correlation.generation == 1
-        ));
-    }
-
-    #[test]
-    fn wrong_planning_completion_variants_never_release_the_active_lease() {
-        assert_wrong_planning_completion_kind_keeps_active_lease(
-            AppCommand::ResetPlanningWorkspace(PlanningWorkspaceResetIntent::new(
-                "/workspace",
-                PlanningWorkspaceResetTarget::Directions,
-            )),
-            |correlation| CoreEffectCompletion::PlanningSimpleDraftStaged {
-                correlation,
-                result: Err("wrong completion variant".to_string()),
-            },
-            |correlation| CoreEffectCompletion::PlanningWorkspaceResetCompleted {
-                correlation,
-                result: Err("exact completion".to_string()),
-            },
-        );
-        assert_wrong_planning_completion_kind_keeps_active_lease(
-            AppCommand::StageSimplePlanningDraft {
-                workspace_directory: "/workspace".to_string(),
-            },
-            |correlation| CoreEffectCompletion::PlanningSimpleEditorLoaded {
-                correlation,
-                result: Err("wrong completion variant".to_string()),
-            },
-            |correlation| CoreEffectCompletion::PlanningSimpleDraftStaged {
-                correlation,
-                result: Err("exact completion".to_string()),
-            },
-        );
-        assert_wrong_planning_completion_kind_keeps_active_lease(
-            AppCommand::StagePlanningEditor {
-                workspace_directory: "/workspace".to_string(),
-                target: PlanningEditorStageTarget::PlanningManual,
-            },
-            |correlation| CoreEffectCompletion::PlanningWorkspaceResetCompleted {
-                correlation,
-                result: Err("wrong completion variant".to_string()),
-            },
-            |correlation| CoreEffectCompletion::PlanningEditorStaged {
-                correlation,
-                result: Err("exact completion".to_string()),
-            },
-        );
-        assert_wrong_planning_completion_kind_keeps_active_lease(
-            AppCommand::MutatePlanningEditor {
-                workspace_directory: "/workspace".to_string(),
-                request: Box::new(PlanningEditorMutationRequest {
-                    identity: PlanningEditorMutationIdentity::new(
-                        PlanningEditorMutationAction::Save,
-                        PlanningEditorMutationTarget::Planning,
-                        "draft-a",
-                        PlanningEditorSessionIdentity::new(41, "/workspace", "draft-a"),
-                        0,
-                    ),
-                    editable_files: Vec::new(),
-                }),
-            },
-            |correlation| CoreEffectCompletion::PlanningWorkspaceResetCompleted {
-                correlation,
-                result: Err("wrong completion variant".to_string()),
-            },
-            |correlation| CoreEffectCompletion::PlanningEditorMutationCompleted {
-                correlation,
-                result: Err("exact completion".to_string()),
-            },
-        );
-        assert_wrong_planning_completion_kind_keeps_active_lease(
-            AppCommand::LoadSimplePlanningEditor {
-                workspace_directory: "/workspace".to_string(),
-                draft_name: "draft-a".to_string(),
-                source_session: PlanningEditorSessionIdentity::new(41, "/workspace", "draft-a"),
-            },
-            |correlation| CoreEffectCompletion::PlanningSimpleDraftPromoted {
-                correlation,
-                result: Err("wrong completion variant".to_string()),
-            },
-            |correlation| CoreEffectCompletion::PlanningSimpleEditorLoaded {
-                correlation,
-                result: Err("exact completion".to_string()),
-            },
-        );
-        assert_wrong_planning_completion_kind_keeps_active_lease(
-            AppCommand::PromoteSimplePlanningDraft {
-                workspace_directory: "/workspace".to_string(),
-                draft_name: "draft-a".to_string(),
-                source_session: PlanningEditorSessionIdentity::new(42, "/workspace", "draft-a"),
-            },
-            |correlation| CoreEffectCompletion::PlanningWorkspaceResetCompleted {
-                correlation,
-                result: Err("wrong completion variant".to_string()),
-            },
-            |correlation| CoreEffectCompletion::PlanningSimpleDraftPromoted {
-                correlation,
-                result: Err("exact completion".to_string()),
-            },
-        );
-    }
-
-    #[test]
-    fn run_startup_checks_marks_startup_loading() {
-        let mut controller = CoreController::new();
-
-        let outcome = controller.handle_input(run_startup_checks_command("/tmp/workspace"));
-
-        assert_eq!(outcome.snapshot.revision, 1);
-        assert_eq!(outcome.snapshot.startup, StartupSnapshot::Loading);
-        assert_eq!(
-            outcome.events,
-            vec![AppEvent::StartupChanged {
-                correlation: startup_check_correlation(1),
-                snapshot: StartupSnapshot::Loading,
-            }]
-        );
-        assert_eq!(
-            outcome.effects,
-            vec![CoreEffect::RunStartupChecks {
-                correlation: startup_check_correlation(1),
-            }]
-        );
-    }
-
-    #[test]
-    fn startup_completion_marks_startup_ready() {
-        let mut controller = CoreController::new();
-        let ready_snapshot = sample_startup_ready_snapshot();
-        controller.handle_input(run_startup_checks_command("/tmp/workspace"));
-
-        let outcome = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation(1),
-                result: Ok(Box::new(ready_snapshot.clone())),
-            },
-        ));
-
-        // 시작 점검 Ready 와 세션 목록 로드 시작이 한 번에 반영된다 (plan 18 K1-3).
-        assert_eq!(outcome.snapshot.revision, 3);
-        assert_eq!(
-            outcome.snapshot.startup,
-            StartupSnapshot::Ready(Box::new(ready_snapshot.clone()))
-        );
-        assert_eq!(
-            outcome.events.first(),
-            Some(&AppEvent::StartupChanged {
-                correlation: startup_check_correlation(1),
-                snapshot: StartupSnapshot::Ready(Box::new(ready_snapshot)),
-            })
-        );
-        assert!(
-            matches!(
-                outcome.effects.as_slice(),
-                [CoreEffect::LoadSessionCatalog { correlation }]
-                    if correlation.workspace_directory == "/tmp/workspace"
-                        && correlation.limit == super::super::SESSION_CATALOG_PAGE_SIZE
-            ),
-            "core should load the first session page itself: {:?}",
-            outcome.effects
-        );
-    }
-
-    #[test]
-    fn startup_completion_marks_startup_failed() {
-        let mut controller = CoreController::new();
-        controller.handle_input(run_startup_checks_command("/tmp/workspace"));
-
-        let outcome = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation(1),
-                result: Err("codex missing".to_string()),
-            },
-        ));
-
-        assert_eq!(outcome.snapshot.revision, 2);
-        assert_eq!(
-            outcome.snapshot.startup,
-            StartupSnapshot::Failed {
-                message: "codex missing".to_string()
-            }
-        );
-        assert_eq!(
-            outcome.events,
-            vec![AppEvent::StartupChanged {
-                correlation: startup_check_correlation(1),
-                snapshot: StartupSnapshot::Failed {
-                    message: "codex missing".to_string(),
-                },
-            }]
-        );
-        assert!(outcome.effects.is_empty());
-    }
-
-    #[test]
-    fn startup_completion_only_accepts_latest_generation_in_both_orders() {
-        let mut stale_success = CoreController::new();
-        stale_success.handle_input(run_startup_checks_command("/tmp/workspace"));
-        stale_success.handle_input(run_startup_checks_command("/tmp/workspace"));
-
-        let dropped = stale_success.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation(1),
-                result: Ok(Box::new(sample_startup_ready_snapshot())),
-            },
-        ));
-        assert!(dropped.events.is_empty());
-        assert_eq!(dropped.snapshot.startup, StartupSnapshot::Loading);
-
-        let accepted = stale_success.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation(2),
-                result: Err("latest startup failed".to_string()),
-            },
-        ));
-        assert!(matches!(
-            accepted.snapshot.startup,
-            StartupSnapshot::Failed { ref message } if message == "latest startup failed"
-        ));
-
-        let mut stale_failure = CoreController::new();
-        stale_failure.handle_input(run_startup_checks_command("/tmp/workspace"));
-        stale_failure.handle_input(run_startup_checks_command("/tmp/workspace"));
-        let accepted = stale_failure.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation(2),
-                result: Ok(Box::new(sample_startup_ready_snapshot())),
-            },
-        ));
-        let accepted_snapshot = accepted.snapshot.startup.clone();
-        let dropped = stale_failure.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation(1),
-                result: Err("stale startup failed".to_string()),
-            },
-        ));
-        assert!(dropped.events.is_empty());
-        assert_eq!(dropped.snapshot.startup, accepted_snapshot);
-    }
-
-    #[test]
-    fn startup_completion_requires_exact_aba_workspace_correlation_and_is_single_use() {
-        let mut controller = CoreController::new();
-        controller.handle_input(run_startup_checks_command("/tmp/workspace-a"));
-        controller.handle_input(run_startup_checks_command("/tmp/workspace-b"));
-        controller.handle_input(run_startup_checks_command("/tmp/workspace-a"));
-
-        for correlation in [
-            startup_check_correlation_for(1, "/tmp/workspace-a"),
-            startup_check_correlation_for(2, "/tmp/workspace-b"),
-            startup_check_correlation_for(3, "/tmp/workspace-b"),
-        ] {
-            let stale = controller.handle_input(CoreInput::EffectCompleted(
-                CoreEffectCompletion::StartupChecksLoaded {
-                    correlation,
-                    result: Err("stale startup failure".to_string()),
-                },
-            ));
-            assert!(stale.events.is_empty());
-            assert_eq!(stale.snapshot.startup, StartupSnapshot::Loading);
-        }
-
-        let accepted = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation_for(3, "/tmp/workspace-a"),
-                result: Ok(Box::new(sample_startup_ready_snapshot())),
-            },
-        ));
-        assert!(matches!(
-            accepted.snapshot.startup,
-            StartupSnapshot::Ready(_)
-        ));
-
-        let duplicate = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation_for(3, "/tmp/workspace-a"),
-                result: Err("duplicate startup failure".to_string()),
-            },
-        ));
-        assert!(duplicate.events.is_empty());
-        assert_eq!(duplicate.snapshot.startup, accepted.snapshot.startup);
     }
 
     #[test]
@@ -4918,153 +3137,6 @@ mod tests {
     }
 
     #[test]
-    fn parallel_peek_load_dispatches_correlated_effect_without_replacing_active_conversation() {
-        let mut controller = CoreController::new();
-
-        let outcome = controller.handle_input(CoreInput::Command(
-            AppCommand::LoadParallelPeekConversation {
-                thread_id: "thread-peek".to_string(),
-            },
-        ));
-
-        assert_eq!(*outcome.snapshot, AppSnapshot::initial());
-        assert!(outcome.events.is_empty());
-        assert_eq!(
-            outcome.effects,
-            vec![CoreEffect::LoadParallelPeekConversation {
-                correlation: parallel_peek_load_correlation(1, "thread-peek"),
-            }]
-        );
-    }
-
-    #[test]
-    fn newer_parallel_peek_load_supersedes_the_active_correlation() {
-        let mut controller = CoreController::new();
-        controller.handle_input(CoreInput::Command(
-            AppCommand::LoadParallelPeekConversation {
-                thread_id: "thread-old".to_string(),
-            },
-        ));
-
-        let outcome = controller.handle_input(CoreInput::Command(
-            AppCommand::LoadParallelPeekConversation {
-                thread_id: "thread-new".to_string(),
-            },
-        ));
-
-        assert_eq!(
-            outcome.effects,
-            vec![CoreEffect::LoadParallelPeekConversation {
-                correlation: parallel_peek_load_correlation(2, "thread-new"),
-            }]
-        );
-    }
-
-    #[test]
-    fn newer_review_center_load_supersedes_the_active_correlation() {
-        let mut controller = CoreController::new();
-        let first = controller.handle_input(CoreInput::Command(AppCommand::LoadReviewCenter {
-            workspace_directory: "/tmp/old".to_string(),
-            active_thread_id: Some("thread-old".to_string()),
-        }));
-        let second = controller.handle_input(CoreInput::Command(AppCommand::LoadReviewCenter {
-            workspace_directory: "/tmp/new".to_string(),
-            active_thread_id: Some("thread-new".to_string()),
-        }));
-        let first_correlation = review_center_load_correlation(1, "/tmp/old", Some("thread-old"));
-        let second_correlation = review_center_load_correlation(2, "/tmp/new", Some("thread-new"));
-
-        assert_eq!(
-            first.events,
-            vec![AppEvent::ReviewCenterLoadStarted {
-                correlation: first_correlation.clone(),
-            }]
-        );
-        assert_eq!(
-            first.effects,
-            vec![CoreEffect::LoadReviewCenter {
-                correlation: first_correlation,
-            }]
-        );
-        assert_eq!(
-            second.events,
-            vec![AppEvent::ReviewCenterLoadStarted {
-                correlation: second_correlation.clone(),
-            }]
-        );
-        assert_eq!(
-            second.effects,
-            vec![CoreEffect::LoadReviewCenter {
-                correlation: second_correlation,
-            }]
-        );
-    }
-
-    #[test]
-    fn newer_queue_authority_load_supersedes_the_active_correlation() {
-        let mut controller = CoreController::new();
-        let first = controller.handle_input(CoreInput::Command(AppCommand::LoadQueueAuthority {
-            workspace_directory: "/tmp/old".to_string(),
-            active_thread_id: Some("thread-old".to_string()),
-        }));
-        let second = controller.handle_input(CoreInput::Command(AppCommand::LoadQueueAuthority {
-            workspace_directory: "/tmp/new".to_string(),
-            active_thread_id: Some("thread-new".to_string()),
-        }));
-        let first_correlation = queue_authority_load_correlation(1, "/tmp/old", Some("thread-old"));
-        let second_correlation =
-            queue_authority_load_correlation(2, "/tmp/new", Some("thread-new"));
-
-        assert_eq!(
-            first.events,
-            vec![AppEvent::QueueAuthorityLoadStarted {
-                correlation: first_correlation.clone(),
-            }]
-        );
-        assert_eq!(
-            first.effects,
-            vec![CoreEffect::LoadQueueAuthority {
-                correlation: first_correlation,
-            }]
-        );
-        assert_eq!(
-            second.events,
-            vec![AppEvent::QueueAuthorityLoadStarted {
-                correlation: second_correlation.clone(),
-            }]
-        );
-        assert_eq!(
-            second.effects,
-            vec![CoreEffect::LoadQueueAuthority {
-                correlation: second_correlation,
-            }]
-        );
-    }
-
-    #[test]
-    fn directions_maintenance_load_dispatches_a_correlated_effect() {
-        let mut controller = CoreController::new();
-        let correlation = directions_maintenance_load_correlation(1, "/tmp/workspace");
-
-        let outcome =
-            controller.handle_input(CoreInput::Command(AppCommand::LoadDirectionsMaintenance {
-                workspace_directory: "/tmp/workspace".to_string(),
-            }));
-
-        assert_eq!(*outcome.snapshot, AppSnapshot::initial());
-        assert_eq!(
-            outcome.events,
-            vec![AppEvent::DirectionsMaintenanceLoadStarted {
-                correlation: correlation.clone(),
-            }]
-        );
-        assert_eq!(
-            outcome.effects,
-            vec![CoreEffect::LoadDirectionsMaintenance { correlation }]
-        );
-    }
-
-    #[test]
     fn newer_planning_runtime_refresh_supersedes_the_active_correlation() {
         let mut controller = CoreController::new();
         let first =
@@ -5460,96 +3532,6 @@ mod tests {
     }
 
     #[test]
-    fn queue_mutation_is_single_flight_and_failure_reopens_the_gate() {
-        let mut controller = CoreController::new();
-        let first_intent = queue_mutation_intent(
-            "/tmp/workspace",
-            Some("thread-1"),
-            QueueMutationKind::RemoveSelected,
-        );
-        let second_intent = queue_mutation_intent(
-            "/tmp/workspace",
-            Some("thread-1"),
-            QueueMutationKind::UndoLatestRegistration,
-        );
-        let first_correlation = QueueMutationCorrelation::new(1, first_intent.clone());
-
-        let first = controller.handle_input(CoreInput::Command(AppCommand::SubmitQueueMutation(
-            Box::new(first_intent),
-        )));
-        assert_eq!(
-            first.events,
-            vec![AppEvent::QueueMutationStarted {
-                correlation: first_correlation.clone(),
-            }]
-        );
-        assert_eq!(
-            first.effects,
-            vec![CoreEffect::ExecuteQueueMutation {
-                correlation: first_correlation.clone(),
-            }]
-        );
-
-        let blocked = controller.handle_input(CoreInput::Command(AppCommand::SubmitQueueMutation(
-            Box::new(second_intent.clone()),
-        )));
-        assert!(blocked.events.is_empty());
-        assert!(blocked.effects.is_empty());
-
-        let failed_result = Box::new(QueueMutationResult {
-            mutation: Err("mutation failed".to_string()),
-            authority: Err(QueueAuthorityLoadError::AuthorityUnavailable(
-                "refresh failed".to_string(),
-            )),
-        });
-        let failed = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::QueueMutationCompleted {
-                correlation: first_correlation.clone(),
-                result: failed_result.clone(),
-            },
-        ));
-        assert_eq!(
-            failed.events,
-            vec![AppEvent::QueueMutationCompleted {
-                correlation: first_correlation,
-                result: failed_result,
-            }]
-        );
-
-        let retry = controller.handle_input(CoreInput::Command(AppCommand::SubmitQueueMutation(
-            Box::new(second_intent.clone()),
-        )));
-        let retry_correlation = QueueMutationCorrelation::new(2, second_intent);
-        assert_eq!(
-            retry.events,
-            vec![AppEvent::QueueMutationStarted {
-                correlation: retry_correlation.clone(),
-            }]
-        );
-        assert_eq!(
-            retry.effects,
-            vec![CoreEffect::ExecuteQueueMutation {
-                correlation: retry_correlation,
-            }]
-        );
-    }
-
-    #[test]
-    #[should_panic(expected = "queue mutation generation exhausted")]
-    fn queue_mutation_generation_panics_before_it_can_wrap() {
-        let mut controller = CoreController::new();
-        controller.planning.exhaust_queue_mutation_generation();
-
-        controller.handle_input(CoreInput::Command(AppCommand::SubmitQueueMutation(
-            Box::new(queue_mutation_intent(
-                "/tmp/workspace",
-                Some("thread-1"),
-                QueueMutationKind::RemoveSelected,
-            )),
-        )));
-    }
-
-    #[test]
     fn submit_turn_returns_core_effect_and_publishes_runtime_authority() {
         let mut controller = CoreController::new();
         let request = crate::core::app::TurnSubmissionRequest {
@@ -5651,7 +3633,6 @@ mod tests {
                     correlation: actual,
                 }),
             ] if runtime.auto_follow.continuation_paused
-                && !runtime.auto_follow.parallel_rearmed_after_stop
                 && *actual == correlation
         ));
         assert_eq!(
@@ -5724,10 +3705,6 @@ mod tests {
         controller.handle_input(CoreInput::Command(AppCommand::SetAutoFollowMaxTurns {
             value: 3,
         }));
-        controller.handle_input(CoreInput::Command(AppCommand::PausePostTurnContinuation));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelPostTurnRearm {
-            rearmed: true,
-        }));
 
         let outcome =
             controller.handle_input(CoreInput::Command(AppCommand::RequestStopAllSessions));
@@ -5739,18 +3716,10 @@ mod tests {
                 .auto_follow
                 .continuation_paused
         );
-        assert!(
-            !outcome
-                .snapshot
-                .conversation_runtime
-                .auto_follow
-                .parallel_rearmed_after_stop
-        );
         assert!(outcome.events.iter().any(|event| matches!(
             event,
             AppEvent::ConversationRuntimeAuthorityChanged(runtime)
                 if runtime.auto_follow.continuation_paused
-                    && !runtime.auto_follow.parallel_rearmed_after_stop
         )));
         assert!(outcome.events.iter().any(|event| matches!(
             event,
@@ -6637,96 +4606,6 @@ mod tests {
     }
 
     #[test]
-    fn conversation_preference_persistence_is_single_writer_and_reports_each_settlement() {
-        let mut controller = CoreController::new();
-        let first_request = conversation_preference_request("gpt-5.6-sol", "thread-a");
-        let second_request = conversation_preference_request("gpt-5.6-terra", "thread-b");
-
-        let first = controller.handle_input(CoreInput::Command(
-            AppCommand::PersistConversationPreferences(Box::new(first_request.clone())),
-        ));
-        let [
-            CoreEffect::PersistConversationPreferences {
-                correlation: first_correlation,
-            },
-        ] = first.effects.as_slice()
-        else {
-            panic!("first preference selection should start a writer");
-        };
-        let first_correlation = first_correlation.clone();
-        assert_eq!(first_correlation.generation, 1);
-        assert_eq!(first_correlation.request, first_request);
-
-        let queued = controller.handle_input(CoreInput::Command(
-            AppCommand::PersistConversationPreferences(Box::new(second_request.clone())),
-        ));
-        assert!(queued.events.is_empty());
-        assert!(queued.effects.is_empty());
-
-        let first_completion = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ConversationPreferencesPersisted {
-                correlation: first_correlation.clone(),
-                result: crate::core::app::ConversationPreferencePersistenceResult {
-                    global: Ok("/tmp/.akra/config.toml".to_string()),
-                    current_thread: Some(Ok(())),
-                },
-            },
-        ));
-        assert!(matches!(
-            first_completion.events.as_slice(),
-            [AppEvent::ConversationPreferencesPersisted {
-                correlation,
-                result,
-            }] if correlation == &first_correlation
-                && result.global.is_ok()
-                && matches!(result.current_thread, Some(Ok(())))
-        ));
-        let [
-            CoreEffect::PersistConversationPreferences {
-                correlation: second_correlation,
-            },
-        ] = first_completion.effects.as_slice()
-        else {
-            panic!("the next preference selection should start after completion");
-        };
-        let second_correlation = second_correlation.clone();
-        assert_eq!(second_correlation.generation, 2);
-        assert_eq!(second_correlation.request, second_request);
-
-        let stale = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ConversationPreferencesPersisted {
-                correlation: first_correlation,
-                result: crate::core::app::ConversationPreferencePersistenceResult {
-                    global: Err("stale".to_string()),
-                    current_thread: None,
-                },
-            },
-        ));
-        assert!(stale.events.is_empty());
-        assert!(stale.effects.is_empty());
-
-        let final_completion = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ConversationPreferencesPersisted {
-                correlation: second_correlation.clone(),
-                result: crate::core::app::ConversationPreferencePersistenceResult {
-                    global: Err("global unavailable".to_string()),
-                    current_thread: Some(Err("thread unavailable".to_string())),
-                },
-            },
-        ));
-        assert!(matches!(
-            final_completion.events.as_slice(),
-            [AppEvent::ConversationPreferencesPersisted {
-                correlation,
-                result,
-            }] if correlation == &second_correlation
-                && result.global == Err("global unavailable".to_string())
-                && result.current_thread == Some(Err("thread unavailable".to_string()))
-        ));
-        assert!(final_completion.effects.is_empty());
-    }
-
-    #[test]
     fn approval_review_persistence_uses_exact_stream_workspace_and_thread() {
         let mut controller = CoreController::new();
         let turn_submission = start_test_turn(&mut controller, "thread-review", "turn-1");
@@ -6988,359 +4867,6 @@ mod tests {
     }
 
     #[test]
-    fn github_review_setup_coalesces_and_completes_before_first_poll() {
-        let mut controller = CoreController::new();
-        let target = GithubPullRequestTarget::new("acme/widgets", 42);
-        let request = github_review_setup_request("/workspace-a", target.clone());
-        let correlation = GithubReviewPollingSetupCorrelation::new(1, "/workspace-a");
-
-        let setup = controller.handle_input(CoreInput::Command(
-            AppCommand::SetupGithubReviewPolling(request.clone()),
-        ));
-        assert_eq!(
-            setup.events,
-            vec![AppEvent::GithubReviewPollingSetupStarted {
-                correlation: correlation.clone(),
-            }]
-        );
-        assert_eq!(
-            setup.effects,
-            vec![CoreEffect::SetupGithubReviewPolling {
-                correlation: correlation.clone(),
-                request: request.clone(),
-            }]
-        );
-        let duplicate = controller.handle_input(CoreInput::Command(
-            AppCommand::SetupGithubReviewPolling(request),
-        ));
-        assert!(duplicate.events.is_empty());
-        assert!(duplicate.effects.is_empty());
-
-        let early_poll = controller.handle_input(github_review_tick());
-        assert!(early_poll.events.is_empty());
-        assert!(early_poll.effects.is_empty());
-
-        let completion = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                correlation: correlation.clone(),
-                result: Ok(GithubReviewPollingSetupResult::Active {
-                    target: target.clone(),
-                }),
-            },
-        ));
-        assert!(matches!(
-            completion.events.as_slice(),
-            [AppEvent::GithubReviewPollingSetupCompleted {
-                correlation: completed,
-                result: Ok(GithubReviewPollingSetupResult::Active { target: completed_target }),
-            }] if completed == &correlation && completed_target == &target
-        ));
-
-        let started = controller.handle_input(github_review_tick());
-        let poll_correlation = GithubReviewPollCorrelation::new(1, target);
-        assert_eq!(
-            started.events,
-            vec![AppEvent::GithubReviewPollStarted {
-                correlation: poll_correlation.clone(),
-            }]
-        );
-        assert_eq!(
-            started.effects,
-            vec![CoreEffect::PollGithubReview {
-                setup_correlation: correlation,
-                correlation: poll_correlation,
-                previous_state: None,
-            }]
-        );
-
-        let duplicate = controller.handle_input(github_review_tick());
-        assert!(duplicate.events.is_empty());
-        assert!(duplicate.effects.is_empty());
-    }
-
-    #[test]
-    fn github_review_setup_aba_rejects_stale_and_duplicate_completions() {
-        let mut controller = CoreController::new();
-        let target_a = GithubPullRequestTarget::new("acme/widgets", 42);
-        let target_b = GithubPullRequestTarget::new("acme/widgets", 43);
-        let a1 = start_github_review_setup(&mut controller, "/workspace-a", target_a.clone());
-        let b2 = start_github_review_setup(&mut controller, "/workspace-b", target_b.clone());
-        let a3 = start_github_review_setup(&mut controller, "/workspace-a", target_a.clone());
-        assert_eq!(a1.generation, 1);
-        assert_eq!(b2.generation, 2);
-        assert_eq!(a3.generation, 3);
-
-        for (correlation, target) in [(a1, target_a.clone()), (b2, target_b)] {
-            let stale = controller.handle_input(CoreInput::EffectCompleted(
-                CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                    correlation,
-                    result: Ok(GithubReviewPollingSetupResult::Active { target }),
-                },
-            ));
-            assert!(stale.events.is_empty());
-            assert!(stale.effects.is_empty());
-        }
-        complete_github_review_setup(&mut controller, a3.clone(), target_a.clone());
-        let duplicate = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                correlation: a3.clone(),
-                result: Ok(GithubReviewPollingSetupResult::Disabled),
-            },
-        ));
-        assert!(duplicate.events.is_empty());
-
-        let poll = controller.handle_input(github_review_tick());
-        assert!(matches!(
-            poll.effects.as_slice(),
-            [CoreEffect::PollGithubReview {
-                setup_correlation,
-                correlation: GithubReviewPollCorrelation { target, .. },
-                previous_state: None,
-            }] if setup_correlation == &a3 && target == &target_a
-        ));
-    }
-
-    #[test]
-    fn github_review_setup_wrong_or_invalid_results_fail_closed() {
-        for (actual, expected_message) in [
-            (
-                GithubPullRequestTarget::new("other/repository", 7),
-                "GitHub review polling setup returned a different target",
-            ),
-            (
-                GithubPullRequestTarget::new("invalid", 0),
-                "GitHub review polling setup returned an invalid target",
-            ),
-        ] {
-            let mut controller = CoreController::new();
-            let expected = GithubPullRequestTarget::new("acme/widgets", 42);
-            let correlation = start_github_review_setup(&mut controller, "/workspace", expected);
-            let completed = controller.handle_input(CoreInput::EffectCompleted(
-                CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                    correlation,
-                    result: Ok(GithubReviewPollingSetupResult::Active { target: actual }),
-                },
-            ));
-            assert!(matches!(
-                completed.events.as_slice(),
-                [AppEvent::GithubReviewPollingSetupCompleted {
-                    result: Err(message),
-                    ..
-                }] if message == expected_message
-            ));
-            let poll = controller.handle_input(github_review_tick());
-            assert!(poll.events.is_empty());
-            assert!(poll.effects.is_empty());
-        }
-    }
-
-    #[test]
-    fn github_review_poll_success_advances_cursor_and_failure_preserves_it() {
-        let mut controller = CoreController::new();
-        let target = GithubPullRequestTarget::new("acme/widgets", 42);
-        let setup_correlation =
-            activate_github_review_setup(&mut controller, "/workspace", target.clone());
-        controller.handle_input(github_review_tick());
-        let first_correlation = GithubReviewPollCorrelation::new(1, target.clone());
-        let first_result = github_review_poll_result(&target, "2026-07-19T10:00:00Z");
-
-        let completed = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: first_correlation.clone(),
-                result: Ok(first_result.clone()),
-            },
-        ));
-        assert_eq!(
-            completed.events,
-            vec![AppEvent::GithubReviewPollCompleted {
-                correlation: first_correlation.clone(),
-                result: Ok(first_result.clone()),
-            }]
-        );
-        let duplicate = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: first_correlation.clone(),
-                result: Ok(first_result.clone()),
-            },
-        ));
-        assert!(duplicate.events.is_empty());
-        assert!(duplicate.effects.is_empty());
-
-        let second_correlation = GithubReviewPollCorrelation::new(2, target.clone());
-        let second = controller.handle_input(github_review_tick());
-        assert_eq!(
-            second.effects,
-            vec![CoreEffect::PollGithubReview {
-                setup_correlation: setup_correlation.clone(),
-                correlation: second_correlation.clone(),
-                previous_state: Some(first_result.next_state.clone()),
-            }]
-        );
-        let failed = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: second_correlation,
-                result: Err("GitHub unavailable".to_string()),
-            },
-        ));
-        assert!(matches!(
-            failed.events.as_slice(),
-            [AppEvent::GithubReviewPollCompleted {
-                result: Err(message),
-                ..
-            }] if message == "GitHub unavailable"
-        ));
-
-        let third = controller.handle_input(github_review_tick());
-        assert_eq!(
-            third.effects,
-            vec![CoreEffect::PollGithubReview {
-                setup_correlation,
-                correlation: GithubReviewPollCorrelation::new(3, target),
-                previous_state: Some(first_result.next_state.clone()),
-            }]
-        );
-
-        let stale = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: first_correlation,
-                result: Ok(first_result),
-            },
-        ));
-        assert!(stale.events.is_empty());
-        assert!(stale.effects.is_empty());
-    }
-
-    #[test]
-    fn github_review_poll_rejects_a_wrong_provider_target_without_losing_cursor() {
-        let mut controller = CoreController::new();
-        let target = GithubPullRequestTarget::new("acme/widgets", 42);
-        let setup_correlation =
-            activate_github_review_setup(&mut controller, "/workspace", target.clone());
-        controller.handle_input(github_review_tick());
-        let previous = github_review_poll_result(&target, "2026-07-19T10:00:00Z");
-        controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: GithubReviewPollCorrelation::new(1, target.clone()),
-                result: Ok(previous.clone()),
-            },
-        ));
-        controller.handle_input(github_review_tick());
-
-        let wrong_target = GithubPullRequestTarget::new("other/repository", 7);
-        let rejected = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: GithubReviewPollCorrelation::new(2, target.clone()),
-                result: Ok(github_review_poll_result(
-                    &wrong_target,
-                    "2026-07-19T10:01:00Z",
-                )),
-            },
-        ));
-        assert!(matches!(
-            rejected.events.as_slice(),
-            [AppEvent::GithubReviewPollCompleted {
-                result: Err(message),
-                ..
-            }] if message == "GitHub review poll provider returned a different target"
-        ));
-
-        let retried = controller.handle_input(github_review_tick());
-        assert_eq!(
-            retried.effects,
-            vec![CoreEffect::PollGithubReview {
-                setup_correlation,
-                correlation: GithubReviewPollCorrelation::new(3, target),
-                previous_state: Some(previous.next_state),
-            }]
-        );
-    }
-
-    #[test]
-    fn newer_github_review_setup_invalidates_prior_cursor_target_and_poll() {
-        let mut controller = CoreController::new();
-        let target = GithubPullRequestTarget::new("acme/widgets", 42);
-        activate_github_review_setup(&mut controller, "/workspace-a", target.clone());
-        controller.handle_input(github_review_tick());
-        let first = GithubReviewPollCorrelation::new(1, target.clone());
-        controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: first,
-                result: Ok(github_review_poll_result(&target, "2026-07-19T10:00:00Z")),
-            },
-        ));
-        controller.handle_input(github_review_tick());
-        let superseded_poll = GithubReviewPollCorrelation::new(2, target.clone());
-
-        let setup_b = start_github_review_setup(&mut controller, "/workspace-b", target.clone());
-        let poll_before_setup = controller.handle_input(github_review_tick());
-        assert!(poll_before_setup.effects.is_empty());
-        let late_poll = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: superseded_poll,
-                result: Ok(github_review_poll_result(&target, "2026-07-19T10:01:00Z")),
-            },
-        ));
-        assert!(late_poll.events.is_empty());
-
-        complete_github_review_setup(&mut controller, setup_b.clone(), target.clone());
-        let restarted = controller.handle_input(github_review_tick());
-        let current_poll = GithubReviewPollCorrelation::new(3, target.clone());
-        assert_eq!(
-            restarted.effects,
-            vec![CoreEffect::PollGithubReview {
-                setup_correlation: setup_b,
-                correlation: current_poll.clone(),
-                previous_state: None,
-            }]
-        );
-
-        let setup_c = start_github_review_setup(&mut controller, "/workspace-c", target.clone());
-        controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                correlation: setup_c,
-                result: Ok(GithubReviewPollingSetupResult::Disabled),
-            },
-        ));
-        let late_current = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: current_poll,
-                result: Ok(github_review_poll_result(&target, "2026-07-19T10:02:00Z")),
-            },
-        ));
-        assert!(late_current.events.is_empty());
-        let disabled_poll = controller.handle_input(github_review_tick());
-        assert!(disabled_poll.effects.is_empty());
-    }
-
-    #[test]
-    #[should_panic(expected = "GitHub review polling setup generation exhausted")]
-    fn github_review_setup_generation_panics_before_it_can_wrap() {
-        let mut controller = CoreController::new();
-        controller.github_review.exhaust_setup_generation();
-
-        controller.handle_input(CoreInput::Command(AppCommand::SetupGithubReviewPolling(
-            github_review_setup_request(
-                "/workspace",
-                GithubPullRequestTarget::new("acme/widgets", 42),
-            ),
-        )));
-    }
-
-    #[test]
-    #[should_panic(expected = "GitHub review poll generation exhausted")]
-    fn github_review_poll_generation_panics_before_it_can_wrap() {
-        let mut controller = CoreController::new();
-        activate_github_review_setup(
-            &mut controller,
-            "/workspace",
-            GithubPullRequestTarget::new("acme/widgets", 42),
-        );
-        controller.github_review.exhaust_poll_generation();
-
-        controller.handle_input(github_review_tick());
-    }
-
-    #[test]
     fn next_submission_recovers_pre_start_failure_and_ignores_stale_worker_inputs() {
         let mut controller = CoreController::new();
         let old_correlation = apply_completed_turn(&mut controller, "thread-1", "turn-1");
@@ -7569,97 +5095,6 @@ mod tests {
             next.effects.as_slice(),
             [CoreEffect::PrepareManualPrompt(request)]
                 if request.correlation == next_correlation
-        ));
-    }
-
-    #[test]
-    fn cancelling_manual_prompt_preparation_keeps_the_physical_lease_until_settlement() {
-        let mut controller = CoreController::new();
-        let first_correlation = manual_prompt_correlation(1, "/tmp/workspace");
-        let _ = controller.handle_input(CoreInput::Command(AppCommand::PrepareManualPrompt(
-            Box::new(manual_prompt_intent(
-                "/tmp/workspace",
-                "old workspace prompt",
-            )),
-        )));
-
-        let cancelled = controller.handle_input(CoreInput::Command(
-            AppCommand::CancelManualPromptPreparation,
-        ));
-        assert!(cancelled.events.is_empty());
-        assert_eq!(
-            cancelled.effects,
-            vec![CoreEffect::CancelManualPromptPreparation {
-                correlation: first_correlation.clone(),
-            }]
-        );
-        assert!(controller.planning.manual_prompt_preparation_is_active());
-        assert!(controller.planning.manual_prompt_preparation_is_cancelled());
-
-        let second_correlation = manual_prompt_correlation(2, "/tmp/other-workspace");
-        let blocked_second = controller.handle_input(CoreInput::Command(
-            AppCommand::PrepareManualPrompt(Box::new(manual_prompt_intent(
-                "/tmp/other-workspace",
-                "new workspace prompt",
-            ))),
-        ));
-        assert_eq!(
-            blocked_second.events,
-            vec![AppEvent::ManualPromptPreparationAdmissionResolved(
-                ManualPromptPreparationAdmission::RejectedActive {
-                    active_correlation: first_correlation.clone(),
-                },
-            )]
-        );
-        assert!(blocked_second.effects.is_empty());
-
-        let late = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ManualPromptPrepared(Box::new(ManualPromptOutcome::Rejected {
-                correlation: first_correlation,
-                transcript_text: "old workspace prompt".to_string(),
-                runtime_projection: Box::new(PlanningRuntimeProjection::invalid("stale")),
-                reason: "late completion".to_string(),
-            })),
-        ));
-        assert!(late.events.is_empty());
-        assert!(!controller.planning.manual_prompt_preparation_is_active());
-
-        let second = controller.handle_input(CoreInput::Command(AppCommand::PrepareManualPrompt(
-            Box::new(manual_prompt_intent(
-                "/tmp/other-workspace",
-                "new workspace prompt",
-            )),
-        )));
-        assert!(matches!(
-            second.effects.as_slice(),
-            [CoreEffect::PrepareManualPrompt(request)]
-                if request.correlation == second_correlation
-        ));
-
-        let current = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ManualPromptPrepared(Box::new(ManualPromptOutcome::Rejected {
-                correlation: second_correlation,
-                transcript_text: "new workspace prompt".to_string(),
-                runtime_projection: Box::new(PlanningRuntimeProjection::invalid("blocked")),
-                reason: "current completion".to_string(),
-            })),
-        ));
-        assert!(matches!(
-            current.events.as_slice(),
-            [AppEvent::ManualPromptPrepared(_)]
-        ));
-        assert!(!controller.planning.manual_prompt_preparation_is_active());
-
-        let back_to_first = controller.handle_input(CoreInput::Command(
-            AppCommand::PrepareManualPrompt(Box::new(manual_prompt_intent(
-                "/tmp/workspace",
-                "new prompt in the first workspace",
-            ))),
-        ));
-        assert!(matches!(
-            back_to_first.effects.as_slice(),
-            [CoreEffect::PrepareManualPrompt(request)]
-                if request.correlation == manual_prompt_correlation(3, "/tmp/workspace")
         ));
     }
 
@@ -7986,419 +5421,6 @@ mod tests {
     }
 
     #[test]
-    fn parallel_peek_completion_without_an_active_load_is_ignored() {
-        let mut controller = CoreController::new();
-
-        let outcome = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ParallelPeekConversationLoaded {
-                correlation: parallel_peek_load_correlation(1, "thread-peek"),
-                result: Ok(Box::new(sample_conversation_ready_snapshot())),
-            },
-        ));
-
-        assert_eq!(*outcome.snapshot, AppSnapshot::initial());
-        assert!(outcome.events.is_empty());
-        assert!(outcome.effects.is_empty());
-    }
-
-    #[test]
-    fn parallel_peek_completion_accepts_only_the_latest_generation_once() {
-        let mut controller = CoreController::new();
-        let ready = sample_conversation_ready_snapshot();
-        controller.handle_input(CoreInput::Command(
-            AppCommand::LoadParallelPeekConversation {
-                thread_id: "thread-old".to_string(),
-            },
-        ));
-        controller.handle_input(CoreInput::Command(
-            AppCommand::LoadParallelPeekConversation {
-                thread_id: "thread-new".to_string(),
-            },
-        ));
-
-        let stale = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ParallelPeekConversationLoaded {
-                correlation: parallel_peek_load_correlation(1, "thread-old"),
-                result: Ok(Box::new(ready.clone())),
-            },
-        ));
-        assert!(stale.events.is_empty());
-
-        let accepted = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ParallelPeekConversationLoaded {
-                correlation: parallel_peek_load_correlation(2, "thread-new"),
-                result: Ok(Box::new(ready.clone())),
-            },
-        ));
-        assert_eq!(
-            accepted.events,
-            vec![AppEvent::ParallelPeekConversationLoaded {
-                correlation: parallel_peek_load_correlation(2, "thread-new"),
-                result: Ok(Box::new(ready.clone())),
-            }]
-        );
-        assert_eq!(*accepted.snapshot, AppSnapshot::initial());
-
-        let duplicate = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ParallelPeekConversationLoaded {
-                correlation: parallel_peek_load_correlation(2, "thread-new"),
-                result: Ok(Box::new(ready)),
-            },
-        ));
-        assert!(duplicate.events.is_empty());
-        assert!(duplicate.effects.is_empty());
-    }
-
-    #[test]
-    fn same_thread_parallel_peek_reload_rejects_the_older_generation() {
-        let mut controller = CoreController::new();
-        for _ in 0..2 {
-            controller.handle_input(CoreInput::Command(
-                AppCommand::LoadParallelPeekConversation {
-                    thread_id: "thread-peek".to_string(),
-                },
-            ));
-        }
-
-        let stale = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ParallelPeekConversationLoaded {
-                correlation: parallel_peek_load_correlation(1, "thread-peek"),
-                result: Err("stale result".to_string()),
-            },
-        ));
-        assert!(stale.events.is_empty());
-
-        let accepted = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ParallelPeekConversationLoaded {
-                correlation: parallel_peek_load_correlation(2, "thread-peek"),
-                result: Err("latest result".to_string()),
-            },
-        ));
-        assert_eq!(
-            accepted.events,
-            vec![AppEvent::ParallelPeekConversationLoaded {
-                correlation: parallel_peek_load_correlation(2, "thread-peek"),
-                result: Err("latest result".to_string()),
-            }]
-        );
-    }
-
-    #[test]
-    fn review_center_completion_accepts_only_the_latest_generation_once() {
-        let mut controller = CoreController::new();
-        controller.handle_input(CoreInput::Command(AppCommand::LoadReviewCenter {
-            workspace_directory: "/tmp/old".to_string(),
-            active_thread_id: Some("thread-old".to_string()),
-        }));
-        controller.handle_input(CoreInput::Command(AppCommand::LoadReviewCenter {
-            workspace_directory: "/tmp/new".to_string(),
-            active_thread_id: Some("thread-new".to_string()),
-        }));
-        let snapshot = empty_review_center_snapshot();
-
-        let stale = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ReviewCenterLoaded {
-                correlation: review_center_load_correlation(1, "/tmp/old", Some("thread-old")),
-                snapshot: snapshot.clone(),
-            },
-        ));
-        assert!(stale.events.is_empty());
-
-        let correlation = review_center_load_correlation(2, "/tmp/new", Some("thread-new"));
-        let accepted = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ReviewCenterLoaded {
-                correlation: correlation.clone(),
-                snapshot: snapshot.clone(),
-            },
-        ));
-        assert_eq!(
-            accepted.events,
-            vec![AppEvent::ReviewCenterLoaded {
-                correlation: correlation.clone(),
-                snapshot: snapshot.clone(),
-            }]
-        );
-
-        let duplicate = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ReviewCenterLoaded {
-                correlation,
-                snapshot,
-            },
-        ));
-        assert!(duplicate.events.is_empty());
-        assert!(duplicate.effects.is_empty());
-    }
-
-    #[test]
-    fn review_center_same_identity_aba_rejects_the_older_generation() {
-        let mut controller = CoreController::new();
-        controller.handle_input(CoreInput::Command(AppCommand::LoadReviewCenter {
-            workspace_directory: "/tmp/a".to_string(),
-            active_thread_id: Some("thread-a".to_string()),
-        }));
-        controller.handle_input(CoreInput::Command(AppCommand::LoadReviewCenter {
-            workspace_directory: "/tmp/b".to_string(),
-            active_thread_id: Some("thread-b".to_string()),
-        }));
-        controller.handle_input(CoreInput::Command(AppCommand::LoadReviewCenter {
-            workspace_directory: "/tmp/a".to_string(),
-            active_thread_id: Some("thread-a".to_string()),
-        }));
-        let snapshot = empty_review_center_snapshot();
-
-        let stale = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ReviewCenterLoaded {
-                correlation: review_center_load_correlation(1, "/tmp/a", Some("thread-a")),
-                snapshot: snapshot.clone(),
-            },
-        ));
-        assert!(stale.events.is_empty());
-
-        let correlation = review_center_load_correlation(3, "/tmp/a", Some("thread-a"));
-        let accepted = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ReviewCenterLoaded {
-                correlation: correlation.clone(),
-                snapshot: snapshot.clone(),
-            },
-        ));
-        assert_eq!(
-            accepted.events,
-            vec![AppEvent::ReviewCenterLoaded {
-                correlation,
-                snapshot,
-            }]
-        );
-    }
-
-    #[test]
-    fn queue_authority_completion_accepts_only_the_latest_generation_once() {
-        let mut controller = CoreController::new();
-        controller.handle_input(CoreInput::Command(AppCommand::LoadQueueAuthority {
-            workspace_directory: "/tmp/old".to_string(),
-            active_thread_id: Some("thread-old".to_string()),
-        }));
-        controller.handle_input(CoreInput::Command(AppCommand::LoadQueueAuthority {
-            workspace_directory: "/tmp/new".to_string(),
-            active_thread_id: Some("thread-new".to_string()),
-        }));
-        let result = Ok(Box::new(empty_queue_authority_snapshot()));
-
-        let stale = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::QueueAuthorityLoaded {
-                correlation: queue_authority_load_correlation(1, "/tmp/old", Some("thread-old")),
-                result: result.clone(),
-            },
-        ));
-        assert!(stale.events.is_empty());
-
-        let correlation = queue_authority_load_correlation(2, "/tmp/new", Some("thread-new"));
-        let accepted = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::QueueAuthorityLoaded {
-                correlation: correlation.clone(),
-                result: result.clone(),
-            },
-        ));
-        assert_eq!(
-            accepted.events,
-            vec![AppEvent::QueueAuthorityLoaded {
-                correlation: correlation.clone(),
-                result: result.clone(),
-            }]
-        );
-
-        let duplicate = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::QueueAuthorityLoaded {
-                correlation,
-                result,
-            },
-        ));
-        assert!(duplicate.events.is_empty());
-        assert!(duplicate.effects.is_empty());
-    }
-
-    #[test]
-    fn queue_authority_same_identity_aba_rejects_the_older_generation() {
-        let mut controller = CoreController::new();
-        controller.handle_input(CoreInput::Command(AppCommand::LoadQueueAuthority {
-            workspace_directory: "/tmp/a".to_string(),
-            active_thread_id: Some("thread-a".to_string()),
-        }));
-        controller.handle_input(CoreInput::Command(AppCommand::LoadQueueAuthority {
-            workspace_directory: "/tmp/b".to_string(),
-            active_thread_id: Some("thread-b".to_string()),
-        }));
-        controller.handle_input(CoreInput::Command(AppCommand::LoadQueueAuthority {
-            workspace_directory: "/tmp/a".to_string(),
-            active_thread_id: Some("thread-a".to_string()),
-        }));
-        let result = Ok(Box::new(empty_queue_authority_snapshot()));
-
-        let stale = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::QueueAuthorityLoaded {
-                correlation: queue_authority_load_correlation(1, "/tmp/a", Some("thread-a")),
-                result: result.clone(),
-            },
-        ));
-        assert!(stale.events.is_empty());
-
-        let correlation = queue_authority_load_correlation(3, "/tmp/a", Some("thread-a"));
-        let accepted = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::QueueAuthorityLoaded {
-                correlation: correlation.clone(),
-                result: result.clone(),
-            },
-        ));
-        assert_eq!(
-            accepted.events,
-            vec![AppEvent::QueueAuthorityLoaded {
-                correlation,
-                result,
-            }]
-        );
-    }
-
-    #[test]
-    fn directions_maintenance_completion_requires_the_latest_exact_correlation_once_across_aba() {
-        let mut controller = CoreController::new();
-        for workspace_directory in ["/tmp/a", "/tmp/b", "/tmp/a"] {
-            controller.handle_input(CoreInput::Command(AppCommand::LoadDirectionsMaintenance {
-                workspace_directory: workspace_directory.to_string(),
-            }));
-        }
-        let result = Ok(directions_maintenance_summary());
-
-        for correlation in [
-            directions_maintenance_load_correlation(1, "/tmp/a"),
-            directions_maintenance_load_correlation(2, "/tmp/b"),
-            directions_maintenance_load_correlation(3, "/tmp/forged"),
-        ] {
-            let stale = controller.handle_input(CoreInput::EffectCompleted(
-                CoreEffectCompletion::DirectionsMaintenanceLoaded {
-                    correlation,
-                    result: result.clone(),
-                },
-            ));
-            assert!(stale.events.is_empty());
-            assert!(stale.effects.is_empty());
-            assert_eq!(*stale.snapshot, AppSnapshot::initial());
-        }
-
-        let correlation = directions_maintenance_load_correlation(3, "/tmp/a");
-        let accepted = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::DirectionsMaintenanceLoaded {
-                correlation: correlation.clone(),
-                result: result.clone(),
-            },
-        ));
-        assert_eq!(
-            accepted.events,
-            vec![AppEvent::DirectionsMaintenanceLoaded {
-                correlation: correlation.clone(),
-                result: result.clone(),
-            }]
-        );
-        assert!(accepted.effects.is_empty());
-        assert_eq!(*accepted.snapshot, AppSnapshot::initial());
-
-        let duplicate = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::DirectionsMaintenanceLoaded {
-                correlation,
-                result,
-            },
-        ));
-        assert!(duplicate.events.is_empty());
-        assert!(duplicate.effects.is_empty());
-        assert_eq!(*duplicate.snapshot, AppSnapshot::initial());
-    }
-
-    #[test]
-    fn queue_mutation_completion_requires_the_exact_correlation_once_across_aba() {
-        let mut controller = CoreController::new();
-        let intent = queue_mutation_intent(
-            "/tmp/workspace",
-            Some("thread-1"),
-            QueueMutationKind::RemoveSelected,
-        );
-        controller.handle_input(CoreInput::Command(AppCommand::SubmitQueueMutation(
-            Box::new(intent.clone()),
-        )));
-        let first_correlation = QueueMutationCorrelation::new(1, intent.clone());
-        let result = successful_queue_mutation_result();
-
-        let forged = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::QueueMutationCompleted {
-                correlation: QueueMutationCorrelation::new(
-                    1,
-                    queue_mutation_intent(
-                        "/tmp/workspace",
-                        Some("thread-forged"),
-                        QueueMutationKind::RemoveSelected,
-                    ),
-                ),
-                result: result.clone(),
-            },
-        ));
-        assert!(forged.events.is_empty());
-        assert_eq!(
-            controller.planning.active_queue_mutation(),
-            Some(&first_correlation)
-        );
-
-        let first = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::QueueMutationCompleted {
-                correlation: first_correlation.clone(),
-                result: result.clone(),
-            },
-        ));
-        assert_eq!(
-            first.events,
-            vec![AppEvent::QueueMutationCompleted {
-                correlation: first_correlation.clone(),
-                result: result.clone(),
-            }]
-        );
-
-        controller.handle_input(CoreInput::Command(AppCommand::SubmitQueueMutation(
-            Box::new(intent.clone()),
-        )));
-        let second_correlation = QueueMutationCorrelation::new(2, intent);
-        let stale = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::QueueMutationCompleted {
-                correlation: first_correlation,
-                result: result.clone(),
-            },
-        ));
-        assert!(stale.events.is_empty());
-        assert_eq!(
-            controller.planning.active_queue_mutation(),
-            Some(&second_correlation)
-        );
-
-        let second = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::QueueMutationCompleted {
-                correlation: second_correlation.clone(),
-                result: result.clone(),
-            },
-        ));
-        assert_eq!(
-            second.events,
-            vec![AppEvent::QueueMutationCompleted {
-                correlation: second_correlation.clone(),
-                result: result.clone(),
-            }]
-        );
-
-        let duplicate = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::QueueMutationCompleted {
-                correlation: second_correlation,
-                result,
-            },
-        ));
-        assert!(duplicate.events.is_empty());
-        assert!(duplicate.effects.is_empty());
-    }
-
-    #[test]
     fn conversation_stream_event_preserves_the_existing_runtime_snapshot() {
         let mut controller = CoreController::new();
         let turn_correlation = controller.begin_test_turn_submission();
@@ -8631,9 +5653,7 @@ mod tests {
         // plan 18 Q5-3: a queued thread prompt waits for room, not for the whole kernel to rest.
         let mut controller =
             CoreController::with_turn_concurrency(super::super::TurnConcurrencyPolicy::new(2));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(
-            false,
-        )));
+        controller.observe_parallel_mode(false);
         apply_completed_turn(&mut controller, "thread-1", "turn-1");
         controller.handle_input(CoreInput::Command(AppCommand::EvaluateCompletedTurn {
             parallel_mode_enabled: false,
@@ -8665,9 +5685,7 @@ mod tests {
 
         let mut controller =
             CoreController::with_turn_concurrency(super::super::TurnConcurrencyPolicy::new(2));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(
-            false,
-        )));
+        controller.observe_parallel_mode(false);
         apply_completed_turn(&mut controller, "thread-1", "turn-1");
         controller.handle_input(CoreInput::Command(AppCommand::EvaluateCompletedTurn {
             parallel_mode_enabled: false,
@@ -9309,10 +6327,6 @@ mod tests {
         controller.handle_input(CoreInput::Command(AppCommand::SetAutoFollowMaxTurns {
             value: 3,
         }));
-        controller.handle_input(CoreInput::Command(AppCommand::PausePostTurnContinuation));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelPostTurnRearm {
-            rearmed: true,
-        }));
         let mut request = post_turn_request(
             RuntimeProjection::invalid("refresh required"),
             vec!["src/main.rs".to_string()],
@@ -9377,18 +6391,6 @@ mod tests {
             paused.events.as_slice(),
             [AppEvent::ConversationRuntimeAuthorityChanged(snapshot)]
                 if snapshot.auto_follow.continuation_paused
-                    && !snapshot.auto_follow.parallel_rearmed_after_stop
-        ));
-
-        let rearmed =
-            controller.handle_input(CoreInput::Command(AppCommand::SetParallelPostTurnRearm {
-                rearmed: true,
-            }));
-        assert!(matches!(
-            rearmed.events.as_slice(),
-            [AppEvent::ConversationRuntimeAuthorityChanged(snapshot)]
-                if snapshot.auto_follow.continuation_paused
-                    && snapshot.auto_follow.parallel_rearmed_after_stop
         ));
     }
 
@@ -9400,10 +6402,6 @@ mod tests {
                 AppCommand::SetAutoFollowMaxTurns { value: 3 },
             ),
             ("continuation pause", AppCommand::PausePostTurnContinuation),
-            (
-                "parallel rearm",
-                AppCommand::SetParallelPostTurnRearm { rearmed: true },
-            ),
         ] {
             let mut controller = CoreController::new();
             apply_completed_turn(&mut controller, "thread-1", "turn-1");
@@ -9495,90 +6493,6 @@ mod tests {
     }
 
     #[test]
-    fn parallel_disable_preserves_in_flight_explicit_single_session_continuation() {
-        let mut controller = CoreController::new();
-        controller.handle_input(CoreInput::Command(AppCommand::SetAutoFollowMaxTurns {
-            value: 1,
-        }));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelPostTurnRearm {
-            rearmed: true,
-        }));
-        apply_completed_turn(&mut controller, "thread-1", "turn-1");
-        let started = start_post_turn_evaluation(&mut controller, "turn-1");
-        let correlation = post_turn_effect_correlation(&started);
-        let permit = post_turn_effect_permit(&started);
-
-        let disabled =
-            controller.handle_input(CoreInput::Command(AppCommand::SetParallelPostTurnRearm {
-                rearmed: false,
-            }));
-
-        assert!(
-            permit.is_current(),
-            "parallel disable must preserve a worker backed by an explicit single-session budget"
-        );
-        assert_eq!(
-            controller.active_post_turn_evaluation_correlation(),
-            Some(&correlation)
-        );
-        assert!(matches!(
-            &disabled.snapshot.conversation_runtime.post_turn,
-            PostTurnAuthoritySnapshot::Evaluating {
-                correlation: active,
-                ..
-            } if active == &correlation
-        ));
-        assert!(
-            !disabled
-                .snapshot
-                .conversation_runtime
-                .auto_follow
-                .parallel_rearmed_after_stop
-        );
-
-        let completed = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::PostTurnEvaluationCompleted {
-                correlation: correlation.clone(),
-                execution: Box::new(sample_post_turn_execution()),
-            },
-        ));
-        assert!(completed.events.iter().any(|event| matches!(
-            event,
-            AppEvent::PostTurnContinuationRoutingRequested {
-                correlation: routed,
-                ..
-            } if routed == &correlation
-        )));
-
-        let resolved = controller.handle_input(CoreInput::Command(
-            AppCommand::ResolvePostTurnContinuation {
-                correlation,
-                resolution: PostTurnRouteResolution::AutoSubmit,
-            },
-        ));
-        assert!(matches!(
-            resolved.snapshot.conversation_runtime.auto_follow.phase,
-            AutoFollowPhase::Queued { .. }
-        ));
-
-        let disabled_again =
-            controller.handle_input(CoreInput::Command(AppCommand::SetParallelPostTurnRearm {
-                rearmed: false,
-            }));
-        assert!(
-            matches!(
-                disabled_again
-                    .snapshot
-                    .conversation_runtime
-                    .auto_follow
-                    .phase,
-                AutoFollowPhase::Queued { .. }
-            ),
-            "an idempotent parallel disable must not cancel the accepted single-session queue lease"
-        );
-    }
-
-    #[test]
     fn stop_settles_post_turn_before_waiting_for_stop_completion() {
         let mut controller = CoreController::new();
         apply_completed_turn(&mut controller, "thread-1", "turn-1");
@@ -9651,9 +6565,11 @@ mod tests {
         let mut controller = CoreController::new();
         controller.conversation_turn.set_auto_follow_max_turns(3);
 
-        let outcome = controller.handle_input(CoreInput::Command(
-            AppCommand::CancelManualPromptPreparation,
-        ));
+        let outcome =
+            controller.handle_input(CoreInput::Command(AppCommand::EvaluateCompletedTurn {
+                parallel_mode_enabled: false,
+                parallel_automation_epoch_id: None,
+            }));
 
         assert!(matches!(
             outcome.events.as_slice(),
@@ -9814,14 +6730,14 @@ mod tests {
             value: 1,
         }));
         apply_completed_turn(&mut controller, "thread-1", "turn-1");
-        // 클라이언트가 바꾼 모델은 상태 값으로 core 에 들어온다 (plan 18 K1-5).
+        // 불러온 대화의 모델은 상태 값으로 core 에 있다 (plan 18 K1-5).
         let turn_options = crate::domain::conversation::ConversationTurnOptions {
             model: Some("model-chosen-in-the-client".to_string()),
             ..Default::default()
         };
-        controller.handle_input(CoreInput::Command(AppCommand::SetConversationTurnOptions(
-            turn_options.clone(),
-        )));
+        controller
+            .conversation_turn
+            .set_turn_options(turn_options.clone());
         let started = start_post_turn_evaluation(&mut controller, "turn-1");
         let source = post_turn_effect_correlation(&started);
         controller.handle_input(CoreInput::EffectCompleted(
@@ -10727,10 +7643,7 @@ mod tests {
     /// 호스트가 병렬 모드 값을 알린 core 이다. thread 지정 프롬프트는 이 값을 알아야 받는다.
     fn hosted_controller(parallel_mode_enabled: bool) -> CoreController {
         let mut controller = CoreController::new();
-        let reported = controller.handle_input(CoreInput::Command(
-            AppCommand::SetParallelModeEnabled(parallel_mode_enabled),
-        ));
-        assert!(reported.events.is_empty() && reported.effects.is_empty());
+        controller.observe_parallel_mode(parallel_mode_enabled);
         controller
     }
 
@@ -11035,9 +7948,7 @@ mod tests {
         // plan 19 P4, plan 18 Q5-1: only the policy value differs from the test above.
         let mut controller =
             CoreController::with_turn_concurrency(super::super::TurnConcurrencyPolicy::new(2));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(
-            false,
-        )));
+        controller.observe_parallel_mode(false);
         load_test_session_catalog(&mut controller);
         start_test_turn(&mut controller, "thread-1", "turn-1");
 
@@ -11092,43 +8003,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tui_conversation_switch_does_not_cancel_a_remote_thread_prompt() {
-        // plan 18 K3-3b: the TUI cancels on every conversation switch; only its own preparation stops.
-        let mut controller = hosted_controller(false);
-        load_test_session_catalog(&mut controller);
-        controller.handle_input(thread_prompt("thread-beta", "fix the test"));
-
-        let switched = controller.handle_input(CoreInput::Command(
-            AppCommand::CancelManualPromptPreparation,
-        ));
-        assert!(
-            switched.effects.is_empty(),
-            "the remote preparation keeps running"
-        );
-        let submitted =
-            controller.handle_input(prepared_thread_prompt(1, "fix the test", "planned prompt"));
-        assert!(matches!(
-            submitted.effects.as_slice(),
-            [CoreEffect::SubmitTurn { request, .. }]
-                if request.thread_id.as_deref() == Some("thread-beta")
-        ));
-
-        controller.handle_input(CoreInput::Command(AppCommand::PrepareManualPrompt(
-            Box::new(manual_prompt_intent("/tmp/workspace", "tui prompt")),
-        )));
-        let cancelled = controller.handle_input(CoreInput::Command(
-            AppCommand::CancelManualPromptPreparation,
-        ));
-        assert_eq!(
-            cancelled.effects,
-            vec![CoreEffect::CancelManualPromptPreparation {
-                correlation: manual_prompt_correlation(2, "/tmp/workspace"),
-            }],
-            "the TUI still cancels its own preparation"
-        );
-    }
-
-    #[test]
     fn a_thread_prompt_is_refused_while_parallel_mode_is_on() {
         // plan 18 K3-3b: parallel intake lives in the TUI, so core does not start a main-session turn.
         let mut controller = hosted_controller(true);
@@ -11157,7 +8031,7 @@ mod tests {
         let mut controller = hosted_controller(false);
         load_test_session_catalog(&mut controller);
         controller.handle_input(thread_prompt("thread-beta", "fix the test"));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(true)));
+        controller.observe_parallel_mode(true);
 
         let prepared =
             controller.handle_input(prepared_thread_prompt(1, "fix the test", "planned prompt"));
@@ -11464,7 +8338,7 @@ mod tests {
 
         // Parallel mode starts while the next prompt is prepared. The slots take the task and no turn starts.
         controller.handle_input(operation_prompt("thread-beta", "fix the test", 8));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(true)));
+        controller.observe_parallel_mode(true);
         controller.handle_input(prepared_thread_prompt(2, "fix the test", "planned prompt"));
         let (records, state) = operation_records(&mut controller, 8);
         assert_eq!(
@@ -11944,7 +8818,7 @@ mod tests {
         else {
             unreachable!()
         };
-        prompt.turn_overrides = Some(ConversationTurnOptions {
+        prompt.turn_overrides = Some(crate::domain::conversation::ConversationTurnOptions {
             model: Some("model-B".to_string()),
             reasoning_effort: Some(crate::domain::conversation::ConversationReasoningEffort::XHigh),
         });
@@ -11976,8 +8850,12 @@ mod tests {
             thread_prompt_admission(&busy),
             super::super::ThreadPromptAdmission::RejectedBusy
         );
-        let parallel =
-            controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(true)));
+        controller.observe_parallel_mode(true);
+        let parallel = controller.handle_input(selected_operation_prompt(9));
+        assert_eq!(
+            thread_prompt_admission(&parallel),
+            super::super::ThreadPromptAdmission::RejectedParallelMode
+        );
         assert!(parallel.effects.is_empty());
         assert!(queue_records(&mut controller).is_empty());
         // Only unselected requests can create the existing replayable record.
@@ -11998,7 +8876,7 @@ mod tests {
         let [CoreEffect::LoadSessionCatalog { correlation }] = waiting.effects.as_slice() else {
             panic!("lookup first")
         };
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(true)));
+        controller.observe_parallel_mode(true);
         let loaded = controller.handle_input(CoreInput::EffectCompleted(
             CoreEffectCompletion::SessionCatalogLoaded {
                 correlation: correlation.clone(),
@@ -12286,7 +9164,7 @@ mod tests {
     fn a_queued_thread_prompt_goes_to_the_parallel_slots_when_parallel_mode_starts() {
         let mut controller = hosted_controller(false);
         queue_thread_prompt_behind_a_running_turn(&mut controller);
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(true)));
+        controller.observe_parallel_mode(true);
         assert_eq!(
             controller.next_post_turn_host_step(),
             Some(super::super::PostTurnHostStep::ResubmitQueuedThreadPrompt),
@@ -12871,36 +9749,6 @@ mod tests {
         assert!(outcome.effects.is_empty());
     }
 
-    fn sample_startup_ready_snapshot() -> StartupReadySnapshot {
-        StartupReadySnapshot {
-            cwd: "/tmp/workspace".to_string(),
-            workspace_path: "/tmp/workspace".to_string(),
-            can_continue: true,
-            codex_binary: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "/usr/bin/codex".to_string(),
-            },
-            workspace: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "git repo: /tmp/workspace".to_string(),
-            },
-            app_server_initialize: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "initialized".to_string(),
-            },
-            account: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "authenticated".to_string(),
-            },
-            attachment: StartupAttachmentSnapshot {
-                mode_label: "provider-launched".to_string(),
-                recovery_anchor_label: "provider-thread-id".to_string(),
-            },
-            warnings: vec!["non fatal".to_string()],
-            schema_snapshot: "embedded schema".to_string(),
-        }
-    }
-
     fn sample_conversation_ready_snapshot() -> ConversationReadySnapshot {
         sample_conversation_ready_snapshot_for("thread-1")
     }
@@ -12921,103 +9769,6 @@ mod tests {
             item_lifecycle: Default::default(),
         }
         .into()
-    }
-
-    fn github_review_poll_result(
-        target: &GithubPullRequestTarget,
-        latest_submitted_at: &str,
-    ) -> Box<GithubPullRequestPollResult> {
-        Box::new(GithubPullRequestPollResult {
-            snapshot: GithubPullRequestActivitySnapshot {
-                target: target.clone(),
-                title: "Review poll".to_string(),
-                url: "https://github.com/acme/widgets/pull/42".to_string(),
-                head_branch: "feature".to_string(),
-                base_branch: "prerelease".to_string(),
-                events: Vec::new(),
-            },
-            changes: Vec::new(),
-            next_state: GithubPullRequestPollState {
-                latest_submitted_at: Some(latest_submitted_at.to_string()),
-                seen_events_at_latest_timestamp: Vec::new(),
-            },
-        })
-    }
-
-    fn github_review_setup_request(
-        workspace_directory: &str,
-        target: GithubPullRequestTarget,
-    ) -> GithubReviewPollingSetupRequest {
-        GithubReviewPollingSetupRequest::new(
-            workspace_directory,
-            GithubReviewPollingSetupMode::Explicit { target },
-            std::time::Duration::from_secs(60),
-        )
-    }
-
-    // 매번 한 시간씩 앞선 시각으로 tick 한다 (plan 18 K1-1). 폴링 간격(60초)보다 길어서, 폴링할 때가 되었으면
-    // 이 tick 에서 바로 폴링한다. 예전 `AppCommand::PollGithubReview` 를 부르던 테스트의 뜻을 그대로 둔다.
-    fn github_review_tick() -> CoreInput {
-        thread_local! {
-            static TICKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-            static BASE: std::time::Instant = std::time::Instant::now();
-        }
-        let step = TICKS.with(|ticks| {
-            let step = ticks.get() + 1;
-            ticks.set(step);
-            step
-        });
-        let base = BASE.with(|base| *base);
-        CoreInput::Tick {
-            now: base + std::time::Duration::from_secs(3600) * step,
-        }
-    }
-
-    fn start_github_review_setup(
-        controller: &mut CoreController,
-        workspace_directory: &str,
-        target: GithubPullRequestTarget,
-    ) -> GithubReviewPollingSetupCorrelation {
-        let outcome =
-            controller.handle_input(CoreInput::Command(AppCommand::SetupGithubReviewPolling(
-                github_review_setup_request(workspace_directory, target),
-            )));
-        let [CoreEffect::SetupGithubReviewPolling { correlation, .. }] = outcome.effects.as_slice()
-        else {
-            panic!("setup should emit one typed effect");
-        };
-        correlation.clone()
-    }
-
-    fn complete_github_review_setup(
-        controller: &mut CoreController,
-        correlation: GithubReviewPollingSetupCorrelation,
-        target: GithubPullRequestTarget,
-    ) {
-        let outcome = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                correlation,
-                result: Ok(GithubReviewPollingSetupResult::Active { target }),
-            },
-        ));
-        assert!(matches!(
-            outcome.events.as_slice(),
-            [AppEvent::GithubReviewPollingSetupCompleted {
-                result: Ok(GithubReviewPollingSetupResult::Active { .. }),
-                ..
-            }]
-        ));
-    }
-
-    fn activate_github_review_setup(
-        controller: &mut CoreController,
-        workspace_directory: &str,
-        target: GithubPullRequestTarget,
-    ) -> GithubReviewPollingSetupCorrelation {
-        let correlation =
-            start_github_review_setup(controller, workspace_directory, target.clone());
-        complete_github_review_setup(controller, correlation.clone(), target);
-        correlation
     }
 
     fn sample_session_summary(thread_id: &str, name: &str) -> SessionSummary {
@@ -13149,23 +9900,6 @@ mod tests {
         ConversationApprovalRequestIdentity {
             approval_id: approval_id.to_string(),
             server_request_id: format!("server-{approval_id}"),
-        }
-    }
-
-    fn conversation_preference_request(
-        model: &str,
-        thread_id: &str,
-    ) -> ConversationPreferencePersistenceRequest {
-        ConversationPreferencePersistenceRequest {
-            global_workspace_directory: Some("/tmp/workspace".to_string()),
-            active_thread: Some(ConversationPreferenceThreadTarget {
-                workspace_directory: "/tmp/workspace".to_string(),
-                thread_id: thread_id.to_string(),
-            }),
-            options: ConversationTurnOptions {
-                model: Some(model.to_string()),
-                reasoning_effort: Some(ConversationReasoningEffort::Medium),
-            },
         }
     }
 

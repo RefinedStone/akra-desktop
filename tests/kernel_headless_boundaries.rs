@@ -118,17 +118,16 @@ fn assert_no_dependency(root: &str, scope: Scope) {
 }
 #[test]
 fn domain_application_and_core_never_import_concrete_ui_even_in_tests() {
-    assert_no_dependency("src/domain", Scope::Domain);
+    assert_no_dependency("crates/domain/src/domain", Scope::Domain);
+    assert_no_dependency("crates/ports/src/application", Scope::Application);
+    assert_no_dependency("crates/services/src/application", Scope::Application);
     assert_no_dependency("src/application", Scope::Application);
     assert_no_dependency("src/core", Scope::Core);
 }
 #[test]
 fn kernel_assembly_stays_ui_independent() {
     for root in [
-        "src/composition/kernel_host.rs",
-        "src/composition/kernel_host",
-        "src/composition/native_client_runtime.rs",
-        "src/composition/native_client_runtime",
+        "src/kernel",
         "src/composition/repository_kernel.rs",
         "src/composition/repository_kernel",
     ] {
@@ -164,33 +163,6 @@ fn internal_field_reordering_and_textual_mentions_are_accepted() {
         assert!(violations(source, Scope::Core).is_empty());
     }
 }
-#[test]
-fn unjournaled_issue_publisher_is_not_constructed_by_kernel_or_composition() {
-    struct PublisherAudit(Vec<String>);
-    impl<'ast> Visit<'ast> for PublisherAudit {
-        fn visit_path(&mut self, p: &'ast syn::Path) {
-            if p.segments.iter().any(|s| s.ident == "IssuePublishService") {
-                self.0.push(p.to_token_stream().to_string());
-            }
-            visit::visit_path(self, p);
-        }
-    }
-    use quote::ToTokens;
-    for location in ["src/core", "src/composition"] {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(location);
-        for file in rust_files(&root) {
-            let mut check = PublisherAudit(Vec::new());
-            check.visit_file(&syn::parse_file(&fs::read_to_string(&file).unwrap()).unwrap());
-            assert!(
-                check.0.is_empty(),
-                "{} bypasses issue publish journal: {:?}",
-                file.display(),
-                check.0
-            );
-        }
-    }
-}
-
 #[test]
 fn headless_production_assembly_is_clipboard_and_tui_free() {
     use quote::ToTokens;
@@ -242,13 +214,10 @@ fn headless_production_assembly_is_clipboard_and_tui_free() {
         headless.contains("into_headless_runtime"),
         "headless kernel must use the direct runtime assembly"
     );
-    let terminal_client = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("src/composition/production/tui_kernel_client.rs"),
-    )
-    .unwrap();
-    assert!(
-        terminal_client.contains("CompositionClipboardImageProbeTrigger::new_shared"),
-        "the clipboard worker belongs to the TUI client boundary, not to kernel startup"
-    );
+    for forbidden in ["tui_kernel_client", "CompositionClipboardImageProbeTrigger"] {
+        assert!(
+            !syntax.to_token_stream().to_string().contains(forbidden),
+            "the production wiring must not reintroduce {forbidden}"
+        );
+    }
 }

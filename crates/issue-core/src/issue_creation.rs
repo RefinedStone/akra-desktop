@@ -91,11 +91,72 @@ impl IssueCreationIntentRecord {
     pub fn adoption_intent_id(&self) -> String {
         format!("create:{}", self.intent_id)
     }
+
+    /// The approved text matches its hash. A full journal drops the text of an old finished issue
+    /// and keeps the hash.
+    pub fn approved_text_is_intact(&self) -> bool {
+        self.approved.as_ref().is_some_and(|approved| {
+            let copy = &approved.shared_copy;
+            IssueFieldHash::of_fields(&copy.title, &copy.body) == approved.approval.shared_copy_hash
+                || (self.restore_link_finalized && copy.title.is_empty() && copy.body.is_empty())
+        })
+    }
+
+    /// Starting again after an uncertain attempt needs the user's acknowledgement that both
+    /// issues may exist. A later record that names this one is that acknowledgement.
+    pub fn acknowledged_in(&self, records: &[Self]) -> bool {
+        records
+            .iter()
+            .any(|later| later.predecessor_intent_id.as_deref() == Some(self.intent_id.as_str()))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_states_after_the_send_may_have_created_an_issue() {
+        use IssueCreationIntentState::*;
+        for state in [Sent, NeedsConfirmation, Confirmed] {
+            assert!(state.may_have_been_sent(), "{state:?}");
+        }
+        for state in [Prepared, Held, Recorded, Abandoned] {
+            assert!(!state.may_have_been_sent(), "{state:?}");
+        }
+    }
+
+    #[test]
+    fn adoption_id_namespaces_the_current_intent_not_its_predecessor() {
+        let mut record = IssueCreationIntentRecord {
+            intent_id: "first".into(),
+            repository: IssueRepositoryReference {
+                provider: IssueProvider::GitHub,
+                server_id: "github.com".into(),
+                repository_id: "repository-1".into(),
+                project_scope: IssueProjectScope {
+                    workspace_dir: "/workspace/first".into(),
+                },
+            },
+            state: IssueCreationIntentState::Prepared,
+            approved: None,
+            pending_vault_fields: Vec::new(),
+            created: None,
+            observed_hash: None,
+            write_response_mismatch: false,
+            restore_link_finalized: false,
+            shared_copy_only: false,
+            predecessor_intent_id: None,
+        };
+        assert_eq!(record.adoption_intent_id(), "create:first");
+        let first = record.clone();
+        record.predecessor_intent_id = Some(record.intent_id.clone());
+        record.intent_id = "next".into();
+        assert_eq!(record.adoption_intent_id(), "create:next");
+        // Only a later record that names the first attempt acknowledges it.
+        assert!(!first.acknowledged_in(std::slice::from_ref(&first)));
+        assert!(first.acknowledged_in(&[first.clone(), record.clone()]));
+    }
 
     #[test]
     fn repository_membership_checks_each_identity_field() {

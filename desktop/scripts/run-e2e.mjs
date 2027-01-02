@@ -4,6 +4,7 @@ import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync,
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "../../scripts/is-main.mjs";
 
 import { defaultE2eSpecs, MANUAL_E2E_SPECS, parseE2eShard, partitionE2eSpecs } from "./e2e-specs.mjs";
 
@@ -276,7 +277,7 @@ export async function runE2e({ desktopRoot = defaultDesktopRoot, env = process.e
   return { exitCode, report, reportPath };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const controller = new AbortController();
   let receivedSignal;
   const interrupt = (signal) => { receivedSignal = signal; controller.abort(); };

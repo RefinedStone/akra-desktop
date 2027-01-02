@@ -116,7 +116,11 @@ export class TerminalService {
   }
 
   resize(ownerId: number, id: unknown, cols: unknown, rows: unknown): void {
-    this.owned(ownerId, id)?.pty.resize(clampSize(cols, 80), clampSize(rows, 24));
+    try {
+      this.owned(ownerId, id)?.pty.resize(clampSize(cols, 80), clampSize(rows, 24));
+    } catch {
+      // 이미 끝난 셸이다. exit 사건은 남은 출력을 보낸 뒤에 온다.
+    }
   }
 
   close(ownerId: number, id: unknown): void {
@@ -141,8 +145,8 @@ export class TerminalService {
     }
   }
 
-  get openCount(): number {
-    return this.terminals.size;
+  openCountOf(owner: number): number {
+    return [...this.terminals.values()].filter(terminal => terminal.ownerId === owner).length;
   }
 
   /** 다른 창의 터미널에는 쓰지 못하게 한다. */

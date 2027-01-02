@@ -63,17 +63,17 @@ export type VaultRelockCause =
 export type VaultField = "title" | "body";
 
 /** 게시본에서 표식이 있는 자리이다. `position` 은 필드의 글에서 표식이 시작하는 바이트 위치이다. */
-export interface VaultMarkerPlace {
+interface VaultMarkerPlace {
   field: VaultField;
   position: number;
 }
 
 /** 지금 게시본에서 표식이 있는 자리와 그 앞뒤의 글이다. */
-export interface VaultMarkerCandidate extends VaultMarkerPlace {
+interface VaultMarkerCandidate extends VaultMarkerPlace {
   context: string;
 }
 
-export interface VaultReconnectMarker {
+interface VaultReconnectMarker {
   marker: string;
   /** 연결한 판(기존 공유본)에서의 자리이다. */
   previous: VaultMarkerPlace;
@@ -139,81 +139,7 @@ export function isReconnectableHold(reason: VaultRestoreHold): boolean {
   return reason === "published_copy_changed" || reason === "marker_moved" || reason === "marker_duplicated" || reason === "marker_missing";
 }
 
-const HOLD_TEXT: Record<VaultRestoreHold, string> = {
-  profile_automation: "이 앱은 자동화 또는 디버깅 연결로 실행 중입니다. 이 실행 방식에서는 열람을 보류합니다.",
-  profile_dev_renderer: "화면을 개발 서버에서 읽었습니다. 이 실행 방식에서는 열람을 보류합니다.",
-  profile_hidden_window: "창을 숨기는 시험 방식으로 실행 중입니다. 이 실행 방식에서는 열람을 보류합니다.",
-  window_not_visible: "복원 창이 숨겨져 있습니다. 다시 표시한 뒤 확인하세요.",
-  agent_working: "이 앱에서 에이전트 턴이 실행 중입니다. 턴이 끝난 뒤에 다시 여세요.",
-  os_locked: "운영체제 화면이 잠겨 있습니다. 화면을 잠금 해제한 뒤 다시 확인하세요.",
-  os_lock_unavailable: "운영체제 화면 잠금 상태를 확인할 수 없습니다. 공유본만 볼 수 있으며, 상태 확인이 가능해진 뒤 다시 시도하세요.",
-  os_lock_unsupported: "이 운영체제에서는 전용 복원 창의 화면 잠금 감지가 지원되지 않아 열람을 보류합니다. 공유본만 볼 수 있습니다.",
-  system_suspended: "절전 상태입니다. 절전에서 돌아온 뒤 다시 확인하세요.",
-  source_unavailable: "로컬 복원 경로를 열 수 없습니다. 공유본만 볼 수 있습니다.",
-  platform_unsupported: "현재 환경에서는 신뢰할 수 있는 로컬 Vault 열람 경로를 사용할 수 없습니다. 공유본만 볼 수 있습니다.",
-  confirmation_cancelled: "확인을 취소했습니다. 복원본을 열지 않았습니다.",
-  locked: "Vault 잠금을 해제하지 못했습니다. 공유본만 볼 수 있습니다.",
-  latest_read_failed: "최신 게시본을 읽지 못했습니다. 이전에 읽은 글로 복원하지 않습니다.",
-  not_bound: "이 이슈에 연결된 복원 기록이 없습니다.",
-  published_copy_changed: "게시본이 연결한 뒤에 바뀌었습니다. 재연결 검토가 필요합니다.",
-  marker_moved: "가림 표식이 다른 자리로 옮겨졌습니다. 재연결 검토가 필요합니다.",
-  marker_duplicated: "같은 가림 표식이 두 번 이상 있습니다. 재연결 검토가 필요합니다.",
-  marker_missing: "가림 표식이 게시본에 없습니다. 재연결 검토가 필요합니다.",
-  changed_during_review: "검토하는 동안 게시본이나 로컬 연결이 바뀌었습니다. 재연결을 확정하지 않았습니다.",
-  mapping_rejected: "승인한 연결이 지금 게시본과 맞지 않습니다. 재연결을 확정하지 않았습니다.",
-  record_unavailable: "복원 기록을 읽거나 쓰지 못했습니다.",
-  write_outcome_unknown: "연결 저장이 완료됐을 수 있습니다. 다시 열어 결과를 확인하세요.",
-};
-
-const RELOCK_TEXT: Record<VaultRelockCause, string> = {
-  user: "잠갔습니다.",
-  window_closed: "창을 닫아서 잠갔습니다.",
-  window_hidden: "창을 숨겨서 잠갔습니다.",
-  renderer_changed: "화면 연결이 바뀌어 잠갔습니다. 현재 이슈에서 다시 여세요.",
-  session_expired: "열람 시간이 끝나서 잠갔습니다.",
-  os_lock: "화면이 잠겨서 잠갔습니다.",
-  suspend: "절전으로 들어가서 잠갔습니다.",
-  project_switch: "프로젝트를 바꿔서 잠갔습니다.",
-  agent_working: "에이전트 턴이 시작되어 잠갔습니다.",
-};
-
 export type VaultBackupPreview = {readonly status:"verified"; readonly version:1|2; readonly projects:readonly string[]} | {readonly status:"rejected"};
-
-export type VaultRestoreAction = "unlock" | "lock" | "review";
-
-/** 화면이 그리는 값이다. 상태마다 제목, 설명, 누를 수 있는 동작을 정한다. */
-export interface VaultRestoreView {
-  heading: string;
-  detail: string;
-  actions: VaultRestoreAction[];
-}
-
-export function vaultRestoreView(state: VaultRestoreViewState): VaultRestoreView {
-  switch (state.phase) {
-    case "locked":
-      return {
-        heading: "잠김",
-        detail: state.cause ? `${RELOCK_TEXT[state.cause]} 다시 보려면 확인을 다시 거칩니다.` : "확인한 뒤에 복원본을 엽니다.",
-        actions: ["unlock"],
-      };
-    case "opening":
-      return { heading: "여는 중", detail: "사용자 확인과 최신 게시본 확인을 기다립니다.", actions: ["lock"] };
-    case "reviewing":
-      return { heading: "검토 준비 중", detail: "최신 공유본의 표식 위치를 확인하고 있습니다.", actions: ["lock"] };
-    case "reconnecting":
-      return { heading: "재연결 확인 중", detail: "운영체제 확인 창에서 고른 표식의 연결 변경을 확인하세요.", actions: ["lock"] };
-    case "held":
-      return {
-        heading: "열람 보류",
-        detail: HOLD_TEXT[state.reason] + (isReconnectableHold(state.reason) && state.canReconnect !== true ? " 이 열람 경로에서는 재연결을 지원하지 않습니다." : ""),
-        actions: isReconnectableHold(state.reason) && state.canReconnect === true ? ["review", "lock"] : ["unlock"],
-      };
-    case "restored":
-      return { heading: "로컬 복원본 · 읽기 전용", detail: "이 글은 이 창에만 있습니다. 창을 닫거나 시간이 끝나면 다시 잠깁니다.", actions: ["lock"] };
-    case "review":
-      return { heading: "재연결 검토", detail: "표식마다 지금 공유본의 자리를 고릅니다. 고르지 않은 표식은 표식으로 남습니다.", actions: ["lock"] };
-  }
-}
 
 /** 같은 URL의 다른 저장소를 구분하기 위해 확인과 복원을 전체 좌표에 묶는다. */
 export interface VaultRestoreTarget {

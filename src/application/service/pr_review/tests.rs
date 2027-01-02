@@ -1,15 +1,14 @@
-use std::sync::{
-    Mutex,
-    atomic::{AtomicUsize, Ordering},
-};
-
 use super::*;
 use crate::adapter::outbound::db::sqlite_pr_review_journal::ReviewJournal;
-use crate::application::port::outbound::github_review_poller_port::GithubReviewPollerPort;
-use crate::application::port::outbound::pr_review_port::ReviewOutput;
-use crate::application::service::github_review_poller_service::GithubReviewPollerService;
-use crate::domain::github_review::GithubPullRequestActivitySnapshot;
-use crate::domain::pr_review::StoredPrReview;
+use crate::application::port::outbound::pr_review_port::{
+    CommentReservation, DefensivePrReviewBackend, PrReviewGithubPort, PrReviewJournalPort,
+    ReviewInput, ReviewOutput, ReviewProgress, ReviewRevision,
+};
+use crate::domain::github_review::GithubPullRequestTarget;
+use crate::domain::pr_review::{ReviewMode, ReviewRecord, StoredPrReview};
+use anyhow::{Result, ensure};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const NEXT: &str = "2222222222222222222222222222222222222222";
@@ -21,27 +20,18 @@ struct SyntheticGithub {
     reads: AtomicUsize,
     writes: Mutex<Vec<Option<u64>>>,
     lose_response: bool,
-}
-
-impl GithubReviewPollerPort for SyntheticGithub {
-    fn load_pull_request_activity(
-        &self,
-        target: &GithubPullRequestTarget,
-    ) -> Result<GithubPullRequestActivitySnapshot> {
-        Ok(GithubPullRequestActivitySnapshot {
-            target: target.clone(),
-            title: "Synthetic PR".into(),
-            url: String::new(),
-            head_branch: "feature".into(),
-            base_branch: "main".into(),
-            events: vec![],
-        })
-    }
+    fail_diffs: AtomicUsize,
+    /// The number of the revision read that fails. Zero fails none.
+    failed_read: AtomicUsize,
 }
 
 impl PrReviewGithubPort for SyntheticGithub {
     fn revision(&self, _: &GithubPullRequestTarget) -> Result<Option<ReviewRevision>> {
-        self.reads.fetch_add(1, Ordering::Relaxed);
+        let read = self.reads.fetch_add(1, Ordering::Relaxed) + 1;
+        ensure!(
+            read != self.failed_read.load(Ordering::Relaxed),
+            "synthetic network failure"
+        );
         Ok(Some(ReviewRevision {
             head: self.head.lock().unwrap().to_string(),
             base: BASE.into(),
@@ -51,6 +41,13 @@ impl PrReviewGithubPort for SyntheticGithub {
     }
 
     fn diff(&self, _: &GithubPullRequestTarget) -> Result<Option<String>> {
+        ensure!(
+            self.fail_diffs
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left
+                    .checked_sub(1))
+                .is_err(),
+            "synthetic network failure"
+        );
         Ok(Some("+ synthetic change\n".into()))
     }
 
@@ -72,6 +69,10 @@ impl PrReviewGithubPort for SyntheticGithub {
 struct SyntheticBackend(AtomicUsize);
 
 impl DefensivePrReviewBackend for SyntheticBackend {
+    fn resumes_durable_job(&self) -> bool {
+        true
+    }
+
     fn review(
         &self,
         _: &GithubPullRequestTarget,
@@ -112,6 +113,8 @@ impl Fixture {
                 reads: AtomicUsize::new(0),
                 writes: Mutex::default(),
                 lose_response,
+                fail_diffs: AtomicUsize::new(0),
+                failed_read: AtomicUsize::new(0),
             }),
             backend: Arc::default(),
             target: GithubPullRequestTarget::new("acme/widget", 1),
@@ -173,14 +176,46 @@ fn observe_persists_validated_result_and_deduplicates_after_reopen() {
 }
 
 #[test]
+fn a_failed_source_read_leaves_the_head_reviewable_by_the_next_poll() {
+    let f = Fixture::new(false);
+    f.journal()
+        .set_mode("acme/widget", ReviewMode::Observe)
+        .unwrap();
+    f.github.fail_diffs.store(1, Ordering::Relaxed);
+    assert!(f.service(true).poll(&f.target).is_err());
+    assert_eq!(f.journal().latest(&f.target).unwrap(), None);
+    f.service(true).poll(&f.target).unwrap();
+    assert!(matches!(
+        f.journal().result(&f.target, HEAD).unwrap(),
+        Some(ReviewRecord::Reviewed { .. })
+    ));
+}
+
+#[test]
+fn a_finished_review_survives_a_failed_read_of_the_revision() {
+    let f = Fixture::new(false);
+    f.journal()
+        .set_mode("acme/widget", ReviewMode::Observe)
+        .unwrap();
+    // The third read of a poll checks the revision after the backend finished.
+    f.github.failed_read.store(3, Ordering::Relaxed);
+    f.service(true).poll(&f.target).unwrap();
+    assert_eq!(f.journal().result(&f.target, HEAD).unwrap(), None);
+    f.service(true).poll(&f.target).unwrap();
+    assert!(matches!(
+        f.journal().result(&f.target, HEAD).unwrap(),
+        Some(ReviewRecord::Reviewed { .. })
+    ));
+}
+
+#[test]
 fn on_creates_then_updates_one_comment() {
     let f = Fixture::new(false);
     f.journal().set_mode("acme/widget", ReviewMode::On).unwrap();
-    let poller = GithubReviewPollerService::new(f.github.clone()).with_pr_review(f.service(true));
-    let first = poller.poll(&f.target, None).unwrap();
-    poller.poll(&f.target, Some(&first.next_state)).unwrap();
+    f.service(true).poll(&f.target).unwrap();
+    f.service(true).poll(&f.target).unwrap();
     *f.github.head.lock().unwrap() = NEXT;
-    poller.poll(&f.target, Some(&first.next_state)).unwrap();
+    f.service(true).poll(&f.target).unwrap();
     assert_eq!(*f.github.writes.lock().unwrap(), vec![None, Some(10)]);
 }
 

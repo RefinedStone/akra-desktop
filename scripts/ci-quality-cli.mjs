@@ -3,7 +3,7 @@
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { validatePolicy } from "./ci-quality-bench.mjs";
 
 const DEFAULT_POLICY = join(dirname(fileURLToPath(import.meta.url)), "ci-quality-policy.json");
@@ -43,8 +43,7 @@ export function writeStepSummary(text, environment = process.env) {
 export const stepExitCode = (tool, record, blocking = record.findings === "present") =>
   record.execution === "completed" ? (tool.mode === "enforced" && blocking ? 1 : 0) : 1;
 
-/** True when the module was started directly with node, not imported by a test. */
-export const isMain = (moduleUrl) => Boolean(process.argv[1]) && moduleUrl === pathToFileURL(process.argv[1]).href;
+export { isMain } from "./is-main.mjs";
 
 /** Value after a `--name` flag in an argument list, or undefined. */
 export const option = (args, name) => {

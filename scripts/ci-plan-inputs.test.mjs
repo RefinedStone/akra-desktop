@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
   mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync,
-  utimesSync, writeFileSync,
+  unlinkSync, utimesSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
@@ -219,6 +219,32 @@ test("symlinks and submodules do not silently escape the input fingerprint", (co
     assert.throws(() => capture(fixture), /submodule contents/);
     assert.equal(readFileSync(join(destination, "sentinel"), "utf8"), "outside link stays intact\n");
   } finally { fixture.cleanup(); rmSync(destination, { recursive: true, force: true }); }
+});
+
+test("a tracked link inside the repository is recorded by its target, and one outside is refused", (context) => {
+  const fixture = createPlanFixture();
+  try {
+    writeFixtureFile(fixture.cwd, "skills/demo/SKILL.md", "demo\n");
+    mkdirSync(join(fixture.cwd, "links"));
+    // Git on Windows records a junction as a folder, so this test needs real links.
+    fixtureGit(fixture.cwd, ["config", "core.symlinks", "true"]);
+    try {
+      symlinkSync("../skills/demo", join(fixture.cwd, "links/demo"), "dir");
+    } catch (error) {
+      if (["EPERM", "EACCES"].includes(error.code)) { context.skip("host cannot create a test symlink"); return; }
+      throw error;
+    }
+    fixtureGit(fixture.cwd, ["add", "skills", "links"]);
+    const first = capture(fixture);
+    symlinkSync("../skills", join(fixture.cwd, "links/other"), "dir");
+    fixtureGit(fixture.cwd, ["add", "links/other"]);
+    unlinkSync(join(fixture.cwd, "links/other"));
+    symlinkSync("../skills/demo", join(fixture.cwd, "links/other"), "dir");
+    assert.notEqual(capture(fixture).filesIdentity, first.filesIdentity, "a changed link target changes the fingerprint");
+    unlinkSync(join(fixture.cwd, "links/other"));
+    symlinkSync("../../outside", join(fixture.cwd, "links/other"), "dir");
+    assert.throws(() => capture(fixture), /input link points outside the repository: links\/other/);
+  } finally { fixture.cleanup(); }
 });
 
 test("repeated collection is deterministic despite temporary archive locations", () => {

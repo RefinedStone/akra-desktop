@@ -1,9 +1,8 @@
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+use crate::adapter::outbound::filesystem::evidence_vault_store::binding_test_support::*;
+use crate::application::port::outbound::evidence_vault_port::{
+    EvidenceVaultStorePort, VaultBindingCommitResult, VaultBindingToken, VaultPlaintext,
+    VaultRecordBinding, VaultRecordField, VaultRecordSaveRequest, VaultRecordScope,
 };
-
-use super::*;
 use crate::application::port::outbound::issue_publish_intent_journal_port::IssuePublishIntentJournalPort;
 use crate::application::port::outbound::issue_snapshot_port::{
     IssueSnapshotPort, IssueSnapshotReadRequest, IssueSnapshotResolveRequest, IssueSnapshotResponse,
@@ -17,6 +16,10 @@ use crate::domain::issue_publish_intent::{
     IssuePublishVaultField,
 };
 use crate::domain::issue_work::IssueFieldHash;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 const PENDING_BODY: &str = "synthetic-published-original";
 

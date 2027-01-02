@@ -5,4 +5,3 @@
  */
 pub mod inbound;
 pub mod outbound;
-pub(crate) mod web_conversation_protocol;

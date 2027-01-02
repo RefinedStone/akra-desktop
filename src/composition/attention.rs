@@ -1,23 +1,17 @@
-use crate::adapter::inbound::kernel_protocol::{
-    AttentionItem, delivery_wait_items, terminal_turn_item,
-};
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
-use crate::domain::issue_automation::decision::StoredIssueDecision;
 use crate::domain::kernel_event::RecordedKernelEvent;
+use crate::kernel::kernel_host::LiveAttentionSources;
+use crate::kernel_protocol::{AttentionItem, delivery_wait_items, terminal_turn_item};
 use anyhow::Result;
 use std::collections::HashSet;
-
-pub(crate) struct LiveAttentionSources {
-    pub decisions: Vec<StoredIssueDecision>,
-    pub recent_turns: Vec<RecordedKernelEvent>,
-}
+use std::path::PathBuf;
 
 pub(crate) fn project(
     workspace: &str,
-    view: &super::kernel_host::KernelHostView,
+    view: &crate::kernel::kernel_host::KernelHostView,
     live: LiveAttentionSources,
 ) -> Result<Vec<AttentionItem>> {
-    use crate::adapter::inbound::kernel_protocol::{issue_decision_attention, snapshot_attention};
+    use crate::kernel_protocol::{issue_decision_attention, snapshot_attention};
     let mut items = snapshot_attention(
         &view.snapshot.planning_parallel.planning_runtime,
         &view.thread_activity,
@@ -52,18 +46,27 @@ pub(crate) fn stored_items(
         .filter_map(terminal_turn_item)
         .chain(sources.waits.into_iter().flat_map(delivery_wait_items))
         .collect();
-    // 제안 저장소를 읽지 못해도 다른 항목은 보인다.
-    match super::pr_creation_offer::attention_items(workspace) {
-        Ok(offers) => items.extend(offers),
-        Err(error) => tracing::debug!(error = %error, "PR creation offers could not be read"),
+    // 제안 저장소와 위임 장부를 읽지 못해도 다른 항목은 보인다. 저장소 자리는 한 번만 찾는다 (git 을 부른다).
+    match SqlitePlanningAuthorityAdapter::resolve_authority_location_for_read(workspace) {
+        Ok(Some(location)) => {
+            let runtime = PathBuf::from(location.runtime_dir);
+            match super::pr_creation_offer::attention_items(runtime) {
+                Ok(offers) => items.extend(offers),
+                Err(error) => {
+                    tracing::debug!(error = %error, "PR creation offers could not be read")
+                }
+            }
+        }
+        Ok(None) => {}
+        Err(error) => tracing::debug!(error = %error, "the runtime directory could not be found"),
     }
     Ok(items)
 }
 
 /*
  * Gateway 가 본 클라이언트 턴의 끝을 이미 도는 저장소 커널에 넘긴다 (#2818). 저장소 신원을 찾는 일은 파일을 읽으므로
- * 중계 고리 밖의 worker 하나에서 한다. 하나의 FIFO 이므로 같은 thread 의 결과가 본 순서대로 기록된다. 커널이 없거나
- * 내려가는 중이면 버린다: 관찰은 중계와 커널 제출을 막지 않는다.
+ * 중계 고리 밖의 worker 하나에서 한다. 하나의 FIFO 이므로 같은 thread 의 결과가 본 순서대로 기록된다. 커널이 없으면
+ * 버린다. 저장소 자리를 다른 호출이 쓰는 동안에는 이 worker 만 기다린다: 관찰은 중계와 커널 제출을 막지 않는다.
  */
 type ObservedTurnEnd = (
     String,
@@ -86,33 +89,37 @@ impl ObservedTurnRecorder {
     ) -> Self {
         let (ends, received) = std::sync::mpsc::channel::<ObservedTurnEnd>();
         // 핸들은 버린다. 보내는 쪽이 사라지면 worker 도 끝난다.
-        drop(super::core_effect_worker::spawn_worker_with_panic_fallback(
-            move || {
-                for (folder, thread_id, turn_id, outcome) in received {
-                    if let Err(error) =
-                        kernels.record_observed_turn_end(&folder, thread_id, turn_id, outcome)
-                    {
-                        tracing::debug!(error = %error, "observed turn end was not recorded");
+        drop(
+            crate::kernel::core_effect_worker::spawn_worker_with_panic_fallback(
+                move || {
+                    for (folder, thread_id, turn_id, outcome) in received {
+                        if let Err(error) =
+                            kernels.record_observed_turn_end(&folder, thread_id, turn_id, outcome)
+                        {
+                            tracing::debug!(error = %error, "observed turn end was not recorded");
+                        }
                     }
-                }
-            },
-            || tracing::warn!("observed turn end recording stopped after a panic"),
-        ));
+                },
+                || tracing::warn!("observed turn end recording stopped after a panic"),
+            ),
+        );
         let (context_turns, context_turns_received) =
             std::sync::mpsc::sync_channel::<(String, String, String)>(32);
-        drop(super::core_effect_worker::spawn_worker_with_panic_fallback(
-            move || {
-                for (folder, thread_id, turn_id) in context_turns_received {
-                    if context
-                        .observe_completed_turn(&folder, &thread_id, &turn_id)
-                        .is_err()
-                    {
-                        tracing::debug!("completed turn context paths could not be recorded");
+        drop(
+            crate::kernel::core_effect_worker::spawn_worker_with_panic_fallback(
+                move || {
+                    for (folder, thread_id, turn_id) in context_turns_received {
+                        if context
+                            .observe_completed_turn(&folder, &thread_id, &turn_id)
+                            .is_err()
+                        {
+                            tracing::debug!("completed turn context paths could not be recorded");
+                        }
                     }
-                }
-            },
-            || tracing::warn!("context path observation stopped after a panic"),
-        ));
+                },
+                || tracing::warn!("context path observation stopped after a panic"),
+            ),
+        );
         Self {
             ends: std::sync::Mutex::new(ends),
             context_turns,

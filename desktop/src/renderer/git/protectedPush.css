@@ -1,0 +1,33 @@
+/* 강제 push 와 보호 브랜치이다. 한 줄에 이름과 할 일이 하나씩 있다. */
+.protected-push {
+  padding: var(--space-1) var(--space-2-half) var(--space-2);
+  font-size: var(--text-s);
+}
+
+.protected-push summary {
+  color: var(--text-3);
+}
+
+.protected-push p,
+.protected-push ul {
+  margin: var(--space-1) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.protected-push-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-half) 0;
+}
+
+.protected-push-line input {
+  flex: 1;
+  min-width: 0;
+}
+
+.protected-push-line .protected-push-force {
+  color: var(--bad);
+}

@@ -19,7 +19,7 @@
 | Release 제목 | `Akra ADE <tag>` | R1에서 변경 |
 | protocol snapshot URN | `urn:akra-ade:app-server-protocol:*` | R1에서 변경 |
 | 운영 명령 | `akra`, `akra-gateway`, `akra-admin`, `akra-telegram` | 유지 |
-| 로그 target 접두사 | `akra_ade::...` | N1에서 변경. `AKRA_TRACE`·`RUST_LOG`의 `codex_exec_loop_native` 값은 `akra_ade`로 바꿔 적용한다 |
+| 로그 target 접두사 | `akra_ade::...` | N1에서 변경. `AKRA_TRACE`·`RUST_LOG`의 `codex_exec_loop_native` 값은 `akra_ade`로 바꿔 적용한다. 계층 crate로 옮긴 모듈의 접두사는 그 crate 이름이다: `akra_outbound::adapter::outbound::...`, `akra_services::application::service::...` (plan 50) |
 | GitHub API User-Agent | `akra-ade/<version>` | N1에서 변경 |
 | 루트 npm manifest 이름 | `akra-ade` | N1에서 변경. npm 배포 package는 `npm/`의 `@refinedstone/akra`이며 이름을 바꾸지 않았다 |
 
@@ -33,7 +33,7 @@
 | Electron package `@refinedstone/akra-desktop` | `desktop/package.json`, ready 전 앱 정체성 | 표시명은 `Akra ADE`, userData는 `appData/Akra ADE`. ready 전 구 이름은 기존 safeStorage 키 정체성을 보존한다 | N2 #2588, R1 #2589 |
 | `RefinedStone/codex-exec-loop` URL | 기존 경로·역사적 근거 링크 | 현재 canonical 이름은 `RefinedStone/akra-desktop`이다. 활성 manifest와 운영 예제는 canonical 이름을 쓰며 이전 경로는 redirect 호환성 검증을 위해 남긴다 | G1 #2591 |
 | 시험 fixture의 저장소 이름, 임시 디렉터리 접두사 | `src/**/tests*`, `tests/` | 시험 입력 값이다. 실행 동작에 영향이 없다 | 유지 |
-| `docs/validation/`, `docs/reviews/`, `.omo/evidence/` | 과거 기록 | 당시 사실을 기록한 문서다 | 유지 |
+| `docs/validation/` | 과거 기록 | 당시 사실을 기록한 문서다 | 유지 |
 
 ## 외부 고유명
 

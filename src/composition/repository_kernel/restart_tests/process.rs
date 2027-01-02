@@ -87,7 +87,7 @@ fn pending_gated_selection_child() {
         registrations: AtomicUsize::new(0),
     });
     let autonomy = f.autonomy_with_registry(pause);
-    let confirmation = VerifiedHumanConfirmation::from_verified(
+    let confirmation = VerifiedHumanConfirmation::verified_in_test(
         autonomy
             .prepare_confirmation(COMMAND_ID, IssueAutonomyLevel::Gated)
             .unwrap()

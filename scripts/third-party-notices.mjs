@@ -9,7 +9,8 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.mjs";
 
 export const RELEASE_TARGETS = [
   "x86_64-unknown-linux-gnu",
@@ -122,4 +123,4 @@ function main() {
   console.log(`wrote ${path.relative(repoRoot, outFile)} (${packages.size} crates)`);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (isMain(import.meta.url)) main();

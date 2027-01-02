@@ -45,6 +45,36 @@ function setup(uiWaitBudgetMs?: number) {
 
 afterEach(() => vi.useRealTimers());
 describe("BrowserAgentService", () => {
+  it("warns only the browser owner for its active thread or pending handoff, not an idle registration", async () => {
+    const h = setup();
+    await h.bind();
+    expect(h.service.exitThreads(1, new Set(["foreign"]))).toEqual([]);
+    expect(h.service.exitThreads(2, new Set(["t"]))).toEqual([]);
+    expect(h.service.exitThreads(1, new Set(["t"]))).toEqual(["t"]);
+    h.call("browser_handoff", { reason: "Sign in manually" });
+    expect(h.service.exitThreads(1, undefined)).toEqual(["t"]);
+    const answered = new Promise<void>(resolve => h.broker.answer.mockImplementation(() => resolve()));
+    h.service.resume(1);
+    await answered;
+    expect(h.service.exitThreads(1, undefined)).toEqual([]);
+    await h.service.releaseOwner(1);
+    expect(h.service.exitThreads(1, new Set(["t"]))).toEqual([]);
+    await h.service.close();
+  });
+
+  it("preserves only the registered browser's last known activity during a disconnect", async () => {
+    const h = setup();
+    await h.bind();
+    for (const active of [false, true, false, true]) {
+      h.service.reportActivity(1, new Set(active ? ["t"] : ["another"]));
+      h.service.reportActivity(1, null);
+      expect(h.service.exitThreads(1, undefined)).toEqual(active ? ["t"] : []);
+    }
+    await h.service.releaseOwner(1);
+    expect(h.service.exitThreads(1, undefined)).toEqual([]);
+    await h.service.close();
+  });
+
   it("does not revive a closed broker when a hidden view returns", async () => {
     const h = setup();
     await h.bind();
@@ -52,6 +82,7 @@ describe("BrowserAgentService", () => {
     h.change("hidden");
     h.change("shown");
     expect(h.service.status(1).phase).toBe("unavailable");
+    expect(h.service.exitThreads(1, new Set(["t"]))).toEqual([]);
     expect(() => h.service.resume(1)).toThrow();
     await h.service.close();
   });
@@ -115,6 +146,7 @@ describe("BrowserAgentService", () => {
     await h.service.prepare(1, ["ui"]);
     expect(h.broker.prepare).toHaveBeenLastCalledWith(["ui"]);
     await h.service.bind(1, "r", "t");
+    expect(h.service.exitThreads(1, new Set(["t"]))).toEqual([]);
     const answered = () => new Promise<void>((resolve) => h.broker.answer.mockImplementationOnce(() => resolve()));
     let next = answered();
     h.call("ui_snapshot");
@@ -128,6 +160,8 @@ describe("BrowserAgentService", () => {
     h.call("ui_open", { target: "akra:panel/review" });
     await next;
     expect(h.host.lastFocused).toHaveBeenLastCalledWith([1, 2]);
+    expect(h.service.lastUiOwner(1, "t")).toBe(true);
+    expect(h.service.lastUiOwner(2, "t")).toBe(false);
     expect(h.host.ui).toHaveBeenCalledWith(2, { threadId: "t", tool: "ui_open", arguments: { target: "akra:panel/review" } });
     expect(h.broker.answer).toHaveBeenLastCalledWith("q", { content: [{ type: "text", text: JSON.stringify({ status: "done", result: "window view=thread thread=t panel=none" }) }] });
     // 준비한 commit 버튼(plan 36 §5.5)은 실패가 아니다. 사람이 누를 차례이다.
@@ -509,7 +543,10 @@ describe("resumed UI registration claims (#3166)", () => {
     expect(h.broker.bind).toHaveBeenCalledExactlyOnceWith("r", "t");
     expect(await h.service.commitUiClaim(1, first!.claimId)).toBe(true);
     expect(await h.service.commitUiClaim(2, second!.claimId)).toBe(true);
+    expect(h.service.lastUiOwner(1, "t")).toBe(false);
+    expect(h.service.lastUiOwner(2, "t")).toBe(false);
     await h.service.releaseOwner(1);
+    expect(h.service.lastUiOwner(2, "t")).toBe(true);
     expect(h.broker.revoke).not.toHaveBeenCalled();
     h.service.setActiveThread(2, "t");
     h.call("ui_snapshot");

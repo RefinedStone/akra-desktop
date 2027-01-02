@@ -1,6 +1,6 @@
 # 32. Akra ADE 소스 이용정책 감사와 결정안
 
-- 상태: **결정됨 (2026-11-26)**, 기여 조건만 미결정. 적용은 L2(#2586)가 한다.
+- 상태: **결정됨** (2026-11-26), 기여 조건만 미결정. 적용은 L2(#2586)가 한다.
 - 관련: [L1 #2585](https://github.com/RefinedStone/codex-exec-loop/issues/2585),
   [L2 #2586](https://github.com/RefinedStone/codex-exec-loop/issues/2586),
   상위 [#2584](https://github.com/RefinedStone/codex-exec-loop/issues/2584)

@@ -7,7 +7,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 /// 시험의 git 명령이다. 시험을 돌린 셸의 `GIT_*`(예: git hook 의 `GIT_DIR`)를 물려받지 않는다. 물려받으면 시험
-/// 폴더가 아니라 실제 작업 저장소에 `init`, `config`, `commit` 이 실행된다 (`src/test_utils.rs::git_command`).
+/// 폴더가 아니라 실제 작업 저장소에 `init`, `config`, `commit` 이 실행된다 (`crates/platform/src/test_utils.rs::git_command`).
 /// 파일 감시(`core.fsmonitor`)도 끈다. 켜져 있으면 임시 저장소마다 감시 데몬이 뜨고 남는다.
 fn git_command() -> Command {
     let mut command = Command::new("git");
@@ -177,52 +177,6 @@ fn admin_font_manifest_pins_bytes_license_and_runtime_routes() {
             "{} must be loaded by the admin template",
             file.name
         );
-    }
-}
-
-#[test]
-fn historical_terminal_artifacts_are_manifested_plain_text_and_sanitized() {
-    let root = repo_root().join("artifacts/terminal-bridge-readiness-2026-04-23");
-    let readme = read(&root.join("README.md"));
-    assert!(readme.contains("Historical"));
-    assert!(readme.contains("not evidence for any required row"));
-    assert!(readme.contains("b14949a2bdf265c552654adb3435c7c08053f0ac"));
-
-    for entry in fs::read_dir(&root).expect("historical artifact directory must be readable") {
-        let path = entry.expect("artifact entry must be readable").path();
-        if path.file_name().and_then(|name| name.to_str()) == Some("README.md") {
-            continue;
-        }
-        assert!(
-            path.is_file(),
-            "artifact manifest directory must contain files only"
-        );
-        let file_name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .expect("artifact file name must be UTF-8");
-        assert!(
-            readme.contains(&format!("`{file_name}`")),
-            "historical capture is missing from its manifest: {file_name}"
-        );
-
-        let bytes = fs::read(&path).expect("historical capture must be readable");
-        assert!(
-            !bytes.contains(&0x1b),
-            "historical capture must render terminal escapes as text: {file_name}"
-        );
-        let text = String::from_utf8(bytes).expect("historical capture must be UTF-8 text");
-        for local_identifier in [
-            "/dev/pts/",
-            "akra-evidence",
-            "akra-readiness-20260423",
-            "pid=162",
-        ] {
-            assert!(
-                !text.contains(local_identifier),
-                "historical capture retains local identifier `{local_identifier}`: {file_name}"
-            );
-        }
     }
 }
 

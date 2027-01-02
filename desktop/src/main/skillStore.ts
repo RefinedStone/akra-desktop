@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
+import { t } from "../shared/i18n";
 import type { SkillLedgerEntry } from "../shared/skills";
 import { installRoot } from "./skillInstall";
 import { manifestHash, readSkillFiles, type SkillFile } from "./skillManifest";
@@ -18,7 +19,7 @@ const BACKUP_PREFIX = ".akra-skill-old-";
 const SNAPSHOT_LIMIT = 5;
 
 /** 미리보기 뒤에 로컬 파일이나 출처 상태가 바뀌었다. 아무것도 바꾸지 않았다. */
-export class SkillChangedError extends Error {}
+class SkillChangedError extends Error {}
 
 export interface SkillJournal {
   version: 1;
@@ -122,7 +123,7 @@ export class SkillStore {
     } catch {
       // 아래에서 던진다.
     }
-    throw new Error(`스킬 출처 장부를 읽지 못했습니다. 파일을 바꾸지 않았습니다: ${this.ledgerPath}`);
+    throw new Error(t("main.ledgerUnreadable", { path: this.ledgerPath }));
   }
 
   writeEntry(key: string, entry: SkillLedgerEntry): void {
@@ -152,7 +153,7 @@ export class SkillStore {
         } catch {
           // 방금 지워졌다. 다시 시도한다.
         }
-        if (attempt > 0 || !Number.isSafeInteger(owner) || isAlive(owner)) throw new Error("다른 갱신이 이 스킬을 바꾸는 중입니다. 잠시 뒤에 다시 하세요.");
+        if (attempt > 0 || !Number.isSafeInteger(owner) || isAlive(owner)) throw new Error(t("main.skillBusy"));
         remove(path);
       }
     }
@@ -195,7 +196,7 @@ export class SkillStore {
     const hash = manifestHash(files);
     mkdirSync(join(directory, "files"), { recursive: true });
     writeFiles(join(directory, "files"), files);
-    if (manifestHash(readSkillFiles(join(directory, "files"))) !== hash) throw new Error("스냅샷이 원본과 다릅니다. 아무것도 바꾸지 않았습니다.");
+    if (manifestHash(readSkillFiles(join(directory, "files"))) !== hash) throw new Error(t("main.snapshotCopyDiffers"));
     // 메타 파일을 마지막에 쓴다: 메타가 있는 스냅샷만 완전한 것이다.
     writeJsonAtomic(join(directory, "snapshot.json"), { takenAt: at, manifestHash: hash, entry });
     return directory;
@@ -207,7 +208,7 @@ export class SkillStore {
    */
   prepareReplace(request: ReplaceRequest, previousEntry: SkillLedgerEntry): SkillJournal {
     const current = readSkillFiles(request.installPath);
-    if (manifestHash(current) !== request.expectedLocalHash) throw new SkillChangedError("미리보기 뒤에 로컬 파일이 바뀌었습니다. 다시 검토하세요.");
+    if (manifestHash(current) !== request.expectedLocalHash) throw new SkillChangedError(t("main.skillLocalChanged"));
     const snapshotPath = this.takeSnapshot(request.key, current, previousEntry, request.at);
     const suffix = randomBytes(6).toString("hex");
     const parent = dirname(request.installPath);
@@ -225,7 +226,7 @@ export class SkillStore {
     try {
       mkdirSync(journal.stagePath);
       writeFiles(journal.stagePath, request.files);
-      if (manifestHash(readSkillFiles(journal.stagePath)) !== journal.targetHash) throw new Error("준비한 묶음이 승인한 묶음과 다릅니다.");
+      if (manifestHash(readSkillFiles(journal.stagePath)) !== journal.targetHash) throw new Error(t("main.bundleDiffers"));
       writeJsonAtomic(this.journalPath(request.key), journal);
     } catch (error) {
       remove(journal.stagePath);
@@ -254,7 +255,7 @@ export class SkillStore {
     try {
       journal = JSON.parse(readFileSync(this.journalPath(key), "utf8")) as SkillJournal;
     } catch {
-      throw new Error(`복구 저널을 읽지 못했습니다: ${this.journalPath(key)}`);
+      throw new Error(t("main.journalUnreadable", { path: this.journalPath(key) }));
     }
     const parent = typeof journal.installPath === "string" ? dirname(journal.installPath) : "";
     // 저널의 경로를 그대로 믿지 않는다. 아는 스킬 폴더 아래이고, 옆 폴더가 Akra 가 만든 이름일 때만 손댄다.
@@ -271,7 +272,7 @@ export class SkillStore {
       dirname(journal.snapshotPath) === this.snapshotsPath(key) &&
       basename(journal.stagePath).startsWith(STAGE_PREFIX) &&
       basename(journal.backupPath).startsWith(BACKUP_PREFIX);
-    if (!trusted) throw new Error(`복구 저널의 경로가 올바르지 않아 손대지 않았습니다: ${this.journalPath(key)}`);
+    if (!trusted) throw new Error(t("main.journalPath", { path: this.journalPath(key) }));
     return journal;
   }
 
@@ -286,7 +287,7 @@ export class SkillStore {
       if (exists(journal.backupPath)) {
         if (exists(journal.installPath)) {
           if (manifestHash(readSkillFiles(journal.installPath)) !== journal.targetHash) {
-            throw new Error(`복구를 멈췄습니다. 설치 폴더가 저널과 다릅니다. 이전 파일은 여기에 있습니다: ${journal.backupPath}`);
+            throw new Error(t("main.recoveryStopped", { path: journal.backupPath }));
           }
           remove(journal.installPath);
         }
@@ -330,14 +331,14 @@ export class SkillStore {
     this.withLock(request.key, () => {
       this.recoverJournal(request.key);
       const previous = this.readLedger()[request.key];
-      if (!previous) throw new SkillChangedError("출처가 연결되어 있지 않습니다.");
+      if (!previous) throw new SkillChangedError(t("main.skillNoSource"));
       const nextEntry = next(previous);
       const journal = this.prepareReplace(request, previous);
       try {
         this.commitReplace(journal, nextEntry);
       } catch (error) {
         this.recoverJournal(request.key);
-        throw new Error(`스킬을 바꾸지 못해 이전 상태로 되돌렸습니다: ${error instanceof Error ? error.message : String(error)}`);
+        throw new Error(t("main.skillReverted", { reason: error instanceof Error ? error.message : String(error) }));
       }
     });
   }

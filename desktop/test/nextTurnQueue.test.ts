@@ -34,6 +34,55 @@ describe("window next-turn queue", () => {
     queue.dispose();
   });
 
+  it("forgets the reservations of a deleted conversation and leaves the others", () => {
+    const { queue, pending } = harness();
+    queue.enqueue("deleted", "first", "active");
+    queue.enqueue("deleted", "second", "active");
+    queue.enqueue("kept", "stays", "active");
+    queue.forget("deleted");
+    expect(queue.reservationCount()).toBe(1);
+    queue.terminal("deleted", "active", "completed");
+    expect(pending).toHaveLength(0);
+    queue.dispose();
+  });
+
+  it("puts a removed reservation back at its place and never sends it by itself", async () => {
+    const { queue, pending } = harness();
+    for (const text of ["first", "second", "third"]) queue.enqueue("t1", text, "active");
+    const [first, second] = queue.snapshot("t1").items;
+    queue.remove("t1", second!.id);
+    expect(queue.restore("t1", second!)).toBe(true);
+    expect(queue.snapshot("t1")).toMatchObject({ paused: null, items: [{ text: "first" }, { text: "second" }, { text: "third" }] });
+    // 여러 개를 지우고 어떤 차례로 되돌려도 순서가 같다. 그사이에 옮긴 것은 옮긴 대로 둔다.
+    for (const [removed, restored] of [[[first!, second!], [first!, second!]], [[first!, second!], [second!, first!]], [[second!, first!], [second!, first!]]] as const) {
+      for (const item of removed) queue.remove("t1", item.id);
+      for (const item of restored) queue.restore("t1", item);
+      expect(queue.snapshot("t1").items.map(({ text }) => text)).toEqual(["first", "second", "third"]);
+    }
+    queue.remove("t1", second!.id);
+    queue.move("t1", first!.id, 1);
+    queue.restore("t1", second!);
+    expect(queue.snapshot("t1").items.map(({ text }) => text)).toEqual(["third", "second", "first"]);
+    queue.move("t1", first!.id, -1);
+    queue.move("t1", first!.id, -1);
+    queue.move("t1", second!.id, -1);
+    expect(queue.snapshot("t1").items.map(({ text }) => text)).toEqual(["first", "second", "third"]);
+    // 그사이에 턴이 끝나 다음 예약을 보내는 중이면 그 뒤에 넣는다.
+    queue.remove("t1", first!.id);
+    queue.terminal("t1", "active", "completed");
+    queue.restore("t1", first!);
+    expect(queue.snapshot("t1").items.map(({ text }) => text)).toEqual(["second", "first", "third"]);
+    expect(pending.map(({ text }) => text)).toEqual(["second"]);
+    queue.enqueue("t2", "alone", "other");
+    const alone = queue.snapshot("t2").items[0]!;
+    queue.remove("t2", alone.id);
+    queue.terminal("t2", "other", "completed");
+    queue.restore("t2", alone);
+    expect(queue.snapshot("t2").paused).toContain("되돌린 예약");
+    queue.dispose();
+    expect(queue.restore("t1", first!)).toBe(false);
+  });
+
   it("correlates a terminal received before its start response", async () => {
     const { queue, pending } = harness();
     queue.enqueue("t1", "first", null);
@@ -121,6 +170,35 @@ describe("window next-turn queue", () => {
     queue.dispose();
   });
 
+  it("does not send an entry while the user edits it, then sends the saved text", () => {
+    const { queue, pending } = harness();
+    queue.enqueue("t1", "old text", "active");
+    queue.enqueue("t1", "later", "active");
+    const [first] = queue.snapshot("t1").items;
+    queue.setEditing("t1", first!.id, "half written");
+    queue.terminal("t1", "active", "completed");
+    expect(pending).toHaveLength(0);
+    expect(queue.snapshot("t1").items[0]?.editing).toBe("half written");
+    expect(() => queue.edit("t1", first!.id, " ")).toThrow();
+    expect(pending).toHaveLength(0);
+    queue.edit("t1", first!.id, "new text");
+    expect(pending.map((value) => value.text)).toEqual(["new text"]);
+    queue.dispose();
+  });
+
+  it.each(["cancel", "move"] as const)("continues with the original text after %s of an open edit", (action) => {
+    const { queue, pending } = harness();
+    queue.enqueue("t1", "first", "active");
+    queue.enqueue("t1", "second", "active");
+    const [first, second] = queue.snapshot("t1").items;
+    queue.setEditing("t1", first!.id, "half written");
+    queue.terminal("t1", "active", "completed");
+    if (action === "cancel") queue.setEditing("t1", first!.id, null);
+    else queue.move("t1", second!.id, -1);
+    expect(pending.map((value) => value.text)).toEqual([action === "cancel" ? "first" : "second"]);
+    queue.dispose();
+  });
+
   it("holds unknown delivery and does not retry on reconnect or late response", async () => {
     vi.useFakeTimers();
     const { queue, pending } = harness();
@@ -146,6 +224,17 @@ describe("window next-turn queue", () => {
     await settle();
     expect(pending).toHaveLength(1);
     expect(queue.snapshot("t1").items).toEqual([]);
+  });
+
+  it("does not wait for a stored turn when the caller knows that no turn runs", async () => {
+    const { queue, pending } = harness();
+    queue.started("t1", "ended-offline");
+    queue.pauseAll("connection changed");
+    queue.enqueue("t1", "next work", null);
+    expect(pending.map((value) => value.text)).toEqual(["next work"]);
+    pending[0]!.resolve("next");
+    await settle();
+    queue.dispose();
   });
 
   it("bounds reservations and distinguishes same thread ids on independent hosts", () => {

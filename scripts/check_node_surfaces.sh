@@ -4,7 +4,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
 
-for command_name in node npm; do
+for command_name in node npm python3; do
   if ! command -v "${command_name}" >/dev/null 2>&1; then
     echo "check_node_surfaces: ${command_name} is required" >&2
     exit 1
@@ -46,29 +46,31 @@ node scripts/generate-kernel-skill.mjs --check
 bash -n scripts/check_windows_portable.sh
 
 printf '\n==> validation tool argument checks\n'
-node --test docs/plan/17-akra-desktop/scripts/client_count_validation.test.mjs
+node --test \
+  docs/plan/17-akra-desktop/scripts/client_count_validation.test.mjs \
+  docs/validation/akra-v2-*.test.mjs \
+  docs/validation/akra-v3-*.test.mjs
 
 printf '\n==> CI, agent planning, and approval-package tests\n'
+# Globs, so a new script test joins the gate without a second list.
 node --test \
-  scripts/ci-scope.test.mjs \
-  scripts/ci-quality-bench.test.mjs \
-  scripts/ci-quality-cargo-deny.test.mjs \
-  scripts/agent-plan.test.mjs \
-  scripts/ci-plan-inputs.test.mjs \
-  scripts/ci-impact-plan.test.mjs \
-  scripts/ci-dev-plan.test.mjs \
-  scripts/ci-dev-execution.test.mjs \
-  scripts/ci-dev-control.test.mjs \
-  scripts/ci-dev-workflows.test.mjs \
-  scripts/configure-release-tags.test.mjs \
-  scripts/ci-rust-test-profile.test.mjs \
-  scripts/ci-quality-codeql.test.mjs \
-  scripts/ci-quality-codeql-sarif.test.mjs \
-  scripts/ci-quality-dependency-review.test.mjs \
-  scripts/npm-audit-gate.test.mjs \
-  scripts/pr-validation-approval-package.test.mjs \
-  scripts/pr-validation-rollout-evidence.test.mjs \
-  scripts/windows-vault-live.test.mjs
+  .agents/skills/akra-deliver/scripts/pr-review-state.test.mjs \
+  scripts/agent/*.test.mjs \
+  scripts/*.test.mjs
+python3 -I -B scripts/sonar-unpack-report.test.py
+
+printf '\n==> tech blog worker tests\n'
+blog_python=python3
+if [[ -n "${CI:-}" ]]; then
+  # The image tests skip without Pillow, and a runner has none. A venv keeps the system Python unchanged.
+  blog_venv="$(mktemp -d)"
+  python3 -m venv "${blog_venv}"
+  blog_python="${blog_venv}/bin/python"
+  "${blog_python}" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary :all: \
+    --require-hashes --requirement scripts/ci-python-requirements.txt
+fi
+"${blog_python}" -I -B tests/test_tech_blog.py
+"${blog_python}" -I -B tests/test_tech_blog_studio.py
 
 printf '\n==> admin browser behavior tests\n'
 node --test assets/admin/scripts/*.test.mjs
@@ -99,6 +101,9 @@ printf '\n==> desktop dependencies\n'
 # Type checks, unit tests, and bundling do not need the Electron runtime binary.
 ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm --prefix desktop ci
 
+printf '\n==> agent skill tests that need desktop dependencies\n'
+node --test .agents/skills/akra-gateway-probe/scripts/gateway-probe.test.mjs
+
 printf '\n==> desktop dependency audit\n'
 # High and critical advisories fail, except the dated exceptions in scripts/npm-audit-exceptions.json.
 node scripts/npm-audit-gate.mjs desktop
@@ -111,6 +116,10 @@ npm --prefix desktop test
 
 printf '\n==> desktop build\n'
 npm --prefix desktop run build
+
+printf '\n==> desktop package SBOM tests\n'
+npm --prefix desktop/packaging ci --ignore-scripts
+npm --prefix desktop/packaging test
 
 printf '\n==> admin offline asset policy\n'
 if rg -n 'https?://|//(cdnjs|unpkg|esm\.sh|fastly\.jsdelivr)' \

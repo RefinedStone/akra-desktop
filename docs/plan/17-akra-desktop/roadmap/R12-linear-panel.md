@@ -3,8 +3,8 @@
 상태: 구현·로컬 검증 완료, 실제 계정 검증 대기 · 기준일: 2026-11-18 · 선행: R4 (업무 패널)
 
 현재 구현은 [`docs/reference/current-product.md`](../../../reference/current-product.md)에 정리했다.
-개인 API 키와 실제 계정은 가짜 서버 검증에 사용하지 않았다. 계정 검증과 PR 전달 상태는
-`.omo/evidence/linear-verification.md`에서 추적한다.
+개인 API 키와 실제 계정은 가짜 서버 검증에 사용하지 않았다. 계정 검증과 PR 전달 상태의 기록
+(`.omo/evidence/linear-verification.md`)은 plan 46 H8 에서 지웠고 git 기록에 남아 있다.
 
 ## 목표
 

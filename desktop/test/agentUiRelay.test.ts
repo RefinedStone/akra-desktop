@@ -9,11 +9,15 @@ describe("AgentUiRelay", () => {
     const sent: { owner: number; request: UiCallRequest }[] = [];
     const relay = new AgentUiRelay((owner, request) => { sent.push({ owner, request }); return true; });
     const pending = relay.call(7, { threadId: "t", tool: "ui_snapshot", arguments: {} });
+    expect(relay.pendingThreads(7)).toEqual(["t"]);
+    expect(relay.pendingThreads(8)).toEqual([]);
+    expect(relay.pendingThreads(8, thread => thread === "t")).toEqual(["t"]);
     const callId = sent[0]!.request.callId;
     relay.answer(8, callId, { status: "done", text: "foreign" });
     relay.answer(7, "unknown", { status: "done", text: "unknown" });
     relay.answer(7, callId, { status: "done", text: "window view=thread thread=t panel=none" });
     expect(await pending).toEqual({ status: "done", text: "window view=thread thread=t panel=none" });
+    expect(relay.pendingThreads(7)).toEqual([]);
   });
 
   it("fails closed on a closed window, a bad answer, a dropped owner, and the deadline", async () => {

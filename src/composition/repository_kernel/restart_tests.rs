@@ -523,12 +523,12 @@ fn concurrent_attach_reuses_the_clientless_kernel_instead_of_building_another() 
             fixture.registry.as_ref(),
             |_, admission| {
                 entered.send(()).unwrap();
-                released.recv_timeout(Duration::from_secs(10)).unwrap();
+                released.recv_timeout(RESTART_WAIT).unwrap();
                 fixture.recover(admission)
             },
         )
     });
-    entry.recv_timeout(Duration::from_secs(10)).unwrap();
+    entry.recv_timeout(RESTART_WAIT).unwrap();
     let attaching = kernels.clone();
     let workspace = f.workspace.clone();
     let attach =

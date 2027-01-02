@@ -3,8 +3,7 @@ use super::planning_workspace::PlanningWorkspaceOperationCoordinator;
 use super::{
     ManualPromptPreparationAdmission, ManualPromptPreparationIntent,
     PlanningRuntimeRefreshCorrelation, PlanningWorkspaceOperationAdmission,
-    PlanningWorkspaceOperationCorrelation, PlanningWorkspaceOperationIntent,
-    QueueMutationCorrelation, QueueMutationIntent,
+    PlanningWorkspaceOperationCorrelation, PlanningWorkspaceResetIntent,
 };
 use crate::domain::planning::{
     ExecutionSnapshot, ManualPromptCorrelation, ManualPromptRequest, PlanningWorkerPanelState,
@@ -15,7 +14,6 @@ use crate::domain::planning::{
 #[derive(Debug, Clone)]
 struct ActiveManualPromptPreparation {
     correlation: ManualPromptCorrelation,
-    cancelled: bool,
     // thread 를 지정한 프롬프트이면 그 thread 이다 (plan 18 K3-3b). 준비가 끝나면 core 가 이 thread 에 제출한다.
     addressed_thread_id: Option<String>,
     // 그 프롬프트를 낸 명령의 연산 id 이다 (plan 18 K4-4).
@@ -38,18 +36,10 @@ pub(super) struct ManualPromptPreparationReduction {
     pub(super) request: Option<Box<ManualPromptRequest>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ManualPromptCompletionDisposition {
-    Publish,
-    SuppressCancelled,
-}
-
 #[derive(Debug, Clone)]
 pub(super) struct PlanningFeatureReducer {
     runtime_refresh: PlanningRuntimeCoordinator,
     workspace_operations: PlanningWorkspaceOperationCoordinator,
-    next_queue_mutation_generation: u64,
-    active_queue_mutation: Option<QueueMutationCorrelation>,
     next_manual_prompt_preparation_generation: u64,
     in_flight_manual_prompt_preparation: Option<ActiveManualPromptPreparation>,
     worker_panel_history_seed: PlanningWorkerPanelState,
@@ -68,8 +58,6 @@ impl PlanningFeatureReducer {
         Self {
             runtime_refresh: PlanningRuntimeCoordinator::new(),
             workspace_operations: PlanningWorkspaceOperationCoordinator::new(),
-            next_queue_mutation_generation: 1,
-            active_queue_mutation: None,
             next_manual_prompt_preparation_generation: 1,
             in_flight_manual_prompt_preparation: None,
             worker_panel_history_seed: PlanningWorkerPanelState::default(),
@@ -155,7 +143,7 @@ impl PlanningFeatureReducer {
 
     pub(super) fn begin_workspace_operation(
         &mut self,
-        intent: PlanningWorkspaceOperationIntent,
+        intent: PlanningWorkspaceResetIntent,
     ) -> PlanningWorkspaceOperationAdmission {
         self.workspace_operations.begin(intent)
     }
@@ -165,31 +153,6 @@ impl PlanningFeatureReducer {
         correlation: &PlanningWorkspaceOperationCorrelation,
     ) -> bool {
         self.workspace_operations.accept(correlation)
-    }
-
-    pub(super) fn begin_queue_mutation(
-        &mut self,
-        intent: QueueMutationIntent,
-    ) -> Option<QueueMutationCorrelation> {
-        if self.active_queue_mutation.is_some() {
-            return None;
-        }
-        let generation =
-            take_generation(&mut self.next_queue_mutation_generation, "queue mutation");
-        let correlation = QueueMutationCorrelation::new(generation, intent);
-        self.active_queue_mutation = Some(correlation.clone());
-        Some(correlation)
-    }
-
-    pub(super) fn complete_queue_mutation(
-        &mut self,
-        correlation: &QueueMutationCorrelation,
-    ) -> bool {
-        if self.active_queue_mutation.as_ref() != Some(correlation) {
-            return false;
-        }
-        self.active_queue_mutation = None;
-        true
     }
 
     pub(super) fn active_manual_prompt_correlation(&self) -> Option<ManualPromptCorrelation> {
@@ -234,7 +197,6 @@ impl PlanningFeatureReducer {
         };
         self.in_flight_manual_prompt_preparation = Some(ActiveManualPromptPreparation {
             correlation: correlation.clone(),
-            cancelled: false,
             addressed_thread_id: None,
             op_id: None,
         });
@@ -277,34 +239,13 @@ impl PlanningFeatureReducer {
         })
     }
 
-    /*
-     * TUI 가 자기 준비를 취소한다. thread 를 지정한 준비는 원격 클라이언트의 것이라 취소하지 않는다 (plan 18 K3-3b).
-     * TUI 는 대화를 바꿀 때마다 이 명령을 보내므로, 취소하면 원격 제출이 실패하고 만든 planning 작업만 남는다.
-     */
-    pub(super) fn cancel_manual_prompt_preparation(&mut self) -> Option<ManualPromptCorrelation> {
-        let active = self.in_flight_manual_prompt_preparation.as_mut()?;
-        if active.cancelled || active.addressed_thread_id.is_some() {
-            return None;
-        }
-        active.cancelled = true;
-        Some(active.correlation.clone())
-    }
-
     pub(super) fn complete_manual_prompt_preparation(
         &mut self,
         correlation: &ManualPromptCorrelation,
-    ) -> Option<ManualPromptCompletionDisposition> {
-        let active = self.in_flight_manual_prompt_preparation.as_ref()?;
-        if &active.correlation != correlation {
-            return None;
-        }
-        let disposition = if active.cancelled {
-            ManualPromptCompletionDisposition::SuppressCancelled
-        } else {
-            ManualPromptCompletionDisposition::Publish
-        };
-        self.in_flight_manual_prompt_preparation = None;
-        Some(disposition)
+    ) -> bool {
+        self.in_flight_manual_prompt_preparation
+            .take_if(|active| &active.correlation == correlation)
+            .is_some()
     }
 
     pub(super) fn begin_post_turn_worker_panel(
@@ -354,18 +295,8 @@ impl PlanningFeatureReducer {
     }
 
     #[cfg(test)]
-    pub(super) fn exhaust_queue_mutation_generation(&mut self) {
-        self.next_queue_mutation_generation = u64::MAX;
-    }
-
-    #[cfg(test)]
     pub(super) fn exhaust_manual_prompt_preparation_generation(&mut self) {
         self.next_manual_prompt_preparation_generation = u64::MAX;
-    }
-
-    #[cfg(test)]
-    pub(super) fn active_queue_mutation(&self) -> Option<&QueueMutationCorrelation> {
-        self.active_queue_mutation.as_ref()
     }
 
     #[cfg(test)]
@@ -377,15 +308,7 @@ impl PlanningFeatureReducer {
     pub(super) fn has_work_in_flight(&self) -> bool {
         self.in_flight_manual_prompt_preparation.is_some()
             || !self.queued_thread_prompts.is_empty()
-            || self.active_queue_mutation.is_some()
             || self.workspace_operations.is_active()
-    }
-
-    #[cfg(test)]
-    pub(super) fn manual_prompt_preparation_is_cancelled(&self) -> bool {
-        self.in_flight_manual_prompt_preparation
-            .as_ref()
-            .is_some_and(|active| active.cancelled)
     }
 
     #[cfg(test)]
@@ -416,22 +339,6 @@ fn take_generation(next_generation: &mut u64, operation: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::app::{QueueMutationKind, QueueMutationTarget};
-
-    fn queue_intent(workspace_directory: &str) -> QueueMutationIntent {
-        QueueMutationIntent {
-            workspace_directory: workspace_directory.to_string(),
-            active_thread_id: Some("thread-1".to_string()),
-            kind: QueueMutationKind::RemoveSelected,
-            expected_planning_revision: 7,
-            targets: vec![QueueMutationTarget {
-                task_id: "task-1".to_string(),
-                expected_status: crate::domain::planning::TaskStatus::Ready,
-                expected_updated_at: "2026-07-28T00:00:00Z".to_string(),
-            }],
-            receipt_at_start: None,
-        }
-    }
 
     fn manual_intent(workspace_directory: &str, prompt: &str) -> ManualPromptPreparationIntent {
         ManualPromptPreparationIntent {
@@ -453,35 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn queue_mutation_completion_is_exact_once_across_same_intent_aba() {
-        let mut reducer = PlanningFeatureReducer::new();
-        let first = reducer
-            .begin_queue_mutation(queue_intent("/workspace"))
-            .expect("first mutation should start");
-        assert_eq!(first.generation, 1);
-        assert!(
-            reducer
-                .begin_queue_mutation(queue_intent("/workspace"))
-                .is_none(),
-            "the physical single-flight lease must coalesce concurrent dispatch"
-        );
-
-        let stale = QueueMutationCorrelation::new(99, queue_intent("/workspace"));
-        assert!(!reducer.complete_queue_mutation(&stale));
-        assert_eq!(reducer.active_queue_mutation(), Some(&first));
-        assert!(reducer.complete_queue_mutation(&first));
-        assert!(!reducer.complete_queue_mutation(&first));
-
-        let same_intent_again = reducer
-            .begin_queue_mutation(queue_intent("/workspace"))
-            .expect("the settled gate should reopen");
-        assert_eq!(same_intent_again.generation, 2);
-        assert!(!reducer.complete_queue_mutation(&first));
-        assert!(reducer.complete_queue_mutation(&same_intent_again));
-    }
-
-    #[test]
-    fn manual_prompt_cancellation_retains_lease_until_exact_settlement() {
+    fn manual_prompt_preparation_keeps_its_lease_until_exact_settlement() {
         let mut reducer = PlanningFeatureReducer::new();
         let first = reducer.begin_manual_prompt_preparation(manual_intent("/workspace", "first"));
         let first_correlation = accepted_manual_correlation(&first);
@@ -500,46 +379,21 @@ mod tests {
         );
         assert!(rejected.request.is_none());
 
-        assert_eq!(
-            reducer.cancel_manual_prompt_preparation(),
-            Some(first_correlation.clone())
-        );
-        assert!(reducer.cancel_manual_prompt_preparation().is_none());
-        assert!(reducer.manual_prompt_preparation_is_cancelled());
-
         let stale = ManualPromptCorrelation {
             request_id: 99,
             generation: 99,
             workspace_directory: "/workspace".to_string(),
         };
-        assert!(reducer.complete_manual_prompt_preparation(&stale).is_none());
+        assert!(!reducer.complete_manual_prompt_preparation(&stale));
         assert!(reducer.manual_prompt_preparation_is_active());
-        assert_eq!(
-            reducer.complete_manual_prompt_preparation(&first_correlation),
-            Some(ManualPromptCompletionDisposition::SuppressCancelled)
-        );
-        assert!(
-            reducer
-                .complete_manual_prompt_preparation(&first_correlation)
-                .is_none()
-        );
+        assert!(reducer.complete_manual_prompt_preparation(&first_correlation));
+        assert!(!reducer.complete_manual_prompt_preparation(&first_correlation));
 
         let second = reducer.begin_manual_prompt_preparation(manual_intent("/workspace", "second"));
         let second_correlation = accepted_manual_correlation(&second);
         assert_eq!(second_correlation.generation, 2);
         assert_ne!(second_correlation, first_correlation);
-        assert_eq!(
-            reducer.complete_manual_prompt_preparation(&second_correlation),
-            Some(ManualPromptCompletionDisposition::Publish)
-        );
-    }
-
-    #[test]
-    #[should_panic(expected = "queue mutation generation exhausted")]
-    fn queue_mutation_generation_fails_before_wraparound() {
-        let mut reducer = PlanningFeatureReducer::new();
-        reducer.exhaust_queue_mutation_generation();
-        let _ = reducer.begin_queue_mutation(queue_intent("/workspace"));
+        assert!(reducer.complete_manual_prompt_preparation(&second_correlation));
     }
 
     #[test]

@@ -189,7 +189,7 @@ PR #2362의 공개 로컬 Electron 폼 fixture를 tiktoken 0.14.0의
 
 재현: `desktop/test/e2e/browserAutomation.mjs`에
 `AKRA_BROWSER_SNAPSHOT_OUTPUT` 경로를 지정하고, 생성한 JSON을 토크나이저로
-인코딩한다. 실행 코드와 결과는 통합 체크아웃의 `.omo/evidence/r9/`에 있다.
+인코딩한다. 결과 기록 (`.omo/evidence/r9-verification.md`)은 plan 46 H8 에서 지웠고 git 기록에 남아 있다.
 사내 화면과 모델 기반 비교는 별도 접근 권한과 허가가 필요하므로 실행하지 않았다.
 
 ## 12. 범위 밖

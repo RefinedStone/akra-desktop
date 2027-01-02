@@ -26,9 +26,11 @@ const recordings = [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING].
 });
 const { handlers } = graphFixture();
 const sent = [];
+let threadId;
 const gateway = await startFakeGateway(uniqueTestEndpoint(), recordings, { ...handlers, appServer(method, params) {
   if (method !== "turn/start" && method !== "turn/steer") return;
   sent.push(params.input[0].text);
+  threadId = params.threadId;
   return { result: { turn: { id: `received-${sent.length}` }, turnId: params.expectedTurnId } };
 } });
 const env = { ...isolatedGitEnvironment(), AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile") };
@@ -60,6 +62,8 @@ try {
   const rowWith = (text) => page.getByTestId("git-graph-row").filter({ hasText: text });
   await rowWith("Topic work").locator(".git-row-time").click();
   await chip.filter({ hasText: `커밋 ${sha(total - 1).slice(0, 12)}` }).waitFor();
+  await page.getByTestId("git-commit-close").click();
+  await chip.waitFor({ state: "detached" });
   await rowWith("Main work").locator(".git-row-time").click();
   await chip.filter({ hasText: `커밋 ${sha(total - 2).slice(0, 12)}` }).waitFor();
   assert.equal(await chip.getAttribute("aria-pressed"), "false");
@@ -72,7 +76,14 @@ try {
   await chip.click();
   assert.equal(await chip.getAttribute("aria-pressed"), "false", "the user can take the location out again");
   await chip.click();
+  const running = (method, status) => gateway.sendAppServerNotification(method, { threadId, turn: { id: "running", status, items: [], error: null, startedAt: 1, completedAt: null, durationMs: null } });
+  running("turn/started", "inProgress");
   assert.equal(await page.getByTestId("composer-queue").isDisabled(), true, "reservation never drops an attached location");
+  await composer.fill("chip on");
+  await composer.press("Control+Enter");
+  await page.getByText("보던 위치를 붙인 글은 예약할 수 없습니다.", { exact: false }).waitFor();
+  running("turn/completed", "completed");
+  await page.getByTestId("composer-queue").waitFor({ state: "detached" });
   const wire = JSON.parse(await send("chip on"));
   assert.equal(wire.instruction, "chip on");
   assert.equal(wire.quotedContext, undefined);
@@ -89,9 +100,9 @@ try {
   await clickTool(page, "git-graph-toggle");
   await chip.waitFor({ state: "detached" });
   assert.equal(await send("panel closed"), "panel closed", "a closed panel attaches nothing");
+  // 다시 연 패널은 보던 커밋을 연다. 칩은 꺼져 있다.
   await clickTool(page, "git-graph-toggle");
-  await page.getByTestId("git-graph-row").first().waitFor({ timeout: 15_000 });
-  await rowWith("Main work").locator(".git-row-time").click();
+  await page.getByTestId("git-commit-detail").waitFor({ timeout: 15_000 });
   await chip.waitFor();
   assert.equal(await chip.getAttribute("aria-pressed"), "false", "closing the panel turned the chip off");
   assert.equal(await send("reopened"), "reopened", "a reopened panel does not attach on its own");

@@ -22,14 +22,16 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /*
- * CLI adapter는 operational command를 위한 non-TUI entrypoint다.
+ * CLI adapter는 운영 명령의 진입점이다.
  * argument parsing과 process exit code는 edge에 남기고, 실제 작업은 application service와 outbound adapter로 위임한다.
- * 그래서 TUI, admin API, automation tool이 같은 planning/parallel-mode 계약을 공유한다.
+ * 그래서 CLI, admin API, automation tool이 같은 planning/parallel-mode 계약을 공유한다.
  */
 mod context;
+mod dots;
 mod evidence_maintenance;
 mod extensions;
 pub(crate) mod git_protect;
+mod inspect;
 mod issue_form;
 mod kernel;
 mod mcp;
@@ -54,68 +56,56 @@ use self::usage::{
     TELEGRAM_BOT_ALIAS_USAGE, TELEGRAM_BOT_USAGE,
 };
 
-pub fn run_with_env_args(stdout: &mut impl Write) -> Result<Option<i32>> {
-    let mut invocation = ParsedInvocation::parse(std::env::args_os().skip(1))?;
-    let format = output::Format::parse(&mut invocation.command_args)?;
-    format.dispatch(invocation, stdout)
-}
-
 pub(crate) fn run_with_args_with_config_overrides<I, T>(
     args: I,
     overrides: &[ConfigOverride],
     stdout: &mut impl Write,
-) -> Result<Option<i32>>
+) -> Result<i32>
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString>,
 {
     let args = args.into_iter().map(Into::into).collect::<Vec<_>>();
-    // None 반환은 native TUI가 계속 booting해야 한다는 뜻이다. 처리된 subcommand는 모두 explicit exit code를 돌린다.
     match args.as_slice() {
-        [command] if command == "tui" => Ok(None),
         [command, rest @ ..] if command == OsStr::new("git") => {
-            Ok(Some(git_protect::run(rest, stdout, false)?))
+            git_protect::run(rest, stdout, false)
         }
-        [command, rest @ ..] if command == OsStr::new("context") => {
-            Ok(Some(context::run(rest, stdout)?))
+        [command, mode, rest @ ..] if command == "kernel" && mode == "inspect" => {
+            if !overrides.is_empty() {
+                bail!("inspection uses only the selected workspace configuration");
+            }
+            inspect::run(rest, stdout)
         }
+        [command, rest @ ..] if command == OsStr::new("context") => context::run(rest, stdout),
+        [command, rest @ ..] if command == OsStr::new("project") => project::run(rest, stdout),
         [command, rest @ ..] if command == OsStr::new("web-runtime") => {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;
             let result = runtime.block_on(super::desktop_runtime_bridge::command(rest))?;
             writeln!(stdout, "{}", serde_json::to_string(&result)?)?;
-            Ok(Some(if result["status"] == "ok" { 0 } else { 1 }))
+            Ok(if result["status"] == "ok" { 0 } else { 1 })
         }
-        [command, rest @ ..] if command == OsStr::new("web") => {
-            Ok(Some(web_conversation::run(rest, stdout)?))
-        }
-        [command, rest @ ..] if command == OsStr::new("gateway") => {
-            Ok(Some(run_gateway(rest, stdout)?))
-        }
+        [command, rest @ ..] if command == OsStr::new("web") => web_conversation::run(rest, stdout),
+        [command, rest @ ..] if command == OsStr::new("dots") => dots::run(rest, stdout),
+        [command, rest @ ..] if command == OsStr::new("gateway") => run_gateway(rest, stdout),
         [command, rest @ ..] if command == OsStr::new("extensions") => {
-            Ok(Some(extensions::run(rest, stdout)?))
+            extensions::run(rest, stdout)
         }
-        [command, rest @ ..] if command == OsStr::new("describe") => {
-            Ok(Some(kernel::describe(rest, stdout)?))
-        }
+        [command, rest @ ..] if command == OsStr::new("describe") => kernel::describe(rest, stdout),
         [command, rest @ ..] if command == OsStr::new("issue-form") => {
-            Ok(Some(issue_form::run(rest, stdout)?))
+            issue_form::run(rest, stdout)
         }
         [command, rest @ ..] if command == OsStr::new("evidence") => {
-            Ok(Some(evidence_maintenance::run(rest, stdout)?))
+            evidence_maintenance::run(rest, stdout)
         }
-        [command, rest @ ..] if command == OsStr::new("vault") => {
-            Ok(Some(vault::run(rest, stdout)?))
-        }
-        [command, rest @ ..] if command == OsStr::new("kernel") => {
-            Ok(Some(kernel::run(rest, stdout)?))
-        }
+        [command, rest @ ..] if command == OsStr::new("vault") => vault::run(rest, stdout),
+        [command, rest @ ..] if command == OsStr::new("kernel") => kernel::run(rest, stdout),
         [command, rest @ ..] if planning_recovery::is_command(command) => {
-            Ok(Some(planning_recovery::run(rest, stdout)?))
+            planning_recovery::run(rest, stdout)
         }
         [command, rest @ ..] if command == OsStr::new("pr-review-settings") => {
-            Ok(Some(kernel::pr_review_settings(rest, stdout)?))
+            kernel::pr_review_settings(rest, stdout)
         }
         [] => run_with_args_with_config_overrides(["--help"], overrides, stdout),
         [flag] if is_help_flag(flag) => {
@@ -123,7 +113,11 @@ where
                 stdout,
                 "Usage: akra [--json|--human] <command> (default: JSON)"
             )?;
-            writeln!(stdout, "       akra tui (interactive)")?;
+            writeln!(
+                stdout,
+                "Run akra without arguments for help, or akra describe --json for the command schema."
+            )?;
+            writeln!(stdout, "Use Akra Desktop for the interactive workspace.")?;
             writeln!(stdout, "{}", git_protect::USAGE)?;
             writeln!(stdout, "{ADMIN_SERVER_USAGE}")?;
             writeln!(stdout, "{ADMIN_SERVER_ALIAS_USAGE}")?;
@@ -144,9 +138,25 @@ where
             writeln!(stdout, "Usage: akra describe --json")?;
             writeln!(stdout, "{}", extensions::USAGE)?;
             writeln!(stdout, "{}", context::USAGE)?;
+            writeln!(stdout, "{}", project::USAGE)?;
+            writeln!(stdout, "{}", inspect::USAGE)?;
             writeln!(stdout, "{}", super::desktop_runtime_bridge::USAGE)?;
             writeln!(stdout, "{GATEWAY_USAGE}")?;
             writeln!(stdout, "{}", web_conversation::USAGE)?;
+            writeln!(stdout, "{}", dots::USAGE)?;
+            writeln!(
+                stdout,
+                "Usage: akra kernel goal <models|tool_hosts|list_threads|list>"
+            )?;
+            writeln!(
+                stdout,
+                "       akra kernel goal <read_thread|readiness|decisions> <id>"
+            )?;
+            writeln!(stdout, "       akra kernel goal status <id|--id=ID>")?;
+            writeln!(
+                stdout,
+                "       akra kernel goal <create_thread|control> <request.json|->"
+            )?;
             writeln!(
                 stdout,
                 "Usage: akra pr-review-settings <off|observe|on> [--workspace <path>]"
@@ -167,101 +177,101 @@ where
                 stdout,
                 "Usage: akra kernel operation <op_id> [--wait] --json"
             )?;
-            Ok(Some(0))
+            writeln!(
+                stdout,
+                "Usage: akra kernel workspace prepare --workspace <repo> --request-id=<id> --base-commit <full-sha>"
+            )?;
+            writeln!(
+                stdout,
+                "Usage: akra kernel workspace get --workspace <repo> --request-id=<id>"
+            )?;
+            writeln!(
+                stdout,
+                "Usage: akra kernel workspace worktrees --workspace <repo>"
+            )?;
+            writeln!(
+                stdout,
+                "Usage: akra kernel workspace inventory --workspace <repo> [--after=<nextAfter>]"
+            )?;
+            Ok(0)
         }
         [command, rest @ ..] if command == OsStr::new("config") => {
-            Ok(Some(run_config(rest, overrides, stdout)?))
+            run_config(rest, overrides, stdout)
         }
-        [command, rest @ ..] if command == OsStr::new("mcp") => Ok(Some(run_mcp(rest, stdout)?)),
+        [command, rest @ ..] if command == OsStr::new("mcp") => run_mcp(rest, stdout),
         // long-running async service는 첫 command token 뒤의 parsing을 각자 소유한다.
-        [command] if is_admin_command(command) => Ok(Some(run_admin_server(&[])?)),
-        [command, rest @ ..] if is_admin_command(command) => Ok(Some(run_admin_server(rest)?)),
-        [command] if is_telegram_command(command) => Ok(Some(run_telegram_bot(&[])?)),
-        [command, rest @ ..] if is_telegram_command(command) => Ok(Some(run_telegram_bot(rest)?)),
-        [command] if command == OsStr::new("doctor") => Ok(Some(run_doctor(None, stdout)?)),
+        [command] if is_admin_command(command) => run_admin_server(&[]),
+        [command, rest @ ..] if is_admin_command(command) => run_admin_server(rest),
+        [command] if is_telegram_command(command) => run_telegram_bot(&[]),
+        [command, rest @ ..] if is_telegram_command(command) => run_telegram_bot(rest),
+        [command] if command == OsStr::new("doctor") => run_doctor(None, stdout),
         [command, workspace] if command == OsStr::new("doctor") => {
-            Ok(Some(run_doctor(Some(workspace.as_os_str()), stdout)?))
+            run_doctor(Some(workspace.as_os_str()), stdout)
         }
         [command, flag, pull_request]
             if command == OsStr::new("status") && flag == OsStr::new("--pr") =>
         {
-            Ok(Some(run_pr_validation_status(
-                pull_request.as_os_str(),
-                None,
-                stdout,
-            )?))
+            run_pr_validation_status(pull_request.as_os_str(), None, stdout)
         }
         [command, flag, pull_request, workspace]
             if command == OsStr::new("status") && flag == OsStr::new("--pr") =>
         {
-            Ok(Some(run_pr_validation_status(
+            run_pr_validation_status(
                 pull_request.as_os_str(),
                 Some(workspace.as_os_str()),
                 stdout,
-            )?))
+            )
         }
-        [command] if command == OsStr::new("status") => Ok(Some(run_planning_control_command(
+        [command] if command == OsStr::new("status") => {
+            run_planning_control_command(PlanningControlCommand::Status, None, stdout)
+        }
+        [command, workspace] if command == OsStr::new("status") => run_planning_control_command(
             PlanningControlCommand::Status,
-            None,
+            Some(workspace.as_os_str()),
             stdout,
-        )?)),
-        [command, workspace] if command == OsStr::new("status") => {
-            Ok(Some(run_planning_control_command(
-                PlanningControlCommand::Status,
-                Some(workspace.as_os_str()),
-                stdout,
-            )?))
+        ),
+        [command] if command == OsStr::new("queue") => {
+            run_planning_control_command(PlanningControlCommand::Queue, None, stdout)
         }
-        [command] if command == OsStr::new("queue") => Ok(Some(run_planning_control_command(
+        [command, workspace] if command == OsStr::new("queue") => run_planning_control_command(
             PlanningControlCommand::Queue,
-            None,
+            Some(workspace.as_os_str()),
             stdout,
-        )?)),
-        [command, workspace] if command == OsStr::new("queue") => {
-            Ok(Some(run_planning_control_command(
-                PlanningControlCommand::Queue,
-                Some(workspace.as_os_str()),
-                stdout,
-            )?))
-        }
+        ),
         // planning maintenance command는 optional workspace를 받고, 없으면 cwd를 사용한다.
         // directions/all 은 마지막 `--confirm` 이 있어야 실행된다 (plan 18 K-D1).
         [command, target, flag] if command == OsStr::new("reset") && is_confirm_flag(flag) => {
-            Ok(Some(run_reset(target.as_os_str(), None, true, stdout)?))
+            run_reset(target.as_os_str(), None, true, stdout)
         }
         [command, target, workspace, flag]
             if command == OsStr::new("reset") && is_confirm_flag(flag) =>
         {
-            Ok(Some(run_reset(
+            run_reset(
                 target.as_os_str(),
                 Some(workspace.as_os_str()),
                 true,
                 stdout,
-            )?))
+            )
         }
         [command, target] if command == OsStr::new("reset") => {
-            Ok(Some(run_reset(target.as_os_str(), None, false, stdout)?))
+            run_reset(target.as_os_str(), None, false, stdout)
         }
-        [command, target, workspace] if command == OsStr::new("reset") => Ok(Some(run_reset(
+        [command, target, workspace] if command == OsStr::new("reset") => run_reset(
             target.as_os_str(),
             Some(workspace.as_os_str()),
             false,
             stdout,
-        )?)),
-        [command, subcommand] if is_planning_tool_command(command) => Ok(Some(run_planning_tool(
-            subcommand.as_os_str(),
-            None,
-            stdout,
-        )?)),
-        [command, subcommand, workspace] if is_planning_tool_command(command) => Ok(Some(
-            run_planning_tool(subcommand.as_os_str(), Some(workspace.as_os_str()), stdout)?,
-        )),
-        [command] if command == OsStr::new("parallel-tick") => {
-            Ok(Some(run_parallel_tick(None, stdout)?))
+        ),
+        [command, subcommand] if is_planning_tool_command(command) => {
+            run_planning_tool(subcommand.as_os_str(), None, stdout)
         }
-        [command, workspace] if command == OsStr::new("parallel-tick") => Ok(Some(
-            run_parallel_tick(Some(workspace.as_os_str()), stdout)?,
-        )),
+        [command, subcommand, workspace] if is_planning_tool_command(command) => {
+            run_planning_tool(subcommand.as_os_str(), Some(workspace.as_os_str()), stdout)
+        }
+        [command] if command == OsStr::new("parallel-tick") => run_parallel_tick(None, stdout),
+        [command, workspace] if command == OsStr::new("parallel-tick") => {
+            run_parallel_tick(Some(workspace.as_os_str()), stdout)
+        }
         // arity-specific branch를 먼저 두어 unsupported-command error가 정말 unknown command에만 쓰이게 한다.
         [command, _, ..] if command == OsStr::new("doctor") => {
             bail!("{DOCTOR_USAGE}");
@@ -393,6 +403,9 @@ fn run_config_with_paths(
             let path = ConfigurationService::set_with_paths(paths.clone(), scope, key, value)?;
             writeln!(stdout, "updated: {}", path.display())?;
             writeln!(stdout, "{} = {} ({})", key, value, scope.label())?;
+            if key.is_retired() {
+                writeln!(stdout, "notice: {key} has no effect in this version")?;
+            }
             Ok(0)
         }
         "unset" if positional.len() == 2 => {
@@ -737,7 +750,7 @@ fn run_parallel_tick(workspace_arg: Option<&OsStr>, stdout: &mut impl Write) -> 
     let control_plane = production::build_parallel_mode_control_port(&workspace_label);
 
     writeln!(stdout, "workspace: {workspace_label}")?;
-    // 이 command는 TUI가 supervise하는 같은 distributor queue를 수동/cron 환경에서 tick하는 driver다.
+    // 이 command는 커널이 관리하는 distributor queue를 수동/cron 환경에서 tick하는 driver다.
     match control_plane.run_manual_orchestrator_tick(&workspace_label) {
         Ok(result) => render_parallel_tick_result(stdout, &result),
         Err(error) => {
@@ -879,7 +892,7 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString>,
 {
-    run_with_args_with_config_overrides(args, &[], stdout)
+    run_with_args_with_config_overrides(args, &[], stdout).map(Some)
 }
 
 #[cfg(test)]
@@ -908,6 +921,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn unique_temp_path(label: &str) -> PathBuf {
+        crate::test_utils::install_test_runtime_roots();
         std::env::temp_dir().join(format!(
             "{}-{}",
             label,
@@ -939,9 +953,7 @@ mod tests {
 
         assert_eq!(exit, Some(0));
         assert!(String::from_utf8(output).unwrap().contains("Usage: akra"));
-        let mut output = Vec::new();
-        assert_eq!(run_with_args(["tui"], &mut output).unwrap(), None);
-        assert!(output.is_empty());
+        assert_eq!(dispatch_error(&["tui"]), "unsupported command: tui");
 
         for (args, usage) in [
             (vec!["doctor", "one", "two"], DOCTOR_USAGE),
@@ -998,6 +1010,13 @@ mod tests {
             .expect("global config set should succeed");
         assert_eq!(set_exit, 0);
         assert!(config_path.exists());
+        let rendered_set = String::from_utf8(set_output).expect("set output should be UTF-8");
+        assert!(rendered_set.contains("notice: conversation.model has no effect"));
+        let mut live_output = Vec::new();
+        let live_args = ["set", "github.push_remote", "origin"].map(std::ffi::OsString::from);
+        run_config_with_paths(&live_args, &[], &mut live_output, paths.clone())
+            .expect("live config set should succeed");
+        assert!(!String::from_utf8(live_output).unwrap().contains("notice"));
 
         let mut get_output = Vec::new();
         let get_args = ["get", "conversation.model"].map(std::ffi::OsString::from);
@@ -1725,7 +1744,7 @@ mod tests {
         /*
          * CLI must not become a second direct ParallelModeService caller. It can
          * render a synchronous result, but the service graph should be the same
-         * control-plane composition used by TUI/admin surfaces.
+         * control-plane composition used by the kernel and admin surfaces.
          */
         let source = include_str!("cli.rs");
         let production_source = source
@@ -1740,3 +1759,5 @@ mod tests {
         );
     }
 }
+
+mod project;

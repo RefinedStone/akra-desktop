@@ -25,7 +25,7 @@ export function isListed(thread: MockThread): boolean {
 
 export type DeliveryStepId = "review" | "verify" | "commit" | "push" | "pr" | "checks" | "merge";
 
-export interface DeliveryStep {
+interface DeliveryStep {
   id: DeliveryStepId;
   label: string;
   /** `active` 는 다음에 할 단계이다. `blocked` 는 다음 단계이고 실패가 막고 있다. */

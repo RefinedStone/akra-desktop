@@ -75,7 +75,7 @@ describe("terminal service", () => {
       [IPC_CHANNELS.terminalData, result.ok && result.id, "tail"],
       [IPC_CHANNELS.terminalExit, result.ok && result.id, 3],
     ]);
-    expect(service.openCount).toBe(0);
+    expect(service.openCountOf(1)).toBe(0);
   });
 
   it("only lets the owning window write, resize and close", () => {
@@ -98,13 +98,26 @@ describe("terminal service", () => {
     expect(created[0]!.killed).toBe(true);
   });
 
+  it("ignores a resize of a shell that already finished", () => {
+    const { spawn, created } = fakeSpawn();
+    const service = new TerminalService(spawn, () => ({ file: "shell", args: [] }));
+    const result = service.open(sink(1).owner, { cwd: null, cols: 80, rows: 24 });
+    // node-pty 는 Windows 에서 셸이 끝난 뒤 exit 사건을 보내기 전의 resize 에 예외를 던진다.
+    created[0]!.pty.resize = () => { throw new Error("Cannot resize a pty that has already exited"); };
+    expect(() => service.resize(1, result.ok && result.id, 100, 30)).not.toThrow();
+  });
+
   it("closes every terminal of a closed window and reports spawn failures", () => {
     const { spawn, created } = fakeSpawn();
     const service = new TerminalService(spawn, () => ({ file: "shell", args: [] }));
     service.open(sink(1).owner, { cwd: null, cols: 80, rows: 24 });
     service.open(sink(1).owner, { cwd: null, cols: 80, rows: 24 });
     service.open(sink(2).owner, { cwd: null, cols: 80, rows: 24 });
+    expect(service.openCountOf(1)).toBe(2);
+    expect(service.openCountOf(2)).toBe(1);
     service.closeAllOf(1);
+    expect(service.openCountOf(1)).toBe(0);
+    expect(service.openCountOf(2)).toBe(1);
     expect(created.map((fake) => fake.killed)).toEqual([true, true, false]);
 
     const failing = new TerminalService(

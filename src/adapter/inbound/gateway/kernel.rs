@@ -23,12 +23,25 @@ use tokio::sync::mpsc::error::TrySendError;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::confirmation::ConfirmationRegistration;
-use super::delegation::{self, Delegations};
+use super::delegation::{self, DelegationRoute};
 use super::recorder::{RecordDirection, SessionRecording};
 use crate::adapter::inbound::desktop_confirmation_bridge::{
     protocol::valid_intent, storage::random_id,
 };
-use crate::adapter::inbound::kernel_protocol::{
+use crate::application::port::inbound::stored_command_port::StoredCommand;
+use crate::application::port::inbound::stored_command_port::issue_confirmation::{
+    IssueConfirmationBinding, IssueConfirmationIntent, IssueConfirmationTarget,
+    VerifiedHumanConfirmation,
+};
+use crate::composition::production::{delegation_runtime, delegation_store};
+use crate::composition::repository_kernel::RepositoryKernelRegistry;
+use crate::domain::issue_automation::collection::IssueCollectionQuery;
+use crate::domain::kernel_event::KernelCommandDescriptor;
+use crate::kernel::{
+    KernelCallError, KernelClientCommand, KernelClientHandle, KernelCommandOutcome,
+    KernelCommandSender, KernelHostEvent, ParallelHostView, StoredCommandEnd,
+};
+use crate::kernel_protocol::{
     AttachRequest, AttachResponse, CommandRejection, CommandRequest, CommandResponse,
     CommandResult, ERROR_INVALID_PARAMS, ERROR_KERNEL_TIMEOUT, ERROR_KERNEL_UNAVAILABLE,
     ERROR_METHOD_NOT_FOUND, ERROR_NOT_ATTACHED, EventNotification, IssueAutomationPolicyState,
@@ -37,33 +50,21 @@ use crate::adapter::inbound::kernel_protocol::{
     METHOD_DESCRIBE, METHOD_DETACH, METHOD_EVENT, METHOD_QUERY, PROTOCOL_VERSION, ParallelSource,
     ParallelState, PlanningState, QueryRequest, describe, reason_next,
 };
-use crate::adapter::inbound::kernel_protocol::{
+use crate::kernel_protocol::{
     ConfirmationPrepareRequest, ConfirmationPrepareResponse, ConfirmationRegisterRequest,
     ConfirmationRegisterResponse, ConfirmedCommandRequest, METHOD_COMMAND_CONFIRMED,
     METHOD_CONFIRMATION_PREPARE, METHOD_CONFIRMATION_REGISTER, is_confirmation_method,
 };
-use crate::adapter::inbound::kernel_protocol::{
+use crate::kernel_protocol::{
     FleetAttention, FleetAttentionRequest, METHOD_FLEET_ATTENTION, issue_decision_attention,
     snapshot_attention,
 };
-use crate::application::port::inbound::stored_command_port::StoredCommand;
-use crate::application::port::inbound::stored_command_port::issue_confirmation::{
-    IssueConfirmationBinding, IssueConfirmationIntent, IssueConfirmationTarget,
-    VerifiedHumanConfirmation,
-};
-use crate::composition::kernel_host::{
-    KernelCallError, KernelClientHandle, KernelCommandOutcome, KernelCommandSender,
-    KernelHostEvent, ParallelHostView,
-};
-use crate::composition::native_client_runtime::{KernelClientCommand, StoredCommandEnd};
-use crate::composition::production::{delegation_runtime, delegation_store};
-use crate::composition::repository_kernel::RepositoryKernelRegistry;
-use crate::domain::issue_automation::collection::IssueCollectionQuery;
-use crate::domain::kernel_event::KernelCommandDescriptor;
 
 pub(super) const KERNEL_METHOD_PREFIX: &str = "akra/kernel/";
 /// 이벤트 스레드가 멈춤 표시를 확인하는 간격이다. `detach` 는 커널이 이벤트 채널을 닫게 하므로 보통 더 빨리 끝난다.
 const EVENT_POLL: Duration = Duration::from_millis(200);
+/// 위임 장부의 기록 판을 읽는 간격이다. 줄의 일과 결과가 사람에게 1 초 안에 보인다.
+const DELEGATION_REVISION_EVERY: Duration = Duration::from_secs(1);
 /// 보내기 함이 찼을 때 이벤트 스레드가 다시 보내 보는 간격이다. 그 사이에 멈춤 표시를 확인한다.
 const EVENT_SEND_RETRY: Duration = Duration::from_millis(20);
 /// 한 접속에서 처리를 기다릴 수 있는 커널 요청 수이다. 넘으면 바로 오류로 답한다.
@@ -93,7 +94,7 @@ impl KernelRequests {
         kernels: Arc<RepositoryKernelRegistry>,
         outbox: mpsc::Sender<Message>,
         recording: Option<Arc<SessionRecording>>,
-        delegations: Arc<Delegations>,
+        delegations: DelegationRoute,
     ) -> Self {
         let (sender, requests) = mpsc::channel(KERNEL_REQUEST_QUEUE_CAPACITY);
         let conversation = Arc::new(super::storage_context::StorageConversationContext::default());
@@ -163,7 +164,7 @@ async fn serve_kernel_requests(
             .respond(request.id, &request.method, &request.text)
             .await;
         if let Some(recording) = &recording
-            && !crate::adapter::inbound::kernel_protocol::is_extension_request(&request.method)
+            && !crate::kernel_protocol::is_extension_request(&request.method)
             && !is_confirmation_method(&request.method)
             && !delegation::private_kernel_payload(&request.method, &request.text)
         {
@@ -184,7 +185,7 @@ struct KernelSession {
     request_conversation: Option<super::storage_context::VerifiedConversation>,
     connection_id: String,
     confirmation: Option<ConfirmationRegistration>,
-    delegations: Arc<Delegations>,
+    delegations: DelegationRoute,
 }
 
 struct AttachedKernel {
@@ -256,7 +257,7 @@ impl KernelSession {
             .and_then(|message| message.get("params").cloned())
             .unwrap_or_else(|| json!({}));
         let result = match method {
-            method if crate::adapter::inbound::kernel_protocol::is_extension_request(method) => {
+            method if crate::kernel_protocol::is_extension_request(method) => {
                 self.extension(method, params).await
             }
             METHOD_DESCRIBE => to_result(describe()),
@@ -290,7 +291,12 @@ impl KernelSession {
         }
         let kernels = self.kernels.clone();
         let result = blocking(move || {
-            let sources = kernels.fleet_attention_sources(&request.workspace)?;
+            let Some(sources) = kernels.fleet_attention_sources(&request.workspace)? else {
+                return Ok(FleetAttention {
+                    kernel: None,
+                    items: Vec::new(),
+                });
+            };
             let mut items = snapshot_attention(
                 &sources.planning,
                 &sources.thread_activity,
@@ -307,7 +313,7 @@ impl KernelSession {
                 sources.recent_turns,
             )?);
             Ok::<_, anyhow::Error>(FleetAttention {
-                kernel: sources.repository_key,
+                kernel: Some(sources.repository_key),
                 items,
             })
         })
@@ -337,7 +343,9 @@ impl KernelSession {
             attached?.map_err(|error| unavailable(format!("{error:#}")))?;
         if let Some(store) = delegation_store(runtime.clone(), true) {
             self.delegations
-                .track(runtime, store, issue_workspace.clone());
+                .host
+                .clone()
+                .track(runtime.clone(), store, issue_workspace.clone());
         }
         tracing::info!(
             client_name = %request.client_name,
@@ -355,9 +363,12 @@ impl KernelSession {
         let commands = client.commands();
         let outbox = self.outbox.clone();
         let stop = stop_events.clone();
+        let ledger = delegation_store(runtime, false);
+        // 기준 판은 attach 가 답하기 전에 읽는다. 답한 뒤 클라이언트가 목록을 읽으므로, 그 뒤의 변경은 모두 이벤트가 된다.
+        let revision = ledger.as_ref().and_then(|ledger| ledger.revision().ok());
         let events = std::thread::Builder::new()
             .name("akra-gateway-kernel-events".to_string())
-            .spawn(move || forward_events(client, outbox, stop))
+            .spawn(move || forward_events(client, outbox, stop, ledger, revision))
             .map_err(|error| unavailable(format!("failed to start the event thread: {error}")))?;
         self.attached = Some(AttachedKernel {
             kernel: response.kernel.clone(),
@@ -466,16 +477,44 @@ impl KernelSession {
         &self,
         workspace: &str,
     ) -> Result<delegation::DelegationStore, KernelProtocolError> {
+        Ok(self.delegation_ledger(workspace).await?.1)
+    }
+
+    async fn delegation_ledger(
+        &self,
+        workspace: &str,
+    ) -> Result<(std::path::PathBuf, delegation::DelegationStore), KernelProtocolError> {
         let root = workspace.to_owned();
         let runtime = blocking(move || delegation_runtime(&root))
             .await?
             .map_err(|error| unavailable(error.to_string()))?;
         if let Some(store) = delegation_store(runtime.clone(), true) {
-            self.delegations
-                .track(runtime, store.clone(), workspace.to_owned());
-            return Ok(store);
+            self.delegations.host.clone().track(
+                runtime.clone(),
+                store.clone(),
+                workspace.to_owned(),
+            );
+            return Ok((runtime, store));
         }
-        Ok(delegation_store(runtime, false).expect("store creation enabled"))
+        let store = delegation_store(runtime.clone(), false).expect("store creation enabled");
+        Ok((runtime, store))
+    }
+
+    /// 장부를 바꾸고 위임 호스트를 깨운다. 바꾸지 못한 요청도 깨운다: 한 번 더 볼 뿐이다.
+    async fn change_delegations<T: Send + 'static>(
+        &self,
+        workspace: &str,
+        change: impl FnOnce(&delegation::DelegationStore) -> anyhow::Result<T> + Send + 'static,
+    ) -> Result<anyhow::Result<T>, KernelProtocolError> {
+        let (runtime, store) = self.delegation_ledger(workspace).await?;
+        let host = self.delegations.host.clone();
+        // 접속이 끊겨도 깨우도록 장부를 바꾼 스레드에서 부른다.
+        Ok(delegation::db(store, move |store| {
+            let changed = change(&store);
+            host.wake(&runtime);
+            changed
+        })
+        .await)
     }
 
     async fn dispatch_command(
@@ -517,6 +556,11 @@ impl KernelSession {
                 session,
                 task_id,
                 parent_callback,
+                source_thread_id,
+                backend,
+                dot_settings,
+                expected_dot_target,
+                origin,
             } => {
                 let root = attached.issue_workspace.clone();
                 let runtime = blocking(move || delegation_runtime(&root))
@@ -532,10 +576,11 @@ impl KernelSession {
                 let workspace = attached.issue_workspace.clone();
                 let digest = if session.selected_url().is_some() {
                     self.delegations
+                        .desktop
                         .account_id()
                         .await
                         .as_deref()
-                        .map(delegation::account_fingerprint)
+                        .map(crate::domain::delegation::account_fingerprint)
                 } else {
                     None
                 };
@@ -554,6 +599,11 @@ impl KernelSession {
                         crate::application::port::outbound::delegation_store_port::SubmissionContext {
                             account_digest: digest.as_ref().map(|value| value.as_slice()), task_id: task_id.as_deref(),
                             parent_callback: parent_callback.as_ref(),
+                            source_thread_id: source_thread_id.as_deref(),
+                            backend_kind: backend.as_deref(),
+                            dot_settings: dot_settings.as_ref(),
+                            expected_dot_target: expected_dot_target.as_deref(),
+                            origin,
                         },
                     )
                 })
@@ -567,13 +617,32 @@ impl KernelSession {
                 }
                 return to_result(response);
             }
-            KernelCommandInput::CancelDelegation { id } => {
-                let store = self.delegation_store(&attached.issue_workspace).await?;
-                let outcome = delegation::db(store, move |store| store.cancel(&id)).await;
+            KernelCommandInput::CancelDelegation {
+                id,
+                only_if_not_sent,
+            } => {
+                use crate::application::port::outbound::delegation_store_port::UnsentCancel;
+                let outcome = self
+                    .change_delegations(&attached.issue_workspace, move |store| {
+                        if !only_if_not_sent {
+                            return Ok(store.cancel(&id)?.map(UnsentCancel::Cancelled));
+                        }
+                        store.cancel_unsent(&id)
+                    })
+                    .await?;
                 let mut response = CommandResponse::from_core(Some(&[]));
                 match outcome {
-                    Ok(Some(delegation)) => {
-                        response.result = Some(CommandResult::DelegationCancelled { delegation })
+                    Ok(Some(UnsentCancel::Cancelled(delegation))) => {
+                        response.result = Some(CommandResult::DelegationCancelled {
+                            delegation,
+                            refused: None,
+                        })
+                    }
+                    Ok(Some(UnsentCancel::AlreadySent(delegation))) => {
+                        response.result = Some(CommandResult::DelegationCancelled {
+                            delegation,
+                            refused: Some("already_sent".to_owned()),
+                        })
                     }
                     Ok(None) => response.failure = Some("delegation not found".to_owned()),
                     Err(error) => response.failure = Some(error.to_string()),
@@ -581,27 +650,32 @@ impl KernelSession {
                 return to_result(response);
             }
             KernelCommandInput::CheckpointDelegation { id, token, message } => {
-                let store = self.delegation_store(&attached.issue_workspace).await?;
                 return delegation_command_result(
-                    delegation::db(store, move |store| store.checkpoint(&id, &token, &message))
-                        .await,
+                    self.change_delegations(&attached.issue_workspace, move |store| {
+                        store.checkpoint(&id, &token, &message)
+                    })
+                    .await?,
                     |delegation| CommandResult::DelegationCheckpointed { delegation },
                     "delegation callback rejected",
                 );
             }
             KernelCommandInput::ReportDelegationResult { id, token, result } => {
-                let store = self.delegation_store(&attached.issue_workspace).await?;
                 return delegation_command_result(
-                    delegation::db(store, move |store| store.report(&id, &token, &result)).await,
+                    self.change_delegations(&attached.issue_workspace, move |store| {
+                        store.report(&id, &token, &result)
+                    })
+                    .await?,
                     |delegation| CommandResult::DelegationResultReported { delegation },
                     "delegation callback rejected",
                 );
             }
             KernelCommandInput::RetryDelegation { id } => {
-                let store = self.delegation_store(&attached.issue_workspace).await?;
                 let key = request_key.expect("validated retry request key");
                 return delegation_command_result(
-                    delegation::db(store, move |store| store.retry(&id, &key)).await,
+                    self.change_delegations(&attached.issue_workspace, move |store| {
+                        store.retry(&id, &key)
+                    })
+                    .await?,
                     |delegation| CommandResult::DelegationRetried { delegation },
                     "delegation not found",
                 );
@@ -675,6 +749,14 @@ impl KernelSession {
                     .map_err(|_| unavailable("task result authority is unavailable".into()))?;
             return to_result(KernelQueryAnswer::TaskResult(Box::new(result)));
         }
+        if let Some(attempt_id) = request.query.handed_attempt_id()? {
+            let workspace = attached.issue_workspace.clone();
+            let attempt_id = attempt_id.to_owned();
+            return to_result(
+                blocking(move || crate::composition::handed_work::query(&workspace, &attempt_id))
+                    .await?,
+            );
+        }
         if let Some(task_id) = request.query.task_usage_id()? {
             let workspace = attached.issue_workspace.clone();
             let task_id = task_id.to_owned();
@@ -709,29 +791,58 @@ impl KernelSession {
             KernelQuery::DelegationBackends {} => {
                 let workspace = attached.issue_workspace.clone();
                 let store = self.delegation_store(&workspace).await?;
-                let (mut chatgpt_chat, mut codex_thread, circuits) = tokio::join!(
-                    self.delegations.status(),
-                    self.delegations.codex_status(),
-                    self.delegations.circuits(store, workspace),
+                let (mut chatgpt_chat, mut codex_thread, dot_room, circuits) = tokio::join!(
+                    self.delegations.desktop.status(),
+                    self.delegations.desktop.codex_status(),
+                    self.delegations.desktop.dot_status(),
+                    self.delegations.desktop.circuits(store, workspace),
                 );
-                if let Ok((chat, codex)) = circuits {
-                    chatgpt_chat.circuit = Some(chat);
-                    codex_thread.circuit = Some(codex);
-                }
+                let dot_circuit = match circuits {
+                    Ok((chat, codex, dot)) => {
+                        chatgpt_chat.circuit = Some(chat);
+                        codex_thread.circuit = Some(codex);
+                        dot
+                    }
+                    Err(_) => None,
+                };
                 return to_result(KernelQueryAnswer::DelegationBackends {
                     chatgpt_chat,
                     codex_thread,
+                    dot_room: delegation::dot_row(dot_room, dot_circuit),
                 });
             }
-            KernelQuery::Delegations {}
+            // 대화마다 읽는 dot 줄이다. ChatGPT 와 Codex 의 상태는 읽지 않는다: Codex 확인은 app-server 를 띄운다.
+            KernelQuery::DotBackend {} => {
+                let workspace = attached.issue_workspace.clone();
+                let store = self.delegation_store(&workspace).await?;
+                let (dot_room, circuits) = tokio::join!(
+                    self.delegations.desktop.dot_status(),
+                    self.delegations.desktop.circuits(store, workspace),
+                );
+                let dot_circuit = circuits.ok().and_then(|(_, _, dot)| dot);
+                return to_result(KernelQueryAnswer::DotBackend {
+                    dot_room: delegation::dot_row(dot_room, dot_circuit),
+                });
+            }
+            KernelQuery::Delegations { .. }
             | KernelQuery::DelegationMyTurn {}
             | KernelQuery::Delegation { .. }
             | KernelQuery::DelegationResult { .. } => {
                 let store = self.delegation_store(&attached.issue_workspace).await?;
                 let answer = delegation::db(store, move |store| {
                     Ok(match request.query {
-                        KernelQuery::Delegations {} => KernelQueryAnswer::Delegations {
-                            delegations: store.list()?,
+                        KernelQuery::Delegations {
+                            source_thread_id,
+                            backend,
+                            before_id,
+                        } => KernelQueryAnswer::Delegations {
+                            delegations: store.list_filtered(
+                                &crate::domain::delegation::DelegationListFilter {
+                                    source_thread_id,
+                                    backend,
+                                    before_id,
+                                },
+                            )?,
                         },
                         KernelQuery::Delegation { id } => KernelQueryAnswer::Delegation {
                             delegation: store.detail(&id)?,
@@ -811,6 +922,16 @@ impl KernelSession {
             }
             None => None,
         };
+        // 이 답은 첫 계획 읽기를 기다린다. 그래서 상태보다 먼저 묻는다.
+        let live = if matches!(request.query, KernelQuery::Attention {}) {
+            let commands = attached.commands.clone();
+            Some(
+                read_kernel_log(move || commands.live_attention_sources(KERNEL_CALL_TIMEOUT))
+                    .await?,
+            )
+        } else {
+            None
+        };
         let commands = attached.commands.clone();
         let view = blocking(move || commands.query(KERNEL_CALL_TIMEOUT))
             .await?
@@ -818,11 +939,7 @@ impl KernelSession {
                 KernelCallError::Stopped => unavailable(error.to_string()),
                 KernelCallError::TimedOut => timed_out("query", KERNEL_CALL_TIMEOUT),
             })?;
-        if matches!(request.query, KernelQuery::Attention {}) {
-            let commands = attached.commands.clone();
-            let live =
-                read_kernel_log(move || commands.live_attention_sources(KERNEL_CALL_TIMEOUT))
-                    .await?;
+        if let Some(live) = live {
             let workspace = attached.issue_workspace.clone();
             let items =
                 blocking(move || crate::composition::attention::project(&workspace, &view, live))
@@ -873,19 +990,41 @@ impl KernelSession {
 
 /// 커널 이벤트를 `akra/kernel/event` 알림으로 접속에 보낸다. 멈춤 표시, 커널 종료(채널 닫힘), 접속 종료 가운데
 /// 하나가 오면 끝나고 핸들을 버린다. 멈춤 표시를 본 뒤에는 이벤트를 보내지 않는다.
+///
+/// 위임 장부는 커널 밖에 있다. 어느 입구 (Desktop, CLI, Codex 턴) 가 바꾸어도 보이도록 장부의 기록 판을 주기마다 읽고,
+/// 바뀌었으면 `delegations` 이벤트를 보낸다 (plan 45 §5.7).
 fn forward_events(
     client: KernelClientHandle,
     outbox: mpsc::Sender<Message>,
     stop: Arc<AtomicBool>,
+    ledger: Option<delegation::DelegationStore>,
+    mut revision: Option<i64>,
 ) {
+    let read_revision = || ledger.as_ref().and_then(|ledger| ledger.revision().ok());
+    let mut revision_read_at = std::time::Instant::now();
     while !stop.load(Ordering::SeqCst) {
-        let event = match client.recv_event(EVENT_POLL) {
-            Ok(event) => event,
-            Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => return,
+        let event = if revision_read_at.elapsed() >= DELEGATION_REVISION_EVERY {
+            revision_read_at = std::time::Instant::now();
+            match read_revision() {
+                Some(next) if Some(next) != revision => {
+                    revision = Some(next);
+                    Some(KernelEvent::Delegations { revision: next })
+                }
+                _ => None,
+            }
+        } else {
+            None
         };
-        let Some(event) = protocol_event(event) else {
-            continue;
+        let event = match event {
+            Some(event) => event,
+            None => match client.recv_event(EVENT_POLL) {
+                Ok(event) => match protocol_event(event) {
+                    Some(event) => event,
+                    None => continue,
+                },
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
+            },
         };
         let notification = json!({
             "jsonrpc": "2.0",
@@ -940,7 +1079,7 @@ fn protocol_event(event: KernelHostEvent) -> Option<KernelEvent> {
             revision,
             reason,
         } => Some(KernelEvent::IssueDecision(
-            crate::adapter::inbound::kernel_protocol::IssueDecisionChangedState {
+            crate::kernel_protocol::IssueDecisionChangedState {
                 decision: *decision,
                 revision,
                 reason,
@@ -1193,11 +1332,11 @@ mod tests {
     use crate::application::port::inbound::stored_command_port::task_evidence::{
         PrepareTaskEvidenceRequest, WaiveTaskCriterionRequest,
     };
-    use crate::composition::kernel_host::KernelHost;
-    use crate::composition::native_client_runtime::tests::recording_runtime_for_test;
     use crate::domain::issue_automation::IssueAutomationBindingId;
     use crate::domain::issue_automation::collection::{IssueCollectionItem, IssueCollectionPage};
     use crate::domain::issue_work::{IssueProjectScope, IssueProvider, IssueReference};
+    use crate::kernel::kernel_host::KernelHost;
+    use crate::kernel::native_client_runtime::tests::recording_runtime_for_test;
 
     fn waiver_request() -> WaiveTaskCriterionRequest {
         WaiveTaskCriterionRequest {
@@ -1471,7 +1610,7 @@ mod tests {
 
     #[tokio::test]
     async fn policy_query_uses_the_host_workspace_without_starting_collection_or_turns() {
-        use crate::composition::native_client_runtime::tests::recording_runtime_with_issue_queries_for_test;
+        use crate::kernel::native_client_runtime::tests::recording_runtime_with_issue_queries_for_test;
 
         struct Workspace(std::path::PathBuf);
         impl Drop for Workspace {

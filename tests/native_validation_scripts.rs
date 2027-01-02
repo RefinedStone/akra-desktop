@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// 시험의 git 명령이다. 시험을 돌린 셸의 `GIT_*`(예: git hook 의 `GIT_DIR`)를 물려받지 않는다. 물려받으면 시험
-/// 폴더가 아니라 실제 작업 저장소에 `init`, `config`, `commit` 이 실행된다 (`src/test_utils.rs::git_command`).
+/// 폴더가 아니라 실제 작업 저장소에 `init`, `config`, `commit` 이 실행된다 (`crates/platform/src/test_utils.rs::git_command`).
 /// 파일 감시(`core.fsmonitor`)도 끈다. 켜져 있으면 임시 저장소마다 감시 데몬이 뜨고 남는다.
 fn git_command() -> Command {
     command_without_git_env("git")
@@ -266,74 +266,6 @@ fn assert_success(output: &std::process::Output, context: &str) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-}
-
-#[test]
-fn capture_fixture_git_ignores_inherited_git_dir() {
-    // An inherited GIT_DIR beats `git -C`, so raw fixture git would write the real repository config.
-    for script_rel in [
-        "scripts/capture_fullscreen_interaction_e2e.sh",
-        "scripts/capture_typed_activity_rail_e2e.sh",
-    ] {
-        let script = fs::read_to_string(repo_root().join(script_rel))
-            .unwrap_or_else(|error| panic!("{script_rel} should be readable: {error}"));
-        assert!(
-            !script.contains("\ngit -C \"$workspace\""),
-            "{script_rel} must run fixture git through fixture_git"
-        );
-        let start = script
-            .find("fixture_git() (")
-            .unwrap_or_else(|| panic!("{script_rel} should define fixture_git"));
-        let end = start
-            + script[start..]
-                .find("\n)\n")
-                .unwrap_or_else(|| panic!("{script_rel} fixture_git should close"))
-            + 3;
-
-        let root = make_records_dir();
-        let decoy = root.join("decoy");
-        let workspace = root.join("workspace");
-        fs::create_dir(&workspace).expect("fixture workspace should be created");
-        assert_success(
-            &git_command()
-                .arg("init")
-                .arg("-q")
-                .arg(&decoy)
-                .output()
-                .expect("decoy git init should run"),
-            "decoy git init",
-        );
-        let decoy_config = decoy.join(".git/config");
-        let before = fs::read_to_string(&decoy_config).expect("decoy config should be readable");
-
-        let output = Command::new("bash")
-            .arg("-c")
-            .arg(format!(
-                "set -euo pipefail\n{}\
-                 fixture_git -C \"$1\" init -q\n\
-                 fixture_git -C \"$1\" config user.name 'Akra Capture'\n",
-                &script[start..end]
-            ))
-            .arg("bash")
-            .arg(&workspace)
-            .env("GIT_DIR", decoy.join(".git"))
-            .env("GIT_WORK_TREE", &decoy)
-            .output()
-            .expect("fixture_git should run");
-        assert_success(&output, script_rel);
-        assert_eq!(
-            fs::read_to_string(&decoy_config).expect("decoy config should stay readable"),
-            before,
-            "{script_rel} fixture git changed the inherited GIT_DIR repository"
-        );
-        assert!(
-            fs::read_to_string(workspace.join(".git/config"))
-                .expect("fixture config should exist")
-                .contains("Akra Capture"),
-            "{script_rel} fixture git should configure the workspace"
-        );
-        fs::remove_dir_all(root).expect("fixture git temp dir should remove");
-    }
 }
 
 #[derive(Debug)]
@@ -696,6 +628,34 @@ version = "1.3.3"
 }
 
 #[test]
+fn release_version_check_reads_the_version_that_the_root_package_inherits() {
+    let inherited = r#"[workspace.package]
+version = "1.3.4"
+
+[package]
+name = "akra-ade"
+version.workspace = true
+"#;
+    assert_success(
+        &run_release_version_check("v1.3.4", inherited),
+        "inherited release version",
+    );
+    assert!(
+        String::from_utf8_lossy(&run_release_version_check("v1.3.5", inherited).stderr)
+            .contains("Cargo.toml version: 1.3.4")
+    );
+
+    let missing = run_release_version_check(
+        "v1.3.4",
+        "[workspace]\n\n[package]\nname = \"akra-ade\"\nversion.workspace = true\n",
+    );
+    assert!(!missing.status.success());
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("[package].version must be a string")
+    );
+}
+
+#[test]
 fn release_version_check_rejects_unprefixed_matching_tag() {
     let output = run_release_version_check(
         "1.3.4",
@@ -731,7 +691,7 @@ version = "{version}"
 }
 
 #[test]
-fn npm_release_auth_check_fails_closed_and_verifies_configured_token() {
+fn npm_release_auth_check_fails_closed_and_requires_trusted_publishing() {
     let root = make_records_dir();
     let bin_dir = root.join("bin");
     let call_log = root.join("npm-call.log");
@@ -758,11 +718,11 @@ strict-ssl=false
         &bin_dir.join("npm"),
         r#"#!/bin/bash
 set -euo pipefail
-test "$1" = "whoami"
-test "$2" = "--registry"
-test "$3" = "https://registry.npmjs.org"
+test "$1" = "--version"
+test -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN+x}"
+test -z "${ACTIONS_ID_TOKEN_REQUEST_URL+x}"
 test "$PWD" != "${AKRA_NPM_POISON_CWD}"
-test "${NODE_AUTH_TOKEN}" = "fixture-token-must-not-be-printed"
+test -z "${NODE_AUTH_TOKEN+x}"
 test "${NPM_CONFIG_REGISTRY}" = "https://registry.npmjs.org"
 test "${NPM_CONFIG_UPDATE_NOTIFIER}" = "false"
 test "${NPM_CONFIG_CACHE}" = "$PWD/cache"
@@ -776,8 +736,7 @@ cmp -s "$PWD/.npmrc" "$PWD/user.npmrc"
 test ! -s "$PWD/global.npmrc"
 grep -Fqx 'registry=https://registry.npmjs.org/' "$PWD/.npmrc"
 grep -Fqx '@refinedstone:registry=https://registry.npmjs.org/' "$PWD/.npmrc"
-grep -Fqx '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' "$PWD/.npmrc"
-if grep -Fq "${NODE_AUTH_TOKEN}" "$PWD/.npmrc" "$PWD/user.npmrc" "$PWD/global.npmrc"; then
+if grep -Fiq 'auth' "$PWD/.npmrc" "$PWD/user.npmrc" "$PWD/global.npmrc"; then
   exit 71
 fi
 {
@@ -790,7 +749,20 @@ fi
   cat "$PWD/.npmrc"
   printf '%s\n' 'project-config-end'
 } > "${AKRA_NPM_CALL_LOG}"
-printf 'refinedstone\n'
+printf '%s\n' "${FIXTURE_CLI_VERSION:-11.21.3}"
+"#,
+    );
+    write_executable_file(
+        &bin_dir.join("node"),
+        r#"#!/bin/bash
+set -euo pipefail
+test -f "$1"
+test "$(basename "$1")" = check-trusted-publisher.mjs
+test "${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" = "fixture-token-must-not-be-printed"
+test "${ACTIONS_ID_TOKEN_REQUEST_URL}" = "https://pipelines.actions.githubusercontent.com/test"
+test -z "${NODE_AUTH_TOKEN+x}"
+test "${FIXTURE_REJECT:-0}" = 0
+printf 'exchange=ok\n' >> "${AKRA_NPM_CALL_LOG}"
 "#,
     );
     let script = repo_root().join("scripts/validate_npm_release_auth.sh");
@@ -800,45 +772,77 @@ printf 'refinedstone\n'
         .arg(&script)
         .env("PATH", &path)
         .env("AKRA_NPM_CALL_LOG", &call_log)
-        .env_remove("NODE_AUTH_TOKEN")
+        .env_remove("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
         .output()
         .expect("npm release auth check should run without a token");
     assert!(!missing.status.success());
     let stderr = String::from_utf8_lossy(&missing.stderr);
-    assert!(stderr.contains("NPM_TOKEN is required for an official tag release"));
+    assert!(stderr.contains("expected the official tag workflow with GitHub OIDC only"));
     assert!(
         !call_log.exists(),
         "missing-token preflight must not invoke npm"
     );
 
-    let configured = Command::new("bash")
-        .arg(&script)
+    let mut probe = Command::new("bash");
+    probe.env_clear().arg(&script)
         .current_dir(&poison_cwd)
         .env("PATH", &path)
         .env("AKRA_NPM_CALL_LOG", &call_log)
         .env("AKRA_NPM_POISON_CWD", &poison_cwd)
         .env("HOME", &poison_home)
         .env("TMPDIR", &runtime_tmp)
-        .env("NODE_AUTH_TOKEN", "fixture-token-must-not-be-printed")
+        .env("GITHUB_ACTIONS", "true")
+        .env("GITHUB_REPOSITORY", "RefinedStone/akra-desktop")
+        .env("GITHUB_EVENT_NAME", "push")
+        .env("GITHUB_REF", "refs/tags/v2.0.0")
+        .env("GITHUB_WORKFLOW_REF", "RefinedStone/akra-desktop/.github/workflows/release-native-assets.yml@refs/tags/v2.0.0")
+        .env("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "fixture-token-must-not-be-printed")
+        .env("ACTIONS_ID_TOKEN_REQUEST_URL", "https://pipelines.actions.githubusercontent.com/test")
         .env("NPM_CONFIG_REGISTRY", "https://malicious-registry.invalid")
         .env("NPM_CONFIG_USERCONFIG", &poison_user_config)
         .env("NPM_CONFIG_STRICT_SSL", "false")
         .env("npm_config_proxy", "https://proxy.attacker.invalid")
-        .env("NpM_CoNfIg_CaFiLe", "/tmp/attacker-ca.pem")
-        .output()
-        .expect("npm release auth check should run with a token");
+        .env("NpM_CoNfIg_CaFiLe", "/tmp/attacker-ca.pem");
+    for (name, value) in [
+        ("NODE_AUTH_TOKEN", "old-token"),
+        ("NPM_ID_TOKEN", "foreign-identity"),
+        ("NPM_TOKEN", "old-token"),
+        ("GITHUB_REPOSITORY", "untrusted/fork"),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+        ("GITHUB_REF", "refs/heads/main"),
+        ("GITHUB_WORKFLOW_REF", "other.yml"),
+        ("ACTIONS_ID_TOKEN_REQUEST_URL", ""),
+        ("FIXTURE_CLI_VERSION", "11.12.0"),
+        ("FIXTURE_REJECT", "1"),
+    ] {
+        let previous = probe
+            .get_envs()
+            .find(|(key, _)| *key == name)
+            .and_then(|(_, val)| val.map(|v| v.to_owned()));
+        let failure = probe.env(name, value).output().expect("probe should run");
+        assert!(!failure.status.success(), "accepted {name}");
+        assert!(
+            !String::from_utf8_lossy(&failure.stderr).contains("fixture-token-must-not-be-printed")
+        );
+        match previous {
+            Some(old) => probe.env(name, old),
+            None => probe.env_remove(name),
+        };
+    }
+    let configured = probe.output().expect("npm release auth probe should run");
     assert_success(&configured, "configured npm release auth check");
     let stdout = String::from_utf8_lossy(&configured.stdout);
     let configured_stderr = String::from_utf8_lossy(&configured.stderr);
-    assert!(stdout.contains("npm release authentication verified"));
+    assert!(stdout.contains("npm trusted publisher exchange verified"));
     assert!(!stdout.contains("fixture-token-must-not-be-printed"));
     assert!(!configured_stderr.contains("fixture-token-must-not-be-printed"));
     let call_record =
         fs::read_to_string(&call_log).expect("fake npm invocation should be recorded");
-    assert!(call_record.contains("args=whoami --registry https://registry.npmjs.org\n"));
+    assert!(call_record.contains("args=--version\n"));
     assert!(call_record.contains("registry=https://registry.npmjs.org\n"));
     assert!(call_record.contains("@refinedstone:registry=https://registry.npmjs.org/"));
-    assert!(call_record.contains("//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}"));
+    assert!(call_record.contains("exchange=ok"));
+    assert!(!call_record.contains("_authToken"));
     assert!(call_record.contains(&format!("home={}\n", poison_home.display())));
     assert!(!call_record.contains("fixture-token-must-not-be-printed"));
     assert!(!call_record.contains("attacker.invalid"));
@@ -890,13 +894,10 @@ fn release_workflow_gates_assets_on_authenticated_npm_publication() {
         "uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff # 1.95.0"
     ));
     assert!(!workflow.contains("dtolnay/rust-toolchain@stable"));
-    assert_eq!(
-        workflow
-            .matches("NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}")
-            .count(),
-        3
-    );
-    assert!(!workflow.contains("runs-on: ubuntu-latest\n    env:\n      NODE_AUTH_TOKEN"));
+    assert!(!workflow.contains("NPM_TOKEN"));
+    assert!(!publish_npm.contains("NODE_AUTH_TOKEN"));
+    assert!(!publish_npm.contains("registry-url:"));
+    assert!(publish_npm.contains("npm install --global npm@11.21.3 --ignore-scripts"));
     assert!(publish_npm.contains("node npm/scripts/publish-package.mjs"));
     assert!(publish_npm.contains("--expected-version \"${expected_version}\""));
     assert!(publish_npm.contains("--expected-version \"${release_version}\""));
@@ -909,7 +910,7 @@ fn release_workflow_gates_assets_on_authenticated_npm_publication() {
     );
     assert_eq!(
         publish_npm
-            .matches("env -u NODE_AUTH_TOKEN bash .github/scripts/verify-tag-target.sh")
+            .matches("env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bash .github/scripts/verify-tag-target.sh")
             .count(),
         4,
         "GitHub tag checks must not inherit the npm publish credential"
@@ -1924,15 +1925,10 @@ fn gemini_guidance_delegates_to_the_authoritative_delivery_contract() {
     let root = repo_root();
     let guidance = fs::read_to_string(root.join(".gemini/styleguide.md"))
         .expect("Gemini repository guidance should be readable");
+    // Delivery rules live only in AGENTS.md (plan 46); this file keeps what Gemini review needs.
     for contract in [
         "`AGENTS.md` is the authoritative instruction entrypoint",
-        "origin/dev",
-        "PR-to-`dev`",
-        "Dev Gate",
-        "after-merge",
-        "confirmed `main`",
-        "frozen promotion PR",
-        "worktree-cleanup",
+        "Write review comments, implementation explanations, and rebuttals in Korean",
         "Rust edition 2024",
         "pinned Rust 1.95.0 toolchain used by CI",
     ] {
@@ -1996,10 +1992,42 @@ fn public_release_and_github_scripts_report_missing_option_values() {
     }
 }
 
+/// macOS 의 `/bin/bash` 는 3.2 라서, `set -u` 에서 빈 배열을 그대로 펼치면 멈춘다.
+#[test]
+fn verify_native_attestation_runs_without_sbom_on_the_system_bash() {
+    let root = make_records_dir();
+    write_executable_file(
+        &root.join("gh"),
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'gh version 2.102.0 (2026-01-01)'; else echo \"$*\"; fi\n",
+    );
+    let path = format!(
+        "{}:{}",
+        root.display(),
+        std::env::var("PATH").expect("PATH should be set")
+    );
+    let commit = "a".repeat(40);
+
+    let output = Command::new("/bin/bash")
+        .arg(repo_root().join("scripts/verify_native_attestation.sh"))
+        .args(["--tag", "v1.2.3", "--commit", &commit, "akra.tar.gz"])
+        .env("PATH", path)
+        .output()
+        .expect("attestation script should run");
+
+    assert_success(&output, "verify attestation without --sbom");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("attestation verify akra.tar.gz"));
+    assert!(stdout.contains("--deny-self-hosted-runners\n"));
+    assert!(stdout.contains("verified build provenance for 1 file(s)"));
+
+    fs::remove_dir_all(root).expect("attestation fixture should be removed");
+}
+
 #[test]
 fn gh_akra_auth_status_uses_explicit_token_without_scanning_username_profiles() {
     let windows_users_root = Path::new("/mnt/c/Users");
     if !windows_users_root.is_dir() {
+        eprintln!("skipped: only WSL has /mnt/c/Users");
         return;
     }
 
@@ -2135,6 +2163,24 @@ printf '200'
     assert_success(&output, "gh-akra auth status username precedence");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Logged in to github.com as akra"));
+}
+
+#[test]
+fn gh_akra_writes_valid_json_for_text_with_control_characters() {
+    let output = Command::new("bash")
+        .arg("-c")
+        .arg(r#"eval "$(sed -n '/^json_escape() {$/,/^}$/p' "$1")"; json_escape "$2""#)
+        .arg("json_escape")
+        .arg(repo_root().join("scripts/gh-akra.sh"))
+        .arg("\u{1b}[31m\"작업\"\u{7}\\\tone\r\ntwo\u{7f}")
+        .output()
+        .expect("json_escape should run");
+    assert_success(&output, "gh-akra json_escape");
+    let json = format!("\"{}\"", String::from_utf8_lossy(&output.stdout));
+    assert_eq!(
+        serde_json::from_str::<String>(&json).expect("the payload should be valid JSON"),
+        "[31m\"작업\"\\\tone\r\ntwo"
+    );
 }
 
 #[test]
@@ -3809,6 +3855,62 @@ fn cleanup_deletes_remote_branch_at_the_merged_local_tip() {
     fs::remove_dir_all(root).expect("cleanup fixture should be removed");
 }
 
+#[test]
+fn cleanup_without_target_keeps_a_new_branch_and_ignored_user_files() {
+    let (root, repo, feature_worktree) = make_cleanup_worktree_fixture();
+    assert_success(
+        &run_git(&repo, &["merge", "--ff-only", "feature"]),
+        "merge feature into main",
+    );
+    let new_worktree = root.join("new-worktree");
+    assert_success(
+        &run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "new",
+                new_worktree.to_str().expect("utf-8 path"),
+                "main",
+            ],
+        ),
+        "create new worktree",
+    );
+    fs::write(repo.join(".git/info/exclude"), ".env\ntarget/\n")
+        .expect("exclude fixture should be written");
+    assert_success(
+        &run_git(&repo, &["config", "status.showUntrackedFiles", "no"]),
+        "hide untracked files from the status of the user",
+    );
+    fs::write(feature_worktree.join(".env"), "KEY=1\n").expect("ignored file should be written");
+    fs::create_dir(feature_worktree.join("target")).expect("build output should be created");
+    fs::write(feature_worktree.join("target/out.bin"), "x")
+        .expect("build output should be written");
+
+    let output = run_cleanup(&repo, &["--apply", "--base", "main"]);
+
+    assert_success(&output, "cleanup with a new branch and ignored files");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("[skip] no commit was made on this branch"));
+    assert!(stdout.contains("[skip] ignored files would be lost (.env)"));
+    assert!(new_worktree.is_dir());
+    assert!(branch_exists(&repo, "new"));
+    assert!(feature_worktree.join(".env").is_file());
+    assert!(branch_exists(&repo, "feature"));
+
+    // Build output alone does not keep a finished worktree.
+    fs::remove_file(feature_worktree.join(".env")).expect("ignored file should be removed");
+    let output = run_cleanup(&repo, &["--apply", "--base", "main"]);
+
+    assert_success(&output, "cleanup with build output only");
+    assert!(!feature_worktree.exists());
+    assert!(!branch_exists(&repo, "feature"));
+    assert!(new_worktree.is_dir());
+
+    fs::remove_dir_all(root).expect("cleanup fixture should be removed");
+}
+
 /// `feature` 를 `main` 에 병합하고, 병합된 두 번째 worktree `later` 를 만든 뒤 `feature` 디렉터리만 지운다.
 fn make_cleanup_vanished_worktree_fixture() -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     let (root, repo, feature_worktree) = make_cleanup_worktree_fixture();
@@ -3830,6 +3932,14 @@ fn make_cleanup_vanished_worktree_fixture() -> (PathBuf, PathBuf, PathBuf, PathB
             ],
         ),
         "create later worktree",
+    );
+    assert_success(
+        &run_git(&later_worktree, &["commit", "--allow-empty", "-m", "later"]),
+        "commit later fixture",
+    );
+    assert_success(
+        &run_git(&repo, &["merge", "--ff-only", "later"]),
+        "merge later into main",
     );
     fs::remove_dir_all(&feature_worktree).expect("feature worktree dir should be removed");
     (root, repo, feature_worktree, later_worktree)
@@ -3872,11 +3982,78 @@ fn cleanup_skips_locked_vanished_worktree_and_continues_with_later_targets() {
 
     assert_success(&output, "cleanup with a locked vanished worktree");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("[skip] locked worktree with a missing path"));
+    assert!(stdout.contains("[skip] locked worktree"));
     assert!(stdout.contains("cleanup complete: removed 1 worktree(s)"));
     assert!(branch_exists(&repo, "feature"));
     assert!(!branch_exists(&repo, "later"));
     assert!(!later_worktree.exists());
+
+    fs::remove_dir_all(root).expect("cleanup fixture should be removed");
+}
+
+#[test]
+fn cleanup_skips_locked_worktree_and_continues_with_later_targets() {
+    let (root, repo, feature_worktree, later_worktree) = make_cleanup_vanished_worktree_fixture();
+    assert_success(
+        &run_git(&repo, &["worktree", "prune"]),
+        "drop the vanished worktree",
+    );
+    assert_success(
+        &run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                feature_worktree.to_str().expect("utf-8 path"),
+                "feature",
+            ],
+        ),
+        "check out feature again",
+    );
+    assert_success(
+        &run_git(
+            &repo,
+            &[
+                "worktree",
+                "lock",
+                feature_worktree.to_str().expect("utf-8 path"),
+            ],
+        ),
+        "lock the feature worktree",
+    );
+
+    let output = run_cleanup(&repo, &["--apply", "--base", "main"]);
+
+    assert_success(&output, "cleanup with a locked worktree");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("[skip] locked worktree"));
+    assert!(stdout.contains("cleanup complete: removed 1 worktree(s)"));
+    assert!(feature_worktree.is_dir());
+    assert!(branch_exists(&repo, "feature"));
+    assert!(!later_worktree.exists());
+
+    fs::remove_dir_all(root).expect("cleanup fixture should be removed");
+}
+
+#[test]
+fn cleanup_deletes_a_merged_branch_when_the_local_head_is_behind_the_base() {
+    let (root, repo, feature_worktree, _origin) = make_cleanup_remote_fixture();
+    assert_success(
+        &run_git(&repo, &["push", "origin", "main"]),
+        "push the merged base",
+    );
+    assert_success(
+        &run_git(&repo, &["reset", "--hard", "HEAD~1"]),
+        "move the local base behind origin/main",
+    );
+
+    let output = run_cleanup(&repo, &["--apply", "--base", "origin/main"]);
+
+    assert_success(&output, "cleanup with a local HEAD behind the base");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("cleanup complete: removed 1 worktree(s)"));
+    assert!(!feature_worktree.exists());
+    assert!(!branch_exists(&repo, "feature"));
 
     fs::remove_dir_all(root).expect("cleanup fixture should be removed");
 }

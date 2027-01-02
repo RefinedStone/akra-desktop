@@ -26,7 +26,8 @@
 
 ## Gateway와 Tunnel을 포함한 설치기
 
-대상 Windows 또는 macOS 호스트에서 빌드한다. 같은 플랫폼과 아키텍처의 Gateway 바이너리와
+대상 Windows 또는 macOS 호스트에서 빌드한다. 같은 플랫폼과 아키텍처의 Gateway 바이너리와 그 옆의 `akra` CLI
+(`cargo build --release --bin akra-gateway --bin akra`), 그리고
 Tunnel `Desktop Managed Runtime Package` 빌드에서 받은 `tunnel-runtime.json` 및 `runtime.tar.gz`를 준비한다.
 
 ```sh
@@ -36,13 +37,14 @@ npm --prefix packaging ci
 npm run package:tunnel -- <gateway> <tunnel-runtime.json> <new-output-directory>
 ```
 
-패키징은 Gateway 실행 파일의 플랫폼과 아키텍처를 검사한다.
-런타임 파일의 크기와 SHA-256을 확인하고 Gateway와 Tunnel 묶음을 앱 리소스에 넣는다.
+패키징은 Gateway와 `akra` 실행 파일의 플랫폼과 아키텍처를 검사한다.
+런타임 파일의 크기와 SHA-256을 확인하고 Gateway, `akra`, Tunnel 묶음을 앱 리소스에 넣는다.
+`akra`는 Gateway와 같은 `bin` 폴더에 있으므로 Gateway가 실행한 Codex 턴이 `akra kernel ...`을 쓸 수 있다 (plan 45).
 Windows에서는 사용자별 NSIS 설치기를 만들고 macOS에서는 `.dmg`를 만든다. 앱 ID는 `kr.akra.ade`다.
 명령은 로컬에 파일을 쓰고, 배포 파일을 업로드하지 않는다.
 
 설치 파일 옆에 CycloneDX `.cdx.json`을 만든다. 같은 패키징 실행에서 얻은 설치 파일 SHA-256,
-Electron 버전, ASAR 안팎의 npm 패키지, 네이티브 모듈, Gateway와 Tunnel 리소스를 기록한다.
+Electron 버전, ASAR 안팎의 npm 패키지, 네이티브 모듈, Gateway, `akra`, Tunnel 리소스를 기록한다.
 번들 JS에 인라인된 의존성과 실제 실행 중 로드된 항목은 검증하지 않으므로 범위를 불완전으로 표시한다.
 SBOM 생성에 실패하면 패키징 로그에 경고를 남긴다.
 

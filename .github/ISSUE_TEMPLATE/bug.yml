@@ -1,0 +1,50 @@
+name: Bug report / 버그 신고
+description: Report a reproducible problem in Akra ADE. 재현 가능한 문제를 알려 주세요.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Korean is welcome. This report is public. Use sample data and remove secrets, paths and private conversations.
+        이 신고는 공개됩니다. 민감한 정보는 지우고 보안 문제는 [비공개로 신고하세요](https://github.com/RefinedStone/akra-desktop/security/advisories/new).
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Affected area / 발생 위치
+      options:
+        - Desktop
+        - Gateway
+        - CLI
+        - Installation or packaging
+        - Admin or Telegram
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS and version / 운영체제와 버전
+      description: Include the Akra tag or short commit ID. Add the Codex version if relevant.
+      placeholder: Windows 11, source build at abc1234
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce / 재현 순서
+      description: Start from a clean example project when possible.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result / 예상한 결과
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Actual result / 실제 결과
+      description: Include a short, redacted error message if available.
+    validations:
+      required: true

@@ -9,6 +9,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { _electron as electron } from "playwright-core";
+import { acceptConfirms } from "./fixtures/confirm.mjs";
+import { commitComposition } from "./fixtures/imeCommit.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
@@ -19,9 +21,13 @@ const dotMessages = [
   { id: "m1", createdAt: "2026-11-14T01:00:00Z", author: "Me", fromDot: false, text: "status?" },
   { id: "m2", createdAt: "2026-11-14T01:00:05Z", author: "Mika", fromDot: true, text: "All **green**." },
 ];
+const dots = [{ id: "dot-1", displayName: "Mika", status: "active", kind: "orbit", paused: false, rootThreadId: "01a1abfb-8f0a-7581-a8e4-c2953347f470", messagingRoomId: "room-1" }];
+/** 값이 있으면 dot 에 보낸 글의 답을 이 약속이 끝날 때까지 미룬다. */
+let heldDotSend;
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   hosts: ["cloud"],
-  dots: [{ id: "dot-1", displayName: "Mika", status: "active", kind: "orbit", paused: false, rootThreadId: "01a1abfb-8f0a-7581-a8e4-c2953347f470", messagingRoomId: "room-1" }],
+  dots,
+  beforeDotSend: () => heldDotSend?.promise,
   dotMessages,
   chats: [{ id: "chat-1", title: "내 ChatGPT 대화" }],
   // 첫 목록 조회는 제한된다. 사용자가 다시 읽을 수 있어야 한다.
@@ -53,11 +59,7 @@ const check = (name, ok) => {
 const app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
 try {
   const page = await app.firstWindow();
-  const warnings = [];
-  page.on("dialog", (dialog) => {
-    warnings.push(dialog.message());
-    void dialog.accept();
-  });
+  const warnings = await acceptConfirms(page);
   const toggleRemoteAgents = async () => {
     await page.getByRole("button", { name: "검색과 명령" }).click();
     await page.getByTestId("palette").getByText("Dots 켜기 / 끄기").click();
@@ -94,6 +96,13 @@ try {
   // "세션 한 번 허용": 경고를 확인하면 입력창이 나타난다. 보낸 글은 가짜 Gateway 의 방에 들어간다.
   await page.getByTestId("dot-allow-send").click();
   await page.getByTestId("dot-composer-input").fill("ship it");
+  await page.evaluate(() => { window.moved = []; for (const id of ["dot-chat", "conversation"]) document.querySelector(`[data-testid=${id}]`).scrollBy = () => window.moved.push(id); });
+  await page.getByTestId("dot-composer-input").press("PageUp");
+  await page.getByTestId("composer-input").press("PageUp");
+  check("a page key moves the conversation of its own input", (await page.evaluate(() => window.moved.join())) === "dot-chat,conversation");
+  await page.getByTestId("new-thread").first().click();
+  await page.getByTestId("home").getByTestId("composer-input").press("PageUp");
+  check("a page key in the new thread screen leaves the dot chat", (await page.getByTestId("dot-dock").count()) === 1 && (await page.evaluate(() => window.moved.length)) === 2);
   // 다른 대화를 열어도 옆 칸은 남는다. 클라우드 스레드는 읽기 전용이다.
   await page.getByTestId("remote-thread-entry").first().click();
   await page.getByTestId("remote-banner").waitFor({ timeout: 10_000 });
@@ -111,6 +120,9 @@ try {
   await page.getByTestId("dot-composer-input").waitFor({ timeout: 10_000 });
   check("the draft for the dot survives closing the chat", (await page.getByTestId("dot-composer-input").inputValue()) === "ship it");
   await page.getByTestId("dot-message").nth(1).waitFor({ timeout: 10_000 });
+  const trailing = await commitComposition(page.getByTestId("dot-composer-input"));
+  await page.waitForTimeout(300);
+  check("the Enter that commits Korean input does not send to the dot", !trailing.trailingDown && !gateway.remoteReceivedMethods.includes("akra/dots/send"));
   await page.getByTestId("dot-composer-send").click();
   await page.getByTestId("dot-message").nth(2).waitFor({ timeout: 10_000 });
   check("permitting the dot shows a second warning", warnings.length === 2 && warnings[1].includes("실계정"));
@@ -154,6 +166,10 @@ try {
   check("the detached Dot window does not request another history list", gateway.remoteReceivedMethods.filter((method) => method === "akra/chats/list").length === 1);
   check("moving the chat to a window closes the side chat", (await page.getByTestId("dot-dock").count()) === 0);
   check("the dot window shows only the chat with the dot", (await dotWindow.getByTestId("dot-window").count()) === 1 && (await dotWindow.getByTestId("thread-entry").count()) === 0 && (await dotWindow.getByTestId("dot-pop-out").count()) === 0);
+  // 두 창은 주소의 query 만 다르다. main 은 query 가 아니라 등록한 창으로 본 창을 안다.
+  const askToolHosts = (window) => window.evaluate(() => window.akra.tunnel.toolHosts().then(() => "answered", (error) => error.message));
+  check("main answers a main window request and refuses it from the dot window",
+    (await askToolHosts(page)) === "answered" && (await askToolHosts(dotWindow)) === "기본 Desktop 창에서 열어 주세요.");
   // 보내기 허락은 앱을 켠 동안 하나이다. 창을 옮겨도 다시 묻지 않는다.
   await dotWindow.getByTestId("dot-composer-input").waitFor({ timeout: 10_000 });
   check("the dot window keeps the permission to send", warnings.length === 2);
@@ -282,6 +298,7 @@ try {
   // 좁은 창에서 칸 하나를 열어도 그 칸이 창 밖으로 나가지 않는다.
   await mainWindow.evaluate((window) => window.setSize(800, 800));
   await page.waitForFunction(() => window.innerWidth <= 800, null, { timeout: 5_000 });
+  await page.getByTestId("sidebar-toggle").click();
   await page.getByTestId("remote-dot-entry").first().click();
   await page.getByTestId("dot-dock").waitFor({ timeout: 5_000 });
   const narrowDock = await page.getByTestId("dot-dock").boundingBox();
@@ -361,6 +378,68 @@ try {
   await toggleRemoteAgents();
   await page.getByTestId("remote-host").waitFor({ state: "detached", timeout: 10_000 });
   check("turning it off hides the section and leaves the remote conversation", (await page.getByTestId("remote-banner").count()) === 0);
+
+  // dot 이 둘이다. 보낸 뒤에도 포커스가 입력창에 남고, 늦게 온 실패는 다른 dot 에 보이지 않는다.
+  dots.push({ ...dots[0], id: "dot-2", displayName: "Noa", messagingRoomId: "room-2" });
+  await toggleRemoteAgents();
+  const dotEntry = (name) => page.getByTestId("remote-dot-entry").filter({ hasText: name });
+  const dotInput = page.getByTestId("dot-composer-input");
+  await dotEntry("Noa").click({ timeout: 15_000 });
+  await page.getByTestId("dot-allow-send").click();
+  await dotInput.waitFor();
+  await dotEntry("Mika").click();
+  await page.getByTestId("dot-dock").getByText("Mika", { exact: true }).first().waitFor();
+  await dotInput.fill("to Mika");
+  heldDotSend = Promise.withResolvers();
+  await dotInput.press("Enter");
+  await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-send"]')?.disabled);
+  check("the dot input keeps the focus while a message is being sent", await dotInput.evaluate((element) => element === document.activeElement));
+  await dotEntry("Noa").click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-input"]')?.value === "");
+  heldDotSend.reject(new Error("rejected by the room"));
+  await page.waitForTimeout(500);
+  check("a failed send to one dot is not shown on another dot", (await page.getByTestId("dot-dock").getByText("rejected by the room").count()) === 0);
+  await dotEntry("Mika").click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-input"]')?.value === "to Mika");
+  check("the text of the failed send stays with its dot", await dotInput.isEditable());
+  check("the failure is shown when its dot is opened again", (await page.getByTestId("dot-dock").getByText("rejected by the room").count()) === 1);
+
+  // 보낸 dot 으로 이미 돌아온 뒤에 결과가 와도 그 화면이 결과를 안다.
+  const awayAndBack = async () => {
+    heldDotSend = Promise.withResolvers();
+    await dotInput.press("Enter");
+    await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-send"]')?.disabled);
+    await dotEntry("Noa").click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-input"]')?.value === "");
+    await dotEntry("Mika").click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-input"]')?.value === "to Mika");
+    check("a send that is still waiting blocks a second one", (await page.getByTestId("dot-dock").getByText("rejected by the room").count()) === 0 && !await dotInput.isEditable());
+  };
+  await awayAndBack();
+  heldDotSend.reject(new Error("rejected by the room"));
+  await page.getByTestId("dot-dock").getByText("rejected by the room").waitFor({ timeout: 5_000 });
+  await awayAndBack();
+  heldDotSend.resolve();
+  await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-input"]')?.value === "");
+  await page.getByTestId("dot-dock").getByText("to Mika", { exact: true }).waitFor({ timeout: 5_000 });
+  check("a late result reaches the dot that was opened again", true);
+
+  // dot 의 방이 접속마다의 한도(8개)보다 많다. 연 dot 이 다른 방 하나의 자리를 받는다.
+  for (let index = 3; index <= 9; index += 1) dots.push({ ...dots[0], id: `dot-${index}`, displayName: `Dot ${index}`, messagingRoomId: `room-${index}` });
+  await toggleRemoteAgents();
+  await page.getByTestId("remote-host").waitFor({ state: "detached", timeout: 10_000 });
+  let callsBefore = gateway.remoteReceivedMethods.length;
+  await toggleRemoteAgents();
+  await dotEntry("Dot 9").click({ timeout: 15_000 });
+  const releasedOneRoom = async () => {
+    const roomCalls = () => gateway.remoteReceivedMethods.slice(callsBefore).filter((method) => /^akra\/dots\/(un)?watch$/.test(method));
+    for (const until = Date.now() + 15_000; roomCalls().length < 12 && Date.now() < until;) await page.waitForTimeout(100);
+    return roomCalls().join() === [...Array(10).fill("akra/dots/watch"), "akra/dots/unwatch", "akra/dots/watch"].join();
+  };
+  check("opening a dot beyond the watch limit releases one other room", await releasedOneRoom());
+  callsBefore = gateway.remoteReceivedMethods.length;
+  gateway.disconnectClients();
+  check("the open dot is watched again after a reconnection", await releasedOneRoom());
   check("no turn, thread start, or kernel request went to the remote host", !gateway.remoteReceivedMethods.some((method) => method.startsWith("turn/") || method === "thread/start" || method.startsWith("akra/kernel/")));
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);

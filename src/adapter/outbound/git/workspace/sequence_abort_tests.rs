@@ -1,8 +1,8 @@
-use std::sync::atomic::AtomicBool;
-
 use super::*;
 use crate::adapter::outbound::filesystem::git_operation_journal::GitOperationJournalAdapter;
 use crate::domain::git_operation::GitOperationStatus;
+use anyhow::{Result, bail};
+use std::sync::atomic::AtomicBool;
 
 struct InterruptAbort {
     journal: GitOperationJournalAdapter,

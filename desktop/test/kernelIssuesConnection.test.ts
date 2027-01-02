@@ -1,4 +1,5 @@
 // 공급자와 모델 호출 없이, 응답 순서를 직접 바꾸어 연결·페이지·명령 경계를 검증한다.
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { EMPTY_KERNEL_VIEW, KernelConnection, type KernelView, type IssueConfirmationBridge } from "../src/renderer/kernel/kernelConnection";
 import { JsonRpcClient } from "../src/renderer/rpc/jsonRpcClient";
@@ -210,6 +211,21 @@ describe("issue kernel connection", () => {
     expect(h.requests("akra/kernel/command")).toHaveLength(0);
     expect(h.view().issues).toMatchObject({ page, pageNumber: 1, canGoBack: false, loading: false, stale: false, error: null });
     expect(h.view().planning).toBeNull();
+  });
+
+  // 제공자 이름은 계약 파일에서 읽는다. 커널에 새 제공자가 생기면 이 시험이 그 이름도 보낸다.
+  const spec = JSON.parse(readFileSync(new URL("../../schema/akra-kernel-spec.json", import.meta.url), "utf8")) as { $defs: { IssueEventProvider: { enum: IssueEventReference["provider"][] } } };
+  it.each(spec.$defs.IssueEventProvider.enum)("shows a page with a %s issue and opens its detail", async (provider) => {
+    const h = harness();
+    const page = issuePage(["I_first", "I_other"]);
+    page.items[1]!.issue = { ...page.items[1]!.issue, provider };
+    await h.openIssues(page);
+    expect(h.view().issues).toMatchObject({ page, stale: false, error: null });
+    const issue = page.items[1]!.issue;
+    const selected = h.connection.selectIssue(issue);
+    h.reply(h.query("issue"), issueDetail(issue));
+    await selected;
+    expect(h.view().issues).toMatchObject({ selectedIssue: issue, detailError: null, detail: { status: "ready" } });
   });
 
   it("changes interests without reattaching and does not send a late overview refresh", async () => {
@@ -678,7 +694,7 @@ describe("issue kernel connection", () => {
     h.reply(h.query("issue_automation"), automation());
     h.reply(h.query("issues"), malformed(issuePage()));
     await shown;
-    expect(h.view().issues.error).toContain("Gateway를 업데이트하거나 다시 시작");
+    expect(h.view().issues.error).toContain("설정 > 연결에서 Gateway 를 다시 시작");
     expect(h.view().issues.page).toBeNull();
     expect(h.view().issues.loading).toBe(false);
     expect(h.queries("issues")).toHaveLength(1);
@@ -783,7 +799,7 @@ describe("issue kernel connection", () => {
       h.reply(h.query("issue"), issueDetail(wrong, 99, "foreign-private-body"));
       await selected;
       expect(h.view().issues.detail).toBeNull();
-      expect(h.view().issues.detailError).toContain("저장소 좌표");
+      expect(h.view().issues.detailError).toContain("이 저장소의 것이 아닙니다");
       const refreshed = h.connection.refreshIssueDetail();
       h.reply(h.query("issue"), issueDetail(issueReference(), 7, "correct-body"));
       await refreshed;
@@ -973,7 +989,7 @@ describe("issue kernel connection", () => {
     expect(h.requests("akra/kernel/command")).toHaveLength(0);
   });
 
-  it("reconnects without replaying detail selection and rejects late detail and policy errors", async () => {
+  it("keeps the selected issue through a reconnect and rejects late detail and policy errors", async () => {
     const h = harness({ autoPolicy: false });
     await h.openIssues();
     const oldDetail = h.connection.selectIssue(issueReference());
@@ -981,18 +997,54 @@ describe("issue kernel connection", () => {
     const oldPolicy = h.connection.refreshIssueAutomationPolicy();
     const oldPolicyRequest = h.query("issue_automation_policy");
     h.connection.connectionChanged(false);
+    expect(h.view().issues).toMatchObject({ selectedIssue: issueReference(), detail: null, detailStale: true, page: null });
     h.connection.connectionChanged(true);
     await h.answerAttach();
     h.fail(oldDetailRequest, "disconnected detail failed");
     h.fail(oldPolicyRequest, "disconnected policy failed");
     await Promise.all([oldDetail, oldPolicy]);
-    expect(h.view().issues).toMatchObject({ selectedIssue: null, detail: null, detailError: null, policy: null, policyLoading: true, policyError: null });
+    expect(h.view().issues).toMatchObject({ selectedIssue: issueReference(), detail: null, detailError: null, policy: null, policyLoading: true, policyError: null });
     h.answerIssueReads(issuePage(["I_reconnected"], 8, null), automation(8));
     await h.answerPolicyBootstrap(policyAnswer("reconnected-policy"));
     await h.when(() => !h.view().issues.loading && !h.view().issues.policyLoading);
     expect(h.view().issues.policy).toMatchObject({ version: "reconnected-policy" });
-    expect(h.queries("issue")).toHaveLength(1);
+    expect(h.queries("issue")).toHaveLength(2);
+    h.reply(h.query("issue"), issueDetail(issueReference(), 8, "reconnected-body"));
+    await h.when(() => !h.view().issues.detailLoading);
+    expect(h.view().issues).toMatchObject({ detail: { revision: 8 }, detailStale: false });
     expect(h.requests("akra/kernel/command")).toHaveLength(0);
+  });
+
+  it("keeps the selected issue when the attach fails and reads it again on refresh", async () => {
+    const h = harness();
+    await h.openIssues();
+    const selected = h.connection.selectIssue(issueReference());
+    h.reply(h.query("issue"), issueDetail(issueReference()));
+    await selected;
+    h.connection.connectionChanged(false);
+    h.connection.connectionChanged(true);
+    h.fail(h.requests("akra/kernel/attach").at(-1));
+    await h.when(() => h.view().phase === "failed");
+    expect(h.view().issues).toMatchObject({ selectedIssue: issueReference(), detail: null, detailStale: true });
+    void h.connection.refreshIssueDetail();
+    await h.answerAttach();
+    expect(h.queries("issue")).toHaveLength(2);
+  });
+
+  it("drops the selected issue when the reconnect attaches another kernel or the user goes back", async () => {
+    for (const goBack of [false, true]) {
+      const h = harness();
+      await h.openIssues();
+      const selected = h.connection.selectIssue(issueReference());
+      h.reply(h.query("issue"), issueDetail(issueReference()));
+      await selected;
+      h.connection.connectionChanged(false);
+      if (goBack) h.connection.clearIssueSelection();
+      h.connection.connectionChanged(true);
+      await h.answerAttach(goBack ? "repo" : "other-repo");
+      expect(h.view().issues).toMatchObject({ selectedIssue: null, detail: null, detailStale: false });
+      expect(h.queries("issue")).toHaveLength(1);
+    }
   });
 
   it("keeps not-found and unavailable details distinct and clears selection when changing pages", async () => {
@@ -1020,7 +1072,7 @@ describe("issue kernel connection", () => {
     h.reply(h.query("issue"), { ...issueDetail(issueReference()), report: report(8) });
     await selected;
     expect(h.view().issues.detail).toBeNull();
-    expect(h.view().issues.detailError).toContain("표시 계약");
+    expect(h.view().issues.detailError).toContain("이슈 상세를 읽지 못하거나");
   });
 
 
@@ -1298,6 +1350,16 @@ describe("issue decisions and interventions", () => {
     expect(h.view().issues.commandPending).toBeNull();
   });
 
+  it("sends no note when the optional note of a decision is blank", async () => {
+    const confirmation = vi.fn<NonNullable<IssueConfirmationBridge["confirmIssueDecision"]>>(async () => ({ cancelled: true as const }));
+    const h = harness({ confirmations: { confirmIssueDecision: confirmation } });
+    await h.openIssues();
+    await selectInteraction(h);
+    await h.connection.answerIssueDecision("decision-1", "approve", " \n");
+    expect(confirmation).toHaveBeenCalledTimes(1);
+    expect(confirmation.mock.calls[0]?.[0].note).toBeUndefined();
+  });
+
   it("allows only one native decision submission while a click is pending", async () => {
     const native = deferredValue<IssueConfirmationResponse>();
     const confirmation = vi.fn<NonNullable<IssueConfirmationBridge["confirmIssueDecision"]>>(() => native.promise);
@@ -1402,7 +1464,7 @@ describe("issue decisions and interventions", () => {
     h.reply(h.query("issue"), { ...interactionDetail(), open_decisions: [decisionRequest(issueReference("other-issue"))] });
     await refresh;
     expect(h.view().issues.detail).toBeNull();
-    expect(h.view().issues.detailError).toContain("표시 계약");
+    expect(h.view().issues.detailError).toContain("이슈 상세를 읽지 못하거나");
     expect(confirmation).not.toHaveBeenCalled();
     expect(h.requests("akra/kernel/command")).toHaveLength(0);
   });
@@ -1525,6 +1587,29 @@ describe("issue decisions and interventions", () => {
     expect(h.requests("akra/kernel/command")).toHaveLength(1);
   });
 
+  it.each(["succeeded", "rejected"] as const)("keeps a sent instruction pending in a reopened panel and returns the late %s outcome", async (outcome) => {
+    const h = harness();
+    await h.openIssues();
+    await selectInteraction(h);
+    const pending = h.connection.interveneIssue("steer_issue", "패널을 닫기 전에 보낸 지시");
+    const request = h.requests("akra/kernel/command").at(-1);
+    await h.connection.show("/repo", ["issue_attention"]);
+    const reopened = h.connection.show("/repo", ["issues", "issue_attention"]);
+    h.answerIssueReads();
+    await reopened;
+    await selectInteraction(h);
+    expect(h.view().issues.commandPending).toBe("intervention");
+    expect(await h.connection.interveneIssue("steer_issue", "패널을 닫기 전에 보낸 지시")).toBe("unavailable");
+    const before = h.queries("issues").length;
+    h.reply(request, outcome === "succeeded" ? interventionResponse(request, "sent")
+      : { processed: false, rejection: { reason: "issue_automation_off", message: "수집이 꺼졌습니다.", next: [] } });
+    await completeInteractionRefresh(h, before);
+    expect(await pending).toBe(outcome);
+    expect(h.view().issues.commandPending).toBeNull();
+    expect(h.view().issues.error === null).toBe(outcome === "succeeded");
+    expect(h.requests("akra/kernel/command")).toHaveLength(1);
+  });
+
   it("does not report a successful old submission after the selected detail lifetime is replaced", async () => {
     const h = harness();
     await h.openIssues();
@@ -1595,7 +1680,7 @@ describe("issue decisions and interventions", () => {
     await h.answerAttach();
     h.answerIssueReads();
     await h.when(() => !h.view().issues.loading);
-    expect(h.view().issues.selectedIssue).toBeNull();
+    expect(h.view().issues.selectedIssue).toEqual(issueReference());
     expect(h.view().issues.notice).toContain("확인하지 못했습니다");
     expect(h.requests("akra/kernel/command")).toHaveLength(sentBefore);
     expect(confirmation).toHaveBeenCalledTimes(confirmedBefore);
@@ -2210,7 +2295,7 @@ describe("issue execution recorded-event refresh", () => {
     h.reply(h.query("issue"), { ...fresh, execution: { ...fresh.execution, execution_attempts: -1 } });
     await refresh;
     expect(h.view().issues).toMatchObject({ detail: null, detailStale: true, detailLoading: false });
-    expect(h.view().issues.detailError).toContain("표시 계약");
+    expect(h.view().issues.detailError).toContain("이슈 상세를 읽지 못하거나");
   });
 });
 

@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import type { PlanningEvidenceFreshness } from "./kernelConnection";
 import type { PlanningState } from "./protocol";
 import type { TaskVerificationTarget } from "./taskVerificationActions";
@@ -19,12 +20,12 @@ export function waiverReasonValid(reason: string): boolean {
 
 export function waiverBlockReason(snapshot: PlanningState["task_evidence"], freshness: PlanningEvidenceFreshness,
   target: TaskCriterionWaiverTarget): string | null {
-  if (freshness !== "current" || !snapshot || snapshot.unavailable) return "현재 완료 기준을 다시 조회한 뒤 면제할 수 있습니다.";
+  if (freshness !== "current" || !snapshot || snapshot.unavailable) return t("kernel.waiveReadFirst");
   const task = snapshot.tasks.find((entry) => entry.scope.task_id === target.task_id);
   if (!task || task.unavailable || task.scope.scope_id !== target.scope_id
-    || task.scope.acceptance_revision !== target.expected_acceptance_revision) return "완료 기준의 범위가 바뀌었습니다. 다시 조회해 주세요.";
+    || task.scope.acceptance_revision !== target.expected_acceptance_revision) return t("kernel.waiveScope");
   const entry = task.criteria.find((item) => item.criterion.id === target.criterion_id);
-  if (!entry) return "이 완료 기준을 찾을 수 없습니다.";
-  if (entry.state === "waived") return "현재 범위에 사람 면제가 기록되어 있습니다.";
+  if (!entry) return t("kernel.waiveMissing");
+  if (entry.state === "waived") return t("kernel.waiveExists");
   return null;
 }

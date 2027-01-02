@@ -1,3 +1,4 @@
+import { closeApp } from "./fixtures/closeApp.mjs";
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
@@ -12,7 +13,7 @@ const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const require = createRequire(import.meta.url);
 const fake = await import(pathToFileURL(join(desktop, "test/fake-gateway/fakeGateway.ts")).href);
 const userData = await mkdtemp(join(tmpdir(), "akra-linear-"));
-const evidence = process.env.AKRA_E2E_ARTIFACT_DIR ?? join(desktop, "../.omo/evidence/linear");
+const evidence = process.env.AKRA_E2E_ARTIFACT_DIR ?? join(desktop, "test-results/e2e/linear");
 await mkdir(evidence, { recursive: true });
 const profileId = "a".repeat(64);
 const connectionId = "c".repeat(32);
@@ -31,8 +32,8 @@ const events = new EventEmitter();
 const requests = [];
 let state = { profileId, provider: "linear", revision: 0, status: "disconnected", activeConnection: null, operation: null,
   capabilities: { nativeInput: true, legacyImport: true, keyring: true } };
-let connects = 0, failSummary = false, holdSummary = false, emptySummary = false, pendingSummary;
-const summary = () => ({ issues: emptySummary ? [] : issues, teams: [], projects: [], totalCached: emptySummary ? 0 : issues.length, limit: 30 });
+let connects = 0, failSummary = false, holdSummary = false, emptySummary = false, oneTeam = false, pendingSummary;
+const summary = () => ({ issues: emptySummary ? [] : oneTeam ? issues.slice(0, 1) : issues, teams: [], projects: [], totalCached: emptySummary ? 0 : issues.length, limit: 30 });
 const operation = (params, kind, status = "committed", error = null) => ({
   profileId, provider: "linear", operationId: params.operationId, expectedRevision: params.expectedRevision,
   kind, status, error, connection: state.activeConnection?.reference ?? null,
@@ -45,7 +46,7 @@ gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [
   providerServices(method, params) {
     requests.push({ method, params });
     assert.equal(JSON.stringify(params).includes(canary), false);
-    if (method === "akra/providerCredentials/state") return { result: structuredClone(state) };
+    if (method === "akra/providerCredentials/state") { events.emit("stateRead"); return { result: structuredClone(state) }; }
     if (method === "akra/providerCredentials/connect") {
       assert.deepEqual(Object.keys(params).sort(), ["configuration", "expectedRevision", "operationId", "profileId", "provider"]);
       assert.deepEqual(params.configuration, {});
@@ -96,7 +97,12 @@ try {
     ipcMain.handle("akra:github-repository", () => null);
     globalThis.linearFixture = { folder: null, folderCalls: 0, opened: [], ipc: [], httpCalls: 0 };
     for (const [channel, handler] of [
-      ["akra:provider-legacy-status", async () => ({ kind: "absent" })],
+      ["akra:provider-legacy-status", async () => {
+        const held = globalThis.linearFixture.heldLegacy;
+        if (held) await new Promise(resolve => held.push(resolve));
+        if (held || globalThis.linearFixture.legacyFails) throw new Error("synthetic legacy read failure");
+        return { kind: "absent" };
+      }],
       ["akra:provider-migrate-legacy", async () => ({ kind: "held", reason: "notFound" })],
       ["akra:provider-prepare-disconnect", async () => ({ kind: "prepared" })],
       ["akra:provider-cleanup-legacy", async request => ({ kind: "committed", operationId: request.operationId, cleanupPending: false })],
@@ -146,10 +152,22 @@ try {
   await capture("disconnected", "linear-connect");
   await page.getByTestId("linear-connect-submit").click();
   await page.getByTestId("linear-error").waitFor();
+  // 연결은 됐고 그 뒤의 읽기만 실패했다. 그 오류는 다음에 읽기가 성공하면 사라진다.
+  await app.evaluate(() => { globalThis.linearFixture.legacyFails = true; });
   await page.getByTestId("linear-connect-submit").click();
   await page.getByTestId("linear-issue").nth(1).waitFor();
+  await page.getByTestId("linear-error").waitFor();
+  await app.evaluate(() => { globalThis.linearFixture.legacyFails = false; });
+  gateway.sendProviderChange({ provider: "linear", profileId, revision: state.revision });
+  await page.getByTestId("linear-error").waitFor({ state: "detached" });
   await assert.rejects(access(join(userData, "linear-token.bin")), { code: "ENOENT" });
   assert.equal(await page.getByTestId("linear-issue").count(), 2);
+  // 연결이 끊긴 동안 읽지 못한 오류는, 다시 연결되어 상태를 읽으면 사라진다.
+  const readAgain = once(events, "stateRead", { signal: AbortSignal.timeout(15_000) });
+  gateway.disconnectClients();
+  await readAgain;
+  await page.getByTestId("linear-issue").nth(1).waitFor();
+  assert.equal(await page.getByTestId("linear-error").count(), 0, "the error of the lost connection goes away");
   const summaryCalls = () => requests.filter(request => request.method.endsWith("/summary")).length;
   const beforeFilter = summaryCalls();
   await page.getByTestId("linear-team").selectOption(ids.teamOne);
@@ -168,6 +186,29 @@ try {
   assert.equal(await page.getByTestId("linear-issue").count(), 1);
   assert.equal(summaryCalls(), beforeFilter);
   console.log("PASS metadata-only native connect, cancelled reconnect keeps account/cache, and filters never fetch");
+
+  await page.getByTestId("right-panel").getByTitle("패널 닫기").click();
+  await page.getByTestId("linear-panel").waitFor({ state: "detached" });
+  await clickTool(page, "work-toggle");
+  await page.getByTestId("linear-issue").first().waitFor();
+  assert.equal(await page.getByTestId("linear-cycle").isChecked(), true);
+  assert.equal(await page.getByTestId("linear-issue").count(), 1);
+  // 닫은 사이에 고른 팀의 이슈가 모두 끝났다. 고를 칸에 없는 팀으로 목록을 비워 두지 않는다.
+  await page.getByTestId("linear-cycle").uncheck();
+  await page.getByTestId("linear-team").selectOption(ids.teamTwo);
+  await page.getByTestId("linear-issue").filter({ hasText: "OPS-2" }).waitFor();
+  await page.getByTestId("right-panel").getByTitle("패널 닫기").click();
+  await page.getByTestId("linear-panel").waitFor({ state: "detached" });
+  oneTeam = true;
+  await clickTool(page, "work-toggle");
+  await page.getByTestId("linear-issue").filter({ hasText: "AKR-1" }).waitFor();
+  assert.equal(await page.getByTestId("linear-team").inputValue(), "");
+  oneTeam = false;
+  await page.getByTestId("linear-refresh").click();
+  await page.getByTestId("linear-issue").nth(1).waitFor();
+  await page.getByTestId("linear-cycle").check();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="linear-issue"]').length === 1);
+  console.log("PASS the filters stay when the panel closes, except a team that has no issue now");
 
   for (const width of [1440, 900]) {
     await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 900), width);
@@ -192,6 +233,8 @@ try {
   await capture("draft", "composer-input");
   assert.ok(!gateway.receivedMethods.some(method => ["thread/start", "turn/start", "turn/steer"].includes(method)));
   const folderCalls = await app.evaluate(() => globalThis.linearFixture.folderCalls);
+  // 창이 900px 이라 사이드바가 패널에 자리를 내줬다.
+  await page.getByTestId("sidebar-toggle").click();
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("linear-hand-off").first().click();
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value.includes("AKR-1"));
@@ -203,7 +246,20 @@ try {
   failSummary = false; holdSummary = true;
   const held = once(events, "summaryHeld", { signal: AbortSignal.timeout(10_000) });
   await page.getByTestId("linear-refresh").click(); await held; await capture("loading", "linear-loading");
+  // 해제 뒤의 읽기가 늦게 실패해도, 그 사이에 성공한 새 읽기의 결과가 남는다.
+  const legacyReads = () => app.evaluate(() => globalThis.linearFixture.ipc.filter(call => call.channel === "akra:provider-legacy-status").length);
+  const waitForLegacyRead = async count => { while (await legacyReads() <= count) await new Promise(resolve => setTimeout(resolve, 20)); };
+  let reads = await legacyReads();
+  await app.evaluate(() => { globalThis.linearFixture.heldLegacy = []; });
   await page.getByTestId("linear-disconnect").click(); await page.getByTestId("linear-connect").waitFor();
+  await waitForLegacyRead(reads);
+  await app.evaluate(() => { globalThis.linearFixture.lateLegacy = globalThis.linearFixture.heldLegacy; globalThis.linearFixture.heldLegacy = null; });
+  reads = await legacyReads();
+  gateway.sendProviderChange({ provider: "linear", profileId, revision: state.revision });
+  await waitForLegacyRead(reads);
+  await app.evaluate(() => { for (const fail of globalThis.linearFixture.lateLegacy) fail(); });
+  await page.getByTestId("linear-connect-submit").filter({ hasText: "시스템 창에서 연결" }).waitFor();
+  assert.equal(await page.getByTestId("linear-error").count(), 0, "a late failed read does not replace a newer read");
   pendingSummary?.();
   assert.equal(await page.getByTestId("linear-issue").count(), 0);
   await page.getByTestId("thread-entry").first().click();
@@ -218,7 +274,5 @@ try {
   assert.ok(!gateway.receivedMethods.some(method => ["turn/start", "turn/steer"].includes(method)));
   console.log("PASS Gateway-only reads, draft-only handoff, late-response fence, secret-free DOM/IPC/RPC and no model turns");
 } finally {
-  const exited = once(app.process(), "close", { signal: AbortSignal.timeout(15_000) });
-  for (const window of app.windows()) await window.close();
-  await exited; await gateway.close(); await rm(userData, { recursive: true, force: true });
+  await closeApp(app); await gateway.close(); await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
 }

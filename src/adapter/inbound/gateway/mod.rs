@@ -5,19 +5,22 @@
 //! 순수 중계는 application use case 가 아니므로 inbound port 없이 composition 이 조립한 outbound port 를
 //! 쓴다. Telegram 입구가 `TelegramBotPort` 를 쓰는 것과 같은 구조이다.
 
+mod akra_work;
 mod auxiliary_sources;
+mod change_notices;
 mod chat_page_driver;
 mod chats;
 mod confirmation;
 mod context;
 mod delegation;
-pub(crate) use delegation::Delegations;
-pub(crate) use delegation::{advance_pr_review, expire_pr_reviews};
+pub(crate) use delegation::{DelegationRoute, Delegations};
 mod conversation_workspace;
 mod dots;
+mod engine_settings;
 mod evidence_preview;
 mod git;
 mod git_operator;
+mod goals;
 mod hosts;
 mod issue;
 mod issue_draft;
@@ -27,13 +30,13 @@ mod listener;
 mod mcp;
 mod provider_credentials;
 mod recorder;
-mod resource_version;
 mod restart;
 mod router;
 mod session;
+pub(super) use session::websocket_config;
 mod storage_context;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod turn_activity;
 mod turn_context;
 mod web_conversation;
@@ -50,9 +53,9 @@ use self::hosts::GatewayHosts;
 use self::listener::GatewayListener;
 pub(crate) use self::mcp::GatewayMcpHub;
 use self::recorder::GatewayRecorder;
-use crate::composition::production;
 use crate::composition::repository_kernel::RepositoryKernelRegistry;
-use crate::gateway_endpoint::INSTANCE_LOCK_FILE_NAME;
+use crate::composition::{claude_host, production};
+use crate::gateway_endpoint::{INSTANCE_LOCK_FILE_NAME, RUN_DIRECTORY_NAME};
 
 const USAGE: &str = "\
 Usage: akra-gateway
@@ -66,6 +69,7 @@ user-private endpoint and are relayed to a Gateway-owned codex app-server.
 Options:
   -h, --help        Show this help
   --print-endpoint  Print the local endpoint without starting or changing the profile
+  --stop            Ask the local daemon to exit. Prints stopped, or busy when it goes on
 ";
 /// macOS 의 `sun_path` 는 NUL 을 포함해 104 바이트이다.
 #[cfg(unix)]
@@ -80,6 +84,7 @@ enum GatewayCommand {
     Run,
     Help,
     PrintEndpoint,
+    Stop,
     DesktopAgentBridge,
     DesktopAgentConnect(String),
     DesktopBrowserBridge,
@@ -132,18 +137,32 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         return production::publish_chat_home_entry(Path::new(from), Path::new(to))
             .map_err(Into::into);
     }
+    if let [command, directory] = args.as_slice()
+        && command == claude_host::PERMISSION_COMMAND
+    {
+        return claude_host::run_permission_request(Path::new(directory));
+    }
     match parse_args(&args)? {
         GatewayCommand::Help => {
             print!("{USAGE}");
             return Ok(());
         }
         GatewayCommand::PrintEndpoint => {
-            let endpoint = crate::gateway_endpoint::runtime_endpoint()?;
+            let endpoint = crate::gateway_endpoint::client_endpoint()?;
             anyhow::ensure!(
                 !endpoint.contains(['\r', '\n']),
                 "Gateway endpoint cannot be printed as one line"
             );
             println!("{endpoint}");
+            return Ok(());
+        }
+        GatewayCommand::Stop => {
+            let answer = match tokio::task::spawn_blocking(production::stop_local_gateway).await? {
+                Ok(_) => "stopped",
+                Err(error) if error.code == "gateway_busy" => "busy",
+                Err(error) => return Err(error.into()),
+            };
+            println!("{answer}");
             return Ok(());
         }
         GatewayCommand::DesktopAgentBridge => {
@@ -201,9 +220,13 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         GatewayCommand::Run => {}
     }
     let akra_home = crate::configuration::akra_home_dir()?;
-    let run_dir = akra_home.join(crate::gateway_endpoint::RUN_DIRECTORY_NAME);
-    crate::private_directory::ensure_private_directory(&run_dir)?;
-    let _instance_lock = acquire_instance_lock(&run_dir)?;
+    let run_dir = akra_home.join(RUN_DIRECTORY_NAME);
+    let instance_lock = start_instance(
+        &akra_home,
+        crate::configuration::current_process_config().is_some(),
+        crate::composition::project_context::enable_initial_context,
+    )?;
+    leave_start_folder(&run_dir)?;
     let providers = crate::composition::provider_credentials::build()?;
     let recovering = providers.credentials.clone();
     tokio::task::spawn_blocking(move || recovering.recover())
@@ -227,6 +250,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     let listener = GatewayListener::bind(&run_dir, &providers.profile.id)?;
     let production::GatewayBackend {
         host_recovered,
+        goals,
         upstream,
         other_hosts,
         web_conversation,
@@ -237,12 +261,15 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         git_graph,
         git_operations,
         turn_activity,
+        project_context,
         conversation_workspaces,
         issue_handoff,
         dots,
+        akra_work,
         chats,
         issue_drafts,
         delegations,
+        engine_settings,
     } = production::build_gateway_backend(&run_dir, providers)?;
     println!("akra-gateway listening on {}", listener.endpoint());
     let _ = std::io::stdout().flush();
@@ -270,34 +297,52 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             stop: None,
             mcp_hub: Some(mcp_hub.clone()),
             work_context: Some(work_context),
-            resource_versions: None,
+            project_context: Some(project_context.clone()),
             providers: Some(providers),
             auxiliary: None,
             configured_auxiliary: Some(Arc::default()),
             web_conversation,
             delegations,
+            engine_settings: Some(engine_settings),
+            goals,
             git_graph: Some(git_graph),
             git_operations: Some(git_operations),
             turn_activity: Some(turn_activity),
             conversation_workspaces: Some(conversation_workspaces),
             issue_handoff: Some(issue_handoff),
             dots,
+            akra_work,
             chats,
             issue_drafts: Some(issue_drafts),
         },
         recorder,
+        idle_interval(),
     )
     .await;
+    let _ = tokio::task::spawn_blocking(move || project_context.shutdown()).await;
     let _ = tokio::task::spawn_blocking(move || stopping_credentials.shutdown()).await;
     migration.shutdown().await;
+    finish_gateway(hosts, kernels, mcp_hub, instance_lock, stop).await;
+    tracing::info!("akra_gateway_stopped");
+    Ok(())
+}
+
+async fn finish_gateway(
+    hosts: GatewayHosts,
+    kernels: Arc<RepositoryKernelRegistry>,
+    mcp_hub: Arc<GatewayMcpHub>,
+    instance_lock: File,
+    stop: Option<lifecycle::PendingStop>,
+) {
     stop_backend(hosts, kernels, mcp_hub).await;
     // Stop is confirmed only after repository locks, backend and instance lock are released.
-    drop(_instance_lock);
+    // 같은 순간에 fork 한 자식이 exec 까지 이 파일을 쥘 수 있으므로, 닫기만 하면 잠금이 남는다.
+    if let Err(error) = instance_lock.unlock() {
+        tracing::warn!(error = %error, "gateway instance lock release failed");
+    }
     if let Some(stop) = stop {
         stop.confirm().await;
     }
-    tracing::info!("akra_gateway_stopped");
-    Ok(())
 }
 
 /// 커널을 먼저 멈추고 그 뒤에 upstream app-server 를 멈춘다. 커널의 app-server 연결과 병렬 작업 턴은 upstream 을
@@ -320,6 +365,7 @@ fn parse_args(args: &[String]) -> Result<GatewayCommand> {
     match args {
         [] => Ok(GatewayCommand::Run),
         [flag] if flag == "--print-endpoint" => Ok(GatewayCommand::PrintEndpoint),
+        [flag] if flag == "--stop" => Ok(GatewayCommand::Stop),
         [command] if command == "desktop-agent-bridge" => Ok(GatewayCommand::DesktopAgentBridge),
         [command, endpoint] if command == "desktop-agent-connect" => {
             Ok(GatewayCommand::DesktopAgentConnect(endpoint.clone()))
@@ -360,6 +406,42 @@ fn parse_args(args: &[String]) -> Result<GatewayCommand> {
         [flag] if flag == "-h" || flag == "--help" => Ok(GatewayCommand::Help),
         [unsupported, ..] => bail!("unsupported argument: {unsupported}\n\n{USAGE}"),
     }
+}
+
+/// 데몬은 처음 시작한 클라이언트의 폴더보다 오래 산다. 그 폴더에 머물면 Windows 는 worktree 를 지우지 못하고,
+/// Unix 는 지운 뒤의 Git 명령이 모두 실패한다. 상대 경로로 정한 진단 위치는 이 앞에서 이미 정해졌다.
+fn leave_start_folder(run_dir: &Path) -> Result<()> {
+    // 자식 프로세스가 물려받는 폴더이므로 확장 경로(`\\?\`)를 쓰지 않는다. cmd.exe 가 거절한다.
+    #[cfg(windows)]
+    let run_dir = crate::trusted_executable::windows_process_argument_path(run_dir)?;
+    crate::trusted_executable::leave_start_folder(Path::new(&run_dir))
+        .context("failed to leave the Gateway start folder")
+}
+
+/// 실행 폴더가 생기기 전에는 빈 홈인지 읽기만 한다. 실행 잠금을 얻은 Gateway 만
+/// 자기 실행 폴더와 잠금 파일 외에 아무것도 생기지 않았는지 확인하고 서비스를 만들기 전에 설정을 쓴다.
+pub(crate) fn start_instance(
+    home: &Path,
+    configured: bool,
+    initialize: impl FnOnce(&Path),
+) -> Result<File> {
+    let empty = configured
+        && std::fs::symlink_metadata(home).is_ok_and(|m| m.is_dir())
+        && std::fs::read_dir(home).is_ok_and(|mut entries| entries.next().is_none());
+    let run = home.join(RUN_DIRECTORY_NAME);
+    crate::private_directory::ensure_private_directory(&run)?;
+    let owner = acquire_instance_lock(&run)?;
+    if empty && only_entry(home, RUN_DIRECTORY_NAME) && only_entry(&run, INSTANCE_LOCK_FILE_NAME) {
+        initialize(home);
+    }
+    Ok(owner)
+}
+
+fn only_entry(folder: &Path, name: &str) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|mut entries| {
+        matches!(entries.next(), Some(Ok(item)) if item.file_name() == name)
+            && entries.next().is_none()
+    })
 }
 
 /// 같은 프로필의 두 번째 Gateway 는 시작하지 않는다. 잠금은 프로세스가 끝나면 OS 가 푼다.
@@ -403,6 +485,28 @@ fn register_idle_notification(kernels: &RepositoryKernelRegistry) -> Arc<IdleNot
     notification
 }
 
+// Only the idle sweep clock is replaceable. IPC and read deadlines still use real time.
+trait IdleClock {
+    fn wait(&mut self) -> impl std::future::Future<Output = ()> + Send;
+    fn now(&self) -> Instant;
+}
+
+impl IdleClock for tokio::time::Interval {
+    async fn wait(&mut self) {
+        self.tick().await;
+    }
+
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+}
+
+fn idle_interval() -> tokio::time::Interval {
+    let mut interval = tokio::time::interval(KERNEL_IDLE_SWEEP_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    interval
+}
+
 async fn serve(
     mut listener: GatewayListener,
     host_recovered: bool,
@@ -410,6 +514,7 @@ async fn serve(
     kernels: Arc<RepositoryKernelRegistry>,
     mut services: session::GatewayServices,
     recorder: Option<Arc<GatewayRecorder>>,
+    mut idle_sweep: impl IdleClock,
 ) -> Option<lifecycle::PendingStop> {
     let mut sessions = tokio::task::JoinSet::new();
     let (stop_sender, mut stops) = tokio::sync::mpsc::channel(1);
@@ -425,8 +530,6 @@ async fn serve(
     );
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
-    let mut idle_sweep = tokio::time::interval(KERNEL_IDLE_SWEEP_INTERVAL);
-    idle_sweep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
             () = &mut shutdown => {
@@ -442,7 +545,7 @@ async fn serve(
                 // session, proving inactivity and dropping the listener. Never evict a writer.
                 while sessions.try_join_next().is_some() {}
                 if sessions.len() == 1 && recovery == Some(true) && activity.is_idle()
-                    && lifecycle::no_work(&hosts, &kernels, &services.delegations).await
+                    && lifecycle::no_work(&hosts, &kernels, &services).await
                     && !reply.is_closed()
                 {
                     return Some(lifecycle::PendingStop { reply, sessions });
@@ -454,10 +557,10 @@ async fn serve(
                 idle = lifecycle::IdleDeadline::default();
                 unload_idle_kernels(kernels.clone());
             }
-            _ = idle_sweep.tick() => {
+            () = idle_sweep.wait() => {
                 let inactive = sessions.is_empty() && recovery == Some(true) && activity.is_idle()
-                    && lifecycle::no_work(&hosts, &kernels, &services.delegations).await;
-                if idle.expired(Instant::now(), inactive) {
+                    && lifecycle::no_work(&hosts, &kernels, &services).await;
+                if idle.expired(idle_sweep.now(), inactive) {
                     return None;
                 }
                 unload_idle_kernels(kernels.clone());
@@ -544,3 +647,5 @@ fn ensure_endpoint_path_fits(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+mod project_context;

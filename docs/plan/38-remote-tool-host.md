@@ -1,6 +1,6 @@
 # 38. 원격 tool host: tunnel 을 다른 기계에 두고 쓰기
 
-상태: **Proposed (설계 중)**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-09 (Asia/Seoul) ·
+상태: **설계 중**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-09 (Asia/Seoul) ·
 기준 커밋: `9af057725` (`origin/dev`), akra-tunnel `6159073` (`master`) ·
 관련: [plan 37 ChatGPT thread PoC](37-chatgpt-thread-mirror-poc.md),
 [plan 29 위임 실행](29-akra-delegated-execution.md) (§8.2, §8.4, Q-DE16),

@@ -79,6 +79,7 @@ jobs:
 
       # Restore only: this advisory job never saves or replaces the native CI caches.
       - name: Restore Rust registry cache
+        id: clippy_registry_cache
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -88,6 +89,7 @@ jobs:
           fail-on-cache-miss: false
 
       - name: Restore Rust target cache
+        id: clippy_target_cache
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -118,6 +120,59 @@ jobs:
           path: ${{ runner.temp }}/akra-sonar-clippy
           if-no-files-found: error
           retention-days: 3
+
+      # Telemetry only: no cache outcome changes Clippy, report import, or CI gates.
+      - name: Record Clippy cache evidence
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        env:
+          REGISTRY_OUTCOME: ${{ steps.clippy_registry_cache.outcome }}
+          REGISTRY_PRIMARY: ${{ steps.clippy_registry_cache.outputs.cache-primary-key }}
+          REGISTRY_MATCHED: ${{ steps.clippy_registry_cache.outputs.cache-matched-key }}
+          REGISTRY_HIT: ${{ steps.clippy_registry_cache.outputs.cache-hit }}
+          TARGET_OUTCOME: ${{ steps.clippy_target_cache.outcome }}
+          TARGET_PRIMARY: ${{ steps.clippy_target_cache.outputs.cache-primary-key }}
+          TARGET_MATCHED: ${{ steps.clippy_target_cache.outputs.cache-matched-key }}
+          TARGET_HIT: ${{ steps.clippy_target_cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          safe_key() {
+            local key="$1"
+            if [[ "$key" =~ ^[a-zA-Z0-9._-]+$ && ${#key} -le 512 ]]; then
+              printf '%s' "$key"
+            else
+              printf '%s' '-'
+            fi
+          }
+          row() {
+            local lane="$1" outcome="$2" primary="$3" matched="$4" hit="$5" result
+            case "$outcome" in
+              failure) result=error ;;
+              skipped|'') result=not-run ;;
+              success)
+                if [[ -z "$primary" ]]; then
+                  result=unknown
+                elif [[ "$matched" == "$primary" && "$hit" == true ]]; then
+                  result=exact
+                elif [[ -n "$matched" && "$matched" != "$primary" && "$hit" == false ]]; then
+                  result=fallback
+                elif [[ -z "$matched" && -z "$hit" ]]; then
+                  result=no-match-reported
+                else
+                  result=unknown
+                fi ;;
+              *) result=unknown ;;
+            esac
+            printf '| %s | %s | %s | %s |\n' "$lane" "$result" "$(safe_key "$primary")" "$(safe_key "$matched")"
+          }
+          {
+            printf '### Sonar Clippy cache evidence\n\n'
+            printf 'Commit: %s · run: %s · attempt: %s\n\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            printf '| Cache | Result | Primary key | Matched key |\n| --- | --- | --- | --- |\n'
+            row registry "$REGISTRY_OUTCOME" "$REGISTRY_PRIMARY" "$REGISTRY_MATCHED" "$REGISTRY_HIT"
+            row target "$TARGET_OUTCOME" "$TARGET_PRIMARY" "$TARGET_MATCHED" "$TARGET_HIT"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   scan:
     name: Sonar Scan (advisory)

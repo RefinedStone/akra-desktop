@@ -31,7 +31,21 @@ describe("saved views", () => {
     expect(withSavedView(full, entry("new"))[0]!.id).toBe("new");
   });
 
-  it("removes one view by id", () => {
-    expect(withoutSavedView([entry("a"), entry("b")], "a").map((saved) => saved.id)).toEqual(["b"]);
+  it("keeps legacy or invalid sources distinct from an explicitly local view", () => {
+    const legacy = entry("a");
+    const local = { ...legacy, sourceHost: null };
+    const parsed = parseSavedViews(JSON.stringify([legacy, { ...legacy, sourceHost: 7 }, local]));
+    expect(parsed.map((saved) => saved.sourceHost)).toEqual([undefined, undefined, null]);
+    expect(withSavedView([legacy], local)).toEqual([local, legacy]);
+  });
+
+  it("saves, replaces and removes only the matching host, thread and view", () => {
+    const local = { ...entry("a"), sourceHost: null };
+    const remote = { ...entry("a"), sourceHost: "cloud" };
+    const others = [local, { ...remote, sourceHost: "second" }, { ...remote, threadId: "t2" }, entry("b")];
+    const list = parseSavedViews(JSON.stringify(withSavedView(others, remote)));
+    expect(list).toEqual([remote, ...others]);
+    expect(withSavedView(list, remote)).toEqual(list);
+    expect(withoutSavedView(list, remote)).toEqual(others);
   });
 });

@@ -315,10 +315,10 @@ fn harden_admin_response(mut response: Response) -> Response {
             "default-src 'self'; base-uri 'none'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:",
         ),
     );
+    // Chromium serializes form POST origins as `null` under `no-referrer`, and the loopback guard refuses `null`.
     response
         .headers_mut()
-        .entry("referrer-policy")
-        .or_insert(HeaderValue::from_static("no-referrer"));
+        .insert("referrer-policy", HeaderValue::from_static("same-origin"));
     response.headers_mut().insert(
         "cross-origin-opener-policy",
         HeaderValue::from_static("same-origin"),
@@ -347,7 +347,7 @@ fn build_router(state: AdminAppState) -> Router {
     /*
      * browser route와 API route를 하나의 table에 둔다.
      * 두 surface는 같은 planning operation을 노출하지만 transport contract가 다르다.
-     * pages.rs는 form field, redirect, HTMX fragment를 다루고 api.rs는 JSON body와 x-csrf-token header를 다룬다.
+     * pages.rs는 form field와 redirect를 다루고 api.rs는 JSON body와 x-csrf-token header를 다룬다.
      * route registration을 한곳에 모으면 새 operation을 추가할 때 HTML/JSON 양쪽 노출 여부를 같은 diff에서 검토할 수 있다.
      */
     Router::new()
@@ -459,12 +459,6 @@ fn build_router(state: AdminAppState) -> Router {
         .route("/api/planning/files/apply", post(api::apply_files_api))
         .route("/api/planning/reset", post(api::reset_api))
         .route("/api/admin/akra/dashboard", get(api::akra_dashboard_api))
-        .route("/api/admin/akra/pool", get(api::akra_pool_api))
-        .route("/api/admin/akra/agents", get(api::akra_agents_api))
-        .route(
-            "/api/admin/akra/distributor",
-            get(api::akra_distributor_api),
-        )
         .route("/api/admin/akra/events", get(api::akra_events_api))
         .route(
             "/api/admin/akra/validations",

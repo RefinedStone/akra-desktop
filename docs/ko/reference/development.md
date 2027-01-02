@@ -8,16 +8,20 @@
 ## 저장소 지도
 
 - `src/core/`: headless app command/effect/completion/snapshot runtime
-- `src/domain/`: 순수 conversation, session, planning, parallel, terminal, review model
-- `src/application/service/`: use-case orchestration과 control-plane service
-- `src/application/port/`: adapter와 독립적인 application 경계 계약
-- `src/application/port/inbound/`: adapter-facing use-case interface와 request/response 계약
-- `src/application/port/outbound/`: application 소유 integration capability 계약
-- `src/adapter/inbound/tui/`: alternate-screen fullscreen Ratatui/Crossterm shell
-- `src/adapter/inbound/{cli,admin_api,telegram_bot}/`: 다른 운영 adapter
-- `src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundary
+- `crates/domain/src/domain/`: 순수 conversation, session, planning, parallel, terminal, review model (package `akra-domain`)
+- `crates/platform/src/`: 설정, 진단, private 파일, 로컬 IPC, subprocess 와 공용 시험 도우미 (package `akra-platform`)
+- `crates/services/src/application/service/`: use-case orchestration과 control-plane service (package `akra-services`)
+- `src/application/service/`: outbound adapter나 composition이 필요한 service 시험만 둔다
+- `crates/ports/src/application/port/`: adapter와 독립적인 application 경계 계약 (package `akra-ports`)
+- `crates/ports/src/application/port/inbound/`: adapter-facing use-case interface와 request/response 계약
+- `crates/ports/src/application/port/outbound/`: application 소유 integration capability 계약
+- `src/adapter/inbound/{cli,gateway,admin_api,telegram_bot}/`: 운영 adapter
+- `desktop/`: Gateway를 사용하는 Electron 앱
+- `crates/outbound/src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundary (package `akra-outbound`)
+- `src/adapter/outbound/`: service나 composition이 필요한 outbound adapter 시험만 둔다
 - `src/composition/`: production dependency wiring
-- `schema/`: app-server protocol snapshot과 provenance
+- `schema/`: app-server protocol snapshot과 provenance. Codex를 올린 뒤
+  `bash scripts/refresh_codex_app_server_schema.sh`로 다시 만듭니다
 - `templates/admin/`, `assets/admin/`: Admin UI template과 packaged asset
 - `npm/`: launcher, platform package, Node test
 - `scripts/`: validation, packaging, GitHub identity, planning, cleanup helper
@@ -40,7 +44,7 @@
 - App runtime/controller/presentation/planning module은 명시적으로 import하며 parent wildcard
   import를 피합니다.
 
-TUI 작업은 수정 전에 책임 계층을 선택합니다. Context-facing 새 module은 약 600 LOC에 가깝게
+수정 전에 책임 계층을 선택합니다. Context-facing 새 module은 약 600 LOC에 가깝게
 유지하고, 여러 책임이 섞인 file은 약 800 LOC를 넘기 전에 분리합니다.
 
 ## 명령과 테스트
@@ -49,7 +53,9 @@ TUI 작업은 수정 전에 책임 계층을 선택합니다. Context-facing 새
 `prerelease`의 고정 승격 PR에는 전체 `CI Gate`가 필요합니다. 단계별 검사와 브랜치 역할은
 [브랜치 및 CI 운영 계약](../../reference/ci-branch-strategy.md)을 따릅니다.
 
-Rust 또는 Node 소스를 바꿨다면 변경 계획기가 선택한 검사만 실행합니다. 문서·workflow·설정만
+Rust 또는 Node 소스를 바꿨다면 먼저 변경과 관련된 시험 (바뀐 모듈, 층이나 공개 API 가 움직이면 경계 검사, 바뀐 스크립트의
+`node --test`) 을 실행합니다. 변경 계획기가 선택한 전체 로컬 검사는 사용자가 원할 때 실행하고, 모든 PR 은 `Dev Gate` 가
+검사합니다. 문서·workflow·설정만
 바꿨다면 `git diff --check`를 실행하고 해당 단계의 CI로 검증합니다. 커밋 전에는 항상 diff를
 점검하고 Rust를 수정한 경우 `cargo fmt --all`도 실행합니다.
 
@@ -62,13 +68,13 @@ node scripts/agent-plan.mjs --run
 
 ```bash
 . "$HOME/.cargo/env"
-cargo run
+cargo run --bin akra -- --help
 cargo build
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
 ```
 
-Unit test는 module 옆에, integration test는 `tests/` 아래에 둡니다. 시작 진단, app-server parsing,
+Unit test는 module 옆에, integration test는 `tests/` 아래에 둡니다. App-server parsing,
 stream reduction, session mapping, planning authority mutation, parallel recovery boundary를 우선합니다.
 
 전체 Rust 시험과 POSIX 검증은 계획기가 지시하거나 사용자가 요청한 경우에 실행합니다.
@@ -77,10 +83,10 @@ stream reduction, session mapping, planning authority mutation, parallel recover
 bash scripts/check_native_pr.sh
 ```
 
-이 gate는 TUI layering, Node surface, rustfmt, Rust test, clippy를 실행합니다. Windows에서는
+이 gate는 실제 CLI 진입, headless 경계, Node surface, rustfmt, Rust test, clippy를 실행합니다. Windows에서는
 POSIX script 대신 `powershell -File scripts/check_native_pr.ps1 -Mode Full`을 사용합니다.
-Primitive-sensitive terminal 변경은 [검증 가이드](validation.md)도 따르고 필요한 실제
-terminal evidence를 첨부합니다.
+터미널 CLI를 수정했다면 [R6 검증](../../validation/tui-r6-removal.md)에 따라 실제 바이너리에서
+열린 파이프와 터미널의 종료·출력·설정 생성 여부를 확인합니다.
 
 ## Cargo 빌드 용량과 반복 개발 속도
 
@@ -139,9 +145,19 @@ git worktree add ../codex-exec-loop-worktrees/docs-native-platform-reference \
 확인하고 Codex 작성 branch는 `codex/<outcome-name>`으로 만듭니다. 서로 다른 파일을 맡고 의도적인
 중복 작업은 충돌 파일을 정확히 기록합니다.
 
+Node 의존성은 worktree 마다 따로 설치합니다 (`cd desktop && npm ci`). `node_modules` 를 다른 checkout 으로
+링크하지 않습니다. `scripts/check_node_surfaces.sh` 의 `npm ci` 가 링크 너머 다른 checkout 의 폴더를 비웁니다.
+
 Integration checkout은 `dev`를 따릅니다. Feature worktree는 `origin/dev`에서 시작하며 명시된
 의존성이 없는 한 진행 중인 feature branch에서 새 branch를 만들지 않습니다. `main`은 자동 확인
 지점이고 `prerelease`는 고정 승격 PR을 받는 곳이므로 일반 기능 개발의 기준 branch로 쓰지 않습니다.
+
+## 에이전트 hook
+
+`scripts/agent/guard-tool-use.mjs` 는 Claude Code (`.claude/settings.json`) 와 Codex (`.codex/hooks.json`) 의 셸 명령과 파일
+편집 전에 돈다. `git config --get akra.githubLogin` 과 다른 `gh` 로그인의 GitHub 쓰기, `main`·`prerelease`·`dev` 로의 push
+(`git push --all`·`--mirror` 포함), 생성 파일의 편집을 막고, 고치는 방법을 말한다. 실수를 막는 장치이고 보안 경계가 아니다. Codex 는 프로젝트 hook 을 `/hooks` 에서
+한 번 승인해야 돌리고, 파일이 바뀌면 다시 승인해야 한다.
 
 ## GitHub identity
 
@@ -207,7 +223,9 @@ bash scripts/cleanup_merged_worktrees.sh --apply \
   --branch codex/docs-native-platform-reference
 ```
 
-Helper는 clean하고 merge된 non-root worktree만 제거합니다. 원격 branch는 실제 원격 tip이 정리한
+Helper는 clean하고 merge된 non-root worktree만 제거합니다. `--branch`나 `--path`가 없으면 모든 worktree를
+검사하며, 자기 commit이 없는 branch와 `.env`, `artifacts/`처럼 build 결과가 아닌 ignored 파일이 있는 worktree도
+남깁니다. 원격 branch는 실제 원격 tip이 정리한
 local tip과 같거나 base에 merge된 경우에만 그 tip을 lease로 걸고 삭제합니다. 디렉터리가 사라진
 worktree는 branch 삭제 전에 prune하고, lock된 것은 건너뜁니다. `--force-dirty`는 남은 churn을 버려도 되는
 완료 branch 하나에만 명시적으로 사용합니다. `akra-agent/slot-*`에는 사용하지 않습니다. 해당

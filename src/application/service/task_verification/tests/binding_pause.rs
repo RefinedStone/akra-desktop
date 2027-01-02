@@ -1,7 +1,6 @@
 use super::*;
-use crate::adapter::outbound::db::sqlite_issue_automation_store::{
-    SqliteIssueAutomationStoreAdapter, test_support::seed_issue_work,
-};
+use crate::adapter::outbound::db::sqlite_issue_automation_store::SqliteIssueAutomationStoreAdapter;
+use crate::adapter::outbound::db::sqlite_issue_automation_store::test_support::seed_issue_work;
 use crate::application::port::outbound::issue_automation_store_port::IssueAutomationStorePort;
 use crate::application::service::issue_binding_admission::IssueBindingAdmission;
 use crate::domain::issue_automation::binding_pause::*;

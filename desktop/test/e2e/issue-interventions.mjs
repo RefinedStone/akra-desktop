@@ -1,4 +1,5 @@
 // 실제 Electron IPC·utility confirmation을 가짜 Gateway에만 연결한다. 모델 턴은 시작하지 않는다.
+import { closeApp } from "./fixtures/closeApp.mjs";
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -47,7 +48,7 @@ const fact = (request, state = request.state) => ({
   decision_id: request.id, kind: request.kind, subject: request.subject, gate: request.gate, basis: request.basis, state,
   ...(request.delivery_review ? { delivery_review: request.delivery_review } : {}),
 });
-let history = [{ decision: fact(requestDecision("prior-withheld"), "superseded"), resolution_reason: { code: "basis_changed", summary: "판정 기준이 바뀌어 이전 결정을 종료했습니다." } }];
+let history = [{ decision: fact(requestDecision("prior-withheld"), "superseded"), resolution_reason: { code: "basis_changed", summary: "Sent reason" } }];
 const rank = (value) => ["off", "observe", "propose", "gated", "auto"].indexOf(value);
 const autonomy = () => ({
   status: "ready", requested_level: level, effective_level: effectiveOverride ?? level, cap,
@@ -147,17 +148,21 @@ const kernel = {
       const decision = { ...fact(current, resolved), option: supersedeAnswer ? null : command.option, answer_by: supersedeAnswer ? null : "human" };
       const { arbiter_wait: _wait, ...definition } = current;
       history.unshift({ decision, request: { ...definition, state: resolved }, resolution_reason: { code: supersedeAnswer ? "basis_changed" : "answered",
-        summary: supersedeAnswer ? "판정 기준이 바뀌어 이전 결정을 종료했습니다." : "사용자의 답변을 기록했습니다." } });
+        summary: "Sent reason" } });
       openDecisions = openDecisions.filter((value) => value.id !== current.id);
       return { result: { processed: true, result: { type: "issue_decision_resolved", catalog_revision: revision, changed: true, decision, outcome: supersedeAnswer ? "superseded" : "answered" } } };
     }
     assert.deepEqual(command.issue, issue);
     assert.match(command.command_id, /^[0-9a-f-]{36}$/);
+    const held = heldInterventionReply;
+    heldInterventionReply = null;
+    if (held) held.requested = true;
+    const late = held ? { replyAfter: held.replyAfter } : {};
     if (nextInterventionFailure) {
       const failure = nextInterventionFailure;
       nextInterventionFailure = null;
-      if (failure === "connection") return { error: { code: -32013, message: "fixture Gateway 응답을 확인하지 못했습니다." } };
-      return { result: failure === "rejected"
+      if (failure === "connection") return { ...late, error: { code: -32013, message: "fixture Gateway 응답을 확인하지 못했습니다." } };
+      return { ...late, result: failure === "rejected"
         ? { processed: false, rejection: { reason: "issue_automation_off", message: "fixture 요청이 거절됐습니다.", next: [] } }
         : { processed: false, failure: "fixture 작업자 응답을 확인하지 못했습니다." } };
     }
@@ -169,16 +174,10 @@ const kernel = {
     if (command.type === "untrack_issue") control.tracked = false;
     if (command.type !== "steer_issue") control.authorization_epoch++;
     revision++;
-    const reply = { result: { processed: true, result: { type: "issue_intervened", receipt: {
+    return { ...late, result: { processed: true, result: { type: "issue_intervened", receipt: {
       issue, command_id: command.command_id, action: command.type, work_order_id: "work-order-fixture",
       authorization_epoch: control.authorization_epoch, changed: true, delivery: command.type === "steer_issue" ? nextDelivery : null,
     } } } };
-    if (!heldInterventionReply) return reply;
-    const held = heldInterventionReply;
-    heldInterventionReply = null;
-    held.requested = true;
-    // 같은 socket의 후속 resync 읽기를 늦은 응답이 도착했다는 bounded barrier로 쓴다.
-    return { ...reply, replyAfter: held.replyAfter, events: [{ type: "resync" }] };
   },
 };
 const endpoint = fake.uniqueTestEndpoint();
@@ -282,6 +281,7 @@ try {
   const panel = page.getByTestId("issues-panel");
   const select = panel.getByTestId("issues-autonomy-level");
   const effectiveLevel = panel.getByTestId("issues-autonomy-effective").locator("strong");
+  await panel.getByTestId("issues-policy-tab").click();
   await until(async () => await select.isEnabled());
   assert.equal(await select.inputValue(), "observe");
   await select.selectOption("propose");
@@ -351,6 +351,7 @@ try {
   await until(async () => await select.inputValue() === "propose");
   console.log("PASS native Gated/Auto consent, cancellation, cap reasons, server-restricted Auto and the unconfirmed policy ceiling");
 
+  await panel.getByTestId("issues-list-tab").click();
   await panel.getByTestId("issues-title").click();
   const currentCard = () => panel.locator('[data-testid="issue-decision-card"][data-state="open"]').first();
   await currentCard().waitFor();
@@ -361,12 +362,17 @@ try {
   // 최신 이슈 상세의 제품 버튼이 전체 대상 좌표로 전용 창을 연다. 자동화 프로필은 native 복원을 차단한다.
   const originalWindowOpened = app.waitForEvent("window");
   const recorded = panel.getByRole("region", { name: "기록된 댓글 요청" });
-  await recorded.getByText("/akra release", {exact:true}).waitFor();
-  assert.match(await recorded.innerText(), /user-fixture/);
-  assert.match(await recorded.innerText(), /IC_request/);
+  // 적용할 수 있는 요청은 탭 위에 보이고, 나머지는 "진행" 탭에 있다.
+  const waiting = panel.getByRole("region", { name: "적용할 댓글 요청" });
+  await waiting.getByText("/akra release", {exact:true}).waitFor();
+  assert.match(await waiting.innerText(), /user-fixture/);
+  assert.match(await waiting.innerText(), /IC_request/);
   assert.equal(commandRequests("release_issue").length, 0, "displaying the request is not approval");
   assert.equal(commandRequests("apply_issue_comment_request").length, 0, "passive display sends no command");
-  const row = recorded.getByRole("listitem").filter({ hasText: "IC_request" });
+  const tab = (id) => panel.getByTestId("issue-detail-tab-" + id);
+  assert.equal(await tab("content").getAttribute("aria-pressed"), "true", "an issue without an execution opens on its content");
+  await tab("progress").click();
+  const row = waiting.getByRole("listitem").filter({ hasText: "IC_request" });
   const expired = recorded.getByRole("listitem").filter({ hasText: "IC_expired" });
   const approve = recorded.getByRole("listitem").filter({ hasText: "IC_approve" });
   assert.equal(await expired.getByRole("button").count(), 0);
@@ -381,11 +387,12 @@ try {
   assert.equal(commandRequests("apply_issue_comment_request").length, 0, "native decline sends no command");
   await app.evaluate(() => { globalThis.issueInterventionFixture.nextAnswer = 0; });
   await apply.click();
-  await row.getByText("fixture-comment-receipt").waitFor();
-  assert.equal(await apply.count(), 0);
+  await recorded.getByRole("listitem").filter({ hasText: "IC_request" }).getByText("fixture-comment-receipt").waitFor();
+  assert.equal(await waiting.count(), 0);
   assert.equal(await expired.getByText("fixture-comment-receipt").count(), 0);
   assert.equal(commandRequests("apply_issue_comment_request").length, 1);
   console.log("PASS recorded comments stay passive until native confirmation and show only their linked receipt");
+  await tab("content").click();
   await panel.getByTestId("issues-detail-original").click();
   const originalWindow = await originalWindowOpened;
   await originalWindow.locator('#root[data-phase="held"]').waitFor({ timeout: 10_000 });
@@ -396,6 +403,12 @@ try {
   assert.equal(await currentCard().getByTestId("issue-decision-question").innerText(), question);
   assert.match(await currentCard().innerText(), /권고/);
   assert.equal(await currentCard().getByTestId("issue-decision-answer").isDisabled(), true);
+  // 자주 쓰지 않는 제어는 "작업 제어" 안에 있다.
+  const act = async (name) => {
+    const button = panel.getByTestId("issue-action-" + name);
+    if (!await button.isVisible()) await panel.getByTestId("issue-actions-more").click();
+    await button.click();
+  };
   await capture("compact");
   await page.getByTestId("issues-maximize").click();
   await capture("expanded");
@@ -403,28 +416,40 @@ try {
   const draftMessage = "아직 보내지 않은 작업자 지시";
   await currentCard().locator('input[value="approve"]').check();
   await currentCard().getByTestId("issue-decision-note").fill(draftNote);
-  await panel.getByTestId("issue-action-steer_issue").click();
+  await act("steer_issue");
   await panel.getByTestId("issue-steer-message").fill(draftMessage);
   const draftCommandCounts = () => ["answer_issue_decision", "steer_issue", "cancel_issue_work"].map((name) => commandRequests(name).length);
   const beforeDraftCommands = draftCommandCounts();
   const beforeDraftDialogs = await app.evaluate(() => globalThis.issueInterventionFixture.dialogs.length);
   const refreshDrafts = async (description) => {
+    // 쓰던 칸은 조회 중에도 같은 요소로 남는다. 포커스와 커서가 그대로라 이어서 쓸 수 있다.
+    const note = currentCard().getByTestId("issue-decision-note");
+    const typed = await note.inputValue();
+    await note.focus();
+    await note.press("End");
     const held = holdNextDetailReply();
     revision++;
     gateway.sendKernelEvent(state("issues"));
     try {
       await until(() => held.requested, description + " detail request");
       await panel.getByTestId("issues-detail-loading").waitFor();
-      assert.equal(await currentCard().count(), 0, "stale server decisions stay hidden while the reply is held");
+      assert.equal(await currentCard().getByTestId("issue-decision-question").count(), 0, "stale server decisions stay hidden while the reply is held");
+      assert.equal(await currentCard().locator("input").count(), 0, "stale options stay hidden while the reply is held");
+      assert.equal(await note.evaluate((field) => field === document.activeElement), true, "a refresh keeps the focus in the answer field");
+      await page.keyboard.type("+");
+      assert.equal(await note.inputValue(), typed + "+", "typing goes on while the reply is held");
+      await page.keyboard.press("Backspace");
+      assert.equal(await currentCard().getByTestId("issue-decision-answer").isDisabled(), true, "a stale decision cannot be answered");
       assert.equal(await panel.getByTestId("issues-shared-copy").count(), 0);
       assert.equal(await panel.getByTestId("issues-detail-original").count(), 0, "a stale detail cannot open a native restore target");
-      assert.equal(await panel.getByTestId("issue-steer-message").count(), 0);
+      assert.equal(await panel.getByTestId("issue-action-steer_issue").count(), 0, "stale actions stay hidden");
+      if (await panel.getByTestId("issue-steer-message").count()) assert.equal(await panel.getByTestId("issue-steer-send").isDisabled(), true);
       assert.equal(await panel.getByTestId("issue-cancel-confirm").count(), 0);
       assert.deepEqual(draftCommandCounts(), beforeDraftCommands);
     } finally {
       held.release();
     }
-    await currentCard().waitFor();
+    await currentCard().getByTestId("issue-decision-question").waitFor();
     await until(async () => (await panel.getByTestId("issues-detail-loading").count()) === 0, description + " detail response");
   };
   await refreshDrafts("same basis");
@@ -432,6 +457,21 @@ try {
   assert.equal(await currentCard().getByTestId("issue-decision-note").inputValue(), draftNote);
   assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), draftMessage);
   assert.equal(await panel.getByTestId("issue-steer-send").isEnabled(), true);
+  const reopenWhileSending = async () => {
+    await clickTool(page, "issues-toggle");
+    await panel.waitFor({ state: "detached" });
+    await clickTool(page, "issues-toggle");
+    await panel.getByTestId("issues-title").click();
+    await panel.getByTestId("issue-action-steer_issue").waitFor();
+  };
+  const reopenIssue = async () => {
+    await reopenWhileSending();
+    await until(async () => await panel.getByTestId("issue-action-steer_issue").isEnabled(), "the reopened issue");
+  };
+  await reopenIssue();
+  assert.equal(await currentCard().locator('input[value="approve"]').isChecked(), true, "closing the panel keeps the answer");
+  assert.equal(await currentCard().getByTestId("issue-decision-note").inputValue(), draftNote);
+  assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), draftMessage);
 
   // 서버 조회 시각과 재알림만 바뀌어도 작성 중인 답과 native confirmation 대상은 유지한다.
   queriedAt = Date.parse(decisionDueAt) - 2 * 60 * 60 * 1000;
@@ -447,7 +487,7 @@ try {
     await panel.getByTestId("issues-detail-loading").waitFor();
     assert.deepEqual(draftCommandCounts(), beforeDraftCommands);
   } finally { reminderRead.release(); }
-  await currentCard().waitFor();
+  await currentCard().getByTestId("issue-decision-question").waitFor();
   await until(async () => (await panel.getByTestId("issues-detail-loading").count()) === 0, "reminder detail response");
   await until(async () => (await page.evaluate(() => window.issueNotifications.length)) === notificationsBeforeReminder + 1, "one reminder notification");
   assert.match(await currentCard().getByTestId("issue-decision-remaining").innerText(), /2시간 남음.*조회 기준/s);
@@ -466,7 +506,7 @@ try {
   assert.deepEqual(draftCommandCounts(), beforeDraftCommands);
   console.log("PASS server-time deadline, one durable reminder and draft preservation through overdue Wait");
 
-  await panel.getByTestId("issue-action-cancel_issue_work").click();
+  await act("cancel_issue_work");
   await panel.getByTestId("issue-cancel-confirm").waitFor();
   await refreshDrafts("same basis cancel form");
   assert.equal(await panel.getByTestId("issue-cancel-confirm").isVisible(), true);
@@ -486,10 +526,10 @@ try {
   assert.equal(await currentCard().getByTestId("issue-decision-answer").isDisabled(), true);
   assert.equal(await panel.getByTestId("issue-cancel-confirm").count(), 0);
   assert.equal(await panel.getByTestId("issue-steer-message").count(), 0);
-  await panel.getByTestId("issue-action-steer_issue").click();
+  await act("steer_issue");
   assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), "");
   assert.equal(await panel.getByTestId("issue-steer-send").isDisabled(), true);
-  await panel.getByTestId("issue-action-steer_issue").click();
+  await act("steer_issue");
   assert.deepEqual(draftCommandCounts(), beforeDraftCommands);
   assert.equal(await app.evaluate(() => globalThis.issueInterventionFixture.dialogs.length), beforeDraftDialogs);
   console.log("PASS same-basis refresh preserves decision and intervention drafts; changed basis cannot submit old forms");
@@ -557,15 +597,15 @@ try {
   assert.match(await panel.getByTestId("issues-command-notice").innerText(), /이전 결정에 답하지 않았습니다/);
   const superseded = panel.locator('[data-testid="issue-decision-card"][data-state="superseded"]');
   assert.equal(await superseded.locator("input").first().isDisabled(), true);
-  assert.match(await superseded.innerText(), /판정 기준이 바뀌어/);
+  assert.match(await superseded.innerText(), /이슈나 정책의 기준이 바뀌어 새 결정 요청이 필요합니다/);
   console.log("PASS issue-only cards, native cancellation, one answer and superseded disabled history");
 
   const waitingQuestion = {
     ...requestDecision("decision-agent-question"),
     kind: "agent_question", gate: "spec",
     basis: { ...requestDecision().basis, work_order_id: "work-order-fixture" },
-    question: "원래 대화를 확인한 뒤 작업자 질문에 답변해 주세요.",
-    options: [{ id: "reply", label: "답변 보내기", effect: "공유한 답변을 같은 작업 대화에 전달합니다." }],
+    question: "Sent question", question_code: "worker_question",
+    options: [{ id: "reply", label: "Sent label", label_code: "reply", effect: "Sent effect", effect_code: "reply_effect" }],
     recommended: "reply",
   };
   supersedeAnswer = false;
@@ -573,6 +613,8 @@ try {
   gateway.sendKernelEvent({ type: "issue_decision", decision: fact(waitingQuestion), revision });
   await currentCard().waitFor();
   await currentCard().locator('input[value="reply"]').check();
+  assert.equal(await currentCard().getByTestId("issue-decision-question").innerText(), "작업 대화에서 질문을 확인하고 답변을 입력해 주세요.");
+  assert.match(await currentCard().locator(".issues-decision-option").innerText(), /답변 전달[^]*같은 작업 대화에 이 답변을 한 번 전달합니다/);
   const questionNote = currentCard().getByTestId("issue-decision-note");
   const questionAnswer = currentCard().getByTestId("issue-decision-answer");
   const answersBeforeQuestion = commandRequests("answer_issue_decision").length;
@@ -599,14 +641,14 @@ try {
   console.log("PASS agent-question reply requires nonblank shared text and keeps ordinary notes optional");
 
   const action = (name) => panel.getByTestId("issue-action-" + name);
-  await action("hold_issue").click();
+  await act("hold_issue");
   await until(async () => control.held && await action("release_issue").isEnabled());
   assert.match(await panel.getByTestId("issue-control-state").innerText(), /보류/);
-  await action("release_issue").click();
+  await act("release_issue");
   await until(async () => !control.held && await action("hold_issue").isEnabled());
   for (const delivery of ["queued", "sent", "unknown"]) {
     nextDelivery = delivery;
-    await action("steer_issue").click();
+    await act("steer_issue");
     await panel.getByTestId("issue-steer-message").fill("시험 추가 지시 " + delivery);
     await panel.getByTestId("issue-steer-send").click();
     await until(async () => commandRequests("steer_issue").some((entry) => entry.request.command.message.endsWith(delivery)) && await action("steer_issue").isEnabled());
@@ -615,9 +657,9 @@ try {
       assert.equal(await panel.getByTestId("issue-steer-send").isEnabled(), true);
     } else {
       await panel.getByTestId("issue-steer-message").waitFor({ state: "detached" });
-      await action("steer_issue").click();
+      await act("steer_issue");
       assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), "");
-      await action("steer_issue").click();
+      await act("steer_issue");
     }
   }
   assert.match(await panel.getByTestId("issues-command-notice").innerText(), /자동으로 다시 보내지 않습니다/);
@@ -628,16 +670,26 @@ try {
   gateway.disconnectClients();
   await until(async () => requests.filter((entry) => entry.method === "akra/kernel/attach").length > attachBeforeReconnect
     && await page.getByTestId("connection-phase").innerText() === "연결됨"
-    && await panel.getByTestId("issues-title").count() === 1);
+    && await action("untrack_issue").count() === 1 && await action("untrack_issue").isEnabled(), "the same issue after a reconnect");
+  assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), "시험 추가 지시 unknown", "a reconnect keeps the typed instruction");
   assert.equal(commandRequests("steer_issue").length, 3);
   assert.match(await panel.getByTestId("issues-command-notice").innerText(), /자동으로 다시 보내지 않습니다/);
+  await panel.getByTestId("issues-detail-back").click();
   await panel.getByTestId("issues-title").click();
   await until(async () => await action("untrack_issue").isEnabled());
-  await action("untrack_issue").click();
+  assert.match(await panel.getByTestId("issues-command-notice").innerText(), /자동으로 다시 보내지 않습니다/, "an unknown result stays after navigation");
+  await act("untrack_issue");
   await until(async () => !control.tracked && await action("track_issue").isEnabled());
-  await action("track_issue").click();
+  await panel.getByTestId("issues-command-notice").filter({ hasText: "요청을 처리했습니다." }).waitFor();
+  await panel.getByTestId("issues-detail-back").click();
+  await panel.getByTestId("issues-policy-tab").click();
+  await panel.getByTestId("issues-command-notice").waitFor({ state: "detached" });
+  await panel.getByTestId("issues-list-tab").click();
+  await panel.getByTestId("issues-title").click();
+  await until(async () => await action("track_issue").isEnabled());
+  await act("track_issue");
   await until(async () => control.tracked && await action("untrack_issue").isEnabled());
-  await action("retriage_issue").click();
+  await act("retriage_issue");
   await until(async () => commandRequests("retriage_issue").length === 1 && await action("retriage_issue").isEnabled());
   console.log("PASS durable intervention commands, all steer receipts and no replay after reconnect");
 
@@ -657,10 +709,10 @@ try {
   assert.equal(commandRequests("take_over_issue").length, 0);
   await clickTool(page, "issues-toggle");
   await panel.getByTestId("issues-title").click();
-  await action("take_over_issue").click();
+  await act("take_over_issue");
   await until(async () => control.taken_over && await action("cancel_issue_work").isEnabled());
   assert.equal(commandRequests("take_over_issue").length, 1);
-  await action("cancel_issue_work").click();
+  await act("cancel_issue_work");
   assert.equal(commandRequests("cancel_issue_work").length, 0);
   await panel.getByTestId("issue-cancel-confirm").click();
   await until(async () => control.cancelled && await action("cancel_issue_work").isDisabled());
@@ -672,7 +724,7 @@ try {
   revision++;
   gateway.sendKernelEvent(state("issues"));
   await until(async () => await action("steer_issue").isEnabled());
-  await action("steer_issue").click();
+  await act("steer_issue");
   const retainedMessage = "응답 실패 뒤에도 보존할 작업자 지시";
   await panel.getByTestId("issue-steer-message").fill(retainedMessage);
   for (const failure of ["rejected", "failure", "connection"]) {
@@ -685,7 +737,7 @@ try {
     assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), retainedMessage);
     assert.equal(commandRequests("steer_issue").length, before + 1);
   }
-  await action("cancel_issue_work").click();
+  await act("cancel_issue_work");
   const beforeRejectedCancel = commandRequests("cancel_issue_work").length;
   nextInterventionFailure = "rejected";
   await panel.getByTestId("issue-cancel-confirm").click();
@@ -694,7 +746,7 @@ try {
   assert.equal(await panel.getByTestId("issue-cancel-confirm").isVisible(), true);
   await panel.getByRole("button", { name: "돌아가기", exact: true }).click();
   assert.equal(commandRequests("cancel_issue_work").length, beforeRejectedCancel + 1);
-  await action("steer_issue").click();
+  await act("steer_issue");
   assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), retainedMessage);
   console.log("PASS kernel rejection, failure and connection errors preserve drafts; rejected cancel preserves its form");
 
@@ -705,29 +757,34 @@ try {
     await panel.getByTestId("issue-steer-message").fill("이전 선택에서 보낸 지시");
     await panel.getByTestId("issue-steer-send").click();
     await until(() => held.requested, "the delayed intervention receipt");
-    assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), "이전 선택에서 보낸 지시");
     try {
-      await clickTool(page, "issues-toggle");
-      await panel.waitFor({ state: "detached" });
       if (changedBasis) control = { ...control, authorization_epoch: control.authorization_epoch + 1 };
       revision++;
-      await clickTool(page, "issues-toggle");
-      await panel.getByTestId("issues-title").click();
-      await until(async () => await action("steer_issue").isEnabled());
-      await action("steer_issue").click();
-      const freshMessage = changedBasis ? "새 기준에서 작성한 지시" : "같은 기준에서 새로 작성한 지시";
-      await panel.getByTestId("issue-steer-message").fill(freshMessage);
-      const detailReads = requests.filter((entry) => entry.params.query?.type === "issue").length;
+      await reopenWhileSending();
+      if (changedBasis) assert.equal(await panel.getByTestId("issue-steer-message").count(), 0, "a new basis drops the old instruction");
+      else {
+        assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), "이전 선택에서 보낸 지시");
+        assert.equal(await panel.getByTestId("issue-steer-send").isDisabled(), true, "the reopened panel cannot send it twice");
+      }
       held.release();
-      await until(async () => requests.filter((entry) => entry.params.query?.type === "issue").length > detailReads
-        && await panel.getByTestId("issue-steer-send").isEnabled(), "the resync after a late receipt");
-      assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), freshMessage);
+      await until(async () => await action("steer_issue").isEnabled(), "the panel after a late receipt");
+      if (changedBasis) await act("steer_issue");
+      await until(async () => await panel.getByTestId("issue-steer-message").inputValue() === "", "a sent instruction leaves the reopened form");
       assert.equal(commandRequests("steer_issue").length, before + 1);
     } finally {
       held.release();
     }
   }
-  console.log("PASS pending submission preserves its draft and a late success cannot erase a newer draft or basis");
+  const lateRefusal = holdNextInterventionReply();
+  nextInterventionFailure = "rejected";
+  await panel.getByTestId("issue-steer-message").fill("닫은 뒤에 거절되는 지시");
+  await panel.getByTestId("issue-steer-send").click();
+  await until(() => lateRefusal.requested, "the intervention that is refused after the panel closes");
+  await reopenWhileSending();
+  lateRefusal.release();
+  await until(async () => await panel.getByTestId("issue-steer-send").isEnabled() && await panel.getByTestId("issues-error").count() === 1, "the late refusal");
+  assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), "닫은 뒤에 거절되는 지시", "a refused instruction stays");
+  console.log("PASS a pending instruction cannot be sent twice from a reopened panel; a late receipt clears it and a late refusal keeps it");
 
 
   await clickTool(page, "issues-toggle");
@@ -766,7 +823,7 @@ try {
   }, otherWorkspace);
   await page.getByTestId("new-folder-thread").click();
   await page.getByTestId("home").locator(".home-pickers button").first().click();
-  await page.getByRole("option", { name: "폴더 고르기…", exact: true }).click();
+  await page.locator(".home-pickers .menu > button").click();
   await until(() => requests.filter(entry => entry.method === "akra/kernel/attach").at(-1)?.params.workspace === otherWorkspace,
     "the home folder attaches its own repository");
   await page.evaluate(() => window.issueNotifications[0].onclick());
@@ -775,12 +832,13 @@ try {
     "an explicit issue notification takes priority over the selected home folder");
   await capture("notification");
   assert.equal(await page.evaluate(() => window.issueNotifications.length), 1);
+  await panel.getByTestId("issues-detail-back").click();
   await panel.getByTestId("issues-report-tab").click();
   const beforeRepeatedNotificationReads = requests.filter((entry) => entry.params.query?.type === "issue").length;
   await page.evaluate(() => window.issueNotifications[0].onclick());
   await until(async () => requests.filter((entry) => entry.params.query?.type === "issue").length > beforeRepeatedNotificationReads
     && await panel.locator('[data-decision-id="background-decision"]').isVisible(), "the same notification to reopen and refresh detail from the report");
-  assert.equal(await panel.getByTestId("issues-list-tab").getAttribute("aria-pressed"), "true");
+  assert.equal(await panel.getByTestId("issues-detail-back").isVisible(), true);
   const deliveryRequest = { ...requestDecision("decision-delivery"), kind: "risk_exception", gate: "delivery",
     question: "보호 경로와 변경량을 확인한 뒤 이 결과를 제출할까요?", recommended: null,
     basis: { ...requestDecision().basis, work_order_id: "work-delivery",
@@ -910,9 +968,22 @@ try {
   assert.equal(await page.evaluate(() => window.issueNotifications.at(-1).options.body), "중재자가 이슈 결정에 답변했습니다. 이슈 탭에서 확인해 주세요.");
   await page.evaluate(() => window.issueNotifications.at(-1).onclick());
   const appliedCard = panel.locator('[data-testid="issue-decision-card"][data-decision-id="decision-arbiter-applied"][data-state="answered"]');
+  // 알림으로 열면 끝난 결정이 한 줄로 보인다. 펼치면 그때의 질문이 있다.
+  await panel.getByTestId("issue-decision-history").locator("summary").first().click();
   await appliedCard.waitFor();
+  const reading = panel.locator(".issues-scroll");
+  const readingPlace = await reading.evaluate((element) => { element.scrollTop = element.scrollHeight; return element.scrollTop; });
+  assert.ok(readingPlace > 0);
+  const detailReads = () => requests.filter((entry) => entry.params.query?.type === "issue").length;
+  const readsBefore = detailReads();
+  await panel.getByTestId("issue-execution-refresh").click();
+  await until(async () => detailReads() > readsBefore);
+  await appliedCard.waitFor();
+  assert.equal(await panel.getByTestId("issue-detail-tab-progress").getAttribute("aria-pressed"), "true");
+  await until(async () => await reading.evaluate((element) => element.scrollTop) === readingPlace);
+  console.log("PASS a refresh keeps the tab, the opened decision and the reading place");
   assert.match(await appliedCard.getByTestId("issue-decision-origin").innerText(), /중재자가 답변했습니다/);
-  assert.match(await answeredArbiter.getByTestId("issue-decision-origin").innerText(), /사람이 답변했습니다/);
+  assert.match(await answeredArbiter.getByTestId("issue-decision-origin").textContent(), /사람이 답변했습니다/);
   assert.equal(await appliedCard.getByTestId("issue-decision-answer").count(), 0);
   assert.equal(await page.evaluate(() => window.issueNotifications.length), beforeArbiterNotices + 2);
   await capture("arbiter-history");
@@ -971,14 +1042,7 @@ try {
   }
   throw error;
 } finally {
-  if (app && appProcess?.exitCode === null) {
-    const exited = new Promise((resolve) => appProcess.once("exit", resolve));
-    for (const window of app.windows()) await window.close();
-    let timer;
-    const closed = await Promise.race([exited.then(() => true), new Promise((resolve) => { timer = setTimeout(() => resolve(false), 10_000); })]);
-    clearTimeout(timer);
-    if (!closed) { appProcess.kill(); throw new Error("hidden fixture application did not close"); }
-  }
+  if (app && appProcess?.exitCode === null) await closeApp(app);
   await gateway.close();
   await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
 }

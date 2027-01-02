@@ -115,6 +115,7 @@ mod tests {
         .unwrap();
         std::env::set_current_dir(&repo).unwrap();
         let mut output = Vec::new();
+        let _local_push = crate::adapter::outbound::github::automation::LocalPushTestGuard::allow();
         super::run(&["protect".into(), "list".into()], &mut output).unwrap();
         let shown: serde_json::Value = serde_json::from_slice(&output).unwrap();
         assert_eq!(

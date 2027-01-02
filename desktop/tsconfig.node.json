@@ -7,6 +7,7 @@
     "lib": ["ES2023"],
     "types": ["node"],
     "strict": true,
+    "noUnusedLocals": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
     "isolatedModules": true,
@@ -15,6 +16,7 @@
   },
   "include": [
     "electron.vite.config.mts",
+    "scenario.vite.config.mts",
     "vitest.config.mts",
     "src/main/**/*.ts",
     "src/tunnel-service/**/*.ts",

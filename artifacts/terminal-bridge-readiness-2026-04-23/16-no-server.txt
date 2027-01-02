@@ -1,2 +1,0 @@
-+ tmux -L <socket> -f /dev/null list-sessions
-server exited unexpectedly

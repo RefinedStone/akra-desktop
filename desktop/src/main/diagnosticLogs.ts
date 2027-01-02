@@ -4,7 +4,7 @@ import { lstat, open, opendir } from "node:fs/promises";
 import { join } from "node:path";
 
 export const DIAGNOSTIC_LOG_BYTES = 64 * 1024;
-export const DIAGNOSTIC_LOG_ENTRIES = 40;
+const DIAGNOSTIC_LOG_ENTRIES = 40;
 const MAX_DIRECTORY_ENTRIES = 256;
 const TRACE_NAME = /^akra-trace\.jsonl\.\d{4}-\d{2}-\d{2}(?:\.\d{1,4})?$/;
 const LEVELS = new Set(["TRACE", "DEBUG", "INFO", "WARN", "ERROR"]);
@@ -17,7 +17,7 @@ const TARGETS = new Map([
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
-export interface DiagnosticLogEntry {
+interface DiagnosticLogEntry {
   timestamp: string | null;
   level: string;
   source: string;

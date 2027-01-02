@@ -1,7 +1,6 @@
 use super::*;
-use crate::application::port::inbound::stored_command_port::{
-    StoredCommandContext, issue_confirmation::VerifiedHumanConfirmation,
-};
+use crate::application::port::inbound::stored_command_port::StoredCommandContext;
+use crate::application::port::inbound::stored_command_port::issue_confirmation::VerifiedHumanConfirmation;
 use crate::application::port::outbound::issue_automation_store_port::{
     IssueDecisionFence, IssueTriageSaveResult,
 };
@@ -243,7 +242,7 @@ fn context(h: &Harness, decision: &StoredIssueDecision, option: &str) -> StoredC
         .unwrap();
     StoredCommandContext {
         human_confirmation: Some(
-            VerifiedHumanConfirmation::from_verified(
+            VerifiedHumanConfirmation::verified_in_test(
                 preview.target,
                 format!("desktop-confirmation:{}", "c".repeat(32)),
             )

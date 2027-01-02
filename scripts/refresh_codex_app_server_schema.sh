@@ -42,7 +42,7 @@ node "${repo_root}/scripts/normalize_codex_app_server_schema.mjs" \
   --generated-at="${generated_at}" \
   --schema-id="urn:akra-ade:app-server-protocol:v2:snapshot" \
   --schema-version="v2" \
-  --description="Checked-in Codex app-server protocol snapshot pinned by akra-ade for startup diagnostics and adapter contract verification." \
+  --description="Checked-in Codex app-server protocol snapshot pinned by akra-ade for adapter contract verification." \
   --source-artifact="codex_app_server_protocol.v2.schemas.json"
 
 node "${repo_root}/scripts/normalize_codex_app_server_schema.mjs" \

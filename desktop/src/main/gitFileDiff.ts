@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { GitFileDiff, GitDiffSnapshot } from "../shared/bridge";
 import { isConflictStatus } from "../shared/gitChange";
+import { t } from "../shared/i18n";
 import { readUntrackedFile, FILE_DIFF_LIMIT } from "./gitFileContent";
 import { repositoryFile, runGit, failureMessage, currentChange, anyContentFilter, snapshotGitFilePlan, localWorktreeRead, FILTER_MESSAGE, CHANGED_SINCE_CONFIRMATION, type GitReadOptions, type RepositoryFile } from "./gitStatus";
 import { captureBlob, captureWorkingFile, capturedText } from "./gitSnapshotContent";
@@ -22,7 +23,7 @@ export async function readGitFileDiff(cwdInput: unknown, path: unknown, untracke
   const output = await runGit(cwd, ["diff", ...base, "--no-color", "--no-ext-diff", "--no-textconv", ...DIFF_PATH_OPTIONS,
     ...(localOnly ? ["--ignore-submodules=dirty"] : []), "--", pathspec], FILE_DIFF_LIMIT, options);
   if (output.code !== 0) {
-    throw new Error(failureMessage(output, "git diff 가 실패했습니다."));
+    throw new Error(failureMessage(output, t("main.gitDiffFailed")));
   }
   return { kind: "gitDiff", text: output.stdout, truncated: output.truncated };
 }
@@ -31,13 +32,13 @@ export async function readGitFileDiff(cwdInput: unknown, path: unknown, untracke
 async function readSourceDiff(file: RepositoryFile, sourceInput: unknown, options?: GitReadOptions): Promise<GitFileDiff> {
   if (sourceInput !== "head_worktree" && sourceInput !== "head_index" && sourceInput !== "index_worktree" &&
       sourceInput !== "untracked" && sourceInput !== "worktree_file" && sourceInput !== "review_untracked_origin") {
-    throw new Error("지원하지 않는 비교 기준입니다.");
+    throw new Error(t("main.baseUnsupported"));
   }
   const change = await currentChange(file, options);
   if (change?.directory || (change && isConflictStatus(change.status)) ||
       (sourceInput !== "review_untracked_origin" && sourceInput !== "worktree_file" &&
         change && change.untracked !== (sourceInput === "untracked"))) {
-    throw new Error("파일 상태가 변경되었거나 선택한 비교 기준을 사용할 수 없습니다.");
+    throw new Error(t("main.baseUnusable"));
   }
   const original = change?.originalPath ? await repositoryFile(file.root, change.originalPath) : null;
   if (await anyContentFilter(file.root, [file.relativePath, ...(original ? [original.relativePath] : [])])) {
@@ -55,10 +56,10 @@ async function readSourceDiff(file: RepositoryFile, sourceInput: unknown, option
   // column identifies a rename between the index and the working copy.
   const comparisonOriginal = source === "index_worktree" && !/[RC]/.test(change?.status[1] ?? "") ? null : original;
   if (!change && !missing && (source === "untracked" || !before.indexEntries)) {
-    throw new Error("파일 상태가 변경되었거나 선택한 비교 기준을 사용할 수 없습니다.");
+    throw new Error(t("main.baseUnusable"));
   }
   if (source === "worktree_file" && !before.indexEntries && !change?.untracked) {
-    throw new Error("추적하거나 변경 목록에 있는 파일을 선택하십시오.");
+    throw new Error(t("main.chooseTracked"));
   }
   const capture = async () => {
     const stagedDeletion = change?.status[0] === "D" && !before.indexEntries;
@@ -83,7 +84,7 @@ async function readSourceDiff(file: RepositoryFile, sourceInput: unknown, option
       : source === "head_worktree" ? [before.headOid ?? emptyBase?.stdout.trim() ?? ""] : [];
     const result = await runGit(file.root, ["diff", ...args, "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", ...DIFF_PATH_OPTIONS,
       ...(options ? ["--ignore-submodules=dirty"] : []), "--", file.pathspec, ...(comparisonOriginal ? [comparisonOriginal.pathspec] : [])], FILE_DIFF_LIMIT, options);
-    if (result.code !== 0 || result.timedOut) throw new Error(failureMessage(result, "git diff 가 실패했습니다."));
+    if (result.code !== 0 || result.timedOut) throw new Error(failureMessage(result, t("main.gitDiffFailed")));
     return { kind: "gitDiff", text: result.stdout, truncated: result.truncated };
   };
   // Each pair reads independent Git state. The second pair starts after the first ends, so a change
@@ -98,7 +99,7 @@ async function readSourceDiff(file: RepositoryFile, sourceInput: unknown, option
     throw new Error(CHANGED_SINCE_CONFIRMATION);
   }
   const snapshotId = createHash("sha256").update(JSON.stringify([file.root, file.relativePath, change?.originalPath ?? null, source, before, result, contents.old.info, contents.new.info])).digest("hex");
-  if (common.code !== 0 || common.truncated || common.timedOut) throw new Error("저장소 출처를 확인할 수 없습니다.");
+  if (common.code !== 0 || common.truncated || common.timedOut) throw new Error(t("main.originUnknown"));
   const binary = result.kind === "binary" || (result.kind === "gitDiff" && /^(Binary files .* differ|GIT binary patch)\r?$/m.test(result.text));
   const snapshot: GitDiffSnapshot = { source, snapshotId, headOid: before.headOid, path: file.relativePath,
     worktreeId: file.root, repositoryId: common.stdout.trim(),

@@ -1,14 +1,28 @@
 // #2913: provisional and AI title candidates. Explicit app-server names are authoritative.
 // No name write or durable prompt copy is made by this module.
-export const UNTITLED_THREAD = "(제목 없음)";
+import { shownUserText } from "../../shared/agentAnswer";
+import { t } from "../../shared/i18n";
+
+export const UNTITLED_THREAD = t("common.untitled");
 const MAX_GRAPHEMES = 36;
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+// 번역 안 함: 사용자가 쓴 인사말을 찾는다
 const GREETING = /^(안녕(?:하세요|하십니까)?|하이|반가워(?:요)?|hello|hi|hey|thanks|thank you|고마워(?:요)?|감사합니다)[\s.!?~]*$/iu;
 // This conservative display guard is not a substitute for the shared disclosure policy.
+// 번역 안 함: 사용자가 쓴 글에서 비밀을 찾는다
 const SENSITIVE = /(?:bearer\s+\S+|-----BEGIN [A-Z ]+PRIVATE KEY-----|(?:api[_ -]?key|token|password|secret|비밀번호|인증키)\s*[:=]|https?:\/\/[^\s/@]+:[^\s/@]+@|\bsk-[A-Za-z0-9_-]{12,})/iu;
 const CONTROLS = /[\p{Cc}\p{Cf}]/gu;
 
-export function provisionalThreadTitle(text: string): string | null {
+/** 파일이나 보던 위치를 붙인 첫 메시지는 JSON 이다 (`fileMessage`). 미리보기는 잘릴 수 있으므로 지시문만 읽는다. */
+function writtenInstruction(text: string): string {
+  const instruction = /^\{\n {2}"instruction": ("(?:[^"\\]|\\.)*"),\n {2}"(?:quotedContext|viewing)": /u.exec(text)?.[1];
+  if (instruction === undefined) return shownUserText(text);
+  // 사람이 쓴 비슷한 JSON 에는 잘못된 문자열이 있을 수 있다.
+  try { return String(JSON.parse(instruction)); } catch { return text; }
+}
+
+export function provisionalThreadTitle(message: string): string | null {
+  const text = writtenInstruction(message);
   if (SENSITIVE.test(text)) return null;
   const lines = text.split(/\r\n|[\n\r\u2028\u2029]/u).map(line =>
     line.replace(CONTROLS, (value) => value === "\u200d" ? value : " ").replace(/\s+/gu, " ").trim());

@@ -539,41 +539,6 @@ impl Default for TurnStreamState {
     }
 }
 
-#[cfg(test)]
-pub(crate) struct TurnStreamTestHarness(TurnStreamState);
-
-#[cfg(test)]
-impl TurnStreamTestHarness {
-    pub(crate) fn new() -> Self {
-        Self(TurnStreamState::new())
-    }
-
-    pub(crate) fn seed_loaded_thread_identity(
-        &mut self,
-        thread_id: impl Into<String>,
-        title: impl Into<String>,
-        cwd: impl Into<String>,
-    ) {
-        self.0.seed_loaded_thread_identity(thread_id, title, cwd);
-    }
-
-    pub(crate) fn apply_session_rename(
-        &mut self,
-        thread_id: &str,
-        title: &str,
-    ) -> Option<TurnStreamSnapshot> {
-        self.0.apply_session_rename(thread_id, title)
-    }
-
-    pub(crate) fn apply_stream_event(&mut self, event: TurnStreamEvent) -> TurnStreamSnapshot {
-        self.0.apply_stream_event(event)
-    }
-
-    pub(crate) fn apply_runtime_notice(&mut self, notice: String) -> TurnStreamSnapshot {
-        self.0.apply_runtime_notice(notice)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnStreamSnapshot {
     pub revision: u64,
@@ -613,14 +578,6 @@ impl TurnStreamProgressiveActivityUpdate {
             invalid_observation_count: batch.invalid_observation_count(),
             unknown_observation_count: batch.unknown_observation_count(),
         }
-    }
-
-    pub const fn history_incomplete(&self) -> bool {
-        self.superseded_publication_count > 0
-            || self.payload_truncation_count > 0
-            || self.dropped_observation_count > 0
-            || self.invalid_observation_count > 0
-            || self.unknown_observation_count > 0
     }
 }
 
@@ -1634,13 +1591,12 @@ mod tests {
             batch: Box::new(batch),
         });
 
-        assert!(snapshot.progressive_activity.history_incomplete());
         assert_eq!(
             snapshot.progressive_activity.superseded_publication_count,
             1
         );
         assert_eq!(snapshot.progressive_activity.coalesced_observation_count, 2);
-        assert_eq!(snapshot.progressive_activity.loss_event_count(), 3);
+        assert_eq!(snapshot.progressive_activity.payload_truncation_count, 3);
         assert_eq!(snapshot.progressive_activity.invalid_observation_count, 4);
         assert_eq!(snapshot.progressive_activity.unknown_observation_count, 5);
     }
@@ -1666,7 +1622,6 @@ mod tests {
         assert_eq!(snapshot.progressive_activity.source_observation_count, 1);
         assert_eq!(snapshot.progressive_activity.dropped_observation_count, 1);
         assert!(snapshot.progressive_activity.records.is_empty());
-        assert!(snapshot.progressive_activity.history_incomplete());
     }
 
     #[test]

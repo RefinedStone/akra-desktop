@@ -2,6 +2,8 @@ import { resolve } from "node:path";
 
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
+// @ts-expect-error -- plain ESM build script without declarations
+import { newFeatures } from "./scripts/new-features.mjs";
 // @ts-expect-error -- plain ESM build preflight without declarations
 import { verifyTunnelCoreDependency } from "./scripts/verify-tunnel-core.mjs";
 
@@ -15,12 +17,10 @@ export default defineConfig({
         input: {
           index: resolve(import.meta.dirname, "src/main/bootstrap.ts"),
           desktopMain: resolve(import.meta.dirname, "src/main/index.ts"),
-          tunnelUserService: resolve(import.meta.dirname, "src/tunnel-service/main.ts"),
           webHost: resolve(import.meta.dirname, "src/web-host/main.ts"),
           runtimeSupervisor: resolve(import.meta.dirname, "src/runtime-supervisor/main.ts"),
           browserMcp: resolve(import.meta.dirname, "src/browser-mcp/main.ts"),
           issueConfirmation: resolve(import.meta.dirname, "src/confirmation/main.ts"),
-          delegatedChatGateway: resolve(import.meta.dirname, "src/delegation/main.ts"),
         },
       },
     },
@@ -39,6 +39,7 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(import.meta.dirname, "src/renderer"),
+    define: { __NEW_FEATURES__: JSON.stringify(newFeatures(import.meta.dirname)) },
     build: {
       rollupOptions: {
         input: {

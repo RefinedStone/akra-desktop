@@ -198,7 +198,7 @@ mod tests {
             "discovery does not shut down manual Gateway access"
         );
         // The existing kernel test composition injects an offline source/origin. Merely
-        // attaching and querying never dispatches startup checks or a provider/model turn.
+        // attaching and querying never dispatches a provider/model turn.
         let (client, key, primary) = kernels
             .attach_with_workspace_root(&workspace, false)
             .unwrap();

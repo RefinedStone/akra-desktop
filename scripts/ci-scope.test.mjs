@@ -36,11 +36,11 @@ test("Rust changes keep tests, lint, and portable validation together", () => {
 
 test("Jira source, collection, policy, and credential fences require native validation", () => {
   for (const path of [
-    "src/adapter/outbound/jira/issue_source.rs",
-    "src/adapter/outbound/provider_http/jira_source.rs",
-    "src/application/service/issue_collection/jira.rs",
+    "crates/outbound/src/adapter/outbound/jira/issue_source.rs",
+    "crates/outbound/src/adapter/outbound/provider_http/jira_source.rs",
+    "crates/services/src/application/service/issue_collection/jira.rs",
     "src/domain/issue_automation/policy/jira.rs",
-    "src/application/service/provider_credentials.rs",
+    "crates/services/src/application/service/provider_credentials.rs",
   ]) {
     const plan = classifyChangedPaths([path]);
     assert.equal(plan.rust, true, path);
@@ -50,7 +50,7 @@ test("Jira source, collection, policy, and credential fences require native vali
 });
 
 test("admin-only changes run Node surfaces without unrelated Rust jobs", () => {
-  const plan = classifyChangedPaths(["assets/admin/game/src/main.ts", "templates/admin/resources/main-sprite.png"]);
+  const plan = classifyChangedPaths(["assets/admin/game/src/main.ts", "templates/admin/resources/picture.png"]);
   assert.equal(plan.scope, "admin");
   assert.equal(plan.node, true);
   assert.equal(plan.rust, false);
@@ -71,7 +71,7 @@ test("compiled Askama admin templates require Rust checks and Node surfaces", ()
     assert.equal(plan.docs_only, false, template);
   }
   // Static images under the same directory are not embedded Askama syntax.
-  const image = classifyChangedPaths(["templates/admin/resources/main-sprite.png"]);
+  const image = classifyChangedPaths(["templates/admin/resources/picture.png"]);
   assert.equal(image.rust, false);
   assert.equal(image.node, true);
 });
@@ -158,21 +158,23 @@ test("portable native selectors cover host verification through the actual Windo
   for (const filter of [
     "task_evidence_artifact::tests::",
     "sqlite_planning_authority_adapter::tests::task_evidence::",
+    "adapter::outbound::text_embedder::",
     "parallel_worker_commit::tree_snapshot::tests::",
     "parallel_mode::tests::pool::lease::task_evidence::",
     "worker_evidence::",
     "domain::planning::verification::",
     "domain::kernel_event::task_verification::",
-    "adapter::inbound::kernel_protocol::task_verification::",
+    "kernel_protocol::task_verification::",
     "kernel_events::tests::task_evidence_receipts_survive_ack_loss_retention_and_reject_changed_payload",
     "task_evidence_outbox::tests::host_verification_",
     "application::service::task_verification::tests::",
     "application::service::task_evidence::tests::verification::",
-    "composition::native_client_runtime::task_verification_tests::",
+    "kernel::native_client_runtime::task_verification_tests::",
     "composition::kernel_command_execution::tests::task_verification::",
     "trusted_executable::fingerprint::tests::",
     "subprocess::controlled::tests::",
     "adapter::outbound::git::task_verification::tests::",
+    "adapter::outbound::git::workspace::tests::",
     "parallel_mode::tests::pool::lease::task_verification::",
   ]) {
     assert.ok(windows.includes(`'${filter}'`), `Windows Bash omits ${filter}`);
@@ -196,7 +198,9 @@ test("Windows trusted-temp contracts run once without selecting Windows-only tes
   assert.ok(macosSelectors.length > 0, "the macOS contract list must be parsed before checking exclusions");
   const tempFilter = "adapter::outbound::github::automation::tests::windows_temp::";
   const identityFilter = "private_fs::shared_directory_tests::";
-  for (const testPath of [tempFilter, identityFilter]) {
+  const driveScanTest = "adapter::outbound::storage_analysis::volume_tests::" +
+    "storage_analysis_scan_of_a_drive_path_skips_its_own_index";
+  for (const testPath of [tempFilter, identityFilter, driveScanTest]) {
     for (const [platform, filters] of windowsSelectors) {
       assert.ok(filters.includes(testPath), `${platform} omits ${testPath}`);
       assert.equal(filters.filter((filter) => testPath.includes(filter)).length, 1,
@@ -204,6 +208,13 @@ test("Windows trusted-temp contracts run once without selecting Windows-only tes
     }
     assert.equal(macosSelectors.filter((filter) => testPath.includes(filter)).length, 0,
       `macOS must not select the Windows-only contract ${testPath}`);
+  }
+  // A selector without a match stops the macOS job, and pull requests to dev do not run that job.
+  for (const name of macosSelectors.map((filter) => filter.split("::").at(-1)).filter(Boolean)) {
+    const { status, stdout } = spawnSync("git", ["grep", "-h", "-w", "-B3", `fn ${name}`, "--", "*.rs"],
+      { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8" });
+    assert.ok([0, 1].includes(status), "git grep must run");
+    assert.doesNotMatch(stdout, /#\[cfg\(windows\)\]/, `macOS selects the Windows-only test ${name}`);
   }
 
   const cleanHost = powershellStep.match(/if \(\$IncludeCleanHostContracts\) \{\s*\$testFilters \+= @\(([\s\S]*?)\n        \)/)?.[0] || "";
@@ -221,11 +232,11 @@ test("portable native selectors cover immutable evidence policy and the delivery
     "composition::production::delivery_evidence::tests::",
     "domain::planning::delivery_evidence::",
     "application::service::task_delivery_evidence::tests::",
-    "composition::kernel_host::simulation::issue_decision::human_confirmation::autonomy::",
+    "kernel::kernel_host::simulation::issue_decision::human_confirmation::autonomy::",
     "sqlite_issue_automation_store::autonomy::tests::",
     "application::service::issue_coordinator::tests::auto_delivery::",
     "application::service::issue_coordinator::tests::autonomy::",
-    "adapter::inbound::kernel_protocol::issue_autonomy::",
+    "kernel_protocol::issue_autonomy::",
     "sqlite_planning_authority_adapter::work_orders::tests::permits::delivery_review::auto_delivery::",
     "sqlite_planning_authority_adapter::work_orders::tests::permits::delivery_evidence::",
     "application::service::parallel_mode::tests::distributor::evidence_gate::",
@@ -290,9 +301,9 @@ test("portable native selectors cover binding pause without rerunning inherited 
     "application::service::issue_intervention::tests::issue_intervention_reserves_internal_autonomy_and_binding_pause_command_ids",
     "sqlite_planning_authority_adapter::work_orders::tests::permits::action::",
     "adapter::outbound::issue_assessment_model::tests::denied_actual_dispatch_never_falls_back_to_an_unguarded_backend",
-    "adapter::inbound::kernel_protocol::issue_binding_pause::",
-    "composition::native_client_runtime::tests::binding_pause::",
-    "composition::kernel_host::simulation::issue_decision::human_confirmation::binding_pause::",
+    "kernel_protocol::issue_binding_pause::",
+    "kernel::native_client_runtime::tests::binding_pause::",
+    "kernel::kernel_host::simulation::issue_decision::human_confirmation::binding_pause::",
     "kernel_events::tests::binding_pause_receipt_deduplicates_after_retention_and_rejects_changed_payload",
   ]) {
     for (const [platform, filters] of selectors) {
@@ -352,7 +363,7 @@ test("portable native selectors cover Jira and inherited credential fences exact
     "application::service::issue_coordinator::tests::jira::",
     "application::service::issue_feedback::tests::jira::",
     "adapter::outbound::db::sqlite_issue_automation_store::feedback::tests::jira::",
-    "adapter::inbound::kernel_protocol::issue_automation::triage::tests::",
+    "kernel_protocol::issue_automation::triage::tests::",
     "application::port::outbound::planning_work_order_repository_port::tests::jira_",
     "application::service::parallel_mode::tests::pool::lease::malformed_jira_branch_keys_",
     "application::service::parallel_mode::distributor::delivery::github::tests::jira_pr_metadata_",

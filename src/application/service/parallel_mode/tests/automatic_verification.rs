@@ -16,7 +16,7 @@ use crate::application::port::outbound::task_verification_runner_port::{
     PreparedTaskVerification, TaskVerificationPrepareRequest, TaskVerificationRunOutcome,
     TaskVerificationRunnerPort,
 };
-use crate::application::service::parallel_mode::resolve_workspace_head_sha;
+use crate::application::service::parallel_mode::pool::resolve_workspace_head_sha;
 use crate::application::service::parallel_mode::turn::ParallelModeTurnService;
 use crate::application::service::planning::PlanningServices;
 use crate::application::service::task_verification::{
@@ -217,6 +217,36 @@ impl Fixture {
         fs::read(self.repo.session_detail_path(&self.lease.session_key())).ok()
     }
 
+    pub(crate) fn assert_interrupted_work_is_archived(&self) {
+        let workspace = self.workspace();
+        let before = SqlitePlanningAuthorityAdapter::load_runtime_projections(&workspace).unwrap();
+        let detail = before
+            .session_details
+            .iter()
+            .find(|detail| detail.session_key == self.lease.session_key())
+            .unwrap();
+        assert!(detail.official_completion_interrupted(), "{detail:?}");
+        assert!(before.distributor_queue_records.is_empty());
+
+        reconcile_pool_board(
+            self.authority.as_ref(),
+            &test_parallel_runtime(),
+            &workspace,
+        );
+
+        let after = SqlitePlanningAuthorityAdapter::load_runtime_projections(&workspace).unwrap();
+        assert!(!after.slot_leases.contains_key(&self.lease.slot_id));
+        let archive = self.repo.pool_root().join(format!(
+            ".interrupted-{}-{}",
+            self.lease.slot_id,
+            crate::domain::parallel_mode::stable_short_hash(&self.lease.session_key())
+        ));
+        assert_eq!(
+            fs::read_to_string(archive.join("feature.txt")).unwrap(),
+            "changed\n"
+        );
+    }
+
     pub(crate) fn assert_waiting_session(&self) {
         let tasks = self
             .authority
@@ -333,6 +363,7 @@ impl PlanningWorkerPort for ReceiptCheckingWorker {
 pub(crate) struct FakeRunner {
     pub runs: Arc<AtomicUsize>,
     pub exit_code: AtomicI32,
+    pub before_bind: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 struct Prepared {
@@ -354,6 +385,9 @@ impl TaskVerificationRunnerPort for FakeRunner {
             request.source.worktree_clean,
             "host commit precedes verification"
         );
+        if let Some(before_bind) = self.before_bind.lock().unwrap().take() {
+            before_bind();
+        }
         Ok(Box::new(Prepared {
             manifest: TaskVerificationExecutionManifest {
                 recipe: request.recipe,
@@ -462,6 +496,49 @@ fn seed_task(workspace: &str, authority: &SqlitePlanningAuthorityAdapter) {
             },
         )
         .unwrap();
+}
+
+#[test]
+fn automatic_verification_waits_while_other_work_holds_the_pool_lock() {
+    let fixture = Fixture::new("automatic-busy-pool");
+    let workspace = fixture.workspace();
+    let hold_pool_lock = move || {
+        let workspace = workspace.clone();
+        let (locked, is_locked) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _lock = acquire_pool_mutation_lock(
+                &SqlitePlanningAuthorityAdapter::new(),
+                &test_parallel_runtime(),
+                &workspace,
+            )
+            .unwrap();
+            locked.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+        });
+        is_locked.recv().unwrap();
+    };
+    let turn = fixture.turn_service();
+    let workspace = fixture.workspace();
+    let captured = fixture.captured.clone();
+    let completion = std::thread::spawn(move || {
+        let continuation = turn.automatic_completion_continuation(&workspace, None, None);
+        turn.prepare_automatic_verification_for_official_completion(
+            &workspace,
+            &captured,
+            "automatic-busy-pool-turn",
+            continuation,
+        )
+    });
+    let job = fixture.take_job();
+    // The lock is busy before the source check and again before the bind.
+    hold_pool_lock();
+    *fixture.runner.before_bind.lock().unwrap() = Some(Box::new(hold_pool_lock));
+    job();
+    assert!(fixture.host.poll(Instant::now() + Duration::from_secs(2)));
+    fixture.join(completion).unwrap();
+
+    assert!(fixture.receipt().unwrap().passed());
+    assert_eq!(fixture.runner.runs.load(Ordering::SeqCst), 1);
 }
 
 #[test]

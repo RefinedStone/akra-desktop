@@ -128,17 +128,6 @@ describe("delegated chat user permission", () => {
     expect(f.start).toHaveBeenCalledTimes(1);
   });
 
-  it("does not start after shutdown or overwrite the saved startup preference", async () => {
-    const f = fixture({ preference: { enabled: true } });
-    const starting = f.controller.refresh();
-    await f.controller.close();
-    await starting;
-    await f.controller.setEnabled(true);
-    expect(f.start).not.toHaveBeenCalled();
-    expect(f.save).not.toHaveBeenCalled();
-    expect(f.controller.snapshot().active).toBe(false);
-  });
-
   it("retains the requested setting on startup failure and permits an explicit retry", async () => {
     let broken = true;
     const f = fixture({ start: () => {

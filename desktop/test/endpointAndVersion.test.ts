@@ -9,7 +9,7 @@ import {
   resolveGatewayExecutable,
 } from "../src/main/gatewayEndpoint";
 import { nextReconnectDelay } from "../src/main/gatewayConnection";
-import { checkCodexVersion } from "../src/renderer/session/codexVersion";
+import { checkCodexVersion, codexVersionNote } from "../src/renderer/session/codexVersion";
 
 describe("gateway endpoint", () => {
   it("uses AKRA_HOME/run/gateway.sock on unix", async () => {
@@ -94,5 +94,10 @@ describe("codex version check", () => {
       gateway: "0.166.0-alpha.6",
     });
     expect(checkCodexVersion("codex-cli 0.159.0", null).matches).toBe(false);
+  });
+  it("tells a person about a different version only when both are known", () => {
+    const note = (gateway: string | null) => codexVersionNote(checkCodexVersion("codex-cli 0.159.0", gateway));
+    expect(note("codex-cli 0.166.0")).toContain("Codex 0.159.0 에 맞춰 만들었습니다. 지금 쓰는 Codex 는 0.166.0 입니다.");
+    expect([note("codex-cli 0.159.0"), note(null), codexVersionNote(null)]).toEqual([null, null, null]);
   });
 });

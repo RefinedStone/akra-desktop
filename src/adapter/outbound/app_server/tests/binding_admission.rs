@@ -1,12 +1,19 @@
-use super::*;
+use crate::adapter::outbound::app_server::test_support::*;
 use crate::application::port::agent_action::AgentActionGuard;
-use crate::application::port::outbound::parallel_agent_worker_port::ParallelAgentWorkerStartAuthorization;
+use crate::application::port::conversation_stream::conversation_stream_channel;
+use crate::application::port::outbound::parallel_agent_worker_port::{
+    ParallelAgentWorkerPort, ParallelAgentWorkerResumeRequest,
+    ParallelAgentWorkerStartAuthorization, ParallelAgentWorkerStreamRequest,
+};
 use crate::application::service::issue_binding_admission::{
     IssueBindingActionGuard, IssueBindingAdmission,
 };
 use crate::domain::issue_automation::{
     IssueAutomationBindingId, binding_pause::IssueBindingPauseState,
 };
+use crate::domain::turn_terminal::ConversationTurnTerminalReceipt;
+use anyhow::Result;
+use std::sync::Arc;
 
 fn state(
     binding: &IssueAutomationBindingId,
@@ -98,6 +105,7 @@ fn run_new(
     let (sender, _receiver) = conversation_stream_channel();
     test_adapter_with_fake(fake).run_authorized_isolated_new_thread_stream(
         ParallelAgentWorkerStreamRequest {
+            engine: Default::default(),
             cwd: "/repo",
             evidence_incoming_root: None,
             prompt: "accepted work",
@@ -129,6 +137,7 @@ fn pause_after_new_or_resume_preparation_prevents_the_actual_turn_start() {
                     evidence_incoming_root: None,
                     thread_id: "waiting-thread",
                     prompt: "accepted answer",
+                    developer_instructions: "",
                     service_name: "pause-fixture",
                 },
                 sender,

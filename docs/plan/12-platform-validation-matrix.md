@@ -1,5 +1,7 @@
 # Platform Validation Matrix
 
+상태: **완료**. 현재 검증 계약이다.
+
 [한국어](../ko/reference/validation.md)
 
 Use this matrix when a change affects raw mode, alternate-screen restore, prompt editing,

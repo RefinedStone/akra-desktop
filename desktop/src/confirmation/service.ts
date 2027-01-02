@@ -3,15 +3,14 @@ import type { IssueConfirmationResponse } from "../shared/issueConfirmation";
 import { isRecord, type ConfirmationRpc } from "./connection";
 import type { ConfirmationHelper } from "./transport";
 
-import type { ConfirmationDisplay } from "../shared/issueConfirmationProcess";
+import type { SentConfirmation } from "../shared/issueConfirmationProcess";
 import { SerialQueue } from "../shared/serialQueue";
-export type { ConfirmationDisplay } from "../shared/issueConfirmationProcess";
 export { SerialQueue as IssueConfirmationQueue } from "../shared/serialQueue";
 
 export interface IssueConfirmationDependencies {
   rpc(onClosed: () => void): ConfirmationRpc;
   helper(onClosed: () => void): ConfirmationHelper;
-  confirm(display: ConfirmationDisplay, signal: AbortSignal): Promise<boolean>;
+  confirm(display: SentConfirmation, signal: AbortSignal): Promise<boolean>;
   ownerAlive(): boolean;
   beforeSubmit(signal: AbortSignal): Promise<boolean>;
 }
@@ -134,13 +133,15 @@ export class IssueConfirmationService {
 
 const BINDING_FIELDS = ["registration_id", "connection_id", "attachment_id", "client_id", "workspace"] as const;
 
-function preparedConfirmation(value: unknown, binding: Record<string, unknown>, key: string | null | undefined): { intent: unknown; display: ConfirmationDisplay } {
+function preparedConfirmation(value: unknown, binding: Record<string, unknown>, key: string | null | undefined): { intent: unknown; display: SentConfirmation } {
   if (!isRecord(value) || !isRecord(value.intent) || !isRecord(value.intent.binding) || !isRecord(value.display) || value.intent.key !== key) throw failure();
   const intentBinding = value.intent.binding;
   if (!BINDING_FIELDS.every((field) => intentBinding[field] === binding[field])) throw failure();
   const display = value.display;
   if (!boundedText(display.message, 8_192) || !boundedText(display.detail, 32_768, true) || !boundedText(display.confirm_label, 256)) throw failure();
-  return { intent: value.intent, display: { message: display.message, detail: display.detail, confirm_label: display.confirm_label } };
+  return { intent: value.intent, display: {
+    message: display.message, detail: display.detail, confirm_label: display.confirm_label, ...(display.text == null ? {} : { text: display.text }),
+  } };
 }
 
 function commandResponse(value: unknown): CommandResponse {
@@ -259,5 +260,6 @@ function containsSecret(value: unknown, secrets: readonly string[]): boolean {
 }
 
 function failure(): Error {
+  // 번역 안 함: 확인 프로세스 밖으로 나가지 않는 오류이다
   return new Error("확인 요청을 완료하지 못했습니다. 상태를 다시 읽고 시도해 주세요.");
 }

@@ -1,6 +1,6 @@
 # 28. 이슈 자동화 (issue automation)
 
-상태: **Proposed**. 현재 제품 동작을 설명하지 않는다. 세부 계약은 조각마다 다시 정한다. 구현 PR의 조각별 상태는 §17에 기록한다. · 기준일: 2026-11-20 (Asia/Seoul) ·
+상태: **부분 구현**. 조회 `issue_automation`, `issues`, `issue` 가 있다 (IA1). 현재 제품 동작을 설명하지 않는다. 세부 계약은 조각마다 다시 정한다. 구현 PR의 조각별 상태는 §17에 기록한다. · 기준일: 2026-11-20 (Asia/Seoul) ·
 기준 커밋: `d1ee3ad0` (`origin/prerelease`) ·
 관련: [plan 17 Akra Desktop](17-akra-desktop/README.md), [plan 18 kernel](18-akra-kernel-architecture.md),
 [plan 19 kernel 성질 목표](19-akra-kernel-quality-goals.md), [plan 20 관찰-제안](20-akra-observe-and-offer.md),

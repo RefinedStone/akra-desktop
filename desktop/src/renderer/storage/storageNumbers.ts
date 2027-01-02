@@ -1,13 +1,11 @@
-import type { StorageNode, StorageRatio } from "./storageTypes";
+import { t } from "../../shared/i18n";
+import { nodeName, type StorageNode, type StorageRatio } from "./storageTypes";
 export function bytes(value: string): bigint {
-  if (!/^(0|[1-9][0-9]*)$/.test(value)) throw new Error("용량 값의 형식이 맞지 않습니다.");
+  if (!/^(0|[1-9][0-9]*)$/.test(value)) throw new Error(t("storage.sizeFormat"));
   return BigInt(value);
 }
-export function compareBytes(left: string, right: string): number {
-  const a = bytes(left), b = bytes(right); return a < b ? -1 : a > b ? 1 : 0;
-}
 export function formatBytes(value: string | null): string {
-  if (value === null) return "미확인";
+  if (value === null) return t("common.unknown");
   const amount = bytes(value);
   const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
   let divisor = 1n, index = 0;
@@ -16,15 +14,15 @@ export function formatBytes(value: string | null): string {
   const tenths = (amount * 10n + divisor / 2n) / divisor;
   return `${tenths / 10n}.${tenths % 10n} ${units[index]}`;
 }
-export function ratioTenths(ratio: StorageRatio): bigint | null {
+function ratioTenths(ratio: StorageRatio): bigint | null {
   if (ratio.numerator_bytes === null || ratio.denominator_bytes === null) return null;
   const denominator = bytes(ratio.denominator_bytes);
   return denominator === 0n ? null : (bytes(ratio.numerator_bytes) * 1000n + denominator / 2n) / denominator;
 }
 export function formatRatio(ratio: StorageRatio): string {
   const tenths = ratioTenths(ratio);
-  if (tenths === null) return ratio.reason === "root" ? "— 보기의 루트" : ratio.reason === "zero_denominator" ? "— 부모가 0 B" : "— 비율 미확인";
-  return `${tenths / 10n}.${tenths % 10n}%${ratio.provisional ? " · 잠정" : ""}`;
+  if (tenths === null) return ratio.reason === "root" ? t("storage.topFolder") : ratio.reason === "zero_denominator" ? t("storage.parentZero") : t("storage.ratioUnknown");
+  return `${tenths / 10n}.${tenths % 10n}%${ratio.provisional ? ` · ${t("storage.provisional")}` : ""}`;
 }
 export function ratioWidth(ratio: StorageRatio): number | null {
   const tenths = ratioTenths(ratio);
@@ -35,10 +33,10 @@ export interface TreemapTile { id: string | null; name: string; amount: string; 
 export function treemapTiles(parent: StorageNode, children: readonly StorageNode[]): TreemapTile[] {
   const total = bytes(parent.known_allocated_bytes);
   if (total === 0n || parent.state === "pending") return [];
-  const weighted = children.map(node => ({ id: node.id as string | null, name: node.name, amount: bytes(node.known_allocated_bytes) })).filter(node => node.amount > 0n);
+  const weighted = children.map(node => ({ id: node.id as string | null, name: nodeName(node), amount: bytes(node.known_allocated_bytes) })).filter(node => node.amount > 0n);
   const shown = weighted.reduce((sum, node) => sum + node.amount, 0n);
-  if (shown > total) throw new Error("자식 용량이 현재 부모 스냅숏과 맞지 않습니다.");
-  if (shown < total) weighted.push({ id: null, name: "나머지 확인량", amount: total - shown });
+  if (shown > total) throw new Error(t("storage.childMismatch"));
+  if (shown < total) weighted.push({ id: null, name: t("storage.remainder"), amount: total - shown });
   const output: TreemapTile[] = [];
   function layout(nodes: typeof weighted, x: number, y: number, width: number, height: number) {
     if (!nodes.length) return;

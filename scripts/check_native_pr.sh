@@ -36,7 +36,7 @@ run_step() {
   "$@"
 }
 
-run_step "TUI layering" bash scripts/check_tui_layering.sh
+run_step "Terminal CLI entry points" cargo test --locked --test cli_terminal_entry --all-features
 run_step "Headless kernel boundaries" cargo test --locked --test kernel_headless_boundaries --all-features
 run_step "Node surfaces" bash scripts/check_node_surfaces.sh
 run_step "Crate boundaries" node scripts/check_crate_boundaries.mjs

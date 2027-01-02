@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use futures_util::stream::SplitSink;
+use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -18,6 +18,7 @@ use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 
+use super::change_notices::ChangeNotices;
 use super::chats::{CHATS_METHOD_PREFIX, spawn_request as spawn_chats_request};
 use super::context::{
     CONTEXT_METHOD_PREFIX, remote_host_response as remote_context_response,
@@ -33,17 +34,22 @@ use super::mcp::{
     GatewayMcpHub, MCP_METHOD_PREFIX, MCP_WRITE_APPROVAL_SUBSCRIBE,
     spawn_request as spawn_mcp_request,
 };
+use super::project_context;
 use super::provider_credentials::{self, ProviderSession as CredentialSession};
 use super::recorder::{GatewayRecorder, RecordDirection, SessionRecording};
-use super::resource_version::{self, ProviderSession};
 use super::router::{
     ClientTextRoute, refuse_kernel_on_remote_host, respond_to_akra_request, route_client_text,
 };
-use crate::adapter::inbound::kernel_protocol::{is_confirmation_frame, is_confirmation_method};
+use crate::application::port::inbound::akra_work_host_port::{
+    AkraWorkHostPort, WORK_CHANGED_NOTIFICATION,
+};
 use crate::application::port::inbound::git_graph_port::GitGraphPort;
 use crate::application::port::inbound::git_operation_port::GitOperationPort;
 use crate::application::port::inbound::issue_draft_port::IssueDraftPort;
 use crate::application::port::inbound::issue_handoff_port::IssueHandoffPort;
+use crate::application::port::inbound::project_context_port::{
+    PROJECT_CHANGED_NOTIFICATION, ProjectContextPort,
+};
 use crate::application::port::inbound::turn_activity_port::TurnActivityPort;
 use crate::application::port::inbound::work_context_port::WorkContextPort;
 use crate::application::port::outbound::chats_port::ChatsPort;
@@ -52,22 +58,25 @@ use crate::application::port::outbound::gateway_upstream_port::{
     GatewayUpstreamPort, GatewayUpstreamReadiness, GatewayUpstreamStream,
 };
 use crate::composition::repository_kernel::RepositoryKernelRegistry;
+use crate::kernel_protocol::{is_confirmation_frame, is_confirmation_method};
 
 /// proxy 는 바이트만 전달하므로 호스트 이름은 의미가 없다. app-server 의 WebSocket 경로이다.
 const UPSTREAM_WEBSOCKET_URL: &str = "ws://localhost/rpc";
 const CLIENT_OUTBOX_CAPACITY: usize = 256;
 const CONTROL_PATH: &str = "/host/akra-control";
 const INITIAL_UPSTREAM_WAIT: Duration = Duration::from_secs(30);
+/// 접속한 클라이언트가 WebSocket 요청을 끝낼 때까지 기다리는 시간이다.
+const CLIENT_HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 type AuxiliaryService = Arc<
     dyn crate::application::port::inbound::conversation_auxiliary_port::ConversationAuxiliaryPort,
 >;
-const CLIENT_CLOSE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+pub(super) const CLIENT_CLOSE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 /// `thread/resume` 응답은 긴 스레드의 모든 아이템(명령 출력 포함)을 담아 tungstenite 기본 한도(메시지 64 MiB,
 /// 프레임 16 MiB)를 넘을 수 있다. 넘으면 읽기가 오류로 끝나 세션이 닫힌다.
 /// shortcut: 고정 상한 256 MiB, 이보다 큰 스레드가 나오면 페이지 단위 읽기(excludeTurns, thread/items/list)로 바꾼다.
 const MAX_WEBSOCKET_MESSAGE_BYTES: usize = 256 << 20;
 
-pub(super) fn websocket_config() -> WebSocketConfig {
+pub(in crate::adapter::inbound) fn websocket_config() -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(MAX_WEBSOCKET_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_WEBSOCKET_MESSAGE_BYTES))
@@ -81,13 +90,15 @@ pub(super) struct GatewayServices {
     pub(super) stop: Option<mpsc::Sender<tokio::sync::oneshot::Sender<bool>>>,
     pub(super) auxiliary: Option<AuxiliaryService>,
     pub(super) configured_auxiliary: Option<Arc<OnceLock<Option<AuxiliaryService>>>>,
-    pub(super) delegations: Arc<super::delegation::Delegations>,
+    pub(super) delegations: super::delegation::DelegationRoute,
+    pub(super) engine_settings: Option<Arc<dyn crate::application::port::inbound::akra_work_host_port::EngineSettingsHostPort>>,
+    /// 목표 호스트이다 (#3927). 그 host 의 접속이 보낸 `goal/*` 에만 답한다.
+    pub(super) goals: Option<super::goals::GoalRoute>,
     pub(super) web_conversation: Option<Arc<dyn crate::application::port::inbound::web_conversation_port::WebConversationPort>>,
     pub(super) providers: Option<crate::composition::provider_credentials::ProviderServices>,
     pub(super) mcp_hub: Option<Arc<GatewayMcpHub>>,
     pub(super) work_context: Option<Arc<dyn WorkContextPort>>,
-    pub(super) resource_versions:
-        Option<Arc<dyn crate::application::port::inbound::resource_version_provider_port::ResourceVersionProviderPort>>,
+    pub(super) project_context: Option<Arc<dyn ProjectContextPort>>,
     /// 커밋 그래프이다 (plan 27). 이 기기의 저장소를 읽으므로 `local` 접속에만 답한다.
     pub(super) git_graph: Option<Arc<dyn GitGraphPort>>,
     /// git 작업 엔진이다 (plan 27 G3). `git_graph` 와 같은 `akra/git/*` 에서 답한다. `local` 접속에만 답한다.
@@ -101,6 +112,8 @@ pub(super) struct GatewayServices {
     pub(super) issue_drafts: Option<Arc<dyn IssueDraftPort>>,
     /// dots 가 켜졌을 때만 있다 (D-19). 없으면 `akra/dots/*` 는 모르는 method 이다.
     pub(super) dots: Option<Arc<dyn DotsPort>>,
+    /// Akra 대화 장부와 dot 던지기이다. dots cloud 와 같은 조건으로 호스트를 켠다.
+    pub(super) akra_work: Option<Arc<dyn AkraWorkHostPort>>,
     /// ChatGPT 개인 대화 조회이다. dots 와 같은 조건으로 켜진다 (D-19, plan 25). 없으면 `akra/chats/*` 는 모르는 method 이다.
     pub(super) chats: Option<Arc<dyn ChatsPort>>,
 }
@@ -150,6 +163,35 @@ enum SessionEnd {
     UpstreamRestarted,
 }
 
+/// 요청을 보내지 않는 접속도 세션 하나로 센다. 제한이 없으면 Gateway 가 끝나지 못한다.
+pub(super) async fn accept_client<S>(
+    client: S,
+    wait: Duration,
+) -> Result<(WebSocketStream<S>, String)>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut request_path = String::new();
+    // 오류 타입은 tungstenite 의 `Callback` 이 정한다. 이 콜백은 오류를 만들지 않는다.
+    #[allow(clippy::result_large_err)]
+    let read_path = |request: &Request, response: Response| {
+        request_path = request.uri().path().to_string();
+        Ok(response)
+    };
+    let websocket = tokio::time::timeout(
+        wait,
+        tokio_tungstenite::accept_hdr_async_with_config(
+            client,
+            read_path,
+            Some(websocket_config()),
+        ),
+    )
+    .await
+    .context("client WebSocket handshake timed out")?
+    .context("client WebSocket handshake failed")?;
+    Ok((websocket, request_path))
+}
+
 pub(super) async fn run_session<S>(
     client: S,
     hosts: GatewayHosts,
@@ -160,20 +202,7 @@ pub(super) async fn run_session<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let mut request_path = String::new();
-    // 오류 타입은 tungstenite 의 `Callback` 이 정한다. 이 콜백은 오류를 만들지 않는다.
-    #[allow(clippy::result_large_err)]
-    let read_path = |request: &Request, response: Response| {
-        request_path = request.uri().path().to_string();
-        Ok(response)
-    };
-    let client_websocket = tokio_tungstenite::accept_hdr_async_with_config(
-        client,
-        read_path,
-        Some(websocket_config()),
-    )
-    .await
-    .context("client WebSocket handshake failed")?;
+    let (client_websocket, request_path) = accept_client(client, CLIENT_HANDSHAKE_WAIT).await?;
     if request_path == crate::gateway_endpoint::STOP_PATH {
         return super::lifecycle::stop_request(client_websocket, services.stop).await;
     }
@@ -183,9 +212,8 @@ where
     let (mut client_sink, mut client_stream) = client_websocket.split();
     let host_id = host_id_from_path(&request_path);
     let Some(upstream) = hosts.find(host_id) else {
-        let _ = client_sink
-            .send(close_message(CloseCode::Policy, "unknown gateway host"))
-            .await;
+        let message = close_message(CloseCode::Policy, "unknown gateway host");
+        close_client(&mut client_sink, &mut client_stream, message).await;
         return Ok(());
     };
     let is_local = host_id == LOCAL_HOST_ID;
@@ -213,12 +241,9 @@ where
     let upstream_websocket = match open_upstream(upstream.as_ref()).await {
         Ok(websocket) => websocket,
         Err(error) => {
-            let _ = client_sink
-                .send(close_message(
-                    CloseCode::Again,
-                    "codex app-server upstream is unavailable",
-                ))
-                .await;
+            let message =
+                close_message(CloseCode::Again, "codex app-server upstream is unavailable");
+            close_client(&mut client_sink, &mut client_stream, message).await;
             return Err(error);
         }
     };
@@ -239,6 +264,15 @@ where
     }
     // 클라이언트로 가는 메시지는 upstream 응답과 `akra/*` 응답 두 곳에서 오므로 쓰기 작업 하나로 모은다.
     let (outbox, writer) = start_client_writer(client_sink);
+    let notices = change_notices(&services, is_local, &outbox);
+    // Lives as long as this connection. The outbox can stay open longer, for the flush.
+    let connection = Arc::new(());
+    let goals = services
+        .goals
+        .clone()
+        .filter(|(goal_host, _)| goal_host == host_id)
+        .map(|(_, goals)| goals);
+    let goal_changes = goals.as_ref().map(|goals| goals.changes());
     // 커널 요청은 따로 처리한다. 읽기 고리는 커널을 기다리지 않고 app-server 메시지를 계속 전달한다.
     let kernel_requests = is_local.then(|| {
         KernelRequests::start(
@@ -252,7 +286,8 @@ where
         .as_ref()
         .map(KernelRequests::conversation_context);
     let turn_context = Arc::new(super::turn_context::TurnContext::default());
-    let delegation_driver = is_local.then(|| services.delegations.connection(outbox.clone()));
+    let delegation_driver =
+        is_local.then(|| services.delegations.desktop.connection(outbox.clone()));
     // 이 기기의 git 작업만 이 기록을 읽는다. 접속이 끝나면 관찰자가 이 접속의 기록을 지운다.
     let turn_activity = services
         .turn_activity
@@ -261,15 +296,6 @@ where
         .map(|registry| {
             super::turn_activity::TurnActivityTracker::new(registry.clone().observe_connection())
         });
-    let provider_session = if is_local {
-        services
-            .resource_versions
-            .as_ref()
-            .map(|service| ProviderSession::start(service.clone(), outbox.clone()))
-            .transpose()?
-    } else {
-        None
-    };
 
     let credential_session = services
         .providers
@@ -318,6 +344,13 @@ where
                         }
                         continue;
                     }
+                    if project_context::malformed_frame(&text) {
+                        let error = control_error(Value::Null, -32600, "invalid project request");
+                        if outbox.send(Message::text(error)).await.is_err() {
+                            return SessionEnd::ClientClosed;
+                        }
+                        continue;
+                    }
                     match route_client_text(text.as_str()) {
                         ClientTextRoute::Forward => {
                             if let Some((id, response)) = super::delegation::response(text.as_str())
@@ -338,10 +371,9 @@ where
                                 }
                                 continue;
                             }
-                            if let Some(id) = resource_version::response_id(text.as_str()) {
-                                if let Some(provider) = &provider_session {
-                                    provider.answer(&id, text.as_str());
-                                }
+                            if goals.as_ref().is_some_and(|goals| {
+                                super::goals::accept(goals, text.as_str(), &outbox)
+                            }) {
                                 continue;
                             }
                             let (text, approved_context) = match turn_context
@@ -387,6 +419,18 @@ where
                             }
                         }
                         ClientTextRoute::AkraRequest { id, method } => {
+                            // 요청과 답에 대화 본문이 있다. 미지원이나 거절도 양쪽 녹화보다 먼저 처리한다.
+                            if method.starts_with(project_context::PREFIX) {
+                                project_context::spawn_request(
+                                    services.project_context.clone(),
+                                    is_local,
+                                    id,
+                                    method,
+                                    text,
+                                    outbox.clone(),
+                                );
+                                continue;
+                            }
                             if method == super::turn_context::PROPOSE {
                                 let revision = turn_context.invalidate_preview();
                                 if context_previews.is_empty() {
@@ -436,13 +480,6 @@ where
                                 use crate::application::port::inbound::conversation_auxiliary_port::MAX_FRAME_BYTES;
                                 let reply = if !is_local {
                                     Some(provider_credentials::unavailable_response(id.clone()))
-                                } else if method == "akra/auxiliary/capabilities" {
-                                    let capabilities = services
-                                        .auxiliary
-                                        .as_ref()
-                                        .map(|service| service.capabilities())
-                                        .unwrap_or_default();
-                                    Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":capabilities}).to_string())
                                 } else if method == "akra/auxiliary/usage" {
                                     let valid =
                                         text.len() <= MAX_FRAME_BYTES
@@ -619,9 +656,9 @@ where
                             let sensitive_provider =
                                 provider_credentials::is_provider_method(&method);
                             // 초안과 결정 답의 note에는 가리기 전의 로컬 글이 있다. 녹화에 남기지 않는다.
-                            if !crate::adapter::inbound::kernel_protocol::is_extension_request(
-                                &method,
-                            ) && !is_issue_draft_method(&method)
+                            if !crate::kernel_protocol::is_extension_request(&method)
+                                && !is_issue_draft_method(&method)
+                                && !super::akra_work::is_method(&method)
                                 && !is_sensitive_issue_command(&method, text.as_str())
                                 && !sensitive_confirmation
                                 && !sensitive_provider
@@ -689,14 +726,23 @@ where
                                     outbox.clone(),
                                 );
                                 None
+                            } else if super::engine_settings::is_method(&method) {
+                                match services.engine_settings.as_ref().filter(|_| is_local) {
+                                    Some(settings) => {
+                                        super::engine_settings::spawn_request(
+                                            settings.clone(),
+                                            id,
+                                            method,
+                                            text.as_str().into(),
+                                            outbox.clone(),
+                                        );
+                                        None
+                                    }
+                                    None => Some(refuse_kernel_on_remote_host(id, &method)),
+                                }
                             } else if method.starts_with(super::delegation::PREFIX) {
                                 Some(match &delegation_driver {
                                     Some(driver) => driver.request(id, &method),
-                                    None => refuse_kernel_on_remote_host(id, &method),
-                                })
-                            } else if method.starts_with(resource_version::METHOD_PREFIX) {
-                                Some(match &provider_session {
-                                    Some(provider) => provider.request(id, &method, text.as_str()),
                                     None => refuse_kernel_on_remote_host(id, &method),
                                 })
                             } else if method.starts_with(KERNEL_METHOD_PREFIX) {
@@ -708,6 +754,19 @@ where
                                 }
                             } else if !is_local && method.starts_with(CONTEXT_METHOD_PREFIX) {
                                 Some(remote_context_response(id, &method))
+                            } else if let Some(work) = services
+                                .akra_work
+                                .as_ref()
+                                .filter(|_| super::akra_work::is_method(&method))
+                            {
+                                super::akra_work::spawn_request(
+                                    work.clone(),
+                                    id,
+                                    method,
+                                    text.as_str(),
+                                    outbox.clone(),
+                                );
+                                None
                             } else if let Some(response) = dots_for_method.and_then(|dots| {
                                 dot_watches.handle(
                                     dots.as_ref(),
@@ -750,6 +809,7 @@ where
                                     method,
                                     text.as_str().to_string(),
                                     outbox.clone(),
+                                    Arc::downgrade(&connection),
                                     recording.clone(),
                                 );
                                 None
@@ -927,24 +987,54 @@ where
         SessionEnd::UpstreamRestarted
     };
 
+    let announce_goals = async {
+        if let Some(changes) = goal_changes {
+            super::goals::announce(changes, &outbox).await;
+        }
+        std::future::pending().await
+    };
+
     let end = tokio::select! {
         end = client_to_upstream => end,
         end = upstream_to_client => end,
         end = upstream_restarted => end,
+        end = announce_goals => end,
     };
+    drop(connection);
     if let Some(context) = &storage_conversation {
         context.invalidate();
     }
-    drop(provider_session);
     drop(credential_session);
     drop(delegation_driver);
     // Kernel workers can hold additional outbox senders; stop them before flushing.
     if let Some(kernel_requests) = kernel_requests {
         kernel_requests.stop().await;
     }
+    drop(notices);
     finish_client_writer(end, outbox, writer).await;
     tracing::debug!(?end, "gateway session ended");
     Ok(())
+}
+
+/// 프로젝트 맥락은 로컬 접속만 묻고 듣는다.
+fn change_notices(
+    services: &GatewayServices,
+    is_local: bool,
+    outbox: &mpsc::Sender<Message>,
+) -> [Option<ChangeNotices>; 2] {
+    let start = |changes, method| ChangeNotices::start(changes, method, outbox.clone());
+    let work = services.akra_work.as_ref();
+    let context = services.project_context.as_ref().filter(|_| is_local);
+    [
+        work.map(|work| {
+            let changes = work.changes().map(|()| json!({}));
+            start(changes.boxed(), WORK_CHANGED_NOTIFICATION)
+        }),
+        context.map(|context| {
+            let changes = context.changes().map(|changed| json!(changed));
+            start(changes.boxed(), PROJECT_CHANGED_NOTIFICATION)
+        }),
+    ]
 }
 
 /// The listener authenticates the local user and isolates the authority profile.
@@ -959,7 +1049,8 @@ where
 {
     let (sink, mut stream) = websocket.split();
     let (outbox, writer) = start_client_writer(sink);
-    let driver = services.delegations.connection(outbox.clone());
+    let notices = change_notices(&services, true, &outbox);
+    let driver = services.delegations.desktop.connection(outbox.clone());
     let kernel = KernelRequests::start(kernels, outbox.clone(), None, services.delegations.clone());
     while let Some(Ok(message)) = stream.next().await {
         let Message::Text(text) = message else {
@@ -968,14 +1059,34 @@ where
             }
             continue;
         };
+        if project_context::malformed_frame(&text) {
+            let error = control_error(Value::Null, -32600, "invalid project request");
+            if outbox.send(Message::text(error)).await.is_err() {
+                break;
+            }
+            continue;
+        }
         let reply = match route_client_text(&text) {
+            ClientTextRoute::AkraRequest { id, method }
+                if method.starts_with(project_context::PREFIX) =>
+            {
+                project_context::spawn_request(
+                    services.project_context.clone(),
+                    true,
+                    id,
+                    method,
+                    text,
+                    outbox.clone(),
+                );
+                None
+            }
             ClientTextRoute::AkraRequest { id, method }
                 if method.starts_with(super::delegation::PREFIX) =>
             {
                 Some(driver.control_request(id, &method, &text))
             }
             ClientTextRoute::AkraRequest { id, method }
-                if method == crate::adapter::web_conversation_protocol::STATUS =>
+                if method == crate::application::port::web_conversation_protocol::STATUS =>
             {
                 let codex = hosts
                     .find(LOCAL_HOST_ID)
@@ -985,7 +1096,7 @@ where
                     Some(GatewayUpstreamReadiness::Ready) => "ready",
                     _ => "unavailable",
                 };
-                let account = if services.delegations.account_id().await.is_some() {
+                let account = if services.delegations.desktop.account_id().await.is_some() {
                     "identity_available"
                 } else {
                     "auth_required"
@@ -1009,7 +1120,8 @@ where
                 )
             }
             ClientTextRoute::AkraRequest { id, method }
-                if method.starts_with(crate::adapter::web_conversation_protocol::PREFIX) =>
+                if method
+                    .starts_with(crate::application::port::web_conversation_protocol::PREFIX) =>
             {
                 let service = services.web_conversation.clone();
                 let request_id = id.clone();
@@ -1027,6 +1139,41 @@ where
                         control_error(id, -32603, "web conversation request failed")
                     }),
                 )
+            }
+            // Passive CLI inspections must not open a Codex connection. Neither
+            // branch permits an attach, arbitrary kernel call or issue mutation.
+            ClientTextRoute::AkraRequest { id, method }
+                if method == crate::kernel_protocol::METHOD_FLEET_ATTENTION =>
+            {
+                kernel.submit(id, method, text.to_string()).err()
+            }
+            ClientTextRoute::AkraRequest { id, method }
+                if method == super::issue::ISSUE_HANDOFF_COPY_METHOD =>
+            {
+                if !super::issue::scoped_handoff(&text).await {
+                    Some(control_error(id, -32602, "expected a scoped issue handoff"))
+                } else if let Some(handoff) = &services.issue_handoff {
+                    spawn_issue_request(
+                        handoff.clone(),
+                        id,
+                        method,
+                        text.to_string(),
+                        outbox.clone(),
+                        None,
+                    );
+                    None
+                } else {
+                    Some(control_error(id, -32601, "issue handoff unavailable"))
+                }
+            }
+            // CLI 의 던지기이다. 호스트가 없으면 아래에서 모르는 method 로 답한다.
+            ClientTextRoute::AkraRequest { id, method }
+                if services.akra_work.is_some() && super::akra_work::is_method(&method) =>
+            {
+                if let Some(work) = services.akra_work.clone() {
+                    super::akra_work::spawn_request(work, id, method, &text, outbox.clone());
+                }
+                None
             }
             ClientTextRoute::AkraRequest { id, method }
                 if driver.owns_registration() && is_driver_callback(&method, &text) =>
@@ -1065,6 +1212,7 @@ where
     }
     drop(driver);
     kernel.stop().await;
+    drop(notices);
     finish_client_writer(SessionEnd::ClientClosed, outbox, writer).await;
     Ok(())
 }
@@ -1162,6 +1310,22 @@ async fn open_upstream(
     Ok(websocket)
 }
 
+/// 닫는 까닭을 클라이언트가 읽게 한다. 요청을 보내는 중인 클라이언트의 연결을 바로 버리면 쓰기가 먼저 실패해서
+/// 닫힘 코드가 1006 으로 보인다 (Windows named pipe).
+async fn close_client<S>(
+    sink: &mut SplitSink<WebSocketStream<S>, Message>,
+    stream: &mut SplitStream<WebSocketStream<S>>,
+    message: Message,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let closed = async {
+        let _ = sink.send(message).await;
+        while let Some(Ok(_)) = stream.next().await {}
+    };
+    let _ = tokio::time::timeout(CLIENT_CLOSE_FLUSH_TIMEOUT, closed).await;
+}
+
 fn close_message(code: CloseCode, reason: &'static str) -> Message {
     Message::Close(Some(CloseFrame {
         code,
@@ -1175,11 +1339,42 @@ mod writer_shutdown_tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
+    use futures_util::{SinkExt, StreamExt};
     use tokio::io::AsyncWriteExt;
     use tokio::sync::{mpsc, oneshot};
+    use tokio_tungstenite::WebSocketStream;
     use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
-    use super::{CLIENT_CLOSE_FLUSH_TIMEOUT, SessionEnd, finish_client_writer};
+    use super::{
+        CLIENT_CLOSE_FLUSH_TIMEOUT, SessionEnd, close_client, close_message, finish_client_writer,
+    };
+
+    #[tokio::test]
+    async fn a_client_that_is_sending_still_reads_why_the_gateway_closes() {
+        let (server, client) = tokio::io::duplex(1024);
+        let server = WebSocketStream::from_raw_socket(server, Role::Server, None).await;
+        let mut client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let (mut sink, mut stream) = server.split();
+        client.send(Message::text("initialize")).await.unwrap();
+        let closing = tokio::spawn(async move {
+            let message = close_message(CloseCode::Again, "unavailable");
+            close_client(&mut sink, &mut stream, message).await;
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            !closing.is_finished(),
+            "the connection stays until the client has read the reason"
+        );
+
+        let Some(Ok(Message::Close(Some(frame)))) = client.next().await else {
+            panic!("the client must receive the close reason")
+        };
+        assert_eq!(frame.code, CloseCode::Again);
+        while client.next().await.is_some() {}
+        closing.await.unwrap();
+    }
 
     struct WriterDropWitness(Arc<AtomicBool>);
 

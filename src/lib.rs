@@ -9,7 +9,7 @@ use anyhow::Context;
 use std::io;
 
 /*
- * adapter는 외부 입출력과 framework 의존성을 담는 가장자리다. CLI/TUI/admin API/Telegram은
+ * adapter는 외부 입출력과 framework 의존성을 담는 가장자리다. CLI/admin API/Telegram은
  * 이쪽에서 request를 application service 호출로 바꾸고, outbound adapter는 app-server, DB,
  * filesystem 같은 실제 boundary를 port 뒤에 둔다.
  */
@@ -25,44 +25,65 @@ pub(crate) mod composition;
  * import하거나 domain/outbound adapter를 대체하지 않는다.
  */
 pub mod core;
-// configuration owns the small, explicitly allow-listed operator settings surface.  Keeping it
-// outside individual adapters prevents each entrypoint from inventing a different precedence
-// rule for the same setting.
-pub mod configuration;
-// diagnostics는 TUI/app-server stdout을 오염시키지 않는 선택적 tracing JSONL 관측 hook이다.
-pub mod diagnostics;
-// domain은 planning/parallel-mode의 상태 전이와 값 객체를 framework 없이 표현하는 가장 안쪽 계층이다.
-pub(crate) mod domain;
-// Gateway 의 로컬 IPC 이름은 listener 와 Rust 클라이언트가 같이 쓴다.
-pub(crate) mod gateway_endpoint;
-// Windows file identity와 owner-only DACL 처리는 trace/planning 같은 private stores가 공유한다.
+// kernel은 저장소 커널의 실행부이다. composition 이 만들고 입구가 좁은 인터페이스로 쓴다 (#3933).
+pub(crate) mod kernel;
+// kernel_protocol은 akra/kernel/* 응용 프로토콜의 직렬화 타입과 core 변환이다 (plan 18 K3). 입구 adapter 와 composition 이 같이
+// 쓰므로 둘보다 아래에 둔다 (#3931).
+pub mod kernel_protocol;
+// configuration, diagnostics, private 파일, subprocess 는 `akra-platform` 에 있다 (plan 50). 이 crate 의 코드는
+// 전과 같은 `crate::` 경로로 부른다.
 #[cfg(windows)]
-pub(crate) mod private_fs;
-// private_directory는 gateway 실행 디렉터리처럼 현재 사용자 전용이어야 하는 디렉터리를 만든다.
-pub(crate) mod private_directory;
-// SQLite 파일과 sidecar의 소유권·identity 경계를 공유한다.
-pub(crate) mod private_sqlite;
-// 저장소와 환경변수에 독립적인 OS 사용자 데이터 경로를 고른다.
-pub(crate) mod private_ipc;
-pub(crate) mod stable_user_data_root;
-// process liveness is shared by durable local leases that must not reclaim a live owner.
-pub(crate) mod process_liveness;
-pub(crate) mod shutdown;
-// git_subprocess는 host-owned Git 명령의 repository/config/environment 격리를 강제한다.
-pub(crate) mod git_execution_guard;
+pub(crate) use akra_platform::private_fs;
+#[cfg(test)]
+pub(crate) use akra_platform::process_liveness;
+#[cfg(not(test))]
+pub(crate) use akra_platform::stable_user_data_root;
+pub use akra_platform::{configuration, diagnostics};
+pub(crate) use akra_platform::{
+    gateway_endpoint, panic_observation, private_directory, private_ipc, private_sqlite, secure_fs,
+    shutdown, subprocess, trusted_executable,
+};
+// domain은 planning/parallel-mode의 상태 전이와 값 객체를 framework 없이 표현하는 가장 안쪽 계층이다.
+pub(crate) use akra_domain::domain;
 pub(crate) mod git_subprocess;
-// panic_observation은 민감 작업 worker의 panic payload만 가리고 일반 panic은 기존 hook으로 위임한다.
-pub(crate) mod panic_observation;
-// subprocess는 외부 CLI 경계의 non-interactive timeout 실행을 모은 crate-private helper다.
-pub(crate) mod subprocess;
-// trusted executable resolution pins host-owned tools before any repository-controlled PATH entry can run.
+pub(crate) mod runtime_roots;
 #[cfg(test)]
 pub(crate) mod test_utils;
-pub(crate) mod trusted_executable;
+
+/// Every executable calls this once, first in its start point. `run` calls it for the `akra` binaries.
+/// A process that skips it cannot open the user's planning authority store, Codex home, or Gateway.
+pub fn install_runtime_roots() -> anyhow::Result<()> {
+    runtime_roots::install(runtime_roots::RuntimeRoots {
+        akra_home: configuration::akra_home_dir,
+        codex_home: || {
+            adapter::outbound::app_server::cloud_upstream::codex_auth_path()?
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .context("Codex home is unknown")
+        },
+        #[cfg(windows)]
+        gateway_profile_id: || Ok(composition::provider_credentials::profile()?.id),
+    })
+}
+
+/// Gateway 데몬의 두 진입점이 설정과 진단을 같은 순서로 준비한다.
+pub fn init_daemon() -> diagnostics::DiagnosticsGuards {
+    let configured = configuration::install_daemon_config();
+    let guards = diagnostics::init_from_env();
+    if let Err(error) = configured {
+        eprintln!("Akra configuration is unreadable: {error:#}");
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "akra_gateway_configuration_unreadable"
+        );
+    }
+    guards
+}
 
 // Embedded Gateway/relay bytes never pass through the operator CLI formatter.
 pub fn run() -> anyhow::Result<i32> {
-    // TUI 의 app-server 연결이 띄우는 relay 자식이다 (plan 18 K6-1). 설정을 읽지 않고 바이트만 나른다.
+    install_runtime_roots()?;
+    // Gateway 내부 명령은 운영자 설정과 CLI 출력 형식을 거치지 않는다.
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
     if first.as_deref()
@@ -72,7 +93,7 @@ pub fn run() -> anyhow::Result<i32> {
         && args.next().is_none()
     {
         configuration::reject_removed_environment_variables()?;
-        let _diagnostics_guards = diagnostics::init_from_env();
+        let _diagnostics_guards = init_daemon();
         tokio::runtime::Runtime::new()?
             .block_on(adapter::inbound::gateway::run_with_args(Vec::new()))?;
         return Ok(0);
@@ -88,6 +109,18 @@ pub fn run() -> anyhow::Result<i32> {
             .into_string()
             .map_err(|_| anyhow::anyhow!("the Gateway relay endpoint is not UTF-8"))?;
         return adapter::outbound::app_server::gateway_relay::run_relay(&endpoint);
+    }
+    // Claude Code runs this hook from the executable that holds the Gateway.
+    if first.as_deref()
+        == Some(std::ffi::OsStr::new(
+            composition::claude_host::PERMISSION_COMMAND,
+        ))
+    {
+        let directory = args
+            .next()
+            .context("the permission request needs a directory")?;
+        composition::claude_host::run_permission_request(std::path::Path::new(&directory))?;
+        return Ok(0);
     }
     let mut format =
         adapter::inbound::cli::output::Format::for_startup(std::env::args_os().skip(1));
@@ -121,14 +154,32 @@ fn run_operator(
             .first()
             .is_some_and(|command| adapter::inbound::cli::is_planning_recovery_command(command))
         || invocation.command_args.first().is_some_and(|command| {
-            command == std::ffi::OsStr::new("describe")
+            // Reject the retired command without initializing a workspace or a Gateway.
+            command == std::ffi::OsStr::new("tui")
+                || command == std::ffi::OsStr::new("describe")
                 || command == std::ffi::OsStr::new("kernel")
                 || command == std::ffi::OsStr::new("evidence")
                 || command == std::ffi::OsStr::new("web")
+                || command == std::ffi::OsStr::new("dots")
                 || command == std::ffi::OsStr::new("gateway")
         })
     {
-        return Ok(format.dispatch(invocation, &mut io::stdout())?.unwrap_or(0));
+        // These commands run without the process configuration, so an override would do nothing.
+        // `kernel inspect` refuses it with its own reason.
+        let words = invocation.command_args.iter();
+        let words = words.filter_map(|word| word.to_str()).collect::<Vec<_>>();
+        if !invocation.overrides.is_empty()
+            && let [
+                command @ ("kernel" | "web" | "dots" | "gateway" | "evidence"),
+                rest @ ..,
+            ] = words.as_slice()
+            && rest.first() != Some(&"inspect")
+        {
+            anyhow::bail!(
+                "-c/--config has no effect on `akra {command}`; set the AKRA_* environment variable of the setting instead"
+            );
+        }
+        return format.dispatch(invocation, &mut io::stdout());
     }
 
     let cwd = std::env::current_dir().context("failed to resolve working directory")?;
@@ -151,10 +202,5 @@ fn run_operator(
             "arg_count": std::env::args_os().count(),
         })
     });
-    // Only the explicit interactive command falls through to the temporary TUI.
-    if let Some(exit_code) = format.dispatch(invocation, &mut io::stdout())? {
-        return Ok(exit_code);
-    }
-    adapter::inbound::tui::app::run()?;
-    Ok(0)
+    format.dispatch(invocation, &mut io::stdout())
 }

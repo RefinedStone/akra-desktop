@@ -1,8 +1,6 @@
 use super::{
-    ConversationPreferencePersistenceRequest, GithubReviewPollingSetupRequest,
-    ManualPromptPreparationIntent, PlanningEditorMutationRequest, PlanningEditorSessionIdentity,
-    PlanningEditorStageTarget, PlanningWorkspaceResetIntent, PostTurnEvaluationCorrelation,
-    PostTurnRouteResolution, QueueMutationIntent, SessionCatalogLoadIntent, ThreadPromptSubmission,
+    ManualPromptPreparationIntent, PlanningWorkspaceResetIntent, PostTurnEvaluationCorrelation,
+    PostTurnRouteResolution, SessionCatalogLoadIntent, ThreadPromptSubmission,
     TurnSubmissionRequest,
 };
 use crate::domain::conversation::{
@@ -58,12 +56,9 @@ pub enum AppCommand {
     /*
      * Noop gives the skeleton a real command path without changing product
      * behavior. Feature slices replace this with domain-specific commands such
-     * as startup/session/conversation orchestration.
+     * as session/conversation orchestration.
      */
     Noop,
-    RunStartupChecks {
-        workspace_directory: String,
-    },
     LoadSessionCatalog(SessionCatalogLoadIntent),
     RenameSession(SessionRenameRequest),
     LoadConversation {
@@ -71,82 +66,34 @@ pub enum AppCommand {
         fallback_workspace_directory: String,
     },
     InvalidateConversationLoad,
-    CreateGatewayConversation,
-    LoadParallelPeekConversation {
-        thread_id: String,
-    },
-    LoadReviewCenter {
-        workspace_directory: String,
-        active_thread_id: Option<String>,
-    },
-    LoadQueueAuthority {
-        workspace_directory: String,
-        active_thread_id: Option<String>,
-    },
-    LoadDirectionsMaintenance {
-        workspace_directory: String,
-    },
     RefreshPlanningRuntime {
         workspace_directory: String,
     },
     ResetPlanningWorkspace(PlanningWorkspaceResetIntent),
-    StageSimplePlanningDraft {
-        workspace_directory: String,
-    },
-    StagePlanningEditor {
-        workspace_directory: String,
-        target: PlanningEditorStageTarget,
-    },
-    MutatePlanningEditor {
-        workspace_directory: String,
-        request: Box<PlanningEditorMutationRequest>,
-    },
-    LoadSimplePlanningEditor {
-        workspace_directory: String,
-        draft_name: String,
-        source_session: PlanningEditorSessionIdentity,
-    },
-    PromoteSimplePlanningDraft {
-        workspace_directory: String,
-        draft_name: String,
-        source_session: PlanningEditorSessionIdentity,
-    },
-    SubmitQueueMutation(Box<QueueMutationIntent>),
     PrepareManualPrompt(Box<ManualPromptPreparationIntent>),
-    CancelManualPromptPreparation,
     SubmitTurn(Box<TurnSubmissionRequest>),
     // thread 를 지정한 프롬프트이다 (plan 18 K3-3b). core 가 준비와 제출을 이어서 한다.
     SubmitThreadPrompt(Box<ThreadPromptSubmission>),
-    // 호스트 전용이다 (plan 18 K3-3b). 병렬 제어부의 병렬 모드 값이 바뀌면 호스트가 알린다. core 는 thread 지정
-    // 프롬프트를 받을 때와 준비가 끝나 제출할 때 이 값을 본다.
-    SetParallelModeEnabled(bool),
     RequestStopAllSessions,
     SteerTurn(ConversationTurnSteerRequest),
     SubmitApprovalDecision {
         request_identity: ConversationApprovalRequestIdentity,
         decision: ConversationApprovalDecision,
     },
-    PersistConversationPreferences(Box<ConversationPreferencePersistenceRequest>),
     SetAutoFollowMaxTurns {
         value: usize,
     },
     PausePostTurnContinuation,
-    SetParallelPostTurnRearm {
-        rearmed: bool,
-    },
     ResolvePostTurnContinuation {
         correlation: PostTurnEvaluationCorrelation,
         resolution: PostTurnRouteResolution,
     },
-    SetupGithubReviewPolling(GithubReviewPollingSetupRequest),
     // 호스트 전용이다 (plan 18 K1-4). core 가 기다리는 완료 턴의 평가를 시작한다. 병렬 값은 병렬 제어부를 가진
     // 호스트만 안다.
     EvaluateCompletedTurn {
         parallel_mode_enabled: bool,
         parallel_automation_epoch_id: Option<u64>,
     },
-    // 클라이언트가 고른 턴 옵션(모델, 추론 수준)이다. 상태 값이다. core 는 자동 후속 턴에 이 값을 쓴다.
-    SetConversationTurnOptions(crate::domain::conversation::ConversationTurnOptions),
     // 호스트 전용이다 (plan 18 K1-5). 평가 경로가 AutoSubmit 이면 호스트가 자동 후속 턴을 core 로 제출한다.
     SubmitAutoFollowTurn(Box<AutoFollowTurnSubmission>),
     // 호스트 전용이다 (plan 19 Q2-3). 원격 준비가 큐에 남긴 프롬프트 하나를 커널이 쉴 때 다시 낸다.

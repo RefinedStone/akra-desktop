@@ -1,23 +1,22 @@
 //! Model-free planning and parallel services shared by kernel tests.
 
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
+use crate::adapter::outbound::filesystem::FilesystemParallelAgentProfileRepositoryAdapter;
 use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
 use crate::application::port::outbound::github_automation_port::{
-    GithubAutomationCapabilities, GithubAutomationPort, GithubAutomationPullRequest,
-    GithubRepositoryVisibility, credential_redacted_canonical_github_push_url,
-    parse_github_repository_identity,
+    GithubAutomationCapabilities, GithubAutomationPort, GithubRepositoryVisibility,
+    credential_redacted_canonical_github_push_url, parse_github_repository_identity,
 };
 use crate::application::port::outbound::parallel_agent_worker_port::{
     NoopParallelAgentWorkerPort, ParallelAgentWorkerPort,
 };
-use crate::application::port::outbound::planning_authority_port::{
-    NoopPlanningAuthorityPort, PlanningAuthorityPort,
-};
+use crate::application::port::outbound::planning_authority_port::NoopPlanningAuthorityPort;
 use crate::application::port::outbound::planning_task_repository_port::{
     NoopPlanningTaskRepositoryPort, PlanningTaskRepositoryPort,
 };
 use crate::application::port::outbound::planning_worker_port::NoopPlanningWorkerPort;
 use crate::application::port::outbound::planning_workspace_port::PlanningWorkspacePort;
+use crate::application::service::parallel_agent_profile::ParallelAgentProfileService;
 use crate::application::service::parallel_mode::ParallelModeService;
 use crate::application::service::parallel_mode::control_plane::ParallelModeControlPlaneComposition;
 use crate::application::service::planning::PlanningServices;
@@ -153,16 +152,6 @@ impl GithubAutomationPort for TestGithubAutomationPort {
         Ok(GithubRepositoryVisibility::Private)
     }
 
-    fn remote_branch_head(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        branch_name: &str,
-    ) -> Result<Option<String>> {
-        let push_url = test_push_url(repo_root, push_remote)?;
-        self.remote_branch_head_for_delivery_target(repo_root, push_remote, &push_url, branch_name)
-    }
-
     fn remote_branch_head_for_delivery_target(
         &self,
         repo_root: &str,
@@ -264,86 +253,11 @@ impl GithubAutomationPort for TestGithubAutomationPort {
             &["rev-parse", &format!("{tracking_ref}^{{commit}}")],
         )
     }
-
-    // Mutating GitHub operations are no-ops because tests assert service state transitions locally.
-    fn push_branch(
-        &self,
-        _repo_root: &str,
-        _branch_name: &str,
-        _force_with_lease: bool,
-    ) -> Result<()> {
-        Ok(())
-    }
-
-    fn ensure_pull_request(
-        &self,
-        _repo_root: &str,
-        base_branch: &str,
-        head_branch: &str,
-        _title: &str,
-        _body: &str,
-    ) -> Result<GithubAutomationPullRequest> {
-        /*
-         * Preserve caller-provided base/head branches in the fake PR. Distributor tests inspect
-         * those fields to verify that slot branches and integration targets were wired correctly.
-         */
-        Ok(GithubAutomationPullRequest::new(
-            1,
-            "https://github.com/RefinedStone/codex-exec-loop/pull/1",
-            "OPEN",
-            base_branch,
-            head_branch,
-            false,
-        ))
-    }
-
-    fn inspect_pull_request(
-        &self,
-        _repo_root: &str,
-        pr_number: u64,
-    ) -> Result<GithubAutomationPullRequest> {
-        /*
-         * Inspection returns a stable open PR for the requested number. The synthetic branch names
-         * match the parallel-mode slot vocabulary so roster/detail projections can be exercised
-         * without asking GitHub for real PR metadata.
-         */
-        Ok(GithubAutomationPullRequest::new(
-            pr_number,
-            format!("https://github.com/RefinedStone/codex-exec-loop/pull/{pr_number}"),
-            "OPEN",
-            "akra",
-            "akra-agent/slot-1/task",
-            false,
-        ))
-    }
-
-    fn push_integration_branch(
-        &self,
-        _repo_root: &str,
-        _branch_name: &str,
-        _expected_old_commit_sha: &str,
-    ) -> Result<()> {
-        Ok(())
-    }
-
-    fn close_pull_request(&self, _repo_root: &str, _pr_number: u64) -> Result<()> {
-        Ok(())
-    }
 }
 
 pub(crate) fn test_parallel_mode_service() -> ParallelModeService {
     // Default service uses the ready fake GitHub port for tests that are not about GitHub failures.
     test_parallel_mode_service_with_github(Arc::new(TestGithubAutomationPort))
-}
-
-pub(crate) fn test_parallel_mode_service_with_authority(
-    planning_authority: Arc<dyn PlanningAuthorityPort>,
-) -> ParallelModeService {
-    ParallelModeService::new(
-        planning_authority,
-        Arc::new(TestGithubAutomationPort),
-        Arc::new(GitParallelModeRuntimeAdapter::new()),
-    )
 }
 
 pub(crate) fn test_parallel_mode_control_plane_composition(
@@ -367,6 +281,7 @@ pub(crate) fn test_parallel_mode_control_plane_composition_with_worker(
 fn test_parallel_mode_service_with_github(
     github_automation: Arc<dyn GithubAutomationPort>,
 ) -> ParallelModeService {
+    crate::test_utils::install_test_runtime_roots();
     /*
      * The service still uses the real SQLite authority and Git runtime adapters. That keeps pool
      * reconciliation and planning-authority interactions close to production while letting tests
@@ -377,4 +292,12 @@ fn test_parallel_mode_service_with_github(
         github_automation,
         Arc::new(GitParallelModeRuntimeAdapter::new()),
     )
+    .with_parallel_agent_profile_service(workspace_agent_profiles())
+}
+
+/// Worker dispatch needs the profile repository, as in production. A workspace without a file has the default profiles.
+pub(crate) fn workspace_agent_profiles() -> ParallelAgentProfileService {
+    ParallelAgentProfileService::new(Arc::new(
+        FilesystemParallelAgentProfileRepositoryAdapter::new(),
+    ))
 }

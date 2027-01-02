@@ -40,7 +40,7 @@ Rail/board snapshot을 조회합니다. 다음 값이 의도한 mode와 일치�
 | `observe` | `shadow` | `true` | `false` |
 | `remediate` | `remediation` | `true` | `true` |
 
-이 [Admin 필드](../../../src/application/port/inbound/pr_validation_query_port.rs)는 query 서비스가
+이 [Admin 필드](../../../crates/ports/src/application/port/inbound/pr_validation_query_port.rs)는 query 서비스가
 조립 때 읽은 mode의 projection입니다. 이것만으로 별도 scheduler의 재시작이나 provider polling
 정상을 증명할 수 없으므로 scheduler 재시작도 확인합니다. 기존 Queue 작업과 영속 history는
 보존되며, 이 설정은 GitHub branch protection을 변경하지 않습니다.
@@ -59,6 +59,9 @@ Rail/board snapshot을 조회합니다. 다음 값이 의도한 mode와 일치�
 누적 기준선, 최신 attempt, exact-SHA 게시와 승격 계약은
 [브랜치 전략](../../reference/ci-branch-strategy.md)을 따릅니다.
 Default branch와 태그 배포 기준은 `prerelease`로 유지됩니다.
+
+PR 검증은 병합된 커밋의 workflow 파일에 `Post-Merge Gate`가 있을 때만 이 gate를 요구합니다. gate가 없는
+저장소에서는 관찰한 check와 workflow run이 결과를 정합니다.
 
 ## 현재 Ruleset과 결정 기록
 

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../../scripts/is-main.mjs";
 
 import { cleanupVerifiedReleaseAssets, findAndVerifyArchive } from "./native-release/archives.mjs";
 import { cyclonedxSerialNumber } from "./native-release/cyclonedx.mjs";
@@ -170,7 +170,7 @@ async function main(env) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   main(process.env).catch((error) => {
     console.error(error.message);
     process.exitCode = 1;

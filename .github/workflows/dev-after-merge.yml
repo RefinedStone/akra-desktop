@@ -29,6 +29,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       plan_attempt: ${{ github.run_attempt }}
+      transfer_inventory: ${{ steps.plan.outputs.transfer_inventory }}
       rust_required: ${{ steps.plan.outputs.rust_required }}
       node_required: ${{ steps.plan.outputs.node_required }}
       windows_required: ${{ steps.plan.outputs.windows_required }}
@@ -54,7 +55,7 @@ jobs:
         path: source
         fetch-depth: 0
         persist-credentials: false
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: 22
     - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff
@@ -115,7 +116,8 @@ jobs:
       with:
         ref: ${{ needs.plan.outputs.policy_sha }}
         path: policy
-        fetch-depth: 1
+        # Only selected, trusted test transfers need the policy's ancestor history.
+        fetch-depth: ${{ needs.plan.outputs.transfer_inventory == 'true' && '0' || '1' }}
         persist-credentials: false
     - name: Check out source
       uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -131,7 +133,7 @@ jobs:
         path: baseline
         fetch-depth: 1
         persist-credentials: false
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: 22
     - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff
@@ -203,7 +205,7 @@ jobs:
         node ../policy/scripts/ci-cache-inputs.mjs seal
     - name: Save trusted dependency cache
       if: success() && steps.cache.outputs.save-allowed == 'true' && steps.registry.outputs.cache-hit != 'true'
-      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
       with:
         path: ${{ steps.cache.outputs.registry-paths }}
@@ -211,7 +213,7 @@ jobs:
     - name: Save trusted compiled artifacts
       if: success() && steps.cache.outputs.save-allowed == 'true' && steps.seal_cache.outputs.sealed == 'true' && steps.target.outputs.cache-hit
         != 'true'
-      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
       with:
         path: ${{ steps.cache.outputs.target-directory }}
@@ -255,7 +257,7 @@ jobs:
         path: baseline
         fetch-depth: 1
         persist-credentials: false
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: 22
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -269,6 +271,11 @@ jobs:
       shell: bash
       run: |-
         node policy/scripts/ci-dev-control.mjs head-check --sha "$SOURCE_SHA"
+    # The parallel test files run cargo. rustup must not install the pinned toolchain inside them.
+    - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff
+      with:
+        toolchain: 1.95.0
+        components: rustfmt,clippy
     - name: Install required search tool
       shell: bash
       run: |-
@@ -340,7 +347,7 @@ jobs:
     # setup-node's shared toolcache ACL permits other principals to mutate it.
     - name: Install measurement runtime on non-Windows hosts
       if: runner.os != 'Windows'
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: 22
     - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff
@@ -412,7 +419,7 @@ jobs:
         node ../policy/scripts/ci-cache-inputs.mjs seal
     - name: Save trusted dependency cache
       if: success() && steps.cache.outputs.save-allowed == 'true' && steps.registry.outputs.cache-hit != 'true'
-      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
       with:
         path: ${{ steps.cache.outputs.registry-paths }}
@@ -420,7 +427,7 @@ jobs:
     - name: Save trusted compiled artifacts
       if: success() && steps.cache.outputs.save-allowed == 'true' && steps.seal_cache.outputs.sealed == 'true' && steps.target.outputs.cache-hit
         != 'true'
-      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
       with:
         path: ${{ steps.cache.outputs.target-directory }}
@@ -464,7 +471,7 @@ jobs:
         path: baseline
         fetch-depth: 1
         persist-credentials: false
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: 22
     - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff
@@ -536,7 +543,7 @@ jobs:
         node ../policy/scripts/ci-cache-inputs.mjs seal
     - name: Save trusted dependency cache
       if: success() && steps.cache.outputs.save-allowed == 'true' && steps.registry.outputs.cache-hit != 'true'
-      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
       with:
         path: ${{ steps.cache.outputs.registry-paths }}
@@ -544,7 +551,7 @@ jobs:
     - name: Save trusted compiled artifacts
       if: success() && steps.cache.outputs.save-allowed == 'true' && steps.seal_cache.outputs.sealed == 'true' && steps.target.outputs.cache-hit
         != 'true'
-      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
       with:
         path: ${{ steps.cache.outputs.target-directory }}
@@ -582,7 +589,7 @@ jobs:
         path: source
         fetch-depth: 1
         persist-credentials: false
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: 22
     - if: needs.plan.outputs.plan_attempt != ''

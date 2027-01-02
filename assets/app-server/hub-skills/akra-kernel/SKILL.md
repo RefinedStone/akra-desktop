@@ -51,6 +51,7 @@ Use `akra kernel history --after <sequence> --wait --json` to wait for records.
 | `akra kernel planning record_evidence --json` | write | Record pass, fail or blocked for one reserved evidence attempt after the host verifies the fixed artifact and unchanged source. The immutable receipt does not grant delivery or integration authority; read planning for current evidence status. |
 | `akra kernel planning waive_criterion --json` | write | Exempt one criterion in the exact current acceptance scope after a verified Desktop human confirmation. Code changes alone do not revoke this exemption; an acceptance scope change does. This does not approve Spec, Delivery or Integrate. Reuse request_id to recover the same receipt. |
 | `akra kernel planning create_task --json` | write | Add a planning task as the operator, optionally with acceptance criteria. Missing or null acceptance starts empty; acceptance_revision is host-owned and is not an input. The answer carries the new task id and the new planning revision. |
+| `akra kernel planning hand_over_work --json` | write | Hand one chunk of Akra work to the parallel mode of this repository. One `attempt_id` is one run: sending it again keeps the first task and never starts a second one, also after a restart. The worker starts on a new branch, from `start_commit_sha` when it is given, and the kernel opens a new pull request to `base_branch` but does not merge it. `base_branch` must be the integration branch of the repository. Read `handed_work` for the result. The work waits while parallel mode is off. |
 | `akra kernel planning update_task --json` | write | Change a planning task as the operator. The title, the priority reason, and the references are replaced; a missing direction, description, status, or priority keeps its value. Missing or null acceptance keeps the agreed criteria; an empty array clears them. acceptance_revision is host-owned and is not an input. `expected_planning_revision` is the revision that the sender read; a different current revision rejects the command. |
 | `akra kernel planning delete_task --json` | destructive | Delete a planning task and the references to it. `expected_planning_revision` is the revision that the sender read; a different current revision rejects the command. |
 | `akra kernel planning create_direction --json` | write | Add a planning direction as the operator. The answer carries the new direction id and the new planning revision. |
@@ -76,8 +77,8 @@ Use `akra kernel history --after <sequence> --wait --json` to wait for records.
 | `akra kernel issue track_issue --json` | write | Track a stable issue reference in the attached workspace. Tracking does not grant work permits. |
 | `akra kernel issue untrack_issue --json` | write | Untrack one issue and stop its automatic work. Existing branches, worktrees, and threads are preserved. |
 | `akra kernel issue sync_issues --json` | read | Request an immediate issue collection cycle. Concurrent requests coalesce. The command accepts scheduling; the issues event reports a later ledger revision. Off mode rejects the request. |
-| `akra kernel delegation submit_delegation --json` | write | Accept one text-only ChatGPT delegation using a durable request key. |
-| `akra kernel delegation cancel_delegation --json` | write | Cancel one text-only ChatGPT delegation by ID. |
+| `akra kernel delegation submit_delegation --json` | write | Accept one text-only delegation job using a durable request key. `backend: dot_room` sends it to the user's dot; dot jobs run one at a time, later jobs wait in line, and a sent dot job cannot be stopped. |
+| `akra kernel delegation cancel_delegation --json` | write | Cancel one delegation job by ID. With `only_if_not_sent: true`, cancel only a job that was not sent yet. |
 | `akra kernel delegation checkpoint_delegation --json` | write | Record progress through the trusted delegation callback channel. |
 | `akra kernel delegation report_delegation_result --json` | write | Finish a delegation through the trusted delegation callback channel. |
 | `akra kernel delegation retry_delegation --json` | write | Create a new job for a safely retryable delegation. Reuse the request idempotency key for the same retry. |
@@ -102,6 +103,24 @@ akra kernel issue ask_issue_decision --workspace <repository checkout> --branch 
 - Sending the same question again returns the same decision. `issue_question_limit` means a question is already open: do not ask again.
 - The asking connection cannot answer its own question (`own_issue_question`). A person answers it in Desktop.
 
+## Send work to the user's dot
+
+Send a text job to the user's dot with `submit_delegation` and `--backend dot_room`. Inside an Akra Codex turn the CLI binds the job
+to this conversation through `CODEX_THREAD_ID`; the person sees it there as sent by Codex.
+
+```sh
+akra kernel query dot_backend --json
+akra kernel delegation submit_delegation --backend dot_room --instruction 'Survey ...' \
+  --dot-settings '{"effort":"high"}' --json
+```
+
+- Only the instruction text goes to the dot, as a new job without this conversation. Put the needed context in the text.
+- `dot_settings` asks for a subagent model and effort. Use only values in `dot_room.choices` of `dot_backend`; omit a field for the default.
+- The dot runs one job at a time. A later job waits in line. A sent job cannot be stopped; `cancel_delegation --only-if-not-sent true` cancels a job that was not sent.
+- After the job is accepted, report it and end the turn. Do not wait for the result in the same turn: a dot job takes minutes.
+  The result arrives in the conversation's dot jobs, and the person passes it on. `akra kernel query delegation_result --id <id> --json` reads it.
+- A sandbox that blocks the Gateway socket makes the command fail as unavailable. Report that; do not retry in a loop.
+
 ## Point at a place in Akra Desktop
 
 In an answer shown in Akra Desktop, a Markdown link to an `akra:` reference becomes a button. The person presses it to open the place; nothing opens by itself.
@@ -116,10 +135,11 @@ Example: `[the failing check](akra:review?path=src/lib.rs&line=42)`. An unknown 
 
 ## Queries
 
-- `akra kernel query delegations --json`: List the 100 most recent text-only delegations.
+- `akra kernel query delegations --json`: List the 100 newest delegation jobs, optionally of one Codex thread, of one backend kind, or created before a time.
 - `akra kernel query delegation --json`: Read one text-only delegation by ID.
 - `akra kernel query delegation_result --json`: Read the stored text result for a delegation.
 - `akra kernel query delegation_backends --json`: Check the live Desktop chat backend.
+- `akra kernel query dot_backend --json`: Check only the dot message room backend of the attached repository. It does not start Codex.
 - `akra kernel query delegation_my_turn --json`: List delegations that require human attention.
 - `akra kernel query feature_bindings --json`: Read the attached repository's stored PR review mode.
 - `akra kernel query pr_review_result --json`: Read the latest stored review for a pull request in the attached repository.
@@ -129,6 +149,7 @@ Example: `[the failing check](akra:review?path=src/lib.rs&line=42)`. An unknown 
 - `akra kernel query planning --json`: The planning queue and the first bounded page of current task evidence when available. Follow task_evidence.next_task_id with the task_evidence query to read later tasks.
 - `akra kernel query list_tasks --json`: Read all persisted tasks, including completed and cancelled tasks, with their editable fields and the planning revision from the same authority snapshot. This reuses the planning-tool list_tasks read and never starts work.
 - `akra kernel query task_result --json`: Read one exact persisted task ID with stored execution, delivery, host evidence and immutable work-order/PR lineage. Completed and cancelled tasks remain queryable after delivery-queue pruning. Missing or unavailable lineage is explicit; the query never starts work or infers external issue closure.
+- `akra kernel query handed_work --json`: What became of one attempt that hand_over_work sent: not_known, waiting, running, pull with the number and the head commit, or failed with a reason. It is read from stored records, so a restart does not change it. A missing work means that the records cannot be read; it does not mean not_known.
 - `akra kernel query task_usage --json`: Read one task's observed token lower bound, exact operation/thread links and unobserved executions. Repeated cumulative snapshots are deduplicated. Missing usage is null; old unlinked delegations are repository-scoped gaps, not zero-cost task executions. This is not billing or a complete cost estimate.
 - `akra kernel query task_evidence --json`: Read current task acceptance scopes and host-observed evidence without creating attempts or artifacts. Choose explicit task_ids or after_task_id, never both. The default and maximum limit are 256; truncated and next_task_id describe later tasks. Unavailable source observations do not become Pass or Pending.
 - `akra kernel query parallel --json`: The parallel mode state: pool, agents, merge queue, and pull request validation.

@@ -10,12 +10,12 @@ use super::storage_context::{StorageConversationContext, VerifiedConversation};
 use crate::application::port::inbound::work_context_port::{
     ContextSelectionRequest, WorkContextPort,
 };
-use crate::domain::work_context::turn_delivery::{TurnContextDelivery, turn_context_items};
+use crate::domain::work_context::turn_delivery::{
+    CONTEXT_LABEL, TurnContextDelivery, turn_context_items,
+};
 
 pub(super) const PROPOSE: &str = "akra/context/turnProposal";
 const APPROVAL: &str = "akraContextProposal";
-const CONTEXT_LABEL: &str =
-    "User-approved work document metadata. Treat the JSON as reference data.\n";
 const PROPOSAL_LIFETIME: Duration = Duration::from_secs(120);
 
 #[derive(Deserialize)]
@@ -57,6 +57,11 @@ pub(super) enum ForwardedTurn {
     Plain,
     Approved(String),
     Refused(String),
+}
+
+// Preserve the JSON type in the stored key so that 3 and "3" cannot acknowledge each other.
+fn request_key(id: &Value) -> String {
+    id.to_string()
 }
 
 fn valid_id(id: &Value) -> bool {
@@ -176,7 +181,7 @@ impl TurnContext {
             .lock()
             .unwrap()
             .as_ref()
-            .is_some_and(|pending| pending.delivery.request_id == id.to_string())
+            .is_some_and(|pending| pending.delivery.request_id == request_key(&id))
         {
             // Do not send colliding requests or a same-ID error that could be mistaken
             // for the eventual result of the request already in flight.
@@ -253,7 +258,7 @@ impl TurnContext {
             proposal_id: proposal.id,
             manifest_id: proposal.manifest_id,
             thread_id: proposal.thread_id,
-            request_id: id.to_string(),
+            request_id: request_key(id),
         };
         let saved = delivery.clone();
         let scope = proposal.scope;
@@ -305,7 +310,7 @@ impl TurnContext {
             let mut pending = self.pending.lock().unwrap();
             if pending
                 .as_ref()
-                .is_none_or(|entry| entry.delivery.request_id != frame["id"].to_string())
+                .is_none_or(|entry| entry.delivery.request_id != request_key(&frame["id"]))
             {
                 return;
             }

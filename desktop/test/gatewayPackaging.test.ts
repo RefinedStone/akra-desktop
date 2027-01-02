@@ -67,7 +67,7 @@ test.each([
     await writeFile(path, binary);
     const result = checkGatewayBinary(path, platform, arch);
     if (accept) await expect(result).resolves.toBeUndefined();
-    else await expect(result).rejects.toThrow(`Expected an akra-gateway executable for ${platform}-${arch}`);
+    else await expect(result).rejects.toThrow(`Expected gateway to be an executable for ${platform}-${arch}`);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

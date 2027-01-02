@@ -146,6 +146,34 @@ the instrument command's monotonic elapsed time and exit code. The existing
 test into success. Missing measurements stay null. The LCOV artifact name,
 manifest flags and exact-SHA import procedure remain unchanged.
 
+### Avoid a known cache miss before dispatch
+
+When the coverage namespace is empty, download the `sonar-rust-cache-…` artifact
+from a successful protected-branch measurement with **both** restore misses
+and both entries eligible. Use an exact artifact name from the relevant run,
+not whichever artifact happened to download first. In the repository checkout,
+pass its `cache.json` and a fresh usage snapshot to the read-only preflight:
+
+```bash
+(
+  set -e
+  usage="$(mktemp)"
+  trap 'rm -f "$usage"' EXIT
+  gh api repos/RefinedStone/akra-desktop/actions/cache/usage > "$usage"
+  node scripts/sonar-cache-admission.mjs --preflight /path/to/cache.json "$usage"
+)
+```
+
+The command records the previous measurement's SHA, run, attempt and contract
+digest alongside the present usage, estimated entry size and additional free
+bytes. Exit 0 (`fits-snapshot`) only means both measured entries fit **this
+snapshot**; exit 2 means they do not fit or usage is unavailable. Invalid or
+incomplete measurement evidence exits 1. Do not launch a pair merely because
+the command ran: recheck that the planned run's runner/toolchain and inputs are
+comparable and the space is still available. The real workflow checks admission
+again after coverage is sealed. Preflight neither reserves capacity nor tests
+a restore, and it does not make any cache, workflow or billing changes.
+
 ### Acceptance still required after merge
 
 This change implements the cache path; it does **not** provide new hosted
@@ -318,6 +346,12 @@ does not block a merge. It runs without `-D warnings`, so Clippy warnings
 appear as Sonar issues; native CI keeps `-D warnings` as the merge rule. If
 only the scan job is re-run, its run attempt no longer matches the report and
 the scan runs without Clippy; re-run the whole workflow instead.
+
+For target misses, compare the lint prefix and the previous prerelease
+warmer's save time before attributing the miss to eviction. The
+[Clippy cache study for #3655 and #3091](../validation/sonar-clippy-cache-3655.md)
+records a real fallback, misses and cancellation evidence. Keep the push
+job restore-only; the coverage cache in #3116 is a different workload.
 
 ### Exact report import procedure (coverage, manual Clippy)
 

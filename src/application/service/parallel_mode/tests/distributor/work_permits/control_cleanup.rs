@@ -11,7 +11,37 @@ fn unstarted_fixture(
     ParallelModeSlotLeaseSnapshot,
     PlanningWorkPermitBasis,
 ) {
+    unstarted_fixture_with_start(prefix, false)
+}
+
+fn unstarted_fixture_with_start(
+    prefix: &str,
+    explicit: bool,
+) -> (
+    TempGitRepo,
+    ParallelModeService,
+    ParallelModeSlotLeaseSnapshot,
+    PlanningWorkPermitBasis,
+) {
     let repo = TempGitRepo::new(prefix);
+    let start = if explicit {
+        run_git(
+            &repo.repo_root,
+            &["checkout", "-b", "dot/source", POOL_BASELINE_BRANCH],
+        );
+        repo.commit_file_in_slot(
+            &repo.repo_root,
+            "partial.txt",
+            "inherited\n",
+            "Partial work",
+        );
+        run_git(&repo.repo_root, &["push", "origin", "dot/source"]);
+        let start = repo.head_sha();
+        run_git(&repo.repo_root, &["checkout", POOL_BASELINE_BRANCH]);
+        Some(start)
+    } else {
+        None
+    };
     register_delivery_work_order(&repo);
     let basis = PlanningWorkPermitBasis {
         delivery_review: None,
@@ -28,13 +58,54 @@ fn unstarted_fixture(
         false,
     );
     let service = test_parallel_mode_service();
+    let mut request = sample_lease_request(TASK_ID, "Task One", "agent-1", "task-one");
+    if let Some(start) = start {
+        request = request.with_start_commit_sha(start);
+    }
     let lease = service
-        .acquire_slot_lease(
-            &repo.workspace_dir(),
-            sample_lease_request(TASK_ID, "Task One", "agent-1", "task-one"),
-        )
+        .acquire_slot_lease(&repo.workspace_dir(), request)
         .unwrap();
     (repo, service, lease, basis)
+}
+
+#[test]
+fn start_commit_work_control_hold_releases_exact_start_without_failure_block() {
+    let (repo, service, lease, _) = unstarted_fixture_with_start("control-explicit-start", true);
+    let start = lease.start_commit_sha.as_ref().unwrap();
+    SqlitePlanningAuthorityAdapter::new()
+        .apply_work_order_control(
+            &repo.workspace_dir(),
+            WORK_ORDER_ID,
+            "hold",
+            PlanningWorkControlAction::Hold,
+        )
+        .unwrap();
+    assert_eq!(
+        service
+            .release_unstarted_work_order_lease_for_control(&lease)
+            .unwrap(),
+        Some(lease.clone())
+    );
+    let projection =
+        SqlitePlanningAuthorityAdapter::load_runtime_projections(&repo.workspace_dir()).unwrap();
+    assert!(projection.task_dispatch_blocks.is_empty());
+    assert!(!projection.slot_leases.contains_key(&lease.slot_id));
+    assert!(!repo.branch_exists(&lease.branch_name));
+    let remote = repo.create_bare_origin_remote();
+    assert_eq!(
+        run_command(
+            "git",
+            [
+                "-C",
+                remote.to_str().unwrap(),
+                "rev-parse",
+                "refs/heads/dot/source"
+            ],
+            None
+        )
+        .as_deref(),
+        Some(start.as_str())
+    );
 }
 
 #[test]
@@ -193,7 +264,7 @@ fn persist_exited_owner(repo: &TempGitRepo, lease: &mut ParallelModeSlotLeaseSna
             start_identity: "exited-control-owner".into(),
         },
     );
-    crate::application::service::parallel_mode::write_slot_lease(
+    crate::application::service::parallel_mode::pool::lease_store::write_slot_lease(
         &SqlitePlanningAuthorityAdapter::new(),
         &test_parallel_runtime(),
         &repo.workspace_dir(),
@@ -281,7 +352,7 @@ fn work_control_stale_startup_recovers_hold_without_permanently_blocking_later_a
 fn work_control_untrack_preserves_clean_integrated_cleanup_pending_slot_after_restart() {
     let (repo, _, mut lease, _) = unstarted_fixture("control-untrack-cleanup-pending");
     lease.state = ParallelModeSlotLeaseState::CleanupPending;
-    crate::application::service::parallel_mode::write_slot_lease(
+    crate::application::service::parallel_mode::pool::lease_store::write_slot_lease(
         &SqlitePlanningAuthorityAdapter::new(),
         &test_parallel_runtime(),
         &repo.workspace_dir(),
@@ -335,7 +406,7 @@ fn work_control_untrack_preserves_clean_integrated_cleanup_pending_slot_after_re
 fn work_control_takeover_preserves_a_branchless_cleanup_pending_lease_after_restart() {
     let (repo, _, mut lease, basis) = unstarted_fixture("control-takeover-branchless");
     lease.state = ParallelModeSlotLeaseState::CleanupPending;
-    crate::application::service::parallel_mode::write_slot_lease(
+    crate::application::service::parallel_mode::pool::lease_store::write_slot_lease(
         &SqlitePlanningAuthorityAdapter::new(),
         &test_parallel_runtime(),
         &repo.workspace_dir(),

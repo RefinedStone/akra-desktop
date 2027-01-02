@@ -114,7 +114,7 @@ Electron process-lifetime peak는 각 실행마다 main 124,796 / 129,700 / 134,
 
 제품의 현재 기본 concurrency는 1, 허용 범위는 1~4입니다. 요약 threshold는 절대 1 GiB 또는 최소 256 MiB이면서 부모의 20%입니다. 이번 측정에서는 더 많은 행 후보(128 MiB / 32 MiB / 5%)와 더 적은 행 후보(2 GiB / 512 MiB / 25%)도 동일 색인에서 비교합니다. 표시 행 수와 쿼리 시간을 함께 기록해 선택 근거를 남깁니다.
 
-**제품 기본값은 변경하지 않고 concurrency 1 / 최대 4를 초기 정책으로 유지합니다.** [ScanOptions의 기본값과 검증](../../src/domain/storage_analysis/mod.rs)이 실제 동작의 기준입니다. SSD 작은 파일에서 c2는 c1 대비 약24.7%, c4는 약34.4% 빨랐고, HDD에서는 각각 약15.7%·23.2% 빨랐습니다(각 3개 표본의 중앙값 비교). SSD 큰 파일은 c4가 약12.0% 빨랐지만 차이가 약6ms이며, HDD 큰 파일은 c2가 c1보다 약1.7% 느리고 c4가 약17.3% 빨랐습니다.
+**제품 기본값은 변경하지 않고 concurrency 1 / 최대 4를 초기 정책으로 유지합니다.** [ScanOptions의 기본값과 검증](../../crates/domain/src/domain/storage_analysis/mod.rs)이 실제 동작의 기준입니다. SSD 작은 파일에서 c2는 c1 대비 약24.7%, c4는 약34.4% 빨랐고, HDD에서는 각각 약15.7%·23.2% 빨랐습니다(각 3개 표본의 중앙값 비교). SSD 큰 파일은 c4가 약12.0% 빨랐지만 차이가 약6ms이며, HDD 큰 파일은 c2가 c1보다 약1.7% 느리고 c4가 약17.3% 빨랐습니다.
 
 따라서 이 두 장치에서 다중 폴더를 빠르게 분석하려는 경우 c4를 선택할 실측 근거는 있습니다. 그러나 한 호스트·cache 미통제·같은 디스크의 SQLite·작은 합성 트리·dev profile만 측정했고, 전체 볼륨에서 사용자의 다른 작업에 주는 I/O 경쟁과 tail latency를 평가하지 않았습니다. 관측된 이득을 모든 장치의 자동 기본값으로 일반화할 근거는 부족하므로 전역 기본1을 유지하고 상한4를 허용하는 정책을 채택합니다. c2를 보편적인 절충값으로 올리지도 않습니다. 장치 자동 분류나 장치별 설정 변경은 추가하지 않았습니다.
 
@@ -123,7 +123,7 @@ Electron process-lifetime peak는 각 실행마다 main 124,796 / 129,700 / 134,
 
 기본 행렬의 얕은 트리는 세 후보 모두 작은 파일16행·큰 파일5행을 반환하므로, 그 값만으로 임계값을 선택할 수 없습니다. 원래 큰 파일 fixture의 32MiB 파일12개를 새 계층 안에 각각 한 번씩 hardlink로 연결해 별도로 native scan했습니다. 새 데이터는 루트 포함5개 폴더이며 giant=320MiB(256MiB child_big, 32MiB child_small, 직속32MiB), moderate=64MiB입니다. 실제 파일 바이트는 재작성하지 않고, 기존 fixture와 물리 저장 공간을 공유합니다. 각 분석 범위 안에서는 파일ID가 한 번씩만 나타납니다.
 
-원자료: [SSD 계층형](storage-analysis-performance/2026-11-26-ssd-threshold.json), [HDD 계층형](storage-analysis-performance/2026-11-26-hdd-threshold.json). 별도 [threshold worker](../../src/adapter/outbound/storage_analysis/benchmark/thresholds.rs)를 빌드해 concurrency1로 장치별3회 실행했습니다. 기존 [행렬 worker](../../src/adapter/outbound/storage_analysis/benchmark/performance.rs)는 당시 SHA-256과 바이트 단위 동일하게 보존했습니다. threshold 추가 후 실행 파일은 달라졌으므로 각각의 원자료에 별도 executable/source 해시를 남겼고, 기존 전체 행렬을 새 실행 파일에서 다시 측정했다고 표시하지 않습니다.
+원자료: [SSD 계층형](storage-analysis-performance/2026-11-26-ssd-threshold.json), [HDD 계층형](storage-analysis-performance/2026-11-26-hdd-threshold.json). 별도 [threshold worker](../../crates/outbound/src/adapter/outbound/storage_analysis/benchmark/thresholds.rs)를 빌드해 concurrency1로 장치별3회 실행했습니다. 기존 [행렬 worker](../../crates/outbound/src/adapter/outbound/storage_analysis/benchmark/performance.rs)는 당시 SHA-256과 바이트 단위 동일하게 보존했습니다. threshold 추가 후 실행 파일은 달라졌으므로 각각의 원자료에 별도 executable/source 해시를 남겼고, 기존 전체 행렬을 새 실행 파일에서 다시 측정했다고 표시하지 않습니다.
 
 | 후보(절대 / 상대 최소 / 부모 비율) | 반환행과 포함량 MiB | 행 수 | SSD query 중앙값 ms | HDD query 중앙값 ms |
 | --- | --- | ---: | ---: | ---: |
@@ -133,7 +133,7 @@ Electron process-lifetime peak는 각 실행마다 main 124,796 / 129,700 / 134,
 
 모든 후보·모든 실행에서 포함량 합계384MiB를 유지했습니다. query는 완료된 같은 색인에서 기본→완화→강화 순서로 실행했으므로 query 시간의 작은 차이를 장치 속도 순위나 독립적인 cold 조회 성능으로 해석하지 않습니다. 이 별도 worker는 메모리를 측정하지 않으며 원자료의 peak 항목은 null입니다.
 
-**요약 기본값 1GiB / 256MiB / 20%도 유지합니다.** 이 계층에서 기본값은 큰256MiB 하위를 드러내면서32MiB 하위는 상위 remainder에 남깁니다. 완화값은 작은 하위의 행을 추가하고 강화값은 큰 하위까지 상위에 합치므로, 초기 요약의 자세함을 중간 수준으로 두는 근거로 채택합니다. 전체384MiB이므로 절대1GiB 분기는 이번 native fixture에서 발동하지 않았습니다. 절대·상대 임계값의 경계 논리는 기존 [독립 경계 회귀](../../src/domain/storage_analysis/hotspots.rs)가 확인하며, 이번 결과로 절대1GiB가 모든 볼륨의 통계적 최적점이라고 주장하지 않습니다.
+**요약 기본값 1GiB / 256MiB / 20%도 유지합니다.** 이 계층에서 기본값은 큰256MiB 하위를 드러내면서32MiB 하위는 상위 remainder에 남깁니다. 완화값은 작은 하위의 행을 추가하고 강화값은 큰 하위까지 상위에 합치므로, 초기 요약의 자세함을 중간 수준으로 두는 근거로 채택합니다. 전체384MiB이므로 절대1GiB 분기는 이번 native fixture에서 발동하지 않았습니다. 절대·상대 임계값의 경계 논리는 기존 [독립 경계 회귀](../../crates/domain/src/domain/storage_analysis/hotspots.rs)가 확인하며, 이번 결과로 절대1GiB가 모든 볼륨의 통계적 최적점이라고 주장하지 않습니다.
 
 ## 7. 재현
 

@@ -17,9 +17,9 @@ export interface SkillIdentity {
 
 /**
  * 설치를 누가 관리하는지이다. `copy` 만 Akra 가 바꿀 수 있다. 나머지는 읽기 전용이다:
- * `plugin`(마켓플레이스·플러그인), `system`·`admin`(번들·관리자), `symlink`(폴더가 링크이다), `external`(아는 스킬 폴더 밖).
+ * `plugin`(마켓플레이스·플러그인), `system`·`admin`(번들·관리자), `symlink`(폴더가 링크이다), `git`(`.git` 이 있다), `external`(아는 스킬 폴더 밖).
  */
-export type SkillManagement = "copy" | "plugin" | "system" | "admin" | "symlink" | "external";
+export type SkillManagement = "copy" | "plugin" | "system" | "admin" | "symlink" | "git" | "external";
 
 /** 추적 정책이다. `release` 는 prerelease 와 draft 를 뺀 최신 릴리스이다. `pinned` 는 올리지 않는다. */
 export type SkillTrackingPolicy = { kind: "release" } | { kind: "branch"; branch: string } | { kind: "pinned"; ref: string };
@@ -41,7 +41,7 @@ export interface SkillSourceInput {
 
 export type SkillCheckFailureKind = "offline" | "rateLimited" | "moved" | "missing" | "noRelease" | "invalid";
 
-export interface SkillCheckSuccess {
+interface SkillCheckSuccess {
   /** ISO 시각이다. */
   at: string;
   /** 정책이 가리킨 ref 이다 (릴리스 태그, 브랜치, 고정 ref). */
@@ -52,7 +52,7 @@ export interface SkillCheckSuccess {
   manifestHash: string;
 }
 
-export interface SkillCheckFailure {
+interface SkillCheckFailure {
   at: string;
   kind: SkillCheckFailureKind;
   message: string;
@@ -73,7 +73,7 @@ export interface SkillLedgerEntry {
   lastFailure: SkillCheckFailure | null;
 }
 
-export type SkillStatus = "sourceUnknown" | "notChecked" | "checkFailed" | "baselineUnknown" | "pinned" | "latest" | "updateAvailable";
+type SkillStatus = "sourceUnknown" | "notChecked" | "checkFailed" | "baselineUnknown" | "pinned" | "latest" | "updateAvailable";
 
 export interface SkillState {
   status: SkillStatus;
@@ -108,6 +108,8 @@ export interface SkillRow {
   /** 장부와 스냅샷의 키이다. */
   key: string;
   name: string;
+  /** `SKILL.md` 의 `description` 이다. 없으면 빈 글이다. */
+  description: string;
   management: SkillManagement;
   /** Codex 의 활성 설정이다. Claude Code 는 런타임 활성 여부를 추정하지 않으므로 null 이다. */
   enabled: boolean | null;
@@ -124,6 +126,7 @@ export interface SkillRow {
 /** renderer 가 `skills/list` 에서 읽어 넘기는 Codex 스킬이다. main 은 경로를 다시 검증한다. */
 export interface CodexSkillInput {
   name: string;
+  description: string;
   /** `SKILL.md` 의 절대 경로이다. */
   path: string;
   scope: "user" | "repo" | "system" | "admin";
@@ -137,7 +140,7 @@ export interface SkillListRequest {
   codex: CodexSkillInput[];
 }
 
-export type SkillFileChange = "add" | "modify" | "delete";
+type SkillFileChange = "add" | "modify" | "delete";
 
 export interface SkillPreviewFile {
   path: string;
@@ -171,6 +174,20 @@ export interface SkillApproval {
 export type SkillActionResult = { ok: true } | { ok: false; message: string; cancelled?: boolean };
 export type SkillPreviewResult = { ok: true; preview: SkillPreview } | { ok: false; message: string };
 
+/** 스킬이 시키는 일이다. `text` 는 `SKILL.md` 에서 머리를 뺀 본문이다. */
+export type SkillReadResult = { ok: true; text: string; files: string[]; /** 파일이 많아 목록을 줄였다. */ more: boolean } | { ok: false; message: string };
+
+/**
+ * 저장소에서 찾은 설치이다. `same` 은 파일이 모두 같다. `name` 은 폴더의 이름만 같다: 사람이 확인해야 한다.
+ */
+export interface SkillMatch {
+  /** `SkillRow.key` 이다. */
+  key: string;
+  subPath: string;
+  match: "same" | "name";
+}
+export type SkillFindResult = { ok: true; repository: string; branch: string; matches: SkillMatch[]; /** 이 PC 의 설치와 맞지 않는 스킬의 수이다. */ others: number } | { ok: false; message: string };
+
 /** 설치된 스킬의 출처와 업데이트이다 (#2383). 파일 쓰기는 main 만 한다. */
 export interface SkillsBridge {
   list(request: SkillListRequest): Promise<SkillRow[]>;
@@ -178,6 +195,13 @@ export interface SkillsBridge {
   link(identity: SkillIdentity, source: SkillSourceInput): Promise<SkillActionResult>;
   /** 지금 확인한다. 실패하면 마지막 성공 결과를 남긴다. */
   check(identity: SkillIdentity): Promise<SkillActionResult>;
+  /** 여러 스킬을 차례로 연결하거나 확인한다. 같은 저장소는 한 번만 묻는다. 결과는 준 순서이다. */
+  linkAll(links: { identity: SkillIdentity; source: SkillSourceInput }[]): Promise<SkillActionResult[]>;
+  checkAll(identities: SkillIdentity[]): Promise<SkillActionResult[]>;
+  /** 마지막 목록에 있는 스킬의 글을 읽는다. */
+  read(identity: SkillIdentity): Promise<SkillReadResult>;
+  /** 공개 저장소 하나에서, 출처를 모르는 설치와 맞는 스킬을 찾는다. 파일을 받지도 쓰지도 않는다. */
+  find(repository: string): Promise<SkillFindResult>;
   preview(identity: SkillIdentity): Promise<SkillPreviewResult>;
   /** main 이 사용자에게 확인한 뒤에 승인한 묶음으로 바꾼다. 이전 파일과 장부는 스냅샷으로 남는다. */
   apply(identity: SkillIdentity, approval: SkillApproval): Promise<SkillActionResult>;

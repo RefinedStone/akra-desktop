@@ -71,6 +71,11 @@ impl NativeBroker {
             home.is_absolute() && home.is_dir(),
             "an existing absolute AKRA_HOME is required"
         );
+        assert_eq!(
+            crate::configuration::akra_home_dir().unwrap(),
+            home,
+            "AKRA_HOME must not be the home of the user"
+        );
         let mut child = ChildGuard(
             Command::new(binary)
                 .arg("desktop-confirmation-bridge")

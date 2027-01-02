@@ -35,8 +35,9 @@ polling과 응답 전송은 `TelegramBotPort` 뒤에 숨기고, 실제 planning 
 update cursor 관리, 메시지 단위 장애 격리다.
 */
 const DEFAULT_POLL_TIMEOUT_SECONDS: u16 = 30;
-// Telegram getUpdates의 limit 상한에 맞춘 batch 크기다. runner는 batch 전체를 처리한 뒤 offset을 전진시킨다.
-const DEFAULT_POLL_LIMIT: u8 = 100;
+// runner는 batch 전체를 처리한 뒤 offset을 전진시킨다. 가장 큰 답도 adapter의 크기 한도 안에 있어야 한다.
+// 한도를 넘으면 같은 답을 끝없이 다시 받는다.
+const DEFAULT_POLL_LIMIT: u8 = 32;
 // 네트워크 장애나 startup discard 실패 때 tight loop로 Telegram API를 때리지 않기 위한 최소 backoff다.
 const DEFAULT_FAILURE_BACKOFF: Duration = Duration::from_secs(2);
 // Lease renewal surrounds every blocking poll and update. Five minutes leaves ample headroom over
@@ -355,13 +356,13 @@ impl TelegramBotRunner {
 
     fn run_while_lease_owned(&self, shutdown: &crate::shutdown::GracefulShutdown) -> Result<()> {
         /*
-        Telegram update offset is the only loop state. Keeping it outside the gateway makes retry
-        behavior explicit: poll failures keep the old cursor, successful batches advance past the
-        last update whether individual messages inside the batch succeed or fail.
+        The Telegram update offset is the only loop state, and the ledger keeps it. Poll failures
+        keep the old cursor, successful batches advance past the last update whether individual
+        messages inside the batch succeed or fail.
         */
-        let mut next_offset = self.bootstrap_offset()?;
+        self.bootstrap_offset()?;
         while !shutdown.is_requested() {
-            next_offset = self.run_poll_cycle_with_shutdown(next_offset, Some(shutdown))?;
+            self.run_poll_cycle_with_shutdown(Some(shutdown))?;
         }
         Ok(())
     }
@@ -388,13 +389,12 @@ impl TelegramBotRunner {
     }
 
     #[cfg(test)]
-    fn run_poll_cycle(&self, next_offset: Option<i64>) -> Result<Option<i64>> {
-        self.run_poll_cycle_with_shutdown(next_offset, None)
+    fn run_poll_cycle(&self) -> Result<Option<i64>> {
+        self.run_poll_cycle_with_shutdown(None)
     }
 
     fn run_poll_cycle_with_shutdown(
         &self,
-        next_offset: Option<i64>,
         shutdown: Option<&crate::shutdown::GracefulShutdown>,
     ) -> Result<Option<i64>> {
         self.renew_runner_lease("before polling")?;
@@ -404,9 +404,9 @@ impl TelegramBotRunner {
                 &self.binding_workspace_dir,
                 &self.stream_key,
                 &self.lease_owner_token,
-                next_offset,
+                None,
             )
-            .context("failed to persist Telegram cursor before polling")?;
+            .context("failed to read the Telegram cursor before polling")?;
         // Cursor, timeout, and batch size are bundled into the outbound port request so HTTP mapping stays adapter-local.
         let poll_result = self.gateway.get_updates(&TelegramPollRequest::new(
             durable_offset,
@@ -461,7 +461,7 @@ impl TelegramBotRunner {
         self.renew_runner_lease("before discarding pending updates")?;
         // Telegram's negative offset contract returns the newest pending update
         // and forgets all earlier updates. A normal offset=None request only
-        // returns the oldest page and can replay stale commands when backlog > 100.
+        // returns the oldest page and can replay stale commands when the backlog is longer.
         let pending_updates =
             self.gateway
                 .get_updates(&TelegramPollRequest::new(Some(-1), 0, 1))?;

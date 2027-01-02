@@ -1,0 +1,42 @@
+/* 설정의 프로젝트 맥락이다 (plan 65 V2). 이름과 켜짐은 설정의 한 줄이고, 나머지는 그 아래를 모두 쓴다. */
+.settings-row .context-settings { flex: 1 0 100%; container-type: inline-size; }
+.context-settings, .context-reading, .context-projects { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.context-settings { font-size: var(--text-m); }
+.context-settings p { margin: 0; color: var(--text-2); line-height: 1.5; }
+.context-settings [aria-disabled="true"] { opacity: 0.55; cursor: default; }
+.context-bar, .context-note, .context-pick, .context-projects li, .context-pick > strong { display: flex; align-items: center; gap: var(--space-2); }
+.context-bar { flex-wrap: wrap; justify-content: space-between; }
+.context-bar > :first-child:not(button) { flex: 1; }
+.context-end { padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.settings-row .context-note { align-items: flex-start; }
+.context-note > svg { flex: none; margin-top: var(--space-half); }
+.context-reading { gap: var(--space-2); color: var(--accent); font-variant-numeric: tabular-nums; }
+.context-reading[data-phase="done"] { color: var(--ok); }
+.context-reading[data-phase="failed"] { color: var(--warn); }
+.context-reading:is([data-phase="paused"], [data-phase="cleared"]) { color: var(--text-3); }
+.context-reading [data-testid="context-count"] { color: var(--text); font-size: var(--text-reading); font-weight: 600; }
+.context-reading button { color: var(--text); }
+.context-reading progress { width: 100%; height: var(--space-1-half); border: none; appearance: none; overflow: hidden; border-radius: var(--radius-s); }
+.context-reading progress::-webkit-progress-bar { background: var(--bg-active); }
+.context-reading progress::-webkit-progress-value { background: currentColor; }
+.context-projects { gap: var(--space-2); }
+.context-bar > input[type="search"] { flex: 1 1 180px; min-width: 0; }
+.context-caption { min-height: 32px; border-bottom: 1px solid var(--line); color: var(--text-2); }
+.context-link { padding: var(--space-1) var(--space-2); border-radius: var(--radius-s); color: var(--accent); font-weight: 500; }
+.context-link:hover { background: var(--bg-hover); }
+.context-projects ul { max-height: min(360px, 50vh); overflow-y: auto; }
+.context-projects li { padding: var(--space-1-half) var(--space-2); border-bottom: 1px solid var(--line); }
+.context-projects li > svg { flex: none; }
+.context-projects li[data-locked="true"] { background: var(--accent-bg); }
+.context-projects li[data-locked="true"] :is(svg, strong) { color: var(--accent); }
+.context-pick { flex: 1; min-width: 0; min-height: 28px; gap: var(--space-3); cursor: pointer; }
+.context-pick > strong { flex: none; gap: var(--space-1); }
+.context-claude > input { align-self: flex-start; margin-top: var(--space-1); }
+.context-name { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.context-name small { color: var(--text-3); font-size: var(--text-s); font-weight: 400; }
+.context-projects .segmented button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); }
+@container (max-width: 520px) {
+  .context-name { flex-direction: column; }
+  .context-projects .segmented { width: 100%; }
+  .context-projects .segmented button { flex: 1; }
+}

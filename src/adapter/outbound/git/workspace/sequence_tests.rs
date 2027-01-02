@@ -1,5 +1,6 @@
 use super::*;
 use crate::domain::git_operation::cherry_pick::{PickAction, PickPrediction};
+use std::path::PathBuf;
 
 #[path = "sequence_abort_tests.rs"]
 mod abort_interruption;

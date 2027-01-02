@@ -2,6 +2,7 @@
 //! A fake Gateway answers the app-server calls of a conversation (open, manual prompt, stream). No model turn runs.
 
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
@@ -100,6 +101,105 @@ fn empty_cli_conversation_starts_one_thread_without_starting_a_turn() {
         ["initialize", "thread/start"],
         "a blank CLI conversation must not submit any turn or duplicate the creation"
     );
+}
+
+#[test]
+fn compiled_cli_reports_selected_blank_creation_and_reconciles_failure_without_retry() {
+    for (selected, mismatch) in [(false, false), (true, false), (true, true)] {
+        let fixture = CliCreationFixture::new();
+        let endpoint = fixture.endpoint("home");
+        assert_ne!(endpoint, fixture.endpoint("other-home"));
+        let gateway = FakeGateway::start_cli_creation(&endpoint, mismatch);
+        let mut command = fixture.command(AKRA_BIN, "home");
+        command
+            .env("AKRA_GATEWAY_ENDPOINT", &endpoint)
+            .args(["kernel", "thread", "create_thread", "--workspace"])
+            .arg(&fixture.0)
+            .arg("--json");
+        if selected {
+            command.args(["--model", "fixture-model", "--effort", "high"]);
+        }
+        let output = command.output().expect("compiled CLI runs");
+        let answer: Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(mismatch)),
+            "{output:?}"
+        );
+        assert!(output.stderr.is_empty(), "{output:?}");
+        if mismatch {
+            assert_eq!(answer["state"], "unknown");
+            assert!(answer.get("thread_id").is_none());
+            let next = answer["next"].as_str().unwrap();
+            assert!(next.contains("Do not retry") && next.contains("list_threads"));
+        } else {
+            assert_eq!(answer["state"], "observed");
+            assert_eq!(answer["thread_id"], CODEX_THREAD_ID);
+        }
+        if selected {
+            assert_eq!(answer["turn_submitted"], false);
+            if !mismatch {
+                assert_eq!(
+                    answer["initial_settings"],
+                    json!({"model":"fixture-model","effort":"high"})
+                );
+            }
+        } else {
+            assert!(answer.get("turn_submitted").is_none());
+            assert!(answer.get("initial_settings").is_none());
+        }
+        let mut methods = vec!["initialize", "initialized", "skills/extraRoots/set"];
+        if selected {
+            methods.push("model/list");
+        }
+        methods.push("thread/start");
+        if !mismatch {
+            methods.push("thread/read");
+        }
+        // No turn, restore, retry or delete may reach the peer on any path.
+        assert_eq!(gateway.methods(), methods);
+    }
+}
+
+const CODEX_THREAD_ID: &str = "0193cbe0-ea92-7c6a-8a87-412058bfbf5a";
+
+struct CliCreationFixture(PathBuf);
+
+impl CliCreationFixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("ae-{:08x}", rand::random::<u32>()));
+        std::fs::create_dir(&root).unwrap();
+        Self(root.canonicalize().unwrap())
+    }
+
+    fn command(&self, name: &str, profile: &str) -> Command {
+        let mut command = Command::new(name);
+        command
+            .current_dir(&self.0)
+            .env("AKRA_HOME", self.0.join(profile))
+            .env("CODEX_HOME", self.0.join("codex"))
+            .env("AKRA_GATEWAY_BIN", self.0.join("missing-fixture-gateway"))
+            .env_remove("AKRA_GATEWAY_ENDPOINT")
+            .env_remove("AKRA_TRACE_FILE");
+        command
+    }
+
+    fn endpoint(&self, profile: &str) -> String {
+        let output = self
+            .command(env!("CARGO_BIN_EXE_akra-gateway"), profile)
+            .arg("--print-endpoint")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+}
+
+impl Drop for CliCreationFixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 #[test]
@@ -265,6 +365,34 @@ impl FakeGateway {
         }
     }
 
+    fn start_cli_creation(endpoint: &str, mismatch: bool) -> Self {
+        #[cfg(unix)]
+        std::fs::create_dir_all(std::path::Path::new(endpoint).parent().unwrap()).unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("fake Gateway runtime");
+        let listener = runtime.block_on(async { Listener::bind(endpoint) });
+        let accepted_endpoint = endpoint.to_owned();
+        let methods = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = methods.clone();
+        runtime.spawn(async move {
+            // The startup readiness probe opens IPC but does not send a WebSocket request.
+            let (mut listener, probe) = listener.accept_session(&accepted_endpoint).await;
+            drop(probe);
+            loop {
+                let (next, stream) = listener.accept_session(&accepted_endpoint).await;
+                listener = next;
+                serve_creation(stream, &seen, mismatch).await;
+            }
+        });
+        Self {
+            methods,
+            _runtime: runtime,
+        }
+    }
+
     fn methods(&self) -> Vec<String> {
         self.methods.lock().unwrap().clone()
     }
@@ -321,6 +449,66 @@ where
     }
 }
 
+async fn serve_creation<S>(stream: S, methods: &std::sync::Mutex<Vec<String>>, mismatch: bool)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+    let mut thread = Value::Null;
+    while let Some(Ok(message)) = socket.next().await {
+        let Message::Text(text) = message else {
+            continue;
+        };
+        let request: Value = serde_json::from_str(&text).unwrap();
+        let method = request["method"].as_str().unwrap();
+        methods.lock().unwrap().push(method.into());
+        let params = &request["params"];
+        let result = match method {
+            "initialize" => {
+                assert_eq!(params["capabilities"]["experimentalApi"], false);
+                json!({"userAgent":"fixture","platformOs":"fixture","platformFamily":"fixture"})
+            }
+            "initialized" => continue,
+            // Production initialization registers Akra's existing built-in skill.
+            "skills/extraRoots/set" => json!({}),
+            "model/list" => {
+                assert_eq!(params["includeHidden"], false);
+                json!({"data":[{
+                    "model":"fixture-model","hidden":false,
+                    "supportedReasoningEfforts":[{"reasoningEffort":"high"}]
+                }],"nextCursor":null})
+            }
+            "thread/start" => {
+                assert_eq!(params["threadSource"], "akra-cli");
+                thread = json!({
+                    "id":CODEX_THREAD_ID,"preview":"","cwd":params["cwd"],"source":"appServer",
+                    "threadSource":"akra-cli","modelProvider":"fixture",
+                    "status":{"type":"idle"},"updatedAt":1,"ephemeral":false
+                });
+                json!({
+                    "thread":thread,"cwd":params["cwd"],"modelProvider":"fixture",
+                    "model":if mismatch { json!("different-model") } else { params["model"].clone() },
+                    "reasoningEffort":params["config"]["model_reasoning_effort"]
+                })
+            }
+            "thread/read" => {
+                assert_eq!(
+                    params,
+                    &json!({"threadId":CODEX_THREAD_ID,"includeTurns":false})
+                );
+                json!({"thread":thread})
+            }
+            other => panic!("unexpected CLI creation call: {other}"),
+        };
+        socket
+            .send(Message::text(
+                json!({"id":request["id"],"result":result}).to_string(),
+            ))
+            .await
+            .unwrap();
+    }
+}
+
 #[cfg(unix)]
 struct Listener(tokio::net::UnixListener);
 
@@ -328,6 +516,11 @@ struct Listener(tokio::net::UnixListener);
 impl Listener {
     fn bind(endpoint: &str) -> Self {
         Self(tokio::net::UnixListener::bind(endpoint).expect("fake Gateway binds"))
+    }
+
+    async fn accept_session(self, _endpoint: &str) -> (Self, tokio::net::UnixStream) {
+        let (stream, _) = self.0.accept().await.unwrap();
+        (self, stream)
     }
 
     async fn accept(self) -> tokio::net::UnixStream {
@@ -347,6 +540,19 @@ impl Listener {
                 .create(endpoint)
                 .expect("fake Gateway binds"),
         )
+    }
+
+    async fn accept_session(
+        self,
+        endpoint: &str,
+    ) -> (Self, tokio::net::windows::named_pipe::NamedPipeServer) {
+        self.0.connect().await.unwrap();
+        let next = Self(
+            tokio::net::windows::named_pipe::ServerOptions::new()
+                .create(endpoint)
+                .unwrap(),
+        );
+        (next, self.0)
     }
 
     async fn accept(self) -> tokio::net::windows::named_pipe::NamedPipeServer {
