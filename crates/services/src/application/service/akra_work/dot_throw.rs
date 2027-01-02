@@ -4,6 +4,7 @@
 //! 부르면 네트워크를 기다린다. async 안에서는 `spawn_blocking` 으로 부른다.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
@@ -48,6 +49,8 @@ pub const MESSAGE_MAX_CHARS: usize = 8_000;
 const MIN_LOCKED_CHARS: usize = 8;
 const RECORD_RETRIES: usize = 5;
 const MAX_RECOVERY_PAGES: usize = 100;
+/// A completed remote proof cannot wait indefinitely for local send permission.
+const REPAIR_PROOF_MAX_AGE: Duration = Duration::from_secs(10);
 
 type Clock = Box<dyn Fn() -> i64 + Send + Sync>;
 type AccountReader = Box<dyn Fn() -> Option<String> + Send + Sync>;
@@ -947,9 +950,9 @@ impl DotThrowService {
         self.throw_in_turn(self.turn(), work, chunk_id, attempt_id)
     }
 
-    fn throw_in_turn(
-        &self,
-        mut last_try: MutexGuard<'_, i64>,
+    fn throw_in_turn<'a>(
+        &'a self,
+        last_try: MutexGuard<'a, i64>,
         mut work: Work,
         chunk_id: &str,
         attempt_id: &str,
@@ -1027,7 +1030,7 @@ impl DotThrowService {
             granted_projects: materials.granted_projects(),
         };
         self.write(&mut work, &attempt)?;
-        self.send_newest(&attempts, attempt, &mut last_try, &materials)
+        self.send_newest(&attempts, attempt, last_try, &materials)
     }
 
     /// 던진 시도에 말을 더한다. 재촉과 고칠 것은 열린 시도에만, 그만하라는 말은 닫힌 시도에만 한다.
@@ -1037,7 +1040,7 @@ impl DotThrowService {
         attempt_id: &str,
         say: FollowUp<'_>,
     ) -> Result<Attempt, DotThrowError> {
-        let mut last_try = self.turn();
+        let last_try = self.turn();
         let settled = self.settle_in_turn(work_id, attempt_id);
         // 방을 읽지 못해도 그만하라는 말은 한다. 첫 말이 간 것을 아는지는 아래에서 본다.
         if !matches!(say, FollowUp::Stop) {
@@ -1157,7 +1160,7 @@ impl DotThrowService {
         }
         self.write(&mut work, &attempt)?;
         let materials = shown.unwrap_or_default();
-        self.send_newest(&attempts, attempt, &mut last_try, &materials)
+        self.send_newest(&attempts, attempt, last_try, &materials)
     }
 
     /// 보냈는지 모르는 말을 방에서 찾아 적는다. 다시 켜진 뒤에 부른다. 찾지 못한 말은 `sent` 가 없는 채로 남는다.
@@ -1180,11 +1183,11 @@ impl DotThrowService {
     }
 
     /// 적어 둔 마지막 말을 한 번 보낸다. 보내기 직전에 설정을 다시 읽고, 계정은 port 가 보낼 자격 증명과 견준다.
-    fn send_newest(
-        &self,
+    fn send_newest<'a>(
+        &'a self,
         attempts: &[Attempt],
         attempt: Attempt,
-        last_try: &mut i64,
+        last_try: MutexGuard<'a, i64>,
         materials: &Materials,
     ) -> Result<Attempt, DotThrowError> {
         let throw = attempt
@@ -1195,12 +1198,15 @@ impl DotThrowService {
             .messages
             .last()
             .ok_or(DotThrowError::Missing("throw"))?;
-        let refused = match self
+        let ready = self
             .check_still_chosen(&throw.dot_id)
             .and_then(|()| self.check_dispatch(&attempt, message))
-            .and_then(|()| materials.verify(self).map_err(DotThrowError::Context))
-            .and_then(|()| self.check_remote_repair(&attempt, message, materials))
-        {
+            .and_then(|()| materials.verify(self).map_err(DotThrowError::Context));
+        let (mut last_try, ready) = match ready {
+            Ok(()) => self.check_remote_repair(last_try, &attempt, message, materials),
+            Err(error) => (last_try, Err(error)),
+        };
+        let refused = match ready {
             Err(refused) => refused,
             Ok(()) => {
                 *last_try = (self.now)();
@@ -1307,40 +1313,67 @@ impl DotThrowService {
 
     /// A locally fetched failure is evidence to propose a repair, not authority
     /// to send one after the actual remote dev branch has moved.
-    fn check_remote_repair(
-        &self,
+    fn check_remote_repair<'a>(
+        &'a self,
+        last_try: MutexGuard<'a, i64>,
         attempt: &Attempt,
         message: &ThrowMessage,
         materials: &Materials,
-    ) -> Result<(), DotThrowError> {
+    ) -> (MutexGuard<'a, i64>, Result<(), DotThrowError>) {
         use super::host::guard::dispatch::{basis, is_repair_chunk};
         if message.kind == MessageKind::Stop
             || !attempt.chunk_id.as_deref().is_some_and(is_repair_chunk)
         {
-            return Ok(());
+            return (last_try, Ok(()));
         }
-        let work = self.work(&attempt.work_id)?;
-        let row = basis(self.store.as_ref(), &work)
-            .map_err(|_| DotThrowError::WorkEnded)?
-            .filter(|row| row.follow_up == attempt.chunk_id)
-            .ok_or(DotThrowError::WorkEnded)?;
-        let repository = work
-            .repository
-            .as_ref()
-            .ok_or(DotThrowError::Missing("repository"))?;
-        let code = self.watch_code.get().ok_or(DotThrowError::WorkEnded)?;
-        let projects = self.projects.get().ok_or(DotThrowError::WorkEnded)?;
-        let epoch = projects.lock_changes();
-        self.check_repair_authority(attempt, message, materials, &work, &row, epoch)?;
+        let preparation = (|| {
+            let work = self.work(&attempt.work_id)?;
+            let row = basis(self.store.as_ref(), &work)
+                .map_err(|_| DotThrowError::WorkEnded)?
+                .filter(|row| row.follow_up == attempt.chunk_id)
+                .ok_or(DotThrowError::WorkEnded)?;
+            let repository = work
+                .repository
+                .clone()
+                .ok_or(DotThrowError::Missing("repository"))?;
+            let code = self.watch_code.get().ok_or(DotThrowError::WorkEnded)?;
+            let projects = self.projects.get().ok_or(DotThrowError::WorkEnded)?;
+            let epoch = projects.lock_changes();
+            self.check_repair_authority(attempt, message, materials, &work, &row, epoch)?;
+            Ok::<_, DotThrowError>((work, row, repository, code, epoch))
+        })();
+        let (work, row, repository, code, epoch) = match preparation {
+            Ok(prepared) => prepared,
+            Err(error) => return (last_try, Err(error)),
+        };
+
+        // The message reservation is already durable. Only the read-only
+        // remote lookup may run without the common send mutex. Other work
+        // (including Stop) must not wait for four sequential GitHub GETs.
+        let previous_try = *last_try;
+        drop(last_try);
         let head = code
-            .remote_dev_head(repository)
-            .map_err(|_| DotThrowError::DotNotReady("akra_repository_unreadable"))?;
-        if head != row.last_commit {
-            return Err(DotThrowError::DotNotReady("akra_repository_changed"));
-        }
-        // The remote lookup can be slow. A fresh proof is only usable for
-        // precisely the same local reservation, with all authority still live.
-        self.check_repair_authority(attempt, message, materials, &work, &row, epoch)
+            .remote_dev_head(&repository)
+            .map_err(|_| DotThrowError::DotNotReady("akra_repository_unreadable"));
+        let verified_at = Instant::now();
+
+        // Reclaim the actual send lock even after a refused lookup, so the
+        // existing not_sent and actual send/receipt paths stay serialized.
+        let last_try = self.turn();
+        let ready = head.and_then(|head| {
+            if head != row.last_commit {
+                return Err(DotThrowError::DotNotReady("akra_repository_changed"));
+            }
+            if *last_try != previous_try || verified_at.elapsed() >= REPAIR_PROOF_MAX_AGE {
+                return Err(DotThrowError::WorkEnded);
+            }
+            self.check_repair_authority(attempt, message, materials, &work, &row, epoch)?;
+            if verified_at.elapsed() >= REPAIR_PROOF_MAX_AGE {
+                return Err(DotThrowError::WorkEnded);
+            }
+            Ok(())
+        });
+        (last_try, ready)
     }
 
     fn check_repair_authority(

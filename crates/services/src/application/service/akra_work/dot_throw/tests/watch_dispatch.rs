@@ -11,6 +11,8 @@ use crate::application::port::outbound::akra_work_store_port::{
 };
 use crate::domain::akra_work::share::Limits;
 use crate::domain::akra_work::speech::ProjectKey;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Duration;
 
 impl ManyProjectStore for FakeStore {
     fn watches(&self) -> StoreResult<Vec<WatchRecord>> {
@@ -33,16 +35,22 @@ impl ManyProjectStore for FakeStore {
     }
 }
 
-struct ProjectsPort(Arc<AtomicUsize>);
+struct ProjectsPort {
+    locks: Arc<AtomicUsize>,
+    unavailable: Arc<AtomicBool>,
+}
 impl AkraWorkProjectPort for ProjectsPort {
     fn lock_changes(&self) -> u64 {
-        self.0.load(Ordering::SeqCst) as u64
+        self.locks.load(Ordering::SeqCst) as u64
     }
     fn resolve(
         &self,
         _: &ProjectKey,
         expected: Option<&WorkRepository>,
     ) -> std::result::Result<(String, WorkRepository), RepositoryIssue> {
+        if self.unavailable.load(Ordering::SeqCst) {
+            return Err(RepositoryIssue::ProjectUnavailable);
+        }
         Ok(("sample-booking".into(), expected.unwrap().clone()))
     }
 }
@@ -64,6 +72,10 @@ enum DuringLookup {
     LockChanged,
     Deadline,
     ReplaceAttempt,
+    Generation,
+    Repository,
+    Branch,
+    Decision,
 }
 
 struct WatchCode {
@@ -74,6 +86,8 @@ struct WatchCode {
     account: Arc<Mutex<String>>,
     clock: Arc<AtomicI64>,
     locks: Arc<AtomicUsize>,
+    project_unavailable: Arc<AtomicBool>,
+    gate: Mutex<Option<(Sender<()>, Receiver<()>)>>,
 }
 
 impl AkraWorkCodePort for WatchCode {
@@ -99,6 +113,10 @@ impl AkraWorkCodePort for WatchCode {
         self.calls.fetch_add(1, Ordering::SeqCst);
         assert_eq!(repository.id.0, "repo-sample-1");
         assert_eq!(repository.base_branch.0, "dev");
+        if let Some((started, release)) = self.gate.lock().unwrap().take() {
+            started.send(()).unwrap();
+            release.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
         match self.remote {
             DuringLookup::Current => {}
             DuringLookup::Advanced => return Ok(NEW_HEAD.into()),
@@ -133,18 +151,35 @@ impl AkraWorkCodePort for WatchCode {
             DuringLookup::ReplaceAttempt => self
                 .store
                 .edit_work(|w| w.chunks[0].attempt_id = Some("replacement".into())),
+            DuringLookup::Generation => self
+                .store
+                .edit_work(|w| w.project_id.as_mut().unwrap().generation += 1),
+            DuringLookup::Repository => self
+                .store
+                .edit_work(|w| w.repository.as_mut().unwrap().id = "replacement".into()),
+            DuringLookup::Branch => self
+                .store
+                .edit_work(|w| w.repository.as_mut().unwrap().base_branch = "main".into()),
+            DuringLookup::Decision => self.store.edit_work(|w| {
+                w.decisions
+                    .push(decision("changed", "ask", Some("different")))
+            }),
         }
         Ok(BROKEN.into())
     }
 }
 
-fn dispatch(lookup: DuringLookup) -> (World, Arc<WatchCode>, Result<Attempt, DotThrowError>) {
+fn fixture(lookup: DuringLookup) -> (World, Arc<WatchCode>, Attempt) {
     let world = World::new();
     let locks = Arc::new(AtomicUsize::new(0));
+    let project_unavailable = Arc::new(AtomicBool::new(false));
     world
         .service
         .projects
-        .set(Arc::new(ProjectsPort(locks.clone())))
+        .set(Arc::new(ProjectsPort {
+            locks: locks.clone(),
+            unavailable: project_unavailable.clone(),
+        }))
         .ok()
         .unwrap();
     let code = Arc::new(WatchCode {
@@ -155,6 +190,8 @@ fn dispatch(lookup: DuringLookup) -> (World, Arc<WatchCode>, Result<Attempt, Dot
         account: world.account.clone(),
         clock: world.clock.clone(),
         locks,
+        project_unavailable,
+        gate: Mutex::default(),
     });
     world.service.watch_code.set(code.clone()).ok().unwrap();
     let mut work = work();
@@ -204,10 +241,19 @@ fn dispatch(lookup: DuringLookup) -> (World, Arc<WatchCode>, Result<Attempt, Dot
     world.store.watch_rows.lock().unwrap().push(row);
     world.store.attempts.lock().unwrap().push(attempt.clone());
     assert!(basis(world.store.as_ref(), &world.store.works().unwrap()[0]).is_ok());
-    let mut last_try = i64::MIN;
-    let result = world
+    (world, code, attempt)
+}
+
+fn send(world: &World, attempt: Attempt) -> Result<Attempt, DotThrowError> {
+    let last_try = world.service.turn();
+    world
         .service
-        .send_newest(&[], attempt, &mut last_try, &Materials::default());
+        .send_newest(&[], attempt, last_try, &Materials::default())
+}
+
+fn dispatch(lookup: DuringLookup) -> (World, Arc<WatchCode>, Result<Attempt, DotThrowError>) {
+    let (world, code, attempt) = fixture(lookup);
+    let result = send(&world, attempt);
     (world, code, result)
 }
 
@@ -224,6 +270,10 @@ fn stale_local_ref_or_revoked_remote_lookup_cannot_dispatch_a_reserved_repair() 
         DuringLookup::LockChanged,
         DuringLookup::Deadline,
         DuringLookup::ReplaceAttempt,
+        DuringLookup::Generation,
+        DuringLookup::Repository,
+        DuringLookup::Branch,
+        DuringLookup::Decision,
     ] {
         let (world, code, result) = dispatch(lookup);
         assert!(result.is_err(), "{lookup:?}");
@@ -244,4 +294,100 @@ fn exact_remote_head_allows_only_the_prepaid_repair() {
     assert_eq!(world.dots.calls.load(Ordering::SeqCst), 1);
     assert_eq!(world.store.works().unwrap()[0].budget.sends_left, 4);
     assert!(messages(&world.store.attempt("a-1"))[0].sent.is_some());
+}
+
+#[test]
+fn initially_revoked_locked_expired_or_unavailable_repairs_never_query_remote() {
+    for reason in [
+        "revoked",
+        "locked",
+        "expired",
+        "project lost",
+        "review engine off",
+    ] {
+        let (world, code, attempt) = fixture(DuringLookup::Current);
+        match reason {
+            "revoked" => code.store.watch_rows.lock().unwrap()[0].dot = None,
+            "locked" => code.project_unavailable.store(true, Ordering::SeqCst),
+            "expired" => world.wait(86_400_001),
+            "project lost" => code.store.edit_work(|w| w.project_id = None),
+            "review engine off" => world
+                .settings
+                .now
+                .lock()
+                .unwrap()
+                .on
+                .retain(|e| *e != Engine::Codex),
+            _ => unreachable!(),
+        }
+        assert!(send(&world, attempt).is_err(), "{reason}");
+        assert_eq!(code.calls.load(Ordering::SeqCst), 0, "{reason}");
+        assert_eq!(world.dots.calls(), 0, "{reason}");
+        assert!(
+            messages(&world.store.attempt("a-1"))[0].not_sent,
+            "{reason}"
+        );
+    }
+}
+
+#[test]
+fn blocked_remote_lookup_does_not_hold_the_unrelated_stop_send_lock() {
+    let (world, code, attempt) = fixture(DuringLookup::Current);
+    let mut other = work();
+    other.id = "w-2".into();
+    other.stage = WorkStage::Stopped;
+    other.chunks[0].attempt_id = Some("b-1".into());
+    let mut stopped_attempt = attempt.clone();
+    stopped_attempt.id = "b-1".into();
+    stopped_attempt.work_id = other.id.clone();
+    stopped_attempt.chunk_id = Some(other.chunks[0].id.clone());
+    stopped_attempt.revision = other.chunks[0].revision;
+    stopped_attempt.started_at = START - MIN_GAP_MS;
+    stopped_attempt.state = AttemptState::Moved;
+    let first = stopped_attempt
+        .throw
+        .as_mut()
+        .unwrap()
+        .messages
+        .first_mut()
+        .unwrap();
+    first.request_id = "b-first".into();
+    first.sent = Some(SentMessage {
+        message_id: world.dots.put(Some("b-first"), "prior", false),
+        at: START - MIN_GAP_MS,
+        service_time: true,
+    });
+    world.store.works.lock().unwrap().push(other);
+    world.store.attempts.lock().unwrap().push(stopped_attempt);
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    *code.gate.lock().unwrap() = Some((started_tx, release_rx));
+    std::thread::scope(|scope| {
+        let repair = scope.spawn(|| send(&world, attempt));
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        world.wait(MIN_GAP_MS); // retain the existing send spacing policy
+        let (stopped_tx, stopped_rx) = mpsc::channel();
+        let world_ref = &world;
+        scope.spawn(move || {
+            stopped_tx
+                .send(world_ref.service.follow_up("w-2", "b-1", FollowUp::Stop))
+                .unwrap()
+        });
+        let stopped = stopped_rx.recv_timeout(Duration::from_secs(2));
+        release_tx.send(()).unwrap(); // release even if the old implementation blocks
+        assert!(
+            stopped.is_ok_and(|r| r.is_ok()),
+            "Stop must finish while the remote read is blocked"
+        );
+        assert!(
+            repair.join().unwrap().is_err(),
+            "an intervening send invalidates the repair reservation"
+        );
+    });
+    assert_eq!(world.dots.calls(), 1);
+    assert!(messages(&world.store.attempt("a-1"))[0].not_sent);
+    assert_eq!(
+        messages(&world.store.attempt("b-1")).last().unwrap().kind,
+        MessageKind::Stop
+    );
 }
