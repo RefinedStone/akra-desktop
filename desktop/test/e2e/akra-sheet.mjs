@@ -860,8 +860,9 @@ try {
             goal: id === "older-active" ? "An extremely long request ".repeat(15) : id,
             budget: { ...original.work.budget, sendsLeft: 0 }, questions: [], chunks: [], ...fields.work },
         });
-        const technical = old("older-active", { technicalQuestionIds: ["technical"],
-          work: { questions: [question("technical"), question("product")],
+        const technicalIds = ["technical", ...Array.from({length:9}, (_, i) => "technical-"+(i+2))];
+        const technical = old("older-active", { technicalQuestionIds: technicalIds,
+          work: { questions: [...technicalIds.map(question), question("product")],
             chunks: [chunk("merged", "merged", 10), chunk("review", "checking", 12), chunk("dropped", "dropped", null)] } });
         const legacy = old("older-legacy", { work: { questions: [question("legacy")], budget: { sendsLeft: 2, until: 1 } },
           bots: [{ attemptId: "research-1", chunkId: null, engine: "dot", role: "research", state: "thrown" }] });
@@ -902,7 +903,8 @@ try {
       await page.getByTestId("akra-restore-checks").click();
       assert.equal(await page.evaluate(() => window.__akraSheetFixture.calls.length), 0);
       await tech.locator("summary").click();
-      await tech.getByRole("button", { name: "Answer", exact: true }).click();
+      assert.equal(await tech.getByRole("button", { name: "Answer", exact: true }).count(),10);
+      await tech.getByRole("button", { name: "Answer", exact: true }).first().click();
       assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.calls.map(c => c.params)), [
         { workId: "older-active", questionId: "technical", optionId: "yes" },
       ]);
@@ -911,22 +913,25 @@ try {
       await page.getByTestId("akra-follow").click();
       assert.ok(await page.getByTestId("akra-input").evaluate(el => el === document.activeElement));
       assert.equal(await page.getByTestId("akra-sheet").count(), 0);
-      await hidden.window.evaluate(window => window.setSize(640, 780));
+      await hidden.window.evaluate(window => window.setSize(647, 780));
       await page.evaluate(() => {
         const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot());
         data.works = data.works.map(view => ({ ...view, work: { ...view.work,
-          questions: view.work.id === "older-legacy" ? view.work.questions : [] } }));
+          questions: view.work.id === "older-legacy" ? view.work.questions : view.work.id === "older-active" ?
+            view.technicalQuestionIds.map(id=>({id,decisionId:null,text:"Same technical-looking question?",options:[{id:"yes",label:"Answer"}]})) : [] } }));
         f.publish(data);
       });
       if (await toggle.getAttribute("aria-expanded") === "true") await toggle.click();
       const jump = page.getByTestId("akra-decisions").getByRole("button");
-      assert.equal(await jump.count(), 1);
+      assert.equal(await jump.count(), 1, "ten technical checks plus one product decision are one user decision");
       assert.doesNotMatch(await jump.innerText(), /Same technical-looking question/);
       assert.equal(await overview.isVisible(), false);
       assert.ok(await page.getByTestId("akra-workspace").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       assert.ok(await jump.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       await jump.click();
-      assert.ok(await page.getByTestId("akra-choice").evaluate(el => document.activeElement.contains(el)));
+      const decision = await jump.getAttribute("aria-controls");
+      assert.ok(await page.evaluate(id => document.activeElement === document.getElementById(id), decision));
+      assert.equal(await page.getByTestId("akra-technical").getByRole("button", {name:"Answer",exact:true,includeHidden:true}).count(),10);
       const send = page.getByTestId("akra-send");
       assert.ok(await send.isVisible());
       assert.ok(await send.evaluate(el => {
@@ -996,6 +1001,141 @@ try {
     passed("V4 CI "+language+" registration, notification-only failure, read recheck, revoke and exact RPCs");
   }
 
+
+  // Several independent watches: notices, latest scope and delayed replies are exercised in the real renderer.
+  await open("feature", "en");
+  await hidden.window.evaluate(win => win.setSize(647,780));
+  await page.evaluate(() => {
+    const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot()), base = data.works[0];
+    const work = (id, generation = 1) => ({...structuredClone(base), work:{...structuredClone(base.work),
+      id,version:4,project:"Project "+id,projectId:{id,generation},stage:"done",goal:"Goal "+id,questions:[],
+      repository:{id:"R_"+id,workspace:"/fixture/"+id,baseBranch:"dev"}}});
+    data.works = ["json-a","json-b","ci-c"].map(id => work(id));
+    data.projects = data.works.map(v => ({...v.work.projectId,name:v.work.project,state:"idle",reason:null,workIds:[v.work.id]}));
+    data.parts=[]; data.others={count:0,working:0}; data.lockChanges=1;
+    data.said=[{...data.said[0],workId:"json-a"}];
+    const card = id => ({workId:id,version:1,status:"changed",path:"evidence-"+id+".json",pointer:"/rememberModel",
+      expected:true,observed:false,baseline:"a".repeat(40),commit:"b".repeat(40),checkedAt:Date.now(),
+      repairsLeft:0,deadline:0,ready:true});
+    const rows = [card("json-a"),card("json-b"),{...card("ci-c"),kind:"ci",ready:false,path:".github/workflows/check.yml",
+      ci:{workflowId:"42",provider:"github-actions",baselineRun:"11",baselineAttempt:1,currentRun:"12",
+        currentAttempt:1,readsLeft:1,until:Date.now()+86400000}}];
+    const control = window.__watchControl = {rows, lists:0, pauseList:false, listReply:null, writeReply:null};
+    f.source.watch = async request => {
+      if (request.action === "list") {
+        control.lists++;
+        if (control.pauseList) return new Promise(resolve => {control.listReply=resolve;});
+        return structuredClone(control.rows);
+      }
+      f.calls.push({method:"akra/work/watch",params:request});
+      return new Promise(resolve => {control.writeReply=resolve;});
+    };
+    f.publish(data);
+  });
+  const notices = page.getByTestId("akra-guard-notice");
+  const repairNotice = notices.getByRole("button",{name:/2 decisions/});
+  const ciNotice = notices.getByRole("button",{name:/1 to review/});
+  await repairNotice.waitFor(); await ciNotice.waitFor();
+  assert.equal(await notices.getByRole("button").count(),2);
+  assert.ok(await notices.evaluate(el => el.scrollWidth <= el.clientWidth+1));
+  await ciNotice.click();
+  let sheet = page.getByTestId("akra-guard");
+  await sheet.getByText("The registered CI check failed",{exact:true}).waitFor();
+  assert.equal(await sheet.locator("button.primary").count(),0);
+  await sheet.getByTestId("akra-watch-select").selectOption("json-b");
+  await sheet.getByText(/evidence-json-b/).waitFor();
+  // A new work version (e.g. update from another window) invalidates the old watch until a fresh list returns.
+  await page.evaluate(() => {
+    const f=window.__akraSheetFixture, next=structuredClone(f.source.getSnapshot());
+    window.__watchControl.pauseList=true;
+    next.works.find(v=>v.work.id==="json-b").work.version++;
+    f.publish(next);
+  });
+  await sheet.getByText("Reading the latest check record.",{exact:true}).waitFor();
+  assert.equal(await sheet.locator("input").count(),0,"unconfirmed absence is not a registration");
+  assert.equal(await sheet.locator("button.primary").count(),0,"stale approval cannot be clicked");
+  await page.waitForFunction(()=>!!window.__watchControl.listReply);
+  await page.evaluate(() => {
+    const c=window.__watchControl; c.pauseList=false; c.listReply(structuredClone(c.rows)); c.listReply=null;
+  });
+  await sheet.getByText(/evidence-json-b/).waitFor();
+  await page.getByTestId("akra-input").focus();
+  await page.evaluate(() => {
+    const c=window.__watchControl;
+    c.rows=c.rows.map(row=>row.workId==="json-b"?{...row,status:"reconfirm",version:2}:row);
+    window.dispatchEvent(new Event("focus"));
+  });
+  await sheet.getByText("Repair paused because dev moved. The same setting still differs.",{exact:true}).waitFor();
+  assert.ok(await page.getByTestId("akra-input").evaluate(el=>el===document.activeElement),"polling must not steal keyboard focus");
+  // A write admitted at generation 1 replies after its project is locked at generation 2.
+  await sheet.getByRole("button",{name:"Continue this repair on the new base",exact:true}).evaluate(el => {el.click(); el.click();});
+  await page.waitForFunction(()=>!!window.__watchControl.writeReply);
+  await page.evaluate(() => {
+    const f=window.__akraSheetFixture, c=window.__watchControl, next=structuredClone(f.source.getSnapshot());
+    const old=structuredClone(c.rows);
+    next.projects=next.projects.map(p=>p.id==="json-b"?{...p,name:null,generation:2,reason:null}:p);
+    next.lockChanges=2;
+    c.rows=c.rows.filter(row=>row.workId!=="json-b");
+    f.publish(next);
+    c.old=old;
+  });
+  await sheet.waitFor({state:"hidden"});
+  await page.evaluate(()=>window.__watchControl.writeReply(window.__watchControl.old));
+  // The queued list must use the new scope rather than the delayed write's old generation.
+  await notices.getByRole("button",{name:/1 decision/}).waitFor();
+  await ciNotice.waitFor();
+  await repairNotice.waitFor({state:"hidden"});
+  await ciNotice.click();
+  sheet=page.getByTestId("akra-guard");
+  await sheet.getByText("The registered CI check failed",{exact:true}).waitFor();
+  assert.equal(await sheet.getByTestId("akra-watch-select").locator('option[value="json-b"]').count(),0);
+  assert.doesNotMatch(await page.getByTestId("akra-workspace").evaluate(el=>el.outerHTML),/evidence-json-b/);
+  assert.deepEqual(await page.evaluate(()=>window.__akraSheetFixture.calls.map(c=>c.params)),[
+    {action:"reconfirm",workId:"json-b",workVersion:5,version:2},
+  ]);
+
+  // Unknown or exhausted CI is a notice, never a JSON repair affordance.
+  await page.evaluate(() => {
+    const c=window.__watchControl;
+    c.rows=c.rows.map(row=>row.workId==="ci-c"?{...row,status:"unknown",version:2,commit:null,checkedAt:0,
+      ci:{...row.ci,currentRun:null,currentAttempt:null,readsLeft:0,until:Date.now()-1000}}:row);
+    window.dispatchEvent(new Event("focus"));
+  });
+  await sheet.getByText("CI result not verified",{exact:true}).waitFor();
+  assert.equal(await sheet.getByRole("button",{name:"Check again",exact:true}).isEnabled(),false);
+  assert.equal(await sheet.locator("button.primary").count(),0);
+  assert.doesNotMatch(await sheet.innerText(),/Restored on dev|1970/);
+  await page.evaluate(() => {
+    const c=window.__watchControl;
+    c.rows=c.rows.map(row=>row.workId==="ci-c"?{...row,status:"changed",version:3,ci:undefined}:row);
+    window.dispatchEvent(new Event("focus"));
+  });
+  await sheet.getByRole("alert").waitFor();
+  assert.equal(await sheet.locator("button.primary").count(),0,"missing CI details cannot turn a notice into a repair");
+  await sheet.getByTestId("akra-watch-select").selectOption("json-a");
+  await sheet.getByText(/evidence-json-a/).waitFor();
+  // Deferral dismisses just the selected decision and is never a repair or implicit dispatch.
+  await sheet.getByRole("button",{name:"Decide later",exact:true}).click();
+  await page.waitForFunction(()=>window.__akraSheetFixture.calls.length===2);
+  await page.evaluate(() => {
+    const c=window.__watchControl;
+    const f=window.__akraSheetFixture, next=structuredClone(f.source.getSnapshot());
+    c.rows=c.rows.map(row=>row.workId==="json-a"?{...row,status:"paused",version:2}:row);
+    // Real mutations publish work/changed before the watch RPC finishes.
+    f.publish(next);
+  });
+  await sheet.getByText("Reading the latest check record.",{exact:true}).waitFor();
+  await page.evaluate(() => {
+    const c=window.__watchControl;
+    c.writeReply(structuredClone(c.rows));
+  });
+  await sheet.waitFor({state:"hidden"});
+  assert.equal(await notices.getByRole("button",{name:/decision/}).count(),0);
+  await ciNotice.waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.__akraSheetFixture.calls.at(-1).params),
+    {action:"later",workId:"json-a",workVersion:4,version:1});
+  await hidden.window.evaluate(win => win.setSize(945,780));
+  passed("V4 simultaneous JSON/CI notices, keyboard focus, pending version and lock change after delayed write");
   await hidden.assertHidden("complete");
   assert.deepEqual(errors, []);
   assert.deepEqual(await page.evaluate(() => window.__akraScenario.missing), []);

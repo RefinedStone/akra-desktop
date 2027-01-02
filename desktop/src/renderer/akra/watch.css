@@ -9,3 +9,5 @@
 .akra-guard-path { padding: var(--space-2); background: var(--bg-elevated); border-inline-start: 2px solid var(--accent); }
 .akra-guard > .akra-options { flex: none; display: flex; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: var(--space-2); }
 .akra-guard button { white-space: normal; max-width: 100%; }
+.akra-guard-notice { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.akra-guard select { display: block; box-sizing: border-box; max-width: 100%; width: 100%; margin-block: var(--space-2); }
