@@ -29,10 +29,11 @@ const path = "index.js";
 const note = "어디에 표시할까요?";
 const refund = "환불 표시 색상은 다홍 한 가지로 정했습니다.";
 
-function seed(world, borrowed, guard = false) {
+function seed(world, borrowed, guard = false, progress = false) {
   const repos = definitions.map(([name, slug, ask], index) => {
     const repo = { name, slug, ask, remote: "sample/" + slug, id: "R_" + slug, branch: "dev-" + slug, index };
     if (guard && !index) repo.branch = "dev";
+    if (progress && !index) repo.branch = "main";
     repo.goal = local(repo, ask);
     repo.code = "export const color = '" + slug + "';\n";
     repo.folder = world.repository(name, repo.remote, repo);
@@ -397,7 +398,7 @@ function audit(s) {
   }
   if (s.label === "progress" || s.label === "cold") {
     assert.deepEqual(s.events.filter(e => ["model", "dot.send", "kernel.handOver"].includes(e.method)), []);
-    assert.equal(s.spoken.length, 30 + 3);
+    assert.equal(s.spoken.length, 30 + 3 + (s.label === "progress" ? 3 : 0));
     return [];
   }
   const router = s.events.filter(e => e.method === "model" && JSON.parse(e.input.data).projects);
@@ -466,7 +467,7 @@ async function scenario(label, test) {
   try {
     // 맥락을 켜기 전후의 스위치를 검증한다. 빈 홈의 자동 켜기는 akra-context-gateway에서 따로 본다.
     writeFileSync(world.at("akra", "previous-install"), "", { mode: 0o600 });
-    s.repos = seed(world, label === "borrow", ["watch", "auto", "moving"].includes(label));
+    s.repos = seed(world, label === "borrow", ["watch", "auto", "moving"].includes(label), ["progress", "cold"].includes(label));
     if (label !== "switches") await configure(s);
     await test(s);
     if (s.error) throw s.error;
@@ -1009,7 +1010,8 @@ async function progress(s) {
     writeFileSync(join(path,"validation","result.md"), "[#42](https://github.com/" + repo.remote + "/issues/42)\n" + answer);
     git("add","docs"); git("commit","-qm","verdict");
     const sha = git("rev-parse","HEAD");
-    git("update-ref","refs/remotes/origin/dev",sha);
+    git("update-ref", "refs/remotes/origin/" + repo.branch, sha);
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/" + repo.branch);
     if (s.label === "progress") {
       const result = await s.client.ask("akra/work/prepare", {workspace:repo.folder});
       assert.equal(result.prepared, 2);
@@ -1058,6 +1060,32 @@ async function progress(s) {
   const p95 = times.sort((a,b) => a-b)[18];
   console.log("V4 evidence", { questions: questions.length, correct:30, prepared:times.length, p95 });
   assert.ok(p95 <= 1000);
+  // A nonmatching project can acquire a matching stage after preparation.
+  // Never claim the old unique V3 across the real host route.
+  let replyIndex = questions.length + extraQuestions.length;
+  const ask = async (text, expected) => {
+    await ui.at("akra-input").fill(text);
+    await ui.at("akra-send").click();
+    const line = ui.at("akra-talk").locator(".akra-reply").nth(replyIndex++);
+    await line.waitFor();
+    assert.ok((await line.innerText()).includes(expected), await line.innerText());
+    assert.equal((await s.get()).said.at(-1).readPieces?.length ?? 0, 0);
+  };
+  const other = s.repos[1];
+  const git = (...args) => world.git(other.folder, ...args);
+  const indexPath = join(other.folder, "docs", "plan", "progress.json");
+  const records = read(indexPath);
+  records.push({ ...records[0], stage:"V3" });
+  writeFileSync(indexPath, JSON.stringify(records));
+  git("commit", "-qam", "new matching stage");
+  git("update-ref", "refs/remotes/origin/" + other.branch, "HEAD");
+  await ask("V3 진행 상황", "전체 범위를 확인하지 못했습니다");
+  assert.equal((await s.client.ask("akra/work/prepare", {workspace:other.folder})).prepared, 3);
+  await ask("V3 진행 상황", "어느 V3");
+  git("remote", "set-url", "origin", "https://github.com/sample/replaced.git");
+  await ask("V3 진행 상황", "전체 범위를 확인하지 못했습니다");
+  git("remote", "set-url", "origin", "https://github.com/" + other.remote + ".git");
+  passed("V4 changed nonmatching index and inaccessible checkout never produce a false unique answer");
   const first = s.repos[0];
   await s.client.ask("akra/project/lock", {projectId:first.key, expectedGeneration:first.generation, locked:true});
   await until(s, async () => !(await s.get()).said.some(line => line.text.includes(questions[0].answer)), "hide verdicts after lock");
@@ -1078,6 +1106,7 @@ async function watch(s) {
   const git = (...args) => s.world.git(repo.folder, ...args);
   const update = () => git("update-ref","refs/remotes/origin/dev","HEAD");
   update();
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/dev");
   const watch = async (action, opts) => {
     try {
       return await s.client.ask("akra/work/watch", { action, ...opts });

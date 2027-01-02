@@ -288,3 +288,53 @@ fn a_second_delivery_target_stops_before_the_github_call() {
         Err(Issue::NotGitHub)
     );
 }
+
+#[test]
+fn local_branch_uses_config_or_last_known_origin_default_never_guessing_dev() {
+    let root = Folder::new();
+    let place = root.repo("one");
+    let repo = Path::new(place_path(&place));
+    root.git("one", &["update-ref", "refs/remotes/origin/dev", "HEAD"]);
+    assert_eq!(local_branch(repo), Err(Issue::BranchUnreadable));
+    root.git("one", &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    root.git(
+        "one",
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    assert_eq!(local_branch(repo).unwrap(), "main");
+    let (_, known) = resolve_selected(&project(vec![place.clone()]), None, github).unwrap();
+    assert_eq!(local_branch(repo).unwrap(), known.base_branch.0);
+    let config = root.0.join("project.toml");
+    fs::write(
+        &config,
+        "schema_version = 1\n[parallel]\nintegration_branch = \"dev\"\n",
+    )
+    .unwrap();
+    let resolved = crate::configuration::ConfigurationService::resolve_with_paths(
+        crate::configuration::ConfigPaths {
+            global: root.0.join("global.toml"),
+            project: Some(config),
+            workspace_root: Some(repo.into()),
+        },
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        branch_from_local_ref(repo, super::super::chosen_branch(resolved)).unwrap(),
+        "dev"
+    );
+    // A non-origin symbolic ref is not evidence of the origin default.
+    root.git(
+        "one",
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/heads/local",
+        ],
+    );
+    assert_eq!(local_branch(repo), Err(Issue::BranchUnreadable));
+}

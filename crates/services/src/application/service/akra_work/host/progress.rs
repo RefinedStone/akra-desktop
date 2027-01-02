@@ -2,6 +2,7 @@
 //! The cache contains local snapshots, not prompts, and is discarded at a catalogue change.
 use super::super::listen::ListenService;
 use super::{AkraWorkHost, Value};
+use crate::application::port::outbound::akra_work_code_port::AkraWorkCodePort;
 use crate::application::port::outbound::akra_work_project_port::AkraWorkProjectPort;
 use crate::application::port::outbound::akra_work_store_port::WorkBatch;
 use crate::domain::akra_work::{
@@ -45,6 +46,7 @@ struct Entry {
     sha: String,
     at: i64,
     places: Vec<ProjectPlace>,
+    complete_index: bool,
     stages: Vec<(u32, String, ReadPiece)>,
 }
 
@@ -146,14 +148,96 @@ fn retain_authorized(
 }
 
 fn complete_scope(selected: &[&Project], entries: &BTreeMap<ProjectKey, Entry>, now: i64) -> bool {
+    selected.iter().filter(|p| !p.locked).all(|p| {
+        entries
+            .get(&key(p))
+            .is_some_and(|e| e.complete_index && fresh(now, e.at))
+    })
+}
+
+const MAX_SCOPE_CHECKS: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verification {
+    Unavailable,
+    Historical,
+    Current,
+}
+
+fn verify(
+    projects: &dyn AkraWorkProjectPort,
+    code: Option<&dyn AkraWorkCodePort>,
+    key: &ProjectKey,
+    entry: &Entry,
+    now: i64,
+) -> Verification {
+    if !same_checkout(projects, key, entry) {
+        return Verification::Unavailable;
+    }
+    if fresh(now, entry.at)
+        && code
+            .and_then(|code| {
+                code.read_at(&entry.root, &format!("origin/{}", entry.branch), INDEX)
+                    .ok()
+                    .flatten()
+            })
+            .is_some_and(|file| file.commit == entry.sha)
+    {
+        Verification::Current
+    } else {
+        Verification::Historical
+    }
+}
+
+fn verify_scope(
+    projects: &dyn AkraWorkProjectPort,
+    code: Option<&dyn AkraWorkCodePort>,
+    entries: &BTreeMap<ProjectKey, Entry>,
+    keys: &std::collections::BTreeSet<ProjectKey>,
+    now: i64,
+) -> BTreeMap<ProjectKey, Verification> {
+    // Only already prepared, selected projects are checked, and only when
+    // asked. Bound the local checks, running independent reads in parallel.
+    std::thread::scope(|scope| {
+        keys.iter()
+            .take(MAX_SCOPE_CHECKS)
+            .filter_map(|key| {
+                let entry = entries.get(key)?;
+                Some((
+                    key,
+                    scope.spawn(move || verify(projects, code, key, entry, now)),
+                ))
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|(key, task)| {
+                (
+                    key.clone(),
+                    task.join().unwrap_or(Verification::Unavailable),
+                )
+            })
+            .collect()
+    })
+}
+
+fn current_scope(selected: &[&Project], verified: &BTreeMap<ProjectKey, Verification>) -> bool {
     selected
         .iter()
         .filter(|p| !p.locked)
-        .all(|p| entries.get(&key(p)).is_some_and(|e| fresh(now, e.at)))
+        .all(|p| verified.get(&key(p)) == Some(&Verification::Current))
 }
 
-fn work_checkout(entry: &Entry, repo: &crate::domain::akra_work::WorkRepository) -> bool {
-    same(&entry.root, &repo.workspace.0) && entry.branch == repo.base_branch.0
+fn work_checkout(
+    entry: &Entry,
+    repo: &crate::domain::akra_work::WorkRepository,
+    name: &str,
+) -> bool {
+    // Work.project contains the owner/name recorded by the GitHub resolver
+    // (not the human project alias). This is only a local origin match; it
+    // cannot establish the current remote node ID after a same-name recreation.
+    entry.repo.eq_ignore_ascii_case(name)
+        && same(&entry.root, &repo.workspace.0)
+        && entry.branch == repo.base_branch.0
 }
 
 #[test]
@@ -337,6 +421,7 @@ impl AkraWorkHost {
             None => vec![],
         };
         ensure!(records.len() <= 16, "akra_progress_too_many");
+        let expected = records.len();
         let mut stages = Vec::new();
         for r in records {
             if r.line == 0
@@ -413,6 +498,7 @@ impl AkraWorkHost {
                 sha,
                 at: now,
                 places: p.places.clone(),
+                complete_index: count == expected,
                 stages,
             },
         );
@@ -464,34 +550,34 @@ impl AkraWorkHost {
                     }
                 }
             }
-            let candidates = matches.len();
-            let mut checked = BTreeMap::new();
-            matches.retain(|(key, entry, _, _)| {
-                *checked
-                    .entry((*key).clone())
-                    .or_insert_with(|| same_checkout(projects.as_ref(), key, entry))
+            let code = self.planner.get().map(|p| p.code.as_ref());
+            let mut keys = matches
+                .iter()
+                .map(|(key, _, _, _)| (*key).clone())
+                .collect::<std::collections::BTreeSet<_>>();
+            // A fresh candidate isn't sufficient: a changed index in a
+            // nonmatching project could now contain that exact same stage.
+            if !single_scope && complete && !matches.is_empty() {
+                keys.extend(entries.keys().cloned());
+            }
+            let verified = verify_scope(projects.as_ref(), code, &entries, &keys, now);
+            let all_current =
+                complete && keys.len() <= MAX_SCOPE_CHECKS && current_scope(&selected, &verified);
+            matches.retain(|(key, _, _, _)| {
+                verified
+                    .get(key)
+                    .is_some_and(|state| *state != Verification::Unavailable)
             });
-            let lost_candidates = candidates != matches.len();
             match matches.as_slice() {
                 [] => format!(
                     "{stage}의 판정 기록을 확인하지 못했습니다. 프로젝트와 계획 번호를 알려 주세요."
                 ),
-                [_] if !single_scope && (!complete || lost_candidates) => format!(
+                [_] if !single_scope && !all_current => format!(
                     "{stage}의 전체 범위를 확인하지 못했습니다. 프로젝트와 계획 번호를 알려 주세요."
                 ),
                 [(key, entry, number, piece)] => {
                     let mut piece = (*piece).clone();
-                    let current = self
-                        .planner
-                        .get()
-                        .and_then(|p| {
-                            p.code
-                                .read_at(&entry.root, &format!("origin/{}", entry.branch), INDEX)
-                                .ok()
-                                .flatten()
-                        })
-                        .is_some_and(|i| i.commit == entry.sha)
-                        && fresh(now, entry.at);
+                    let current = verified.get(key) == Some(&Verification::Current);
                     if !current {
                         piece.status = PieceStatus::NeedsReview
                     }
@@ -532,7 +618,9 @@ impl AkraWorkHost {
                 let Some(e) = entries.get(key) else {
                     continue;
                 };
-                if w.repository.as_ref().is_none_or(|r| !work_checkout(e, r))
+                if w.repository
+                    .as_ref()
+                    .is_none_or(|r| !work_checkout(e, r, &w.project))
                     || w.stage == WorkStage::Stopped
                 {
                     continue;
@@ -579,7 +667,7 @@ impl AkraWorkHost {
                 "현재 확인한 프로젝트에서 해당 작업 기록을 찾지 못했습니다.".into()
             } else {
                 format!(
-                    "{}\n현재 확인한 프로젝트의 장부 기준입니다. 실행 중인 앱 반영 여부는 미확인입니다.",
+                    "{}\n저장된 작업 장부 기록입니다. 현재 GitHub 저장소 ID와 실행 중인 앱 반영 여부는 재확인하지 않았습니다.",
                     rows.join("\n")
                 )
             }
