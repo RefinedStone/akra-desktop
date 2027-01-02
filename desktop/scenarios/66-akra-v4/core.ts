@@ -78,8 +78,8 @@ export const snapshots: Record<Stage, Snapshot> = {
     follow: { label: "재검사 통과", next: "restored" },
   },
   restored: {
-    tag: "복구 확인", tone: "good", title: "새 대화에서도 선택한 모델을 씁니다",
-    summary: "병합한 버전에서 첫 요청까지 확인했습니다. 이번 수정은 끝났습니다.",
+    tag: "dev에서 복구 확인", tone: "good", title: "새 대화에서도 선택한 모델을 씁니다",
+    summary: "dev에서 첫 요청까지 확인했습니다. 현재 실행 중인 앱에 반영됐는지는 확인하지 못했습니다.",
     approved: true, comparison: ["직접 선택한 모델", "직접 선택한 모델"],
     events: [...afterMerge, { at: "10:35", what: "새 대화의 첫 요청까지 재검사 통과", tone: "good" }],
     evidence: "dev에서 다시 확인했습니다. 지금 실행 중인 앱에 이 변경이 들어 있는지는 확인하지 않았습니다.", follow: report,

@@ -1,7 +1,6 @@
 // cd desktop && npm run scenario -- 66-akra-v4
 import type { Scenario, ScenarioStage } from "../../src/renderer/scenario/scenarioBridge";
 import { snapshots, stages, type Stage } from "./core";
-import { InConversation } from "./variants/A";
 import { OnSheet } from "./variants/B";
 
 function frame(name: Stage): ScenarioStage {
@@ -23,7 +22,6 @@ export const scenario: Scenario = {
     ? { error: { code: -32601, message: "unsupported in this fixture" } } : undefined,
   stages: [frame(stages[0]), ...stages.slice(1).map(frame)],
   variants: [
-    { id: "A", label: "A 대화", slots: { main: InConversation } },
     { id: "B", label: "B 한 장", slots: { main: OnSheet } },
   ],
 };

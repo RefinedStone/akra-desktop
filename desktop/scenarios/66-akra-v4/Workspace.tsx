@@ -54,10 +54,9 @@ function Scenes({ stage, go }: { stage: Stage; go: Go }) {
   </div>;
 }
 
-export function Workspace({ stage, decideIn, goTo }: VariantProps & { decideIn: "talk" | "sheet" }) {
+export function Workspace({ stage, goTo }: VariantProps) {
   const name = stageName(stage);
   const item = snapshots[name];
-  const inTalk = decideIn === "talk";
   const root = useRef<HTMLElement>(null);
   const [answer, setAnswer] = useState<"progress" | "proof" | null>(null);
   const [draft, setDraft] = useState("");
@@ -81,12 +80,11 @@ export function Workspace({ stage, decideIn, goTo }: VariantProps & { decideIn: 
     setHint(false);
     requestAnimationFrame(() => jump("[data-testid=v4-answer]"));
   };
-  const title = item.progress ? "여러 프로젝트의 일 한 번에 맡기기" : "새 대화에서도 모델 선택 유지";
   const response = <div className="v4-response">
     <h2>{item.title}</h2>
     <p>{item.summary}</p>
   </div>;
-  return <section className={"v4 " + (inTalk ? "v4-in-talk" : "v4-on-sheet")} ref={root}>
+  return <section className="v4" ref={root}>
     <div className="v4-columns">
       <section className="v4-talk" data-testid="v4-talk" aria-label="Akra와 대화">
         <header><b><Icon name="sparkle" size={18} /> Akra</b>
@@ -108,11 +106,10 @@ export function Workspace({ stage, decideIn, goTo }: VariantProps & { decideIn: 
               <div className="v4-date">오늘</div>
               {item.approved && <p className="v4-me">이번만 수정하고 검증 후 dev에 병합해 줘.</p>}
               {name === "later" && <p className="v4-me">지금은 수정하지 마.</p>}
-              {inTalk ? <>{response}<Actions item={item} go={go} /></> :
-                <><p>{item.decision ? "새 대화에서 모델 선택이 풀리는 문제를 확인했습니다. 수정 범위를 정해 주세요." : item.summary}</p>
-                  <button type="button" className="v4-link" onClick={() => item.decision ? jump(".v4-primary") : showProof()}>
-                    <Icon name="panel" /> {item.decision ? "변경 내용과 선택지 보기" : "확인 기록 보기"} <Icon name="chevronRight" size={14} />
-                  </button></>}
+              <p>{item.decision ? "새 대화에서 모델 선택이 풀리는 문제를 확인했습니다. 수정 범위를 정해 주세요." : item.summary}</p>
+              <button type="button" className="v4-link" onClick={() => item.decision ? jump(".v4-primary") : showProof()}>
+                <Icon name="panel" /> {item.decision ? "변경 내용과 선택지 보기" : "확인 기록 보기"} <Icon name="chevronRight" size={14} />
+              </button>
             </>}
             {answer && <><p className="v4-me">{answer === "progress" ? asks : why}</p>
               <div aria-live="polite" tabIndex={-1} data-testid="v4-answer">
@@ -141,9 +138,9 @@ export function Workspace({ stage, decideIn, goTo }: VariantProps & { decideIn: 
           {item.restricted ? <h2>{item.title}</h2> : <>
             <div className="v4-topic"><Icon name={item.progress ? "book" : "target"} size={16} />
               {item.progress ? "계획 65 · V3" : "지켜보는 목표"}</div>
-            {inTalk || item.progress ? <h2>{title}</h2> : response}
+            {item.progress ? <h2>여러 프로젝트의 일 한 번에 맡기기</h2> : response}
             {item.progress && <div className="v4-total"><b>3 / 3</b> 프로젝트 병합 <span>직접 응답 미검증</span></div>}
-            {!inTalk && item.decision && <Actions item={item} go={go} />}
+            {item.decision && <Actions item={item} go={go} />}
             <Proof item={item} />
           </>}
         </div>
