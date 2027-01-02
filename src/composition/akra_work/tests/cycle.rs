@@ -796,6 +796,7 @@ async fn a_long_review_blocks_neither_the_looks_nor_another_work() {
 }
 
 mod many {
+    mod throw_records;
     use super::*;
     use crate::application::port::inbound::akra_work_host_port::WORK_STOP_METHOD;
     use crate::application::port::outbound::akra_work_code_port::{AkraWorkCodePort, CodeFile};
@@ -811,12 +812,13 @@ mod many {
 
     #[derive(Default)]
     struct Repos {
+        lock_clock: Option<Box<dyn Fn() -> u64 + Send + Sync>>,
         refused: Mutex<Option<String>>,
     }
 
     impl AkraWorkProjectPort for Repos {
         fn lock_changes(&self) -> u64 {
-            0
+            self.lock_clock.as_ref().map_or(0, |read| read())
         }
         fn resolve(
             &self,
