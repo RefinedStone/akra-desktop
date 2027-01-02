@@ -956,8 +956,12 @@ try {
       data.parts=[]; data.others={count:0,working:0}; data.lockChanges=1;
       data.said=[{...data.said[0],workId:"ci-work"}];
       let rows=[];
+      const draft=window.__watchDraftFixture={hold:false,resolve:null,node:null};
       f.source.watch=async request => {
-        if(request.action==="list") return structuredClone(rows);
+        if(request.action==="list") {
+          if(draft.hold) return new Promise(resolve=>{draft.resolve=resolve;});
+          return structuredClone(rows);
+        }
         f.calls.push({method:"akra/work/watch",params:request});
         if(request.action==="register") rows=[{kind:"ci",workId:"ci-work",version:1,status:"changed",
           path:".github/workflows/ci.yml",pointer:"",baseline:"a".repeat(40),commit:"b".repeat(40),checkedAt:Date.now(),
@@ -976,9 +980,46 @@ try {
     await page.getByTestId("akra-focus-work").getByRole("button").click();
     await page.getByTestId("akra-watch-open").click();
     let sheet=page.getByTestId("akra-guard");
+
+    const path=sheet.getByPlaceholder("preferences.json"), pointer=sheet.getByPlaceholder("/rememberModel");
+    await path.fill("preferences.json");
+    await pointer.fill("/rememberModel");
+    const register=sheet.locator("button.primary");
+    assert.ok(await register.isEnabled());
+    await path.focus();
+    await path.evaluate(el => { el.setSelectionRange(3,8); window.__watchDraftFixture.node=el; });
+    await page.evaluate(() => {
+      const f=window.__akraSheetFixture, next=structuredClone(f.source.getSnapshot());
+      window.__watchDraftFixture.hold=true;
+      // Another project's new progress does not alter the chosen work/version or lock generation.
+      const other=structuredClone(next.works[0]), key={id:"other-project",generation:1};
+      other.work={...other.work,id:"other-work",version:9,project:"Other project",projectId:key,stage:"doing",
+        repository:{id:"R_other",workspace:"/fixture/other",baseBranch:"dev"}};
+      next.works.push(other);
+      next.projects.push({...key,name:"Other project",state:"working",reason:null,workIds:["other-work"]});
+      f.publish(next);
+    });
+    await page.waitForFunction(()=>!!window.__watchDraftFixture.resolve);
+    await sheet.getByText(language==="ko"?"최신 검사 기록을 확인 중입니다.":"Reading the latest check record.",{exact:true}).waitFor();
+    const draftIntact=async () => page.evaluate(() => {
+      const el=document.querySelector('[placeholder="preferences.json"]');
+      return !!el && el===window.__watchDraftFixture.node && el===document.activeElement &&
+        el.value==="preferences.json" && el.selectionStart===3 && el.selectionEnd===8 &&
+        document.querySelector('[placeholder="/rememberModel"]')?.value==="/rememberModel";
+    });
+    assert.ok(await draftIntact(),"unrelated progress cannot unmount the local draft or lose focus/caret");
+    assert.equal(await register.isEnabled(),false,"revalidation cannot authorize registration");
+    await register.evaluate(el=>el.click());
+    assert.equal(await page.evaluate(()=>window.__akraSheetFixture.calls.length),0);
+    await page.evaluate(()=>{
+      const d=window.__watchDraftFixture; d.hold=false; d.resolve([]); d.resolve=null;
+    });
+    await page.waitForFunction(()=>!document.querySelector('[data-testid="akra-guard"] button.primary')?.disabled);
+    assert.ok(await draftIntact(),"fresh absence preserves the same input, focus and selection");
+    assert.equal(await page.evaluate(()=>window.__akraSheetFixture.calls.length),0);
+    passed("V4 "+language+" unrelated progress preserves registration input DOM, draft, focus and caret without writes");
     await sheet.locator("select").selectOption("ci");
     // Locate the existing primary registration control; invalid IDs never send.
-    const register=sheet.locator("button.primary");
     await sheet.locator("input").fill("42x");
     assert.equal(await register.isEnabled(),false);
     await sheet.locator("input").fill("42");
