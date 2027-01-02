@@ -21,6 +21,18 @@ pub trait GithubPullRequestPort: Send + Sync {
         target: &GithubPullRequestTarget,
     ) -> Result<GithubPullRequestObservation, GithubPrValidationError>;
 
+    /// Read exact immutable, same-repository base/head trees and full bytes
+    /// only for a separately authorized automatic JSON repair. Unsupported
+    /// providers must fail closed; this never changes a remote object.
+    fn attest_repair_files(
+        &self,
+        _request: &GithubRepairFileRequest,
+    ) -> Result<GithubRepairFileAttestation, GithubPrValidationError> {
+        Err(GithubPrValidationError::integrity_failed(
+            "exact repair file attestation unavailable",
+        ))
+    }
+
     /// `Err` 이면 이 호출은 PR 을 합치지 않았다. 보낸 뒤에 결과를 모르면 `Ok(Unknown)` 이다.
     /// 보내기 전에 늘 PR 을 읽으므로, `Unknown` 뒤에 다시 불러도 이미 합친 PR 에는 보내지 않는다.
     fn merge(
@@ -104,6 +116,30 @@ pub struct GithubChangedFile {
     pub previous_path: Option<String>,
     /// None for binary, truncated, unrecognized or incomplete changes.
     pub patch: Option<String>,
+}
+
+/// Caller-owned scope: exact GitHub node ID, immutable base/head and one
+/// previously approved repository-relative JSON path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubRepairFileRequest {
+    pub repository: String,
+    pub repository_id: String,
+    pub base: GithubCommitSha,
+    pub head: GithubCommitSha,
+    pub path: String,
+}
+
+/// Immutable, bounded proof of one ordinary changed file. Both sides must
+/// have the same non-executable mode; all other tree entries must be equal.
+/// Contents are deliberately not Debug/Serialize: never log or forward them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GithubRepairFileAttestation {
+    pub request: GithubRepairFileRequest,
+    pub mode: String,
+    pub base_blob: String,
+    pub head_blob: String,
+    pub base_text: String,
+    pub head_text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
