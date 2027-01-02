@@ -15,8 +15,14 @@ pub trait AkraWorkStorePort: Send + Sync {
             "reader state unavailable"
         )))
     }
-    fn claim_reader(&self, expected: ReaderState) -> StoreResult<ReaderState> {
-        let _ = expected;
+    fn claim_reader(&self, expected: ReaderState, through: u64) -> StoreResult<ReaderState> {
+        let _ = (expected, through);
+        Err(AkraWorkStoreError::Storage(anyhow::anyhow!(
+            "reader state unavailable"
+        )))
+    }
+    fn record_reader_reply(&self, claim: ReaderState) -> StoreResult<()> {
+        let _ = claim;
         Err(AkraWorkStoreError::Storage(anyhow::anyhow!(
             "reader state unavailable"
         )))
@@ -92,6 +98,10 @@ pub type StoreResult<T> = Result<T, AkraWorkStoreError>;
 pub struct ReaderState {
     pub generation: u64,
     pub failure: Option<crate::domain::akra_work::attempt::ModelFailure>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending_application: bool,
+    #[serde(default)]
+    pub through: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

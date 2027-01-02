@@ -166,8 +166,10 @@ impl Hearing<'_> {
                 self.cancel,
                 self.timeout,
             )?;
-            let Ok(answer) = serde_json::from_str::<Answer>(&raw) else {
-                return Ok(None);
+            let answer = match serde_json::from_str::<Answer>(&raw) {
+                Ok(answer) => answer,
+                Err(error) if listener.bot.tracks_dispatch() => return Err(error.into()),
+                Err(_) => return Ok(None),
             };
             if pass == 0 && clauses[0].locked.is_none() && !answer.search.is_empty() && *calls < 4 {
                 search = answer

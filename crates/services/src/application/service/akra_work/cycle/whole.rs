@@ -19,7 +19,7 @@ use crate::application::service::akra_work::review::facts::is_complete;
 use crate::application::service::akra_work::unclean::{Locks, REPAIR, Unclean};
 use crate::application::service::akra_work::{SpecialistInput, SpecialistRequest};
 use crate::domain::akra_work::attempt::{
-    Attempt, AttemptState, ReceiptResult, ReceiptTarget, Role,
+    Attempt, AttemptState, ModelFailureKind, ReceiptResult, ReceiptTarget, Role,
 };
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::next::{Next, Progress, next};
@@ -38,6 +38,14 @@ impl CycleService<'_> {
         let without = unclean.without();
         let first = format!("{}/whole/{}/{sha}{without}", work.id, work.revision);
         let failed = |attempt: &Attempt| attempt.state == AttemptState::Failed;
+        if now.attempt(&first).is_some_and(|attempt| {
+            failed(attempt)
+                && attempt
+                    .model_failure
+                    .is_some_and(|failure| failure.kind == ModelFailureKind::Unknown)
+        }) {
+            return Ok(Act::Ask("기존 최종 검토의 실행 결과를 확인하지 못했습니다. 같은 시도를 다시 실행하지 않습니다.".into()));
+        }
         let retried = now.attempt(&first).is_some_and(failed);
         let id = if retried {
             format!("{first}/retry")

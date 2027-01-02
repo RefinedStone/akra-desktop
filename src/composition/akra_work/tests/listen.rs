@@ -28,6 +28,7 @@ enum Answer {
     /// 받은 말 모두에 이 글과 동작으로 답한다.
     Turn(&'static str, &'static str),
     Offline,
+    Malformed,
     ModelFailure(crate::domain::akra_work::attempt::ModelFailure),
     Crash,
 }
@@ -92,6 +93,7 @@ impl AkraWorkBotPort for Bot {
                 Ok(json!({ "turns": [turn] }).to_string())
             }
             Answer::Offline => bail!("offline"),
+            Answer::Malformed => Ok("not json".into()),
             Answer::ModelFailure(failure) => Err(failure.into()),
             Answer::Crash => panic!("the bot adapter stops"),
         }
@@ -659,24 +661,33 @@ async fn model_failure_reselect_is_not_a_retry_and_uncertainty_blocks_repeated_r
     use crate::domain::akra_work::engine::ModelChoice;
     use crate::domain::delegation::EndReason;
 
-    for kind in [
-        ModelFailureKind::NotSent,
-        ModelFailureKind::Failed,
-        ModelFailureKind::Unknown,
+    for (kind, reason) in [
+        (ModelFailureKind::NotSent, EndReason::Unavailable),
+        (ModelFailureKind::Failed, EndReason::Quota),
+        (ModelFailureKind::Failed, EndReason::Interrupted),
+        (ModelFailureKind::Unknown, EndReason::Interrupted),
     ] {
         let talk = Talk::new();
+        talk.bot.track_dispatch.store(true, Ordering::SeqCst);
         talk.say("fixture", Some(FOLDER)).await;
         talk.asked(1).await;
         let failure = ModelFailure {
             stage: Role::Read,
             kind,
-            reason: EndReason::Unavailable,
+            reason,
         };
         talk.answer(Answer::ModelFailure(failure));
         let snapshot = talk
             .until(|read| read.listening == Some(Listening::Failed))
             .await;
         assert_eq!(snapshot.listen_failure, Some(failure));
+        if reason == EndReason::Interrupted {
+            talk.turn_codex(false);
+            talk.turn_codex(true);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert_eq!(talk.calls(), 1);
+            assert_eq!(talk.read().await.listen_failure, Some(failure));
+        }
         let host = talk.world.host();
         let service =
             EngineSettingsService::new(talk.world.settings.clone(), Arc::new(AnyModel), None)
@@ -759,4 +770,77 @@ async fn an_unknown_reader_failure_is_not_replayed_across_gateway_restart() {
     .unwrap();
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert_eq!(talk.calls(), 1);
+}
+
+#[tokio::test]
+async fn malformed_read_is_a_durable_known_failure_and_requires_explicit_retry() {
+    use crate::domain::akra_work::attempt::{ModelFailureKind, Role};
+    use crate::domain::delegation::EndReason;
+    let mut talk = Talk::new();
+    talk.bot.track_dispatch.store(true, Ordering::SeqCst);
+    talk.say("fixture", Some(FOLDER)).await;
+    talk.asked(1).await;
+    talk.answer(Answer::Malformed);
+    let failed = talk
+        .until(|read| read.listening == Some(Listening::Failed))
+        .await;
+    let failure = failed.listen_failure.unwrap();
+    assert_eq!(failure.stage, Role::Read);
+    assert_eq!(failure.kind, ModelFailureKind::Failed);
+    assert_eq!(failure.reason, EndReason::ResultInvalid);
+    talk.say("another input", Some(FOLDER)).await;
+    talk.world.restart();
+    talk.start();
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(talk.calls(), 1);
+    assert_eq!(talk.read().await.listen_failure, Some(failure));
+    let _: Value = ask(
+        talk.world.host(),
+        WORK_LISTEN_METHOD,
+        json!({"failureVersion": failed.listen_failure_version}),
+    )
+    .await
+    .unwrap();
+    talk.asked(2).await;
+    talk.answer(Answer::Turn("talk", "recovered"));
+    let final_read = talk.until(|read| read.listening.is_none()).await;
+    assert_eq!(final_read.listen_failure, None);
+    assert_eq!(talk.calls(), 2);
+    assert_eq!(replies(&final_read), [("recovered", &[1, 2][..])]);
+}
+
+#[tokio::test]
+async fn a_confirmed_raw_reply_without_durable_application_is_not_replayed_on_restart() {
+    use crate::domain::akra_work::attempt::ModelFailureKind;
+    let mut talk = Talk::new();
+    talk.turn_codex(false);
+    talk.say("fixture", Some(FOLDER)).await;
+    let db = SqliteAkraWorkStore::open(&work_directory(&talk.world.home.0)).unwrap();
+    let claim = db.claim_reader(db.reader_state().unwrap(), 1).unwrap();
+    db.record_reader_reply(claim).unwrap();
+    let pending = db.reader_state().unwrap();
+    assert!(pending.pending_application);
+    talk.world.restart();
+    talk.bot.track_dispatch.store(true, Ordering::SeqCst);
+    talk.start();
+    talk.turn_codex(true);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(talk.calls(), 0);
+    let failed = talk.read().await;
+    assert_eq!(
+        failed.listen_failure.unwrap().kind,
+        ModelFailureKind::Failed
+    );
+    let _: Value = ask(
+        talk.world.host(),
+        WORK_LISTEN_METHOD,
+        json!({"failureVersion": failed.listen_failure_version}),
+    )
+    .await
+    .unwrap();
+    talk.asked(1).await;
+    talk.answer(Answer::Turn("talk", "committed"));
+    talk.until(|read| read.listening.is_none()).await;
+    assert!(!db.reader_state().unwrap().pending_application);
+    assert_eq!(db.reader_state().unwrap().failure, None);
 }

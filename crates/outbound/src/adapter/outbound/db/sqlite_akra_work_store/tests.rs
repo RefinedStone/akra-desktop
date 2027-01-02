@@ -833,18 +833,18 @@ fn reader_claim_survives_restart_and_never_reuses_a_lost_or_stale_generation() {
     let first = home.open();
     let empty = first.reader_state().unwrap();
     assert_eq!(empty, ReaderState::default());
-    let claim = first.claim_reader(empty).unwrap();
+    let claim = first.claim_reader(empty, 1).unwrap();
     assert_eq!(claim.failure.unwrap().kind, ModelFailureKind::Unknown);
     assert_eq!(first.read(schema_version).unwrap(), 11);
     drop(first);
     let reopened = home.open();
     assert_eq!(reopened.reader_state().unwrap(), claim);
     assert!(matches!(
-        reopened.claim_reader(claim),
+        reopened.claim_reader(claim, 1),
         Err(AkraWorkStoreError::Stale)
     ));
     assert!(matches!(
-        reopened.claim_reader(empty),
+        reopened.claim_reader(empty, 1),
         Err(AkraWorkStoreError::Stale)
     ));
     // Only a proven refusal from the owner can clear the uncertain claim.
@@ -854,7 +854,7 @@ fn reader_claim_survives_restart_and_never_reuses_a_lost_or_stale_generation() {
     };
     reopened.finish_reader(claim, Some(refusal)).unwrap();
     let second = reopened
-        .claim_reader(reopened.reader_state().unwrap())
+        .claim_reader(reopened.reader_state().unwrap(), 1)
         .unwrap();
     assert_ne!(second.generation, claim.generation);
     assert!(matches!(

@@ -1269,7 +1269,7 @@ pub(super) enum IsolatedTurnStartFailure {
 enum ResponseWaitFailureKind {
     // A matching JSON-RPC error proves that the peer consumed this exact request,
     // so a bounded retry cannot be confused with a late response from the prior id.
-    ExplicitRemoteError,
+    ExplicitRemoteError { code: Option<i64> },
     // A matching response id proves request ownership even when its result
     // violates the method schema. The caller fails, but the stream stays usable.
     CorrelatedResponseInvalid,
@@ -1296,9 +1296,9 @@ impl ResponseWaitFailure {
         }
     }
 
-    fn explicit_remote_error(error: impl Into<anyhow::Error>) -> Self {
+    fn explicit_remote_error(error: impl Into<anyhow::Error>, code: Option<i64>) -> Self {
         Self {
-            kind: ResponseWaitFailureKind::ExplicitRemoteError,
+            kind: ResponseWaitFailureKind::ExplicitRemoteError { code },
             error: error.into(),
         }
     }
@@ -1758,7 +1758,12 @@ impl AppServerConnection {
             response_timeout,
         )
         .map_err(|failure| match failure.kind {
-            ResponseWaitFailureKind::ExplicitRemoteError => IsolatedTurnStartFailure::Refused,
+            // Only protocol-level invalid request/method/params necessarily
+            // precedes turn execution. A generic internal/server error may
+            // have occurred after acceptance.
+            ResponseWaitFailureKind::ExplicitRemoteError {
+                code: Some(-32600 | -32601 | -32602),
+            } => IsolatedTurnStartFailure::Refused,
             _ => IsolatedTurnStartFailure::Uncertain,
         })
     }
@@ -2356,7 +2361,7 @@ impl AppServerConnection {
                     Err(error.to_string()),
                 );
                 match failure_kind {
-                    ResponseWaitFailureKind::ExplicitRemoteError => {
+                    ResponseWaitFailureKind::ExplicitRemoteError { .. } => {
                         self.diagnostics.record_warning(
                             "app-server rejected turn/steer; the active stream remains connected"
                                 .to_string(),
@@ -2993,6 +2998,7 @@ impl AppServerConnection {
                                     error,
                                     diagnostic,
                                 ),
+                                error.get("code").and_then(Value::as_i64),
                             ));
                         }
 

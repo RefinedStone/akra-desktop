@@ -368,6 +368,7 @@ impl GithubPullRequestPort for Github {
 struct Bot {
     crash: Arc<Crash>,
     stop_in_review: Mutex<Option<Arc<Ledger>>>,
+    model_failure: Mutex<Option<akra_domain::domain::akra_work::attempt::ModelFailure>>,
     /// 다음 검토들의 답이다. 비면 통과이다.
     answers: Mutex<VecDeque<&'static str>>,
     /// 걸렸다고 할 때 변경에서 옮겨 적는 글이다.
@@ -409,6 +410,9 @@ impl AkraWorkBotPort for Bot {
                 self.github.push(number, &sha);
             }
         });
+        if let Some(failure) = self.model_failure.lock().unwrap().take() {
+            return Err(failure.into());
+        }
         if let Some(ledger) = self.stop_in_review.lock().unwrap().take() {
             let mut work = ledger.db.work("w-1")?.unwrap();
             assert_eq!(work.stage, WorkStage::Checking);
@@ -552,6 +556,7 @@ impl World {
             bot: Bot {
                 crash: crash.clone(),
                 stop_in_review: Mutex::default(),
+                model_failure: Mutex::default(),
                 answers: Mutex::default(),
                 quote: Mutex::default(),
                 asked: Mutex::default(),
@@ -3630,4 +3635,36 @@ fn a_fix_still_protects_escaped_and_multiline_text_from_the_previous_builder() {
         assert_eq!(world.asked(), 1);
         assert!(world.merges().is_empty());
     }
+}
+
+#[test]
+fn an_uncertain_integrated_review_never_reserves_a_fresh_retry() {
+    use akra_domain::domain::akra_work::attempt::{ModelFailure, ModelFailureKind};
+    use akra_domain::domain::delegation::EndReason;
+    let world = World::one();
+    world.run();
+    world.dot_done("c-1", 40);
+    while world.work().stage != WorkStage::Checking {
+        world.step();
+    }
+    let before = world.work().budget.sends_left;
+    let calls = world.bot.asked.lock().unwrap().len();
+    *world.bot.model_failure.lock().unwrap() = Some(ModelFailure {
+        stage: Role::Review,
+        kind: ModelFailureKind::Unknown,
+        reason: EndReason::Interrupted,
+    });
+    world.run();
+    assert_eq!(world.bot.asked.lock().unwrap().len(), calls + 1);
+    let failed = world
+        .attempts()
+        .into_iter()
+        .filter(|a| a.role == Role::Review && a.chunk_id.is_none())
+        .collect::<Vec<_>>();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].state, AttemptState::Failed);
+    assert_eq!(world.work().budget.sends_left, before - 1);
+    world.run();
+    assert_eq!(world.bot.asked.lock().unwrap().len(), calls + 1);
+    assert_eq!(world.work().budget.sends_left, before - 1);
 }

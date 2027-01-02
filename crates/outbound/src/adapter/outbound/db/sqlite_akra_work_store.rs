@@ -6,7 +6,7 @@ mod many;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use rusqlite::{OptionalExtension, Params, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -106,7 +106,7 @@ impl AkraWorkStorePort for SqliteAkraWorkStore {
     fn reader_state(&self) -> StoreResult<ReaderState> {
         self.read(read_reader)
     }
-    fn claim_reader(&self, expected: ReaderState) -> StoreResult<ReaderState> {
+    fn claim_reader(&self, expected: ReaderState, through: u64) -> StoreResult<ReaderState> {
         self.write(|tx| {
             ensure!(read_reader(tx)? == expected, AkraWorkStoreError::Stale);
             ensure!(
@@ -126,6 +126,8 @@ impl AkraWorkStorePort for SqliteAkraWorkStore {
                     .generation
                     .checked_add(1)
                     .ok_or(AkraWorkStoreError::Stale)?,
+                pending_application: false,
+                through,
                 failure: Some(ModelFailure {
                     stage: Role::Read,
                     kind: ModelFailureKind::Unknown,
@@ -136,10 +138,36 @@ impl AkraWorkStorePort for SqliteAkraWorkStore {
             Ok(claim)
         })
     }
+    fn record_reader_reply(&self, claim: ReaderState) -> StoreResult<()> {
+        self.write(|tx| {
+            ensure!(read_reader(tx)? == claim, AkraWorkStoreError::Stale);
+            // Provider execution completed, but the application has not
+            // committed the resulting speech. Recovery requires a human retry.
+            write_reader(
+                tx,
+                ReaderState {
+                    pending_application: true,
+                    failure: Some(ModelFailure {
+                        stage: Role::Read,
+                        kind: ModelFailureKind::Failed,
+                        reason: crate::domain::delegation::EndReason::Interrupted,
+                    }),
+                    ..claim
+                },
+            )
+        })
+    }
     fn finish_reader(&self, claim: ReaderState, failure: Option<ModelFailure>) -> StoreResult<()> {
         self.write(|tx| {
             ensure!(read_reader(tx)? == claim, AkraWorkStoreError::Stale);
-            write_reader(tx, ReaderState { failure, ..claim })
+            write_reader(
+                tx,
+                ReaderState {
+                    pending_application: false,
+                    failure,
+                    ..claim
+                },
+            )
         })
     }
 
@@ -302,7 +330,7 @@ fn read_reader(tx: &Transaction<'_>) -> Result<ReaderState> {
     }
     Ok(rows(tx, "SELECT payload FROM listener WHERE id=1", [])?
         .pop()
-        .unwrap_or_default())
+        .context("reader claim missing")?)
 }
 fn write_reader(tx: &Transaction<'_>, state: ReaderState) -> Result<()> {
     tx.execute(

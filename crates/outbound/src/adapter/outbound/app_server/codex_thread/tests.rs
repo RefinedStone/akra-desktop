@@ -347,7 +347,7 @@ fn fixture_classifies_terminal_receipts_and_accepts_only_final_text() {
                 } else {
                     Delivery::Observed
                 },
-                terminal: matches!(scenario, "quota" | "failed"),
+                terminal: matches!(scenario, "quota" | "failed" | "interrupted"),
             },
         };
         assert_eq!(result, expected, "{scenario}: {}", fixture.calls());
@@ -428,7 +428,7 @@ fn fixture_interrupts_exact_turn_and_never_resumes() {
         CodexThreadOutcome::End {
             reason: EndReason::Interrupted,
             delivery: Delivery::Observed,
-            terminal: false,
+            terminal: true,
         }
     );
     assert_eq!(
@@ -673,6 +673,8 @@ fn a_lost_turn_ack_reads_only_the_existing_attempt_and_never_sends_again() {
         "lost_ack",
         "lost_ack_no_record",
         "exit_before_ack",
+        "stock_ephemeral",
+        "ambiguous_error",
         "refused_turn",
     ] {
         let fixture = Fixture::new(scenario);
@@ -709,6 +711,12 @@ fn a_lost_turn_ack_reads_only_the_existing_attempt_and_never_sends_again() {
                     .kind,
                 ModelFailureKind::Unknown
             ),
+        }
+        if matches!(scenario, "stock_ephemeral" | "ambiguous_error") {
+            assert_eq!(
+                calls.lines().filter(|call| *call == "thread/read").count(),
+                2
+            );
         }
         if scenario.starts_with("lost_ack") {
             assert!(calls.contains("thread/read"));

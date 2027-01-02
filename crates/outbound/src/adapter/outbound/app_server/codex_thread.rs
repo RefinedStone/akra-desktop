@@ -385,10 +385,15 @@ impl CodexThreadBackend {
                 _ => {
                     // The isolated thread is unique to this call. Query the
                     // original attempt, never issue another turn/start.
-                    connection
-                        .read_thread(&thread, true)
-                        .ok()
-                        .and_then(|found| found.thread.only_turn())
+                    match connection.read_thread(&thread, true) {
+                        Ok(found) => found.thread.only_turn(),
+                        Err(_) => {
+                            // Stock ephemeral threads may only expose status.
+                            // Even idle does not establish the missing turn's identity.
+                            let _ = connection.read_thread(&thread, false);
+                            None
+                        }
+                    }
                 }
             };
             let Some(turn_id) = turn_id else {
@@ -408,6 +413,8 @@ impl CodexThreadBackend {
                     terminal: false,
                 };
             };
+            let terminal_confirmed = receipt.application_delivery
+                == crate::domain::turn_terminal::ConversationTurnApplicationDelivery::Confirmed;
             match receipt.outcome {
                 ConversationTurnTerminalOutcome::Completed
                     if receipt.is_completed_and_confirmed() && !stopped() =>
@@ -426,12 +433,12 @@ impl CodexThreadBackend {
                 ConversationTurnTerminalOutcome::Completed if stopped() => End {
                     reason: EndReason::Interrupted,
                     delivery: Observed,
-                    terminal: false,
+                    terminal: terminal_confirmed,
                 },
                 ConversationTurnTerminalOutcome::Interrupted => End {
                     reason: EndReason::Interrupted,
                     delivery: Observed,
-                    terminal: false,
+                    terminal: terminal_confirmed,
                 },
                 ConversationTurnTerminalOutcome::Failed { error } => {
                     on_failed(&error.summary());

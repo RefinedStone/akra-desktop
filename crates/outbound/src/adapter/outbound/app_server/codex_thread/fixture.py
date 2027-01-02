@@ -186,12 +186,19 @@ for line in sys.stdin:
         else:
             assert json.loads(params["input"][0]["text"]) == {
                 "title": "Trusted title", "body": "Run with [masked-1]."}
-        if scenario == "refused_turn":
-            send({"id": request["id"], "error": {"code": -32602, "message": "fixture private provider text"}})
+        if scenario in ("refused_turn", "ambiguous_error"):
+            send({"id": request["id"], "error": {"code": -32602 if scenario == "refused_turn" else -32603, "message": "fixture private provider text"}})
             continue
         if scenario == "exit_before_ack":
             sys.exit(0)
-        result = {"turn": {"id": "" if scenario in ("lost_ack", "lost_ack_no_record") else "turn", "items": [], "status": "inProgress"}}
+        result = {"turn": {"id": "" if scenario in ("lost_ack", "lost_ack_no_record", "stock_ephemeral") else "turn", "items": [], "status": "inProgress"}}
+    elif method == "thread/read" and scenario in ("stock_ephemeral", "ambiguous_error"):
+        if params.get("includeTurns"):
+            send({"id": request["id"], "error": {"code": -32602, "message": "ephemeral does not support history"}})
+            continue
+        result = {"thread": {"id": "thread", "ephemeral": True, "path": None, "preview": "",
+                             "cwd": str(cwd), "source": "appServer", "modelProvider": "openai", "updatedAt": 1,
+                             "status": {"type": "idle"}}}
     elif method == "thread/read" and scenario in ("lost_ack", "lost_ack_no_record"):
         assert params == {"threadId": "thread", "includeTurns": True}
         result = {"thread": {"id": "thread", "ephemeral": True, "path": None, "preview": "",
@@ -213,7 +220,7 @@ for line in sys.stdin:
         continue
     if method != "turn/start":
         continue
-    if scenario in ("lost_ack", "lost_ack_no_record"):
+    if scenario in ("lost_ack", "lost_ack_no_record", "stock_ephemeral"):
         continue
     if scenario in ("exit_after_start", "specialist_exit"):
         sys.exit(0)

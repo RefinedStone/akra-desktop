@@ -317,7 +317,8 @@ impl ListenService {
         {
             return Err(failure.into());
         }
-        let claim = self.ledger.claim_reader(before)?;
+        let through = self.owed()?.last().map_or(0, |said| said.number);
+        let claim = self.ledger.claim_reader(before, through)?;
         if cancel.load(Ordering::Acquire)
             || !self
                 .settings
@@ -334,7 +335,7 @@ impl ListenService {
         }
         match self.bot.read(request, cancel, timeout) {
             Ok(text) => {
-                self.ledger.finish_reader(claim, None)?;
+                self.ledger.record_reader_reply(claim)?;
                 Ok(text)
             }
             Err(error) => {

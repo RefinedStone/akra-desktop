@@ -321,8 +321,12 @@ impl SpecialistService<'_> {
                 ..WorkChange::default()
             },
         )?;
-        if let SpecialistInput::PlanWithContext { past, .. } = &input {
-            past.revalidate()?;
+        if let SpecialistInput::PlanWithContext { past, .. } = &input
+            && let Err(error) = past.revalidate()
+        {
+            self.defer_uncalled(&mut work, &attempt, &reserved)?;
+            cycle::admission::released(self.ledger)?;
+            return Err(DispatchDeferred(error).into());
         }
         // 준비하고 적는 사이에 잠갔을 수 있다. 부르지 않았으므로 되돌려 둔다: 부르는 쪽이 지금 보일 수 있는 것으로 다시 준비한다.
         if Locks::new(context).hides(seen) {
