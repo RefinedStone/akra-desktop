@@ -397,7 +397,7 @@ function audit(s) {
   }
   if (s.label === "progress" || s.label === "cold") {
     assert.deepEqual(s.events.filter(e => ["model", "dot.send", "kernel.handOver"].includes(e.method)), []);
-    assert.equal(s.spoken.length, 30);
+    assert.equal(s.spoken.length, 30 + 3);
     return [];
   }
   const router = s.events.filter(e => e.method === "model" && JSON.parse(e.input.data).projects);
@@ -995,6 +995,7 @@ async function progress(s) {
   await boot(s, { many: true, cycle: false });
   const ui = await connect(s);
   const questions = [];
+  const extraQuestions = [];
   const endings = ["어디까지 됐어?", "기획 어느정도 진행되었어 ?", "진행 상황", "어디까지 진행됐어?", "진행률", "어디까지 했어?", "진행 상황 알려줘"];
   for (const repo of s.repos) {
     const git = (...args) => world.git(repo.folder, ...args);
@@ -1013,6 +1014,11 @@ async function progress(s) {
       const result = await s.client.ask("akra/work/prepare", {workspace:repo.folder});
       assert.equal(result.prepared, 2);
     }
+    if (stage === "V4") {
+      for (const text of ["V4 PLAN 진행 상황", "V4 계획 어디까지 진행됐어?", "V4 얼마나 진행됐나요?"]) {
+        extraQuestions.push({text, answer, sha, key:repo.key});
+      }
+    }
     for (const ending of endings.slice(0, repo.index === 2 ? 6 : 7)) {
       questions.push({text:stage + " " + ending, answer, sha, key:repo.key});
     }
@@ -1021,7 +1027,9 @@ async function progress(s) {
     questions.push({text:stage + " " + ending, answer: stage === "V9" ? "어느 V9" : "확인하지 못했습니다"});
   }
   const times = [];
-  for (const [index,q] of questions.entries()) {
+  assert.equal(questions.length, 30);
+  assert.equal(extraQuestions.length, 3);
+  for (const [index,q] of [...questions, ...extraQuestions].entries()) {
     await ui.at("akra-input").fill(q.text);
     const start = performance.now();
     await ui.at("akra-send").click();
@@ -1036,12 +1044,13 @@ async function progress(s) {
     assert.ok((await line.innerText()).includes(q.answer), await line.innerText());
     const answer = (await s.get()).said.at(-1);
     if (q.sha) {
-      times.push(ms);
+      if (index < questions.length) times.push(ms);
       assert.equal(answer.readPieces[0].projectId,q.key);
       assert.equal(answer.readPieces[0].sourceVersion,q.sha);
     } else assert.equal(answer.readPieces?.length ?? 0,0);
     if (index === 0) await ui.hidden.captureViewport({stage:"progress",path:join(output,"progress.png")});
   }
+  passed("V4 three additional Korean plan questions respect evidence availability");
   if (s.label === "cold") {
     passed("V4 unprepared control: no invented answer or citation for the same 30 questions");
     return;
