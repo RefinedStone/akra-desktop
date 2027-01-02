@@ -618,15 +618,41 @@ async fn a_passing_watch_with_no_calls_cannot_obtain_an_automatic_grant() {
     assert_eq!(before.watch.budget().sends_left, 0);
     assert_eq!(before.repairs_left, 0);
     open(&mut world, context.context(), projects, code);
-    assert_eq!(action(&world, "list", None).await[0]["ready"], false);
+    let card = action(&world, "list", None).await;
     let attempt: Result<Value, String> = ask(
         world.host(),
         WORK_WATCH_METHOD,
         request(&world, "grant", None),
     )
     .await;
-    assert!(attempt.is_err());
+    assert_eq!((&card[0]["ready"], attempt.is_err()), (&json!(false), true));
     assert_eq!(watched(&world), before);
+    assert_eq!(world.dots.sends(), 0);
+}
+
+#[tokio::test]
+async fn the_last_call_already_reserved_for_repair_does_not_close_the_active_repair() {
+    let (mut world, context, projects, code) = setup().await;
+    code.healthy.store(true, Ordering::SeqCst);
+    action(&world, "register", Some("/flag")).await;
+    world.stop().await;
+    let before = set_bounded_watch(&world, 3);
+    assert_eq!(before.watch.budget().sends_left, 2);
+    open(&mut world, context.context(), projects, code.clone());
+    code.healthy.store(false, Ordering::SeqCst);
+    let changed = action(&world, "list", None).await;
+    assert_eq!(changed[0]["status"], "changed");
+    assert_eq!(changed[0]["ready"], true);
+    assert_eq!(watched(&world).watch.budget().sends_left, 1);
+    let reserved = action(&world, "once", None).await;
+    let row = watched(&world);
+    assert_eq!(row.watch.budget().sends_left, 0);
+    assert!(row.follow_up.is_some());
+    assert_eq!(live_work(&world).stage, WorkStage::Doing);
+    assert_eq!(reserved[0]["status"], "approved");
+    assert_eq!(reserved[0]["ready"], true);
+    assert_eq!(action(&world, "list", None).await, reserved);
+    assert_eq!(watched(&world), row);
     assert_eq!(world.dots.sends(), 0);
 }
 
