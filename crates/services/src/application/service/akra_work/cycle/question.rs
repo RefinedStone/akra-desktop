@@ -147,6 +147,9 @@ impl CycleService<'_> {
         let Err(error) = self.review.specialist.run(request, cancel, TIMEOUT) else {
             return Ok(Act::Moved);
         };
+        if error.is::<super::super::DispatchDeferred>() {
+            return Err(error);
+        }
         let mut latest = self.read(&now.work.id)?;
         let mut failed = latest.attempt(&read.id).cloned();
         let failed = failed.as_mut().context("akra_attempt_missing")?;

@@ -350,6 +350,9 @@ impl ReviewService<'_> {
                     receipt
                 }
                 Err(error) => {
+                    if error.is::<super::DispatchDeferred>() {
+                        return Err(error);
+                    }
                     return self.failed_review(
                         &request,
                         &id,

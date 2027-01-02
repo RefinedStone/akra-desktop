@@ -273,6 +273,8 @@ fn revoked_permission_prevents_an_already_reserved_turn() {
     assert_eq!(error.to_string(), "akra_codex_disabled");
     assert!(fixture.calls().is_empty());
     assert!(ledger.snapshot().receipt.is_none());
+    assert_eq!(ledger.snapshot().attempt.state, AttemptState::Deferred);
+    assert_eq!(ledger.snapshot().work.budget, ledger.work.budget);
 }
 
 #[test]

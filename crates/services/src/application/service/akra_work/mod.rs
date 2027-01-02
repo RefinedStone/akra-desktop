@@ -112,7 +112,52 @@ pub struct SpecialistService<'a> {
     pub bot: &'a dyn AkraWorkBotPort,
 }
 
+#[derive(Debug)]
+pub(super) struct DispatchDeferred(anyhow::Error);
+impl std::fmt::Display for DispatchDeferred {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+impl std::error::Error for DispatchDeferred {}
+
 impl SpecialistService<'_> {
+    // Only use this before any transport invocation. Deferred retains the prepaid
+    // attempt but releases admission; a fresh claim can safely reuse its id.
+    fn defer_uncalled(&self, work: &mut Work, claimed: &Attempt, reserved: &Attempt) -> Result<()> {
+        let mut pending = reserved.clone();
+        pending.state = AttemptState::Deferred;
+        for _ in 0..8 {
+            match self.ledger.save(
+                work,
+                WorkChange {
+                    attempts: std::slice::from_ref(&pending),
+                    ..Default::default()
+                },
+            ) {
+                Ok(()) => return Ok(()),
+                Err(AkraWorkStoreError::Stale) => {
+                    *work = self
+                        .ledger
+                        .work(&work.id)?
+                        .ok_or(AkraWorkStoreError::Stale)?;
+                    if matches!(work.stage, WorkStage::Stopped | WorkStage::Done)
+                        || !self.ledger.attempts(Some(&work.id))?.contains(claimed)
+                        || self
+                            .ledger
+                            .receipts(&work.id)?
+                            .iter()
+                            .any(|r| r.attempt_id == claimed.id)
+                    {
+                        return Err(AkraWorkStoreError::Stale.into());
+                    }
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(AkraWorkStoreError::Stale.into())
+    }
+
     fn verify_project(&self, work: &Work) -> Result<()> {
         if work.project_id.is_some() {
             self.check_project
@@ -198,6 +243,7 @@ impl SpecialistService<'_> {
                 })
                 .map(|job| (dots, job))
         });
+        let reserved = attempt.clone();
         if let Some((_, job)) = &delegation {
             for _ in 1..job.parts.len() {
                 ensure!(work.budget.reserve_send(job.at), "akra_budget_spent");
@@ -257,16 +303,27 @@ impl SpecialistService<'_> {
             valid()?;
             raw
         } else {
-            let current = settings.try_load()?;
-            ensure!(
-                current.allows(Engine::Codex, None)
-                    && !cancellation.load(std::sync::atomic::Ordering::Acquire),
-                "akra_codex_disabled"
-            );
-            let model = current.stages.get(&stage).or(match attempt.role {
-                Role::Plan | Role::Explore => current.plan.as_ref(),
-                _ => None,
+            let current = settings.try_load().and_then(|current| {
+                ensure!(
+                    current.allows(Engine::Codex, None)
+                        && !cancellation.load(std::sync::atomic::Ordering::Acquire),
+                    "akra_codex_disabled"
+                );
+                Ok(current)
             });
+            let current = match current {
+                Ok(current) => current,
+                Err(error) => {
+                    self.defer_uncalled(&mut work, &attempt, &reserved)?;
+                    cycle::admission::released(self.ledger)?;
+                    return Err(DispatchDeferred(error).into());
+                }
+            };
+            let model = if stage == Role::Plan {
+                current.plan.as_ref()
+            } else {
+                current.stages.get(&stage)
+            };
             dispatched_model = model.cloned();
             let raw = self.bot.read(
                 AkraWorkBotRequest {

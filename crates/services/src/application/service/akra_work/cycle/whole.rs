@@ -104,6 +104,9 @@ impl CycleService<'_> {
         };
         let specialist = &self.review.specialist;
         if let Err(error) = specialist.run(request, cancel, REVIEW_TIMEOUT) {
+            if error.is::<super::super::DispatchDeferred>() {
+                return Err(error);
+            }
             tracing::warn!(%error, attempt = %review.id, "the merged result is not reviewed");
             self.give_up(&work.id, &review.id)?;
         }
@@ -278,6 +281,9 @@ impl CycleService<'_> {
             models: &[],
         };
         if let Err(error) = self.review.specialist.run(request, cancel, READ_TIMEOUT) {
+            if error.is::<super::super::DispatchDeferred>() {
+                return Err(error);
+            }
             tracing::warn!(%error, attempt = %read.id, "the facts of the dot are not read");
             self.give_up(&work.id, &read.id)?;
         }

@@ -34,6 +34,7 @@ struct World {
     home: PathBuf,
     db: SqliteAkraWorkStore,
     settings: Mutex<EngineSettings>,
+    final_settings: Mutex<Option<Result<EngineSettings>>>,
     files: Vec<(String, String)>,
     /// 봇이 차례로 할 답이다. `null` 이면 답하지 못한다.
     answers: Mutex<VecDeque<Value>>,
@@ -59,6 +60,18 @@ impl Drop for World {
 impl EngineSettingsPort for World {
     fn load(&self) -> EngineSettings {
         self.settings.lock().unwrap().clone()
+    }
+    fn try_load(&self) -> Result<EngineSettings> {
+        // Fail or revoke only at the final read, after the durable claim.
+        if self
+            .attempts()
+            .last()
+            .is_some_and(|(_, state)| *state == AttemptState::Thrown)
+            && let Some(result) = self.final_settings.lock().unwrap().take()
+        {
+            return result;
+        }
+        Ok(self.load())
     }
     fn save(&self, _: &EngineSettings) -> Result<()> {
         unreachable!()
@@ -113,6 +126,7 @@ impl World {
             db: SqliteAkraWorkStore::open(&home).unwrap(),
             home,
             settings: Mutex::default(),
+            final_settings: Mutex::default(),
             files: vec![
                 ("app/reserve.rs".into(), "fn cancelled() {}".into()),
                 ("app/review.rs".into(), "fn write() {}".into()),
@@ -666,6 +680,39 @@ fn the_budget_ends_the_calls_with_one_question() {
 }
 
 #[test]
+fn final_settings_failure_or_revocation_preserves_prepaid_attempt() {
+    for revoked in [false, true] {
+        let world = World::new([plan("small", json!([]))]);
+        let before = world.db.attempts(Some("said-1")).unwrap();
+        let budget = world.work().budget;
+        let mut off = EngineSettings::default();
+        off.on.clear();
+        *world.final_settings.lock().unwrap() = Some(if revoked {
+            Ok(off)
+        } else {
+            Err(anyhow::anyhow!("settings temporarily unavailable"))
+        });
+        assert!(world.step().is_err());
+        let after = world.db.attempts(Some("said-1")).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].id, before[0].id);
+        assert_eq!(after[0].state, AttemptState::Deferred);
+        assert_eq!(world.work().budget, budget);
+        assert!(world.calls().is_empty());
+        assert!(world.db.receipts("said-1").unwrap().is_empty());
+        world.run();
+        let after = world.db.attempts(Some("said-1")).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].id, before[0].id);
+        assert_eq!(after[0].state, AttemptState::Passed);
+        assert_eq!(world.work().budget, budget);
+        assert_eq!(world.calls().len(), 1);
+        world.run();
+        assert_eq!(world.calls().len(), 1);
+    }
+}
+
+#[test]
 fn switching_codex_off_stops_the_call_without_spending_the_retry() {
     let world = World::new([plan("small", json!([]))]);
     world.cancel.store(true, SeqCst);
@@ -771,7 +818,7 @@ fn stages_reload_after_dispatch_without_replaying_or_setting_the_builder() {
 }
 
 #[test]
-fn the_chosen_model_plans_and_does_not_split() {
+fn the_chosen_model_plans_but_other_stages_stay_auto() {
     let chosen = ModelChoice {
         model: "sample-model".into(),
         effort: "high".into(),
@@ -784,12 +831,7 @@ fn the_chosen_model_plans_and_does_not_split() {
     ]);
     world.settings.lock().unwrap().plan = Some(chosen.clone());
     world.run();
-    let used = [
-        Some(chosen.clone()),
-        Some(chosen.clone()),
-        Some(chosen),
-        None,
-    ];
+    let used = [Some(chosen), None, None, None];
     assert_eq!(*world.models.lock().unwrap(), used);
     assert_eq!(world.work().chunks[0].model, None);
 }
@@ -2242,6 +2284,33 @@ fn truncated_search_cannot_claim_that_the_hidden_eleventh_answer_agrees() {
     assert_eq!(work.decisions[0].by, DecidedBy::Person);
     assert!(work.decisions[0].answer.is_none());
     assert_eq!(work.questions.len(), 1);
+}
+
+#[test]
+fn deferred_contextual_dispatch_transfers_prepaid_slot_without_reusing_lend() {
+    let world = with_context(borrowed_plan());
+    let budget = world.work().budget;
+    *world.final_settings.lock().unwrap() =
+        Some(Err(anyhow::anyhow!("settings temporarily unavailable")));
+    assert!(world.step().is_err());
+    assert_eq!(world.attempts(), [(Role::Plan, AttemptState::Deferred)]);
+    assert!(world.calls().is_empty());
+    assert_eq!(world.work().budget, budget);
+    assert_eq!(world.step().unwrap(), Step::Moved);
+    assert_eq!(
+        world.attempts(),
+        [
+            (Role::Plan, AttemptState::Dropped),
+            (Role::Plan, AttemptState::Sending)
+        ]
+    );
+    assert_eq!(world.work().budget, budget);
+    world.step().unwrap();
+    assert_eq!(world.calls().len(), 1);
+    assert_eq!(world.work().budget, budget);
+    let state = world.context.as_ref().unwrap().state.lock().unwrap();
+    assert_eq!(state.lends.len(), 2);
+    assert_ne!(state.lends[0].attempt_id, state.lends[1].attempt_id);
 }
 
 #[test]
