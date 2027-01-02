@@ -1745,13 +1745,7 @@ fn read_layer_if_present(path: &Path, scope: ConfigScope) -> Result<Option<AkraC
     let Some(contents) = read_config_file_if_present(path, scope)? else {
         return Ok(None);
     };
-    let layer = toml::from_str::<AkraConfigLayer>(&contents).map_err(|error| {
-        anyhow!(
-            "invalid {} configuration TOML at {}: {error}",
-            scope.label(),
-            path.display()
-        )
-    })?;
+    let (layer, _) = parse_editable_layer(&contents, path, scope)?;
     validate_layer(&layer, scope).map_err(|error| {
         anyhow!(
             "invalid {} configuration at {}: {error}",
@@ -1760,6 +1754,31 @@ fn read_layer_if_present(path: &Path, scope: ConfigScope) -> Result<Option<AkraC
         )
     })?;
     Ok(Some(layer))
+}
+
+// The version of TOML accepted by config reads and doctor must also be
+// editable by the comment-preserving writer. toml 1.2 supports newer TOML
+// syntax than toml_edit 0.22, so validate both before accepting a document.
+fn parse_editable_layer(
+    contents: &str,
+    path: &Path,
+    scope: ConfigScope,
+) -> Result<(AkraConfigLayer, DocumentMut)> {
+    let document = contents.parse::<DocumentMut>().map_err(|error| {
+        anyhow!(
+            "invalid {} configuration TOML at {}: {error}",
+            scope.label(),
+            path.display()
+        )
+    })?;
+    let layer = toml::from_str::<AkraConfigLayer>(contents).map_err(|error| {
+        anyhow!(
+            "invalid {} configuration TOML at {}: {error}",
+            scope.label(),
+            path.display()
+        )
+    })?;
+    Ok((layer, document))
 }
 
 /// `.akra` 아래의 다른 설정 파일(이슈 정책, #2416)도 같은 안전 규칙으로 읽는다.
@@ -1997,31 +2016,15 @@ fn mutate_layer_file(
     ensure_config_parent(path, scope)?;
     let _lock = ConfigWriteLock::acquire(path, global_config_path)?;
     let before = read_config_file_if_present(path, scope)?;
-    let mut layer = match before.as_deref() {
-        Some(contents) => toml::from_str::<AkraConfigLayer>(contents).map_err(|error| {
-            anyhow!(
-                "invalid {} configuration TOML at {}: {error}",
-                scope.label(),
-                path.display()
-            )
-        })?,
-        None => AkraConfigLayer::default(),
+    let (mut layer, mut document) = match before.as_deref() {
+        Some(contents) => parse_editable_layer(contents, path, scope)?,
+        None => (AkraConfigLayer::default(), DocumentMut::new()),
     };
     validate_layer(&layer, scope)?;
     mutate(&mut layer)?;
     layer.schema_version = Some(CONFIG_SCHEMA_VERSION);
     validate_layer(&layer, scope)?;
 
-    let mut document = match before {
-        Some(contents) => contents.parse::<DocumentMut>().with_context(|| {
-            format!(
-                "invalid {} configuration TOML at {}",
-                scope.label(),
-                path.display()
-            )
-        })?,
-        None => DocumentMut::new(),
-    };
     replace_document_value(
         &mut document["schema_version"],
         value(CONFIG_SCHEMA_VERSION as i64),
@@ -2030,7 +2033,7 @@ fn mutate_layer_file(
     let contents = document.to_string();
     // Parse the exact post-edit text once before replacing the target.  This
     // catches an unexpected toml_edit shape change without damaging the old file.
-    let parsed = toml::from_str::<AkraConfigLayer>(&contents)
+    let (parsed, _) = parse_editable_layer(&contents, path, scope)
         .context("failed to validate rewritten configuration TOML")?;
     validate_layer(&parsed, scope)?;
     atomic_write_config(path, scope, &contents)
@@ -3623,6 +3626,61 @@ mod tests {
             target.origin_for(SettingKey::ParallelIntegrationBranch),
             SettingOrigin::ProjectToml
         ));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn configuration_language_stays_editable_after_toml_upgrade() {
+        let root = temporary_directory("editable-toml-grammar");
+        let workspace = root.join("workspace");
+        fake_git_worktree(&workspace);
+        let home = root.join("home");
+        let fixture = ConfigFixture::new(&home);
+        // TOML 1.1 accepts multiline inline tables; toml_edit 0.22 (the
+        // comment-preserving writer) does not.
+        let unsupported = "# keep this header\nschema_version = 1\nparallel = {\n  integration_branch = 'prerelease'\n}\n";
+        assert!(toml::from_str::<AkraConfigLayer>(unsupported).is_ok());
+        assert!(unsupported.parse::<DocumentMut>().is_err());
+        write_global_fixture(&home, unsupported);
+
+        let read = fixture.resolve_read_only(&workspace, &[]);
+        assert!(read.is_err(), "uneditable TOML must not load");
+        let doctor =
+            ConfigurationService::doctor_with_paths(fixture.paths(&workspace).unwrap(), &[]);
+        assert!(matches!(doctor.global, ConfigFileInspection::Error(_)));
+        assert!(!doctor.is_healthy());
+        let key = SettingKey::TuiShowStartupVisual;
+        assert!(
+            fixture
+                .set(&workspace, ConfigScope::Global, key, "false")
+                .is_err()
+        );
+        assert!(fixture.unset(&workspace, ConfigScope::Global, key).is_err());
+        assert_eq!(fs::read_to_string(&fixture.global).unwrap(), unsupported);
+
+        let supported = "# keep this header\nschema_version = 1\nparallel = { integration_branch = 'prerelease' }\n";
+        write_global_fixture(&home, supported);
+        assert!(fixture.resolve_read_only(&workspace, &[]).is_ok());
+        let doctor =
+            ConfigurationService::doctor_with_paths(fixture.paths(&workspace).unwrap(), &[]);
+        assert!(matches!(doctor.global, ConfigFileInspection::Valid));
+        fixture
+            .set(&workspace, ConfigScope::Global, key, "false")
+            .unwrap();
+        assert!(
+            !fixture
+                .resolve_read_only(&workspace, &[])
+                .unwrap()
+                .config
+                .tui
+                .show_startup_visual
+        );
+        fixture.unset(&workspace, ConfigScope::Global, key).unwrap();
+        let loaded = fixture.resolve_read_only(&workspace, &[]).unwrap();
+        assert_eq!(loaded.config.parallel.integration_branch, "prerelease");
+        let rewritten = fs::read_to_string(&fixture.global).unwrap();
+        assert!(rewritten.contains("# keep this header"));
+        assert!(rewritten.parse::<DocumentMut>().is_ok());
         let _ = fs::remove_dir_all(root);
     }
 
