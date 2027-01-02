@@ -605,6 +605,58 @@ async fn speech_wakes_the_listener_and_the_cycle_unless_the_settings_are_unreada
 }
 
 #[tokio::test(start_paused = true)]
+async fn manual_look_returns_the_cycle_throw_it_just_observed() {
+    let mut world = World::cycling(vec![work("w-1", &[("c-1", &[]), ("c-2", &["c-1"])])]);
+    world.start();
+    until(|| world.dots.sends() == 1).await;
+    world.answer_with(41);
+    until(|| world.dots.sends() == 2).await;
+    world.answer_with(42);
+    world.checks(42, GithubRequiredCheckStatus::Failed);
+    until(|| world.dots.sends() == 3).await;
+    world.stop().await;
+
+    // 수동 조회만으로 두 번째 조각의 수정 커밋을 읽는다.
+    world.cycle_on = false;
+    world.restart();
+    let before = world.work_of("w-1");
+    let current = before.chunks[1].attempt_id.as_deref().unwrap();
+    let fixed = push(&world.github, 42, "d");
+    let answer = ask::<ThrowRecord>(world.host(), DOTS_LOOK_METHOD, json!({"id":"w-1"})).await;
+    let after = world.work_of("w-1");
+    assert_eq!(after.chunks[1].pull.as_ref().unwrap().head_sha, fixed);
+
+    let record = answer.unwrap();
+    assert_eq!(record.attempt.id, current);
+    assert_eq!(record.attempt.linked.unwrap().pull.head_sha, fixed);
+    assert!(!record.receipts.is_empty());
+    assert!(record.receipts.iter().all(|r| r.attempt_id == current));
+    assert_eq!(world.dots.sends(), 3);
+    assert_eq!(world.merged(), [(41, "a".repeat(40))]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn manual_dot_look_does_not_observe_a_handoff_to_codex() {
+    let mut world = World::cycling(vec![work("w-1", &[("c-1", &[])])]);
+    world.start();
+    until(|| !world.kernel.jobs.lock().unwrap().is_empty()).await;
+    world.stop().await;
+    world.cycle_on = false;
+    world.restart();
+
+    // 이전에 dot 이 맡았던 일이다. 지금은 kernel 만 이 PR 을 안다.
+    world.pull(50);
+    *world.kernel.pull.lock().unwrap() = Some(pull_ref(50));
+    let before = world.work_of("w-1");
+    let sends = world.dots.sends();
+    let result = ask::<ThrowRecord>(world.host(), DOTS_LOOK_METHOD, json!({"id":"w-1"})).await;
+    assert_eq!(result.unwrap_err(), "akra_attempt_missing");
+    assert_eq!(world.work_of("w-1"), before);
+    assert_eq!(world.dots.sends(), sends);
+    assert!(world.merged().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_work_that_a_person_threw_is_only_observed() {
     let world = World::cycling(Vec::new());
     world.start();
@@ -744,6 +796,7 @@ async fn a_long_review_blocks_neither_the_looks_nor_another_work() {
 }
 
 mod many {
+    mod throw_records;
     use super::*;
     use crate::application::port::inbound::akra_work_host_port::WORK_STOP_METHOD;
     use crate::application::port::outbound::akra_work_code_port::{AkraWorkCodePort, CodeFile};
@@ -759,12 +812,13 @@ mod many {
 
     #[derive(Default)]
     struct Repos {
+        lock_clock: Option<Box<dyn Fn() -> u64 + Send + Sync>>,
         refused: Mutex<Option<String>>,
     }
 
     impl AkraWorkProjectPort for Repos {
         fn lock_changes(&self) -> u64 {
-            0
+            self.lock_clock.as_ref().map_or(0, |read| read())
         }
         fn resolve(
             &self,
@@ -1258,6 +1312,58 @@ mod many {
         hold.join().unwrap();
         soon(|| world.is_done("w-1") && world.is_done("w-2")).await;
         assert_eq!(world.merged().len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn manual_look_and_list_require_the_original_open_project() {
+        let mut world = World::cycling(vec![project_work(1)]);
+        connect(&world);
+        cap(&world, 1, 2, 3);
+        world.start();
+        until(|| world.dots.sends() == 1).await;
+        world.stop().await;
+
+        world.cycle_on = false;
+        world.restart();
+        let port = Arc::new(FakeProjectContext::from_fixture());
+        {
+            let mut state = port.state.lock().unwrap();
+            state.status.enabled = true;
+            let project = &mut state.listed.projects[0].project;
+            project.id = key(1).id;
+            project.generation = key(1).generation;
+            project.locked = true;
+        }
+        assert!(world.host().connect_project_context(port.clone()).is_ok());
+        world
+            .host()
+            .connect_many_projects(true, Some(Arc::new(Repos::default())))
+            .unwrap();
+        world.answer_with(41);
+        let look = || ask::<ThrowRecord>(world.host(), DOTS_LOOK_METHOD, json!({"id":"w-1"}));
+
+        for (locked, generation) in [(true, 1), (false, 2)] {
+            {
+                let mut state = port.state.lock().unwrap();
+                let project = &mut state.listed.projects[0].project;
+                project.locked = locked;
+                project.generation = generation;
+            }
+            assert_eq!(look().await.unwrap_err(), "akra_attempt_missing");
+            assert!(world.throws().await.is_empty());
+            assert!(world.work_of("w-1").chunks[0].pull.is_none());
+        }
+        port.state.lock().unwrap().listed.projects[0]
+            .project
+            .generation = 1;
+        port.state.lock().unwrap().fails = Some("known");
+        assert!(look().await.is_err());
+        assert!(world.throws().await.is_empty());
+        port.state.lock().unwrap().fails = None;
+        let refreshed = look().await.unwrap();
+        assert_eq!(refreshed.attempt.linked.as_ref().unwrap().pull.number, 41);
+        assert_eq!(world.throws().await, [refreshed]);
+        assert_eq!(world.dots.sends(), 1);
     }
 
     #[tokio::test(start_paused = true)]

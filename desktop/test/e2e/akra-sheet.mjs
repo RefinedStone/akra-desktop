@@ -604,6 +604,9 @@ try {
         f.source.context = { getSnapshot: () => context, subscribe: () => () => {}, refresh: async () => {}, lends: async () => [] };
         f.publish(data);
       }, count);
+      const progress = page.getByTestId("akra-progress-toggle");
+      await progress.waitFor();
+      if (await progress.getAttribute("aria-expanded") === "false") await progress.click();
       await page.getByRole("tablist", { name: "말한 프로젝트" }).waitFor();
     };
     await many();
@@ -612,6 +615,7 @@ try {
     const answers = page.getByTestId("akra-choice");
     const inputV3 = page.getByTestId("akra-input");
     assert.equal(await tabs.count(), 3);
+    assert.equal(await page.getByTestId("akra-sheet").count(), 0, "V3 starts with the project overview");
     assert.equal(await jumps.count(), 2);
     assert.equal(await answers.count(), 2);
     assert.equal(await page.getByTestId("akra-project").count(), 0);
@@ -635,7 +639,7 @@ try {
       { workId: "job-0", questionId: "q", optionId: "yes" }, { workId: "job-1", questionId: "q", optionId: "no" },
     ]);
     assert.equal(await jumps.count(), 1);
-    assert.match(await jumps.first().textContent(), /키캡/);
+    assert.match(await jumps.first().getAttribute("aria-label"), /키캡/);
     await page.evaluate(() => {
       const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot());
       data.works[0].work.questions = []; // 다른 창의 답
@@ -685,11 +689,14 @@ try {
       data.said.push({ ...data.said[0], number: 3, workId: "job-2", text: "품절 표시도." });
       f.publish(data);
     });
-    await page.getByTestId("akra-sheet").getByText("절판을 표시해 줘", { exact: true }).waitFor();
+    await tabs.first().filter({ hasText: "별빛 서점" }).waitFor();
+    assert.equal(await tabs.first().getAttribute("aria-selected"), "true");
     await page.getByTestId("akra-map-toggle").click();
     assert.match(await page.getByTestId("akra-map").innerText(), /별빛 서점/);
     assert.doesNotMatch(await page.getByTestId("akra-map").innerText(), /목록의 다른 이름|옛 이름|키캡/);
     await page.getByTestId("akra-map-toggle").click();
+    await tabs.first().click();
+    await page.getByTestId("akra-sheet").getByText("절판을 표시해 줘", { exact: true }).waitFor();
     await page.evaluate(() => {
       const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot());
       data.lockChanges += 1;
@@ -699,12 +706,15 @@ try {
     });
     await tabs.first().getByText("잠긴 프로젝트").waitFor();
     assert.doesNotMatch(await page.getByTestId("akra-workspace").evaluate(node => node.outerHTML), /별빛 서점|목록의 다른 이름|옛 이름/);
-    assert.match(await page.getByTestId("akra-sheet").innerText(), /절판을 표시해 줘/);
+    assert.match(await page.getByTestId("akra-sheet").innerText(), /잠금으로 가린 일/);
+    assert.doesNotMatch(await page.getByTestId("akra-sheet").innerText(), /절판을 표시해 줘/);
     await page.evaluate(() => {
       const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot());
       data.lockChanges += 1;
       data.projects.shift();
       delete data.works[2].work.projectId;
+      data.works[2].work.project = "(잠긴 프로젝트)";
+      data.works[2].work.repository = null;
       f.publish(data);
     });
     assert.doesNotMatch(await page.getByTestId("akra-workspace").evaluate(node => node.outerHTML), /별빛 서점|목록의 다른 이름|옛 이름/);
@@ -732,6 +742,7 @@ try {
     assert.match(await tabs.nth(5).innerText(), /메모 · 1/);
     await parts.first().getByText("메모 · 1").click();
     assert.equal(await page.evaluate(() => window.__akraSheetFixture.calls[0].params.assignment.project.id), "project-5");
+    await tabs.first().click();
     await page.getByTestId("akra-correct").locator("summary").click();
     await page.getByTestId("akra-correct").getByText("메모 · 2").click();
     assert.equal(await page.evaluate(() => window.__akraSheetFixture.calls[1].params.assignment.project.id), "project-6");
@@ -759,9 +770,19 @@ try {
     await hidden.window.evaluate(window => window.setSize(945, 530));
     await page.evaluate(() => window.__akraSheetFixture.zoom(1.5));
     await page.waitForFunction(() => getComputedStyle(document.querySelector(".main-view")).zoom === "1.5");
-    const panel = page.getByRole("tabpanel");
+    const narrowToggle = page.getByTestId("akra-progress-toggle");
+    await page.waitForFunction(() => document.querySelector('[data-testid="akra-progress-toggle"]').getAttribute("aria-expanded") === "false");
+    await narrowToggle.click();
+    await page.waitForFunction(() => {
+      const root = document.querySelector('[data-testid="akra-workspace"]');
+      return [".akra-talk", ".akra-projects"].every(selector =>
+        root.querySelector(selector)?.clientWidth >= root.clientWidth - 3);
+    }, undefined, { timeout: 5000 });
+    await tabs.first().click();
+    await page.getByTestId("akra-part-extra").getByRole("button").click();
+    const panel = page.getByTestId("akra-sheet").locator(".akra-scroll");
     const offset = await panel.evaluate(node => { node.scrollTop = 6; return node.scrollTop; });
-    assert.ok(offset > 0, "the narrow panel itself scrolls");
+    assert.ok(offset > 0, "the narrow detail has its own scroll");
     await changedProject();
     await page.getByTestId("akra-follow").waitFor();
     assert.equal(await panel.evaluate(node => node.scrollTop), offset);
@@ -771,8 +792,9 @@ try {
     await many(12);
     assert.match(await tabs.nth(5).innerText(), /메모 · 1/);
     assert.match(await tabs.nth(6).innerText(), /메모 · 2/);
+    await tabs.first().click();
     const fold = page.getByTestId("akra-part-extra").getByRole("button");
-    await fold.click();
+    if (await fold.getAttribute("aria-expanded") !== "true") await fold.click();
     const sheetScroll = page.getByTestId("akra-sheet").locator(".akra-scroll");
     await sheetScroll.evaluate(node => { node.scrollTop = 120; });
     await inputV3.fill("쓰고 있는 한글");
@@ -798,16 +820,22 @@ try {
     await commitComposition(inputV3);
     assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.calls), []);
     await page.getByTestId("akra-follow").click();
+    assert.equal(await page.getByTestId("akra-sheet").count(), 0, "back closes details");
+    assert.ok(await inputV3.evaluate(node => node === document.activeElement));
+    assert.equal(await inputV3.inputValue(), "쓰고 있는 한글");
+    if (await page.getByTestId("akra-progress-toggle").getAttribute("aria-expanded") === "false") await page.getByTestId("akra-progress-toggle").click();
+    await tabs.first().click();
     assert.match(await page.getByTestId("akra-sheet").innerText(), /절판을 표시해 줘/);
     passed("V3 typing and IME preserve the draft, caret, scroll, fold and sheet when a different project finishes");
 
     await hidden.window.evaluate(window => window.setSize(945, 780));
     await page.evaluate(() => window.__akraSheetFixture.zoom(1.5));
     await page.waitForFunction(() => getComputedStyle(document.querySelector(".main-view")).zoom === "1.5");
+    await page.getByTestId("akra-focus-completed").locator("summary").click();
     assert.equal(await tabs.count(), 12);
     await tabs.first().press("End");
     assert.equal(await tabs.last().getAttribute("aria-selected"), "true");
-    assert.ok(await tabs.last().evaluate(node => node === document.activeElement && node.parentNode.scrollLeft > 0));
+    assert.ok(await tabs.last().evaluate(node => node === document.activeElement && node.closest(".akra-focus-list").scrollTop > 0));
     assert.ok(await page.getByTestId("akra-workspace").evaluate(node => node.scrollWidth <= node.clientWidth + 1));
     await hidden.captureViewport({ path: join(output, "many-zoom.png"), stage: "many-zoom" });
     await tabs.last().press("ArrowRight");
@@ -815,7 +843,92 @@ try {
     await tabs.first().press("ArrowLeft");
     await tabs.last().press("Home");
     assert.equal(await tabs.first().getAttribute("aria-selected"), "true");
-    passed("V3 twelve tabs at 150 percent in a narrow window with roving focus, Home, End and wrapped arrows");
+    passed("V3 twelve projects at 150 percent in a narrow window with vertical roving focus, Home, End and wrapped arrows");
+
+    // Only exact IDs supplied by Gateway can move a question out of Decisions.
+    for (const language of ["ko", "en"]) {
+      await open("feature", language);
+      await page.evaluate(() => {
+        const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot());
+        const original = data.works[0];
+        const question = id => ({ id, decisionId: null, text: "Same technical-looking question?", options: [{ id: "yes", label: "Answer" }] });
+        const chunk = (id, state, number) => ({ ...original.work.chunks[0], id, state, attemptId: null,
+          title: "Hidden long implementation title", note: null, pull: number ? { repositoryId: "fixture-repo", number, headSha: "fixture-head" } : null });
+        const old = (id, fields = {}) => ({
+          ...original, dotRoom: null, bots: [], ...fields,
+          work: { ...original.work, id, project: "Earlier", projectId: undefined, stage: "doing",
+            goal: id === "older-active" ? "An extremely long request ".repeat(15) : id,
+            budget: { ...original.work.budget, sendsLeft: 0 }, questions: [], chunks: [], ...fields.work },
+        });
+        const technical = old("older-active", { technicalQuestionIds: ["technical"],
+          work: { questions: [question("technical"), question("product")],
+            chunks: [chunk("merged", "merged", 10), chunk("review", "checking", 12), chunk("dropped", "dropped", null)] } });
+        const legacy = old("older-legacy", { work: { questions: [question("legacy")], budget: { sendsLeft: 2, until: 1 } },
+          bots: [{ attemptId: "research-1", chunkId: null, engine: "dot", role: "research", state: "thrown" }] });
+        const done = old("older-completed", { work: { stage: "done", goal: "completed record" } });
+        const protectedWork = old("older-hidden", { technicalQuestionIds: ["protected"], work: { project: "(잠긴 프로젝트)",
+          repository: null, goal: "SECRET-GOAL", questions: [{ ...question("protected"), text: "SECRET-QUESTION" }], chunks: [chunk("secret", "checking", 999)] } });
+        data.works = [done, technical, legacy, protectedWork];
+        data.projects = []; data.parts = []; data.others = { count: 0, working: 0 }; data.lockChanges = 1;
+        data.said = [{ ...data.said[0], workId: "older-completed" }];
+        f.publish(data);
+      });
+      const toggle = page.getByTestId("akra-progress-toggle");
+      await toggle.waitFor();
+      if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+      const overview = page.getByTestId("akra-focus-project"), tech = page.getByTestId("akra-technical");
+      await overview.waitFor();
+      assert.equal(await page.getByTestId("akra-sheet").count(), 0);
+      assert.equal(await page.getByTestId("akra-decisions").getByRole("button").count(), 2, "unclassified identical wording remains a personal decision");
+      assert.equal(await tech.evaluate(el => el.open), false);
+      const card = overview.getByTestId("akra-focus-work").first();
+      assert.match(await card.innerText(), language === "ko" ? /병합 1\/2개/ : /1\/2 merged/);
+      assert.equal(await card.getByTestId("akra-focus-pr").count(), 2);
+      assert.equal(await card.getByTestId("akra-focus-review-wait").count(), 1);
+      const budget = language === "ko" ? "예산 소진" : "Budget exhausted";
+      assert.equal((await card.innerText()).split(budget).length - 1, 1);
+      assert.ok((await card.locator(".akra-focus-title").innerText()).length < 64);
+      assert.match(await overview.innerText(), language === "ko" ? /진행 대상 3개/ : /3 active work items/);
+      assert.match(await overview.getByTestId("akra-focus-assignee").last().innerText(), /Dot/);
+      assert.equal(await page.getByTestId("akra-focus-completed").count(), 0, "finished work inside an active project folds separately");
+      assert.equal(await overview.locator("details.akra-focus-completed").evaluate(el => el.open), false);
+      assert.doesNotMatch(await page.getByTestId("akra-workspace").evaluate(el => el.outerHTML), /SECRET-GOAL|SECRET-QUESTION|PR #999/);
+      assert.equal(await page.evaluate(() => window.__akraSheetFixture.calls.length), 0, "display is never an automatic dispatch");
+      await tech.locator("summary").click();
+      await tech.getByRole("button", { name: "Answer", exact: true }).click();
+      assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.calls.map(c => c.params)), [
+        { workId: "older-active", questionId: "technical", optionId: "yes" },
+      ]);
+      await card.getByRole("button").click();
+      await page.getByTestId("akra-sheet").waitFor();
+      await page.getByTestId("akra-follow").click();
+      assert.ok(await page.getByTestId("akra-input").evaluate(el => el === document.activeElement));
+      assert.equal(await page.getByTestId("akra-sheet").count(), 0);
+      await hidden.window.evaluate(window => window.setSize(640, 780));
+      await page.evaluate(() => {
+        const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot());
+        data.works = data.works.map(view => ({ ...view, work: { ...view.work,
+          questions: view.work.id === "older-legacy" ? view.work.questions : [] } }));
+        f.publish(data);
+      });
+      if (await toggle.getAttribute("aria-expanded") === "true") await toggle.click();
+      const jump = page.getByTestId("akra-decisions").getByRole("button");
+      assert.equal(await jump.count(), 1);
+      assert.doesNotMatch(await jump.innerText(), /Same technical-looking question/);
+      assert.equal(await overview.isVisible(), false);
+      assert.ok(await page.getByTestId("akra-workspace").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      assert.ok(await jump.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      await jump.click();
+      assert.ok(await page.getByTestId("akra-choice").evaluate(el => document.activeElement.contains(el)));
+      const send = page.getByTestId("akra-send");
+      assert.ok(await send.isVisible());
+      assert.ok(await send.evaluate(el => {
+        const a = el.getBoundingClientRect(), b = document.querySelector('[data-testid="akra-workspace"]').getBoundingClientRect();
+        return a.left >= b.left && a.right <= b.right + 1 && a.bottom <= b.bottom + 1;
+      }));
+      await hidden.window.evaluate(window => window.setSize(945, 780));
+      passed("V3 " + language + " explicit technical IDs, old-work ordering, budget, merged ratio, PR review wait, locks and no automatic send");
+    }
   }
   await hidden.assertHidden("complete");
   assert.deepEqual(errors, []);

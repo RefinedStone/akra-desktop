@@ -223,7 +223,8 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 }
 
 /* 고르는 칸은 글과 단추의 왼쪽 끝에 서고 앱의 색을 쓴다. 브라우저의 여백은 자리마다 간격을 다르게 하고, 색은 파랑이다. */
-input:where([type="checkbox"], [type="radio"]) {
+input:where([type="checkbox"], [type="radio"]),
+:where(.akra-focus-meter) {
   flex: none;
   margin: 0;
   accent-color: var(--accent);

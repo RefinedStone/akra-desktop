@@ -6,10 +6,12 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 
 use super::AkraWorkHost;
+use crate::application::port::inbound::akra_work_host_port::ThrowRecord;
 use crate::application::port::outbound::dots_port::DotLiveState;
 use crate::application::service::akra_work::dot_throw::takes_place;
 use crate::application::service::akra_work::look::{LookWake, deadlines};
 use crate::domain::akra_work::attempt::AttemptState;
+use crate::domain::akra_work::engine::Engine;
 
 #[derive(Clone)]
 struct Job {
@@ -52,23 +54,49 @@ impl Job {
 }
 
 impl AkraWorkHost {
-    pub(super) fn observe(self: &Arc<Self>, id: &str, wake: LookWake) -> anyhow::Result<()> {
+    pub(super) fn observe_throw(self: &Arc<Self>, id: &str) -> anyhow::Result<Option<ThrowRecord>> {
         let Some(work) = self.store.work(id)? else {
-            return Ok(());
+            return Ok(None);
         };
-        let Some(attempt) = self
-            .store
-            .attempts(Some(id))?
-            .into_iter()
-            .find(|a| self.look.watches(&work, a))
+        let attempts = self.store.attempts(Some(id))?;
+        let Some(attempt_id) = attempts
+            .iter()
+            .find(|a| a.engine == Engine::Dot && self.look.watches(&work, a))
+            .map(|a| a.id.clone())
         else {
-            return Ok(());
+            // 직접 던진 일은 관측이 끝난 뒤에도 조회할 수 있다.
+            return match work.project_id {
+                None => Ok(self.direct_record(id)?),
+                Some(_) => Ok(None),
+            };
         };
-        self.look.look(id, &attempt.id, &work.project, wake)?;
-        // 새 영수증이 없어도 부른다: 보기는 kernel 이 잃은 시도를 다시 보내지 않는다.
+        let changes = self.throw_lock_changes();
+        let readable = |work, attempts| {
+            self.visible_throws(std::slice::from_ref(work), attempts)
+                .into_iter()
+                .find(|a| a.id == attempt_id)
+        };
+        if readable(&work, attempts).is_none() || changes != self.throw_lock_changes() {
+            return Ok(None);
+        }
+        let Some(observed) = self
+            .look
+            .look(id, &attempt_id, &work.project, LookWake::Person)?
+        else {
+            return Ok(None);
+        };
         self.start_cycle(id);
         self.changes.send_replace(());
-        Ok(())
+        // 순환이 벌써 다음 조각으로 옮겨 갔더라도 방금 본 시도로 답한다.
+        let receipts = self.store.receipts(id)?;
+        let Some(current) = self.store.work(id)? else {
+            return Ok(None);
+        };
+        let record = readable(&current, self.store.attempts(Some(id))?)
+            .map(|a| super::with_receipts(a, &receipts));
+        Ok(record.filter(|r| {
+            r.receipts.last() == Some(&observed) && changes == self.throw_lock_changes()
+        }))
     }
 
     fn jobs(&self) -> anyhow::Result<Vec<Job>> {

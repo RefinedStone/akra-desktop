@@ -14,7 +14,7 @@ const userData = mkdtempSync(join(tmpdir(), "akra-engine-settings-"));
 let settings = { on: ["codex"], dotId: null, plan: null };
 let supported = true, modelsAvailable = true, catalogFailed = false, rejectWrite = false;
 let updates = 0, readDelay = 0, serverCatalogFailed = false;
-let listenFailure, retries = 0;
+let listenFailure, workFailure, many = false, retries = 0;
 const models = ["fixture-alpha", "fixture-beta"].map((model, index) => ({ model, displayName: model,
   supportedReasoningEfforts: [{ reasoningEffort: "medium", description: "Medium" }, { reasoningEffort: "high", description: "High" }],
   defaultReasoningEffort: "medium", isDefault: index === 0 }));
@@ -25,10 +25,10 @@ const read = () => {
 };
 const workId = "fixture-work";
 const workSnapshot = () => ({
-  answering: true, ...(listenFailure && { listening: "failed", listenFailure, listenFailureVersion: 1 }),
+  answering: true, ...(many && { projects: [], parts: [], others: { count: 0, working: 0 }, lockChanges: 0 }), ...(listenFailure && { listening: "failed", listenFailure, listenFailureVersion: 1 }),
   works: [{ work: { id: workId, version: 1, project: "Fixture Project", repository: null,
     goal: "Fixture Work", check: null, revision: 1, stage: "doing", decisions: [], chunks: [], questions: [],
-    sheet: [], budget: { sendsLeft: 1, until: 0 } }, dotRoom: null }],
+    sheet: [], budget: { sendsLeft: 1, until: 0 } }, dotRoom: null, ...(workFailure && { modelFailures: [workFailure] }) }],
   said: [{ number: 1, who: "me", text: "Fixture Work", at: 1, workId, workspace: null, answers: [] }],
 });
 const endpoint = uniqueTestEndpoint();
@@ -110,6 +110,30 @@ try {
     await model.selectOption("");
     await wait(() => !settings.stages.read);
     check(language + ": failed stage selection changes no execution; explicit retry only");
+    // V3 keeps settings collapsed until a failure needs attention, without retrying.
+    many = true;
+    gateway.sendAppServerNotification("akra/work/changed", {});
+    const focusSettings = page.locator(".akra-focus-settings");
+    await focusSettings.waitFor();
+    assert.equal(await focusSettings.evaluate(el => el.open), false);
+    workFailure = { stage: "research", kind: "unknown", reason: "interrupted" };
+    gateway.sendAppServerNotification("akra/work/changed", {});
+    await page.getByTestId("akra-model-failure").waitFor();
+    assert.equal(await focusSettings.evaluate(el => el.open), true);
+    await wait(async () => await stage.inputValue() === "research");
+    await effort.selectOption("high");
+    await wait(() => settings.stages?.research?.effort === "high");
+    assert.equal(retries, beforeRetry + 1);
+    await effort.selectOption("medium");
+    await wait(() => settings.stages?.research?.effort === "medium");
+    workFailure = undefined;
+    gateway.sendAppServerNotification("akra/work/changed", {});
+    await page.getByTestId("akra-model-failure").waitFor({ state: "detached" });
+    assert.equal(await focusSettings.evaluate(el => el.open), false);
+    many = false;
+    gateway.sendAppServerNotification("akra/work/changed", {});
+    await focusSettings.waitFor({ state: "detached" });
+    check(language + ": V3 model failure opens model settings without automatic retry");
     await stage.selectOption("plan");
     assert.equal(await model.inputValue(), "");
     await open(page);

@@ -437,6 +437,7 @@ impl AkraWorkHost {
                     })
                     .collect();
                 WorkView {
+                    technical_question_ids: super::super::technical::pending(&work),
                     work,
                     dot_room,
                     not_started,

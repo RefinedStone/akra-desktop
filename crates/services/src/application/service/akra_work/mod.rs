@@ -12,6 +12,7 @@ mod past;
 pub mod plan;
 mod prompt;
 pub mod review;
+mod technical;
 mod unclean;
 
 use std::sync::atomic::AtomicBool;

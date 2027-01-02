@@ -14,6 +14,7 @@ import { Candidates, ContextList, ContextMap, ReadContext, type OpenSource } fro
 import { hidesText, type KnownContext, projectOf, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
 import { displayProjects, label, owner, projectContext } from "./manyProjects";
 import { ProjectTabs } from "./ProjectTabs";
+import { shortLabel, technicalQuestion, technicalStatus, visibleWork } from "./focusModel";
 import { Correction, DecisionLinks, DecisionRows, projectQuestions, type Decision } from "./ProjectQuestions";
 import { parallelNotice, parallelTrouble } from "../kernel/parallelNotice";
 import type { KernelView } from "../kernel/kernelConnection";
@@ -93,10 +94,13 @@ function Sheet({ view, source, context, name, children, parallel }: { parallel?:
   };
   return <section className="akra-column akra-sheet" data-testid="akra-sheet" aria-label={t("akra.sheet")}>
     <div className="akra-scroll">
-      <div className="akra-line"><h2 className="akra-goal akra-grow">{work.goal}</h2>
+      <div className="akra-line"><h2 className="akra-goal akra-grow">{name !== undefined ? shortLabel(work.goal, 64) : work.goal}</h2>
         {dotRoom && <button type="button" className="akra-link" disabled={opening} onClick={() => void openRoom()} data-testid="akra-open-room">{t("akra.openRoom")}</button>}
       </div>
       <p className="akra-dim">{name ?? workProjectName(context, work)}</p>
+      {name !== undefined && shortLabel(work.goal, 64) !== work.goal && <details className="akra-focus-goal"><summary>{t("akra.focus.fullGoal")}</summary><p className="akra-text">{work.goal}</p></details>}
+      {name !== undefined && work.stage !== "done" && work.stage !== "stopped" && work.budget.sendsLeft === 0 &&
+        <p className="akra-dim" data-testid="akra-focus-budget">{t("akra.focus.budget")}</p>}
       <div className="akra-line">
         <p className="akra-state akra-grow" data-testid="akra-stage" role="status">{stageLabel(view, !!parallel)}</p>
         <StopWork key={JSON.stringify([work.id, work.revision])} view={view} source={source} />
@@ -229,6 +233,19 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
     return () => window.removeEventListener("focus", read);
   }, [source.context, contextLine, folders]);
   const [structure, setStructure] = useState(false);
+  const surface = useRef<HTMLElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  const [panelOverride, setPanelOverride] = useState<boolean | null>(null);
+  const panelOpen = panelOverride ?? !narrow;
+  useLayoutEffect(() => {
+    const node = surface.current;
+    if (!node || !many) return;
+    const measure = () => setNarrow(node.clientWidth <= 740);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [many]);
   const map = structure && !!context;
   // 고치는 중이면 그 프로젝트에 머문다. 새 답이 와도 쓰던 글이 화면에서 사라지지 않는다.
   const edits = useAkraSurface((state) => state.edits);
@@ -265,17 +282,30 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
     observer.observe(node);
     return () => { observer.disconnect(); cancelAnimationFrame(frame); };
   }, [fit]);
-  const decisions: Decision[] = many ? snapshot.works.flatMap(view => view.work.questions.map(question => {
+  const technical: Decision[] = [];
+  const decisions: Decision[] = many ? snapshot.works.flatMap(view => view.work.questions.flatMap(question => {
     const project = owner(snapshot.projects!, view.work);
-    const hidden = !!question.decisionId && hidesText(context, view, question.decisionId);
-    return {
+    const hidden = !visibleWork(view, project) || (!!question.decisionId && hidesText(context, view, question.decisionId));
+    const heading = label(project);
+    const item = {
       id: JSON.stringify([view.work.id, question.id]),
-      caption: label(project) + " · " + view.work.goal,
+      caption: heading + " · " + (hidden ? t("akra.askHidden") : shortLabel(view.work.goal, 24)),
+      heading,
       body: <Choice workId={view.work.id} question={question} source={source} hidden={hidden} />,
     };
+    if (technicalQuestion(view, question)) {
+      const status = t(hidden ? "akra.askHidden" : technicalStatus(view));
+      technical.push({ ...item, heading: heading + " · " + status, status });
+      return [];
+    }
+    return [item];
   })) : [];
   if (many) decisions.push(...projectQuestions(snapshot.parts, source));
-  const questions = many ? decisions.length : work?.work.questions;
+  // Repeated snapshots/IDs must not multiply controls. Distinct questions retain their own answer identity.
+  const unique = (items: Decision[]) => [...new Map(items.map(item => [item.id, item])).values()];
+  const humanDecisions = unique(decisions);
+  const technicalDecisions = unique(technical);
+  const questions = many ? humanDecisions.length + technicalDecisions.length : work?.work.questions;
   useEffect(() => {
     if (following.current && !(many && (draft || ime.composing.current || talk.current?.contains(document.activeElement)))) {
       talk.current?.scrollTo({ top: talk.current.scrollHeight });
@@ -297,16 +327,23 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
     event.preventDefault();
     void sendDraft(source, target);
   };
+  const modelFailures = [
+    ...(snapshot.listenFailure ? [snapshot.listenFailure] : []),
+    ...(many ? snapshot.works.filter(view => visibleWork(view, owner(snapshot.projects!, view.work)))
+      .flatMap(view => view.modelFailures ?? []) : work?.modelFailures ?? []),
+  ];
   const pieces = contextProject !== undefined && source.context && <ContextList projectId={contextProject} context={context} source={source.context} open={openSource} />;
   const hasPanel = many ? !!snapshot.projects?.length || snapshot.works.some(v => !v.work.projectId) : sheet || pieces;
   return <section className={map && !many ? "akra-workspace akra-map" : hasPanel ? "akra-workspace" : "akra-workspace akra-alone"}
-    data-many={many || undefined} data-testid="akra-workspace">
+    ref={surface} data-narrow={narrow || undefined} data-many={many || undefined} data-panel-collapsed={many && hasPanel && !panelOpen || undefined} data-testid="akra-workspace">
     <section className="akra-column akra-talk" aria-label={t("akra.conversation")}>
       <div className="akra-head"><h2>{t("akra.name")}</h2>
         {many ? <span className="akra-grow" /> : <div className="home-pickers" data-testid="akra-project">{picker}</div>}
-        {context && <button type="button" aria-pressed={map} onClick={() => setStructure(!map)} data-testid="akra-map-toggle">{t(map ? "akra.map.close" : "akra.map.open")}</button>}
+        {many && hasPanel && <button type="button" aria-expanded={panelOpen} aria-controls="akra-project-progress"
+          data-testid="akra-progress-toggle" onClick={() => setPanelOverride(!panelOpen)}>{t(panelOpen ? "akra.focus.hideProgress" : "akra.focus.showProgress")}</button>}
+        {context && <button type="button" aria-pressed={map} onClick={() => { setStructure(!map); if (!map && many) setPanelOverride(true); }} data-testid="akra-map-toggle">{t(map ? "akra.map.close" : "akra.map.open")}</button>}
       </div>
-      {many && <DecisionLinks decisions={decisions} />}
+      {many && <DecisionLinks decisions={humanDecisions} />}
       {!many && (chosen || choices.some(view => view !== latest)) &&
         <select className="akra-work-select" aria-label={t("akra.selectWork")} data-testid="akra-work-select"
           value={chosen?.work.id ?? ""} onChange={event => setSelected(event.target.value)}>
@@ -318,7 +355,14 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
       }}>
         {!snapshot.said.length && <p className="akra-dim">{t("akra.empty")}</p>}
         {inTalkOrder(snapshot.said).map((line) => <Line many={many} key={line.number} line={line} said={snapshot.said} context={context} source={source} open={openSource} />)}
-        {many ? <DecisionRows decisions={decisions} input={input} /> : work?.work.questions.map((question) => <Choice key={JSON.stringify([work.work.id, question.id])} workId={work.work.id} question={question} source={source}
+        {many ? <>
+          <DecisionRows decisions={humanDecisions} input={input} />
+          {!!technicalDecisions.length && <details className="akra-technical" data-testid="akra-technical">
+            <summary>{t("akra.focus.technicalCount", { count: technicalDecisions.length })}
+              <span className="akra-dim"> · {[...new Set(technicalDecisions.map(item => item.status))].join(" · ")}</span></summary>
+            <DecisionRows decisions={technicalDecisions} input={input} />
+          </details>}
+        </> : work?.work.questions.map((question) => <Choice key={JSON.stringify([work.work.id, question.id])} workId={work.work.id} question={question} source={source}
           hidden={!!question.decisionId && hidesText(context, work, question.decisionId)} />)}
       </div>
       <form className="akra-composer" onSubmit={(event) => void submit(event)}>
@@ -335,10 +379,9 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
           {offer ? <button type="button" className="primary" disabled={!offer.submitted && !draft.trim()}
             onClick={() => void sendDraft(source, target, offer.id)}>{t("akra.resend")}</button>
             : <button type="submit" className="primary" title={t("akra.sendShortcut", { key: sendShortcut })} disabled={!draft.trim() || sending || failed === "unknown"} data-testid="akra-send">{t(sending ? "akra.sending" : "akra.say")}</button>}</div>
-        {engineSettings && <StageSettings source={engineSettings} failures={[
-          ...(snapshot.listenFailure ? [snapshot.listenFailure] : []),
-          ...(many ? snapshot.works.flatMap(view => view.modelFailures ?? []) : work?.modelFailures ?? []),
-        ]} />}
+        {engineSettings && (many ? <details className="akra-focus-settings" open={modelFailures.length > 0 || undefined}>
+          <summary>{t("akra.focus.modelSettings")}</summary><StageSettings source={engineSettings} failures={modelFailures} />
+        </details> : <StageSettings source={engineSettings} failures={modelFailures} />)}
         <Note snapshot={snapshot} source={source} />
         {offer ? <p role="alert" className="akra-resend">{t("akra.notDelivered")} {offer.submitted
           ? offer.submitted.params.text !== draft && t("akra.previousMessage", { text: offer.submitted.params.text })
@@ -350,11 +393,16 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
         </div>}
       </form>
     </section>
-    {many ? <ProjectTabs snapshot={snapshot} editing={editing} stage={stageLabel}
+    {many ? <ProjectTabs snapshot={snapshot} editing={editing} stage={stageLabel} context={context}
+      engineSettings={engineSettings} structure={map} onBack={() => { setStructure(false); if (narrow) setPanelOverride(false); input.current?.focus({ preventScroll: true }); }}
       busy={() => !!draft || ime.composing.current || !following.current}>
       {(view, project) => {
         const projectPieces = project && source.context && projectOf(context, project.id) &&
           <ContextList projectId={project.id} context={context} source={source.context} open={openSource} />;
+        if (view && !visibleWork(view, project)) return <section className="akra-column akra-sheet" data-testid="akra-sheet" aria-label={t("akra.sheet")}>
+          <div className="akra-scroll"><p className="akra-dim">{t("akra.focus.hiddenWork")}</p>
+            {view.work.budget.sendsLeft === 0 && <p className="akra-dim">{t("akra.focus.budget")}</p>}</div>
+        </section>;
         if (map && context && source.context) return <ContextMap said={snapshot.said} works={view ? [view] : []}
           projects={project ? [project] : []} context={context} source={source.context} />;
         return view ? <Sheet key={view.work.id} view={view} name={label(project)} source={source} context={context}>

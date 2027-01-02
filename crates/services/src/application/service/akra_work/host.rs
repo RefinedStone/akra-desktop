@@ -9,7 +9,8 @@ mod plan;
 mod projects;
 pub use cycle::CycleConnection;
 
-use std::collections::BTreeSet;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -22,7 +23,8 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use super::dot_throw::DotThrowService;
-use super::look::{LookService, LookWake};
+use super::look::LookService;
+use super::unclean::{Origins, may_show};
 use crate::application::port::inbound::akra_work_host_port::{
     AkraWorkHostPort, AkraWorkRequestError, AnswerRequest, DOTS_LOOK_METHOD, DOTS_THROW_METHOD,
     DOTS_THROWS_METHOD, Listening, LookRequest, ThrowRecord, ThrowRequest, ThrowsResponse,
@@ -198,7 +200,7 @@ impl AkraWorkHost {
 
     fn throw(&self, request: &ThrowRequest) -> Result<ThrowRecord, AkraWorkRequestError> {
         let _one = self.throwing.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(known) = self.record(&request.id).map_err(refused)? {
+        if let Some(known) = self.direct_record(&request.id).map_err(refused)? {
             // 방을 읽지 못해도 있는 기록은 돌려준다: 앞의 요청이 보냈을 수 있으므로 거절이 아니다.
             let settled = self
                 .throws
@@ -220,25 +222,97 @@ impl AkraWorkHost {
         })
     }
 
-    /// 이 id 로 던진 기록이다. 영수증을 먼저 읽는다: 시도는 읽은 영수증보다 오래된 것이 아니다.
-    fn record(&self, id: &str) -> Result<Option<ThrowRecord>, AkraWorkStoreError> {
-        let receipts = self.store.receipts(id)?;
-        let attempts = self.store.attempts(Some(id))?;
+    /// 직접 던지기의 중복 확인에는 순환이 만든 시도를 쓰지 않는다.
+    fn direct_record(&self, id: &str) -> Result<Option<ThrowRecord>, AkraWorkStoreError> {
+        self.throw_record(id, &attempt_id(id))
+    }
+
+    /// 영수증을 먼저 읽는다. 시도는 읽은 영수증보다 오래된 것이 아니다.
+    fn throw_record(
+        &self,
+        work_id: &str,
+        attempt_id: &str,
+    ) -> Result<Option<ThrowRecord>, AkraWorkStoreError> {
+        let receipts = self.store.receipts(work_id)?;
+        let attempts = self.store.attempts(Some(work_id))?;
         let attempt = attempts
             .into_iter()
-            .find(|attempt| attempt.id == attempt_id(id));
+            .find(|attempt| attempt.id == attempt_id);
         Ok(attempt.map(|attempt| with_receipts(attempt, &receipts)))
+    }
+
+    fn throw_lock_changes(&self) -> Option<u64> {
+        self.throws.projects.get().map(|p| p.lock_changes())
+    }
+
+    /// 전송 기록에는 보낸 원문도 있다. 한 일의 기획과 결정을 쓴 시도까지 함께 읽되 장부 순서를 지킨다.
+    fn visible_throws(&self, works: &[Work], attempts: Vec<Attempt>) -> Vec<Attempt> {
+        let changes = self.throw_lock_changes();
+        let mut grouped = BTreeMap::<_, Vec<_>>::new();
+        for (index, attempt) in attempts.iter().enumerate() {
+            grouped
+                .entry(&attempt.work_id)
+                .or_default()
+                .push((index, attempt));
+        }
+        let catalog = OnceCell::new();
+        let mut visible = vec![false; attempts.len()];
+        let mut protected = Vec::new();
+        for work in works {
+            let Some(rows) = grouped.get(&work.id) else {
+                continue;
+            };
+            let Some(key) = &work.project_id else {
+                for &(index, attempt) in rows {
+                    visible[index] = attempt.throw.is_some();
+                }
+                continue;
+            };
+            let Some(known) = catalog.get_or_init(|| {
+                self.many_projects()?;
+                self.project_context()?.known_for_display().ok()
+            }) else {
+                continue;
+            };
+            if !known
+                .iter()
+                .any(|p| p.id == key.id && p.generation == key.generation && !p.locked)
+            {
+                continue;
+            }
+            let history = || rows.iter().map(|&(_, a)| a);
+            let origins = Origins::of(work, history());
+            for &(index, attempt) in rows {
+                let Some(seen) = origins.of_throw(work, attempt, history()) else {
+                    continue;
+                };
+                if may_show(known, seen, None) {
+                    protected.push(index);
+                }
+            }
+        }
+        // 뒤의 기록을 읽을 때 잠금이 바뀌면 앞에서 고른 여러 프로젝트의 기록도 내보내지 않는다.
+        if changes == self.throw_lock_changes() {
+            for index in protected {
+                visible[index] = true;
+            }
+        }
+        attempts
+            .into_iter()
+            .zip(visible)
+            .filter_map(|(a, show)| show.then_some(a))
+            .collect()
     }
 
     fn all_throws(&self) -> Result<ThrowsResponse, AkraWorkStoreError> {
         let mut receipts = Vec::new();
-        for work in self.store.works()? {
+        let works = self.store.works()?;
+        for work in &works {
             receipts.extend(self.store.receipts(&work.id)?);
         }
-        let attempts = self.store.attempts(None)?;
+        let attempts = self.visible_throws(&works, self.store.attempts(None)?);
         let throws = attempts
             .into_iter()
-            .filter(|attempt| attempt.throw.is_some())
             .map(|attempt| with_receipts(attempt, &receipts))
             .collect();
         Ok(ThrowsResponse { throws })
@@ -310,7 +384,7 @@ impl AkraWorkHost {
         let request: ThrowRequest = parse(params)?;
         // 도중에 멈춰도 적은 시도가 있으면 갔을 수 있다. 거절이 아니라 그 기록으로 답한다.
         let thrown = catch_unwind(AssertUnwindSafe(|| self.throw(&request))).unwrap_or_else(|_| {
-            self.record(&request.id)
+            self.direct_record(&request.id)
                 .map_err(refused)?
                 .ok_or_else(|| refused("akra_request_stopped"))
         });
@@ -356,10 +430,8 @@ impl AkraWorkHostPort for AkraWorkHost {
                 DOTS_THROWS_METHOD => value(self.all_throws().map_err(refused)?),
                 DOTS_LOOK_METHOD => {
                     let request: LookRequest = parse(params)?;
-                    self.observe(&request.id, LookWake::Person)
-                        .map_err(refused)?;
                     value(
-                        self.record(&request.id)
+                        self.observe_throw(&request.id)
                             .map_err(refused)?
                             .ok_or_else(|| refused("akra_attempt_missing"))?,
                     )

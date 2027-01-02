@@ -477,7 +477,7 @@ const choices = (ui, repo) => ui.page.locator(".akra-decision").filter({ hasText
 const button = (ui, repo, label = "위쪽") => choices(ui, repo).getByRole("button", { name: label, exact: true });
 
 async function decide(ui, repo, answer = "위쪽") {
-  const link = ui.at("akra-decisions").getByRole("button").filter({ hasText: repo.name });
+  const link = ui.at("akra-decisions").getByRole("button", { name: new RegExp(repo.name) });
   await link.click();
   assert.ok(await choices(ui, repo).evaluate(node => node === document.activeElement));
   await button(ui, repo, answer).click();
@@ -518,6 +518,7 @@ async function all(s) {
   assert.equal(s.merged.length, 3);
   assert.equal(s.jobs.size, 3);
   await main.at("akra-decisions").waitFor({ state: "detached" });
+  await main.at("akra-focus-completed").locator("summary").click();
   for (const repo of s.repos) {
     await tab(main, repo).click();
     await main.at("akra-stage").filter({ hasText: /^완료$/ }).waitFor();
@@ -571,12 +572,16 @@ async function switches(s) {
   for (const context of [false, true]) {
     for (const cycle of [false, true]) {
       for (const many of context ? [false] : [false, true]) {
+        const opening = s.events.length;
         const result = await boot(s, { many, cycle });
         assert.equal(result.projects, undefined);
         const ui = await connect(s);
         await ui.at("akra-project").waitFor();
         assert.equal(await ui.at("akra-workspace").getAttribute("data-many"), null);
+        // 단계별 설정은 화면에 값을 그린 뒤에도 dot 목록을 읽는다. 그 응답까지가 창을 연 구간이다.
+        await until(s, () => s.events[opening]?.reply !== undefined, "engine settings lookup on open");
         const mark = s.events.length;
+        assert.deepEqual(s.events.slice(opening, mark).map(e => e.method), ["dot.list"], "only the initial dot lookup");
         const text = "솔방울과 은하수는 어디까지 됐어? " + (s.spoken.length + 1) + "번째 확인이야.";
         await send(ui, text);
         const state = await until(s, async () => {
