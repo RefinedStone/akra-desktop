@@ -700,12 +700,6 @@ impl GoalService {
             );
             g.backend = fallback;
         }
-        if g.approved
-            && let Err(reason) = changes::begin(self.verifier.as_ref(), g, &room)
-        {
-            changes::hold(g, &reason, now);
-            return Err(DispatchHold::Stop);
-        }
         Ok(room)
     }
 
@@ -718,6 +712,14 @@ impl GoalService {
         room: Room,
         now: i64,
     ) -> Result<()> {
+        // Dispatch validation has finished; snapshot all goals sharing this workspace
+        // before reserving the next implementation attempt.
+        if book.goals[idx].approved
+            && let Err(reason) = changes::begin(self.verifier.as_ref(), &mut book.goals, idx, &room)
+        {
+            changes::hold(&mut book.goals[idx], &reason, now);
+            return self.save(book);
+        }
         let g = &mut book.goals[idx];
         let continuing = g.pending_continuation().is_some();
         let planning = !g.approved;

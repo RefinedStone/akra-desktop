@@ -279,6 +279,44 @@ fn a_path_that_two_steps_changed_belongs_to_the_later_one() {
 }
 
 #[test]
+fn a_closed_last_span_keeps_its_own_evidence_when_a_later_step_takes_over() {
+    let files = Files::default();
+    files.write("src/a.rs", "start");
+    let start = files.workspace_tree(&room()).unwrap();
+    files.write("src/a.rs", "first step");
+    let paused = files.workspace_tree(&room()).unwrap();
+    let changes = StepChanges {
+        task_id: "T1".into(),
+        spans: vec![ChangeSpan {
+            from: start,
+            attempt: 1,
+            to: Some(paused),
+        }],
+    };
+    let task = Task {
+        id: "T1".into(),
+        acceptance_criteria: vec!["changes-only:src".into()],
+        ..Task::default()
+    };
+    // Another goal starts, reverts this file and adds its own unrelated file.
+    files.write("src/a.rs", "start");
+    files.write("docs/later.md", "another step");
+    assert_eq!(
+        super::super::changes::check(&files, &task, Some(&changes), &room()),
+        Evidence::Pass
+    );
+    // A closed span with no allowed change cannot be made valid by later work.
+    let other_task = Task {
+        acceptance_criteria: vec!["changes-only:docs".into()],
+        ..task
+    };
+    assert!(matches!(
+        super::super::changes::check(&files, &other_task, Some(&changes), &room()),
+        Evidence::Fail(reason) if reason.contains("없습니다")
+    ));
+}
+
+#[test]
 fn a_repair_that_changes_nothing_is_not_repeated() {
     let files = Files::default();
     let (j, mut d) = start(&files, &limited_tasks());
@@ -304,11 +342,126 @@ fn a_repair_that_changes_nothing_is_not_repeated() {
 }
 
 #[test]
+fn a_second_check_of_one_attempt_keeps_the_answer_of_the_first() {
+    for repair_changed_a_file in [true, false] {
+        let files = Files::default();
+        let (j, mut d) = start(&files, &limited_tasks());
+        let host = files.host(&j);
+        let auto = |d: &mut Driver, enabled: bool, now: i64| {
+            let set =
+                json!({"action":"auto","id":"one","revision":item(&j).revision,"enabled":enabled});
+            host.control(d, &set, now).unwrap();
+        };
+        auto(&mut d, false, 5);
+        report(&mut d, "T1", "done", "ready");
+        host.tick(&mut d, 6).unwrap();
+        host.tick(&mut d, 7).unwrap();
+        assert_eq!((item(&j).phase, item(&j).repairs), (Phase::Running, 1));
+        if repair_changed_a_file {
+            files.write("srcs/b.rs", "outside");
+        }
+        report(&mut d, "T1", "done", "ready");
+        host.tick(&mut d, 8).unwrap();
+        let held = item(&j);
+        assert_eq!((held.phase, held.repairs), (Phase::Verify, 1));
+        let repeated = !repair_changed_a_file;
+        assert_eq!(
+            held.reason.contains("같은 실패"),
+            repeated,
+            "{}",
+            held.reason
+        );
+
+        // Full automation checks the same attempt again and allows more repairs.
+        auto(&mut d, true, 9);
+        let checked = item(&j);
+        let expected = if repeated {
+            (Phase::Verify, 1)
+        } else {
+            (Phase::Queued, 2)
+        };
+        assert_eq!((checked.phase, checked.repairs), expected);
+        assert_eq!(checked.reason.contains("같은 실패"), repeated);
+    }
+}
+
+#[test]
+fn a_waiting_goal_is_not_blamed_for_another_goal_in_the_same_folder() {
+    let files = Files::default();
+    let (j, mut d) = start(&files, &limited_tasks());
+    let host = files.host(&j);
+    files.write("src/a.rs", "half");
+    report(
+        &mut d,
+        "T1",
+        "blocked",
+        r#"{"question":"Which target?","needsUser":true}"#,
+    );
+    host.tick(&mut d, 5).unwrap();
+    assert_eq!(item(&j).phase, Phase::Blocked);
+
+    // Another goal in the folder runs one step without a path limit.
+    let mut book = j.load().unwrap();
+    let mut other = item(&j);
+    (other.id, other.thread_id) = ("two".into(), "u".into());
+    other.target.as_mut().unwrap().thread_id = "u".into();
+    other.target.as_mut().unwrap().conversation_id = Some("room-u".into());
+    (other.last, other.changes, other.awaiting_decision) = (None, None, false);
+    (other.phase, other.reason) = (Phase::Queued, "ready".into());
+    other.tasks = serde_json::from_value(json!([proposed_tasks()[0]])).unwrap();
+    other.checkpoints.clear();
+    book.goals.push(other);
+    j.save(&mut book).unwrap();
+    host.tick(&mut d, 6).unwrap();
+    assert_eq!(d.send_rooms.last().unwrap(), "u");
+    files.write("docs/b.md", "from the other goal");
+    report(&mut d, "T1", "done", "ready");
+    host.tick(&mut d, 7).unwrap();
+    assert_eq!(j.load().unwrap().goals[1].phase, Phase::Done);
+
+    let answer = json!({"action":"answer","id":"one","revision":item(&j).revision,"confirmed":true,"answer":"this one"});
+    host.control(&mut d, &answer, 8).unwrap();
+    host.tick(&mut d, 9).unwrap();
+    assert_eq!(d.send_rooms.last().unwrap(), "t");
+    files.write("docs/a.md", "from this goal");
+    report(&mut d, "T1", "done", "ready");
+    host.tick(&mut d, 10).unwrap();
+    let blamed = |event: &Event| event.message.contains("1개 · docs/a.md (");
+    assert!(item(&j).events.iter().any(blamed), "{:?}", item(&j).events);
+    host.tick(&mut d, 11).unwrap();
+    files.remove("docs/a.md");
+    report(&mut d, "T1", "done", "ready");
+    host.tick(&mut d, 12).unwrap();
+    assert_eq!(item(&j).index, 1, "{}", item(&j).reason);
+}
+
+#[test]
+fn a_pull_request_does_not_replace_the_check_of_changed_files() {
+    let files = Files::default();
+    let mut tasks = limited_tasks();
+    tasks[0]["acceptanceCriteria"] = json!(["changes-only:src", "merged"]);
+    let (j, mut d) = start(&files, &tasks);
+    let host = files.host(&j);
+    files.write("Cargo.toml", "outside");
+    report(&mut d, "T1", "done", "ready");
+    host.tick(&mut d, 5).unwrap();
+    let link = |merge: usize, review: Option<usize>| {
+        json!({"action":"linkPr","id":"one","confirmed":true,"revision":item(&j).revision,
+            "link":{"repository":"o/r","base":"dev","number":6,"head":"a".repeat(40),"mergeIndex":merge,"reviewIndex":review}})
+    };
+    assert!(host.control(&mut d, &link(0, None), 6).is_err());
+    assert!(host.control(&mut d, &link(1, Some(0)), 7).is_err());
+    assert!(item(&j).pull.is_none());
+    host.control(&mut d, &link(1, None), 8).unwrap();
+}
+
+#[test]
 fn a_failure_without_a_readable_workspace_keeps_the_repair_limit() {
     let files = Files::default();
     let (j, mut d) = start(&files, &limited_tasks());
     let host = files.host(&j);
     let failed_with = |g: &mut Goal, reason: &str| {
+        g.sequence += 1;
         super::super::changes::repeats_failure(&files, g, &room(), reason)
     };
     let failed = |g: &mut Goal| failed_with(g, "same failure");
@@ -515,9 +668,21 @@ fn audit_merged_pr_must_not_pass_out_of_scope_changes() {
             attempt: g.sequence,
             linked_at: 6,
             next_check_at: 12,
-            receipt: None,
+            receipt: Some(PullReceipt {
+                merge_commit: "b".repeat(40),
+                merged_at: 10,
+                merged_by: "owner".into(),
+                reviewer: Some("reviewer".into()),
+                reviewed_at: Some(9),
+                checks: vec![],
+                failed_checks: vec![],
+                observed_at: 12,
+            }),
         });
-        j.save(&mut book).unwrap();
+        // Exercise the old persisted shape, rather than relying on a fresh link action.
+        let saved = serde_json::to_string(&book).unwrap();
+        let mut restored: Book = serde_json::from_str(&saved).unwrap();
+        j.save(&mut restored).unwrap();
         files
             .host(&j)
             .with_pulls(Box::new(Merged))
