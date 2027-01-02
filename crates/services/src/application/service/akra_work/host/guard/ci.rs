@@ -361,23 +361,71 @@ fn card(w: &Work, row: &Row, now: i64) -> Result<Value> {
     }))
 }
 
-impl AkraWorkHost {
-    fn ensure_ci_current(&self, w: &Work, row: &Row, locks: u64) -> Result<()> {
-        self.fresh(locks)?;
+// Keep the reservation, authority reread, read-only provider request and result CAS together.
+// The host supplies its actual project epoch and clock; tests can race the same phase.
+struct CiRead<'a> {
+    ledger: &'a dyn ManyProjectStore,
+    store: &'a dyn AkraWorkStorePort,
+    fresh: &'a dyn Fn() -> Result<()>,
+    now: &'a dyn Fn() -> i64,
+}
+
+impl CiRead<'_> {
+    fn ensure_current(&self, w: &Work, row: &Row) -> Result<()> {
+        (self.fresh)()?;
         ensure!(
-            self.watch_store()?
-                .watches()?
-                .iter()
-                .any(|current| current == row),
+            self.ledger.watches()?.iter().any(|current| current == row),
             "CI watch changed"
         );
         ensure!(self.store.work(&w.id)?.as_ref() == Some(w), "work changed");
-        self.fresh(locks)
+        (self.fresh)()
     }
 
+    fn poll(
+        &self,
+        w: &Work,
+        row: &mut Row,
+        now: i64,
+        fetch: impl FnOnce(&crate::domain::akra_work::WorkRepository, u64) -> Result<Option<CiSnapshot>>,
+    ) -> Result<()> {
+        let version = row.version;
+        let workflow = begin_read(w, row, now)?;
+        row.version += 1;
+        (self.fresh)()?;
+        // Persist the charge before I/O. A restart observes an unknown result,
+        // not a previous pass, and waits until the next bounded read.
+        self.ledger.set_watch(w, version, Some(row), false)?;
+        // A concurrent revoke, decision edit, or new watch can win after the
+        // reservation CAS. Re-read authority immediately before provider I/O.
+        self.ensure_current(w, row)?;
+        let current_time = (self.now)();
+        ensure!(
+            current_time >= row.checked_at
+                && row.ci.as_ref().is_some_and(|ci| current_time < ci.until),
+            "CI read reservation expired"
+        );
+        let repository = w.repository.as_ref().context("missing repository")?;
+        let result = fetch(repository, workflow)?;
+        let version = row.version;
+        finish_read(w, row, (self.now)(), result)?;
+        row.version += 1;
+        (self.fresh)()?;
+        // Work and watch CAS reject a concurrent user edit, revoke or replacement.
+        self.ledger.set_watch(w, version, Some(row), false)?;
+        Ok(())
+    }
+}
+
+impl AkraWorkHost {
     pub(super) fn check_ci(&self, w: Work, mut row: Row, locks: u64) -> Result<Value> {
         let now = (self.now)();
         let ledger = self.watch_store()?;
+        let read = CiRead {
+            ledger,
+            store: self.store.as_ref(),
+            fresh: &|| self.fresh(locks),
+            now: self.now.as_ref(),
+        };
         if changed(&w, &row)
             && !matches!(
                 row.watch.state(),
@@ -392,39 +440,18 @@ impl AkraWorkHost {
             ledger.set_watch(&w, version, Some(&row), false)?;
             self.changes.send_replace(());
         } else if poll_due(&w, &row, now) {
-            let version = row.version;
-            let workflow = begin_read(&w, &mut row, now)?;
-            row.version += 1;
-            self.fresh(locks)?;
-            // Persist the charge before I/O. A restart observes an unknown result,
-            // not a previous pass, and waits until the next bounded read.
-            ledger.set_watch(&w, version, Some(&row), false)?;
-            // A concurrent revoke, decision edit, or new watch can win after the
-            // reservation CAS. Re-read authority immediately before provider I/O.
-            self.ensure_ci_current(&w, &row, locks)?;
-            let current_time = (self.now)();
-            ensure!(
-                current_time >= row.checked_at
-                    && row.ci.as_ref().is_some_and(|ci| current_time < ci.until),
-                "CI read reservation expired"
-            );
-            let repository = w.repository.as_ref().context("missing repository")?;
-            let result = self
-                .planner
-                .get()
-                .context("planner missing")?
-                .code
-                .ci_check(repository, workflow, None)
-                .ok();
-            let version = row.version;
-            finish_read(&w, &mut row, (self.now)(), result)?;
-            row.version += 1;
-            self.fresh(locks)?;
-            // Work and watch CAS reject a concurrent user edit, revoke or replacement.
-            ledger.set_watch(&w, version, Some(&row), false)?;
+            read.poll(&w, &mut row, now, |repository, workflow| {
+                Ok(self
+                    .planner
+                    .get()
+                    .context("planner missing")?
+                    .code
+                    .ci_check(repository, workflow, None)
+                    .ok())
+            })?;
             self.changes.send_replace(());
         }
-        self.ensure_ci_current(&w, &row, locks)?;
+        read.ensure_current(&w, &row)?;
         card(&w, &row, (self.now)())
     }
 }
