@@ -195,7 +195,11 @@ fn watch_follows_exact_unique_committed_move_but_not_worktree_changes() {
     f.write("prefs.json", original);
     f.commit();
     let base = f.head();
+    f.write("unrelated.txt", b"before");
+    f.commit();
     f.git(&["mv", "prefs.json", "new.json"]);
+    f.commit();
+    f.write("unrelated.txt", b"after");
     f.commit();
     let moved = f.head();
     f.git(&["update-ref", "refs/remotes/origin/dev", "HEAD"]);
@@ -283,5 +287,35 @@ fn watch_refuses_a_head_without_the_previous_commit() {
         GitAkraWorkCodeAdapter
             .watch_file(&f.repository.workspace.0, &anchor, "prefs.json")
             .is_err()
+    );
+    // Replacement refs are already disabled; a legacy graft is another way
+    // to fabricate ancestry that must equally be ignored.
+    f.write(
+        ".git/info/grafts",
+        format!("{} {anchor}\n", f.head()).as_bytes(),
+    );
+    assert!(
+        GitAkraWorkCodeAdapter
+            .watch_file(&f.repository.workspace.0, &anchor, "prefs.json")
+            .is_err()
+    );
+}
+
+#[test]
+fn watch_refuses_a_deleted_file_later_created_elsewhere_with_identical_bytes() {
+    let f = Fixture::new();
+    f.write("prefs.json", br#"{"flag":true}"#);
+    f.commit();
+    let base = f.head();
+    f.git(&["rm", "prefs.json"]);
+    f.commit();
+    f.write("new.json", br#"{"flag":true}"#);
+    f.commit();
+    f.git(&["update-ref", "refs/remotes/origin/dev", "HEAD"]);
+    assert!(
+        GitAkraWorkCodeAdapter
+            .watch_file(&f.repository.workspace.0, &base, "prefs.json")
+            .unwrap()
+            .is_none()
     );
 }
