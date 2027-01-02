@@ -6,10 +6,12 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 
 use super::AkraWorkHost;
+use crate::application::port::inbound::akra_work_host_port::ThrowRecord;
 use crate::application::port::outbound::dots_port::DotLiveState;
 use crate::application::service::akra_work::dot_throw::takes_place;
 use crate::application::service::akra_work::look::{LookWake, deadlines};
 use crate::domain::akra_work::attempt::AttemptState;
+use crate::domain::akra_work::engine::Engine;
 
 #[derive(Clone)]
 struct Job {
@@ -52,23 +54,33 @@ impl Job {
 }
 
 impl AkraWorkHost {
-    pub(super) fn observe(self: &Arc<Self>, id: &str, wake: LookWake) -> anyhow::Result<()> {
+    pub(super) fn observe_throw(self: &Arc<Self>, id: &str) -> anyhow::Result<Option<ThrowRecord>> {
         let Some(work) = self.store.work(id)? else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(attempt) = self
             .store
             .attempts(Some(id))?
             .into_iter()
-            .find(|a| self.look.watches(&work, a))
+            .find(|a| a.engine == Engine::Dot && self.look.watches(&work, a))
         else {
-            return Ok(());
+            // 직접 던진 일은 관측이 끝난 뒤에도 조회할 수 있다.
+            return match work.project_id {
+                None => Ok(self.direct_record(id)?),
+                Some(_) => Ok(None),
+            };
         };
-        self.look.look(id, &attempt.id, &work.project, wake)?;
-        // 새 영수증이 없어도 부른다: 보기는 kernel 이 잃은 시도를 다시 보내지 않는다.
+        let visible = self.throw_visibility();
+        if !visible(&work, &attempt) {
+            return Ok(None);
+        }
+        self.look
+            .look(id, &attempt.id, &work.project, LookWake::Person)?;
         self.start_cycle(id);
         self.changes.send_replace(());
-        Ok(())
+        // 순환이 벌써 다음 조각으로 옮겨 갔더라도 방금 본 시도로 답한다.
+        let record = self.throw_record(id, &attempt.id)?;
+        Ok(record.filter(|r| visible(&work, &r.attempt)))
     }
 
     fn jobs(&self) -> anyhow::Result<Vec<Job>> {
