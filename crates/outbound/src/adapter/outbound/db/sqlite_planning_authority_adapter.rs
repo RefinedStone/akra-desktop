@@ -1492,6 +1492,14 @@ impl PlanningAuthorityPort for SqlitePlanningAuthorityAdapter {
         work_orders::claim_work_order_launch(workspace_dir, expected)
     }
 
+    fn defer_unstarted_work_order_launch(
+        &self,
+        workspace_dir: &str,
+        expected: &ParallelModeSlotLeaseSnapshot,
+    ) -> Result<()> {
+        work_orders::defer_unstarted_work_order_launch(workspace_dir, expected)
+    }
+
     fn work_order_link_reference_for_task(
         &self,
         workspace_dir: &str,

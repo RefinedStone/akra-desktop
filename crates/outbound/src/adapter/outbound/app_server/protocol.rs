@@ -337,7 +337,7 @@ pub(super) enum SandboxPolicyValue {
     DangerFullAccess,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum ReasoningEffortValue {
     #[serde(rename = "none")]
     None,
@@ -367,6 +367,10 @@ pub(super) struct ModelListResponse {
 pub(super) struct AdvertisedModel {
     pub(super) model: String,
     pub(super) hidden: Option<bool>,
+    #[serde(default)]
+    pub(super) is_default: bool,
+    #[serde(default)]
+    pub(super) default_reasoning_effort: Option<String>,
     pub(super) supported_reasoning_efforts: Vec<AdvertisedReasoningEffort>,
 }
 
@@ -520,7 +524,7 @@ pub(super) struct TurnStartParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) effort: Option<ReasoningEffortValue>,
+    pub(super) effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

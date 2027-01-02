@@ -1713,6 +1713,12 @@ impl AppServerConnection {
         super::codex_thread::account_limits::usage_reading(&account, reply)
     }
 
+    /// Read backend configuration for a worker workspace on this initialized connection.
+    pub(super) fn read_worker_config(&mut self, cwd: &str) -> Result<Value> {
+        self.ensure_initialized()?;
+        self.send_request("config/read", json!({"cwd":cwd}))
+    }
+
     pub(super) fn isolated_request(&mut self, method: &str, params: Value) -> Result<Value> {
         self.ensure_initialized()?;
         anyhow::ensure!(
@@ -4542,9 +4548,8 @@ mod tests {
         AppServerApprovalBroker, EXPLICITLY_DECLINED_APPROVAL_METHODS, INTERACTIVE_APPROVAL_METHODS,
     };
     use crate::adapter::outbound::app_server::protocol::{
-        AppServerNotification, ReasoningEffortValue, ThreadListParams, ThreadResumeParams,
-        ThreadSetNameParams, ThreadStartParams, TurnInputItem, TurnInterruptParams,
-        TurnStartParams,
+        AppServerNotification, ThreadListParams, ThreadResumeParams, ThreadSetNameParams,
+        ThreadStartParams, TurnInputItem, TurnInterruptParams, TurnStartParams,
     };
     use crate::adapter::outbound::app_server::steering::AppServerTurnSteerBroker;
     use crate::application::port::conversation_stream::{
@@ -5815,7 +5820,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
                 approvals_reviewer: None,
                 sandbox_policy: None,
                 model: Some("gpt-test".to_string()),
-                effort: Some(ReasoningEffortValue::Medium),
+                effort: Some("medium".into()),
             })
             .expect("turn/start should deserialize");
         harness

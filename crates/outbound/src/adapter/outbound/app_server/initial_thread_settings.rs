@@ -66,6 +66,52 @@ impl InitialThreadSettings {
         bail!("model catalog exceeded the page limit")
     }
 
+    /// Resolve the worker's current backend default rather than reusing the persisted thread override.
+    pub(super) fn worker_default(connection: &mut AppServerConnection, cwd: &str) -> Result<Self> {
+        let effective = connection.read_worker_config(cwd)?;
+        let config = effective
+            .get("config")
+            .and_then(Value::as_object)
+            .ok_or_else(|| anyhow!("worker backend config unavailable"))?;
+        let configured_model = config.get("model").and_then(Value::as_str);
+        let configured_effort = config.get("model_reasoning_effort").and_then(Value::as_str);
+        let mut seen = BTreeSet::new();
+        let mut cursor = None;
+        let mut choice = None;
+        for _ in 0..10 {
+            let page = connection.list_models(cursor.as_deref(), false)?;
+            for entry in page.data {
+                if configured_model.map_or(entry.is_default, |model| model == entry.model) {
+                    ensure!(
+                        choice.is_none() && entry.hidden == Some(false),
+                        "ambiguous worker default"
+                    );
+                    let effort = configured_effort
+                        .map(str::to_owned)
+                        .or(entry.default_reasoning_effort)
+                        .ok_or_else(|| anyhow!("worker default effort unavailable"))?;
+                    ensure!(
+                        entry
+                            .supported_reasoning_efforts
+                            .iter()
+                            .any(|item| item.reasoning_effort == effort),
+                        "worker default effort unavailable in catalog"
+                    );
+                    choice = Some(Self::new(entry.model, effort)?);
+                }
+            }
+            let Some(next) = page.next_cursor else {
+                return choice.ok_or_else(|| anyhow!("worker default model unavailable"));
+            };
+            ensure!(
+                !next.trim().is_empty() && seen.insert(next.clone()),
+                "invalid model catalog cursor"
+            );
+            cursor = Some(next);
+        }
+        bail!("model catalog exceeded the page limit")
+    }
+
     pub(super) fn matches_thread(&self, thread: &ThreadRecord) -> bool {
         // Codex serializes ThreadId as a lower-case, hyphenated UUID. Keep that
         // identity verbatim: never trim, normalize or issue a read for a malformed ID.

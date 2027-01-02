@@ -1417,7 +1417,7 @@ impl CodexAppServerAdapter {
                 connection,
                 planning_worker_turn_input(prompt)?,
                 Some(&applied_model),
-                Some(ReasoningEffortValue::Medium),
+                Some("medium"),
                 &event_sender,
                 AppServerPromptTraceContext {
                     workspace_dir: workspace_directory.to_string(),
@@ -1434,6 +1434,7 @@ impl CodexAppServerAdapter {
                 self.execution_policy.approval_policy,
                 self.execution_policy.approvals_reviewer,
                 self.execution_policy.sandbox_mode,
+                None,
                 None,
                 None,
             )
@@ -1745,11 +1746,42 @@ impl CodexAppServerAdapter {
         evidence_root: Option<&worker_evidence::WorkerEvidenceRoot>,
         start_authorization: Option<&dyn crate::application::port::outbound::parallel_agent_worker_port::ParallelAgentWorkerStartAuthorization>,
     ) -> Result<ConversationTurnTerminalReceipt> {
+        use crate::application::port::outbound::parallel_agent_worker_port::{
+            ImplementationModelSelection, WorkerStartDeferred,
+        };
+        let selection = start_authorization
+            .map(|auth| auth.implementation_model())
+            .transpose()?;
+        let choice = match selection.as_ref() {
+            Some(ImplementationModelSelection::Manual(choice)) => {
+                let settings =
+                    InitialThreadSettings::new(choice.model.clone(), choice.effort.clone())
+                        .map_err(|_| WorkerStartDeferred)?;
+                settings
+                    .check_catalog(connection)
+                    .map_err(|_| WorkerStartDeferred)?;
+                Some(settings)
+            }
+            Some(ImplementationModelSelection::Auto)
+                if prompt_trace_context.operation == "isolated_parallel_continuation" =>
+            {
+                Some(
+                    InitialThreadSettings::worker_default(
+                        connection,
+                        &prompt_trace_context.workspace_dir,
+                    )
+                    .map_err(|_| WorkerStartDeferred)?,
+                )
+            }
+            _ => None,
+        };
+        let model = choice.as_ref().map(|choice| choice.model.as_str());
+        let effort = choice.as_ref().map(|choice| choice.effort.as_str());
         self.start_turn_and_wait_for_stream_with_policy(
             connection,
             vec![TurnInputItem::text(prompt)],
-            None,
-            None,
+            model,
+            effort,
             event_sender,
             prompt_trace_context,
             &self.turn_interrupt_signal,
@@ -1759,6 +1791,7 @@ impl CodexAppServerAdapter {
             self.execution_policy.sandbox_mode,
             evidence_root,
             start_authorization,
+            selection.as_ref(),
         )
     }
 
@@ -1780,7 +1813,7 @@ impl CodexAppServerAdapter {
             connection,
             input,
             model,
-            effort,
+            effort.map(reasoning_effort_label),
             event_sender,
             prompt_trace_context,
             &self.turn_interrupt_signal,
@@ -1788,6 +1821,7 @@ impl CodexAppServerAdapter {
             self.execution_policy.approval_policy,
             self.execution_policy.approvals_reviewer,
             self.execution_policy.sandbox_mode,
+            None,
             None,
             None,
         )
@@ -1812,7 +1846,7 @@ impl CodexAppServerAdapter {
         connection: &mut AppServerConnection,
         input: Vec<TurnInputItem>,
         model: Option<&str>,
-        effort: Option<ReasoningEffortValue>,
+        effort: Option<&str>,
         event_sender: &ConversationStreamSender,
         prompt_trace_context: AppServerPromptTraceContext,
         interrupt_signal: &AppServerTurnInterruptSignal,
@@ -1822,6 +1856,7 @@ impl CodexAppServerAdapter {
         sandbox_mode: SandboxModeValue,
         evidence_root: Option<&worker_evidence::WorkerEvidenceRoot>,
         start_authorization: Option<&dyn crate::application::port::outbound::parallel_agent_worker_port::ParallelAgentWorkerStartAuthorization>,
+        selection: Option<&crate::application::port::outbound::parallel_agent_worker_port::ImplementationModelSelection>,
     ) -> Result<ConversationTurnTerminalReceipt> {
         /*
          * The interrupt generation is sampled before turn/start so a stale stop from a
@@ -1856,10 +1891,17 @@ impl CodexAppServerAdapter {
         self.stop_earlier_shared_turns(&trace_thread_id, event_sender);
         // Admission is retained through ACK or the complete unknown/error response path.
         let action_guard = start_authorization
-            .map(|authorization| authorization.acquire())
+            .map(|authorization| match selection {
+                Some(expected) => authorization.acquire_for_implementation_model(expected),
+                None => authorization.acquire(),
+            })
             .transpose()?;
         if let Some(guard) = &action_guard {
             guard.validate()?;
+        }
+        // No catalog I/O or other admission checks may follow this latest settings snapshot.
+        if let (Some(authorization), Some(expected)) = (start_authorization, selection) {
+            authorization.validate_implementation_model(expected)?;
         }
         let turn_response = match connection.start_turn_with_event_sender(
             TurnStartParams {
@@ -1869,7 +1911,7 @@ impl CodexAppServerAdapter {
                 approvals_reviewer,
                 sandbox_policy: Some(sandbox_policy),
                 model: model.map(str::to_string),
-                effort,
+                effort: effort.map(str::to_string),
             },
             event_sender,
             interrupt_signal,
@@ -1889,7 +1931,7 @@ impl CodexAppServerAdapter {
                         turn_id: None,
                         service_name: prompt_trace_context.service_name,
                         model: model.map(str::to_string),
-                        reasoning_effort: effort.map(reasoning_effort_label).map(str::to_string),
+                        reasoning_effort: effort.map(str::to_string),
                         developer_instructions: prompt_trace_context.developer_instructions,
                         input_items: input_records.take().unwrap_or_default(),
                         output_items: Vec::new(),
@@ -2009,7 +2051,7 @@ impl CodexAppServerAdapter {
             turn_id: Some(turn_response.turn.id.clone()),
             service_name: prompt_trace_context.service_name,
             model: model.map(str::to_string),
-            reasoning_effort: effort.map(reasoning_effort_label).map(str::to_string),
+            reasoning_effort: effort.map(str::to_string),
             developer_instructions: prompt_trace_context.developer_instructions,
             input_items: input_records.unwrap_or_default(),
             output_items,
@@ -2565,15 +2607,7 @@ fn turn_input_items(prompt: &str, image_paths: &[String]) -> Vec<TurnInputItem> 
 }
 
 fn reasoning_effort_label(effort: ReasoningEffortValue) -> &'static str {
-    match effort {
-        ReasoningEffortValue::None => "none",
-        ReasoningEffortValue::Minimal => "minimal",
-        ReasoningEffortValue::Low => "low",
-        ReasoningEffortValue::Medium => "medium",
-        ReasoningEffortValue::High => "high",
-        ReasoningEffortValue::XHigh => "xhigh",
-        ReasoningEffortValue::Max => "max",
-    }
+    effort.label()
 }
 
 fn next_prompt_log_interaction_id() -> String {
@@ -2627,7 +2661,9 @@ fn finish_stream_result(
      * service-level error handling, while the event lets TUI state leave streaming
      * mode even when the caller does not own the render state directly.
      */
-    if let Err(error) = &result {
+    if let Err(error) = &result
+        && !error.is::<crate::application::port::outbound::parallel_agent_worker_port::WorkerStartDeferred>()
+    {
         let _ = AppServerEventSender::send(
             event_sender,
             ConversationStreamEvent::Failed {

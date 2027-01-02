@@ -1,5 +1,8 @@
 use crate::application::port::conversation_stream::ConversationStreamEvent;
 use crate::application::port::inbound::work_context_port::ContextSelectionRequest;
+use crate::application::port::outbound::parallel_agent_worker_port::{
+    ImplementationModelSelection, WorkerStartDeferred,
+};
 use crate::application::port::outbound::parallel_mode_runtime_port::ParallelWorkerCommitOutcome;
 use crate::application::service::parallel_mode::{
     ParallelModeOfficialCompletionReport, ParallelModeOrchestratorTrigger, ParallelModeService,
@@ -481,6 +484,37 @@ impl ParallelModeTurnService {
         )
     }
 
+    pub(super) fn implementation_model(
+        &self,
+        workspace: &str,
+        task_id: &str,
+    ) -> anyhow::Result<ImplementationModelSelection> {
+        let service = &self.parallel_mode_service;
+        let Some(store) = &service.engine_settings else {
+            return Ok(ImplementationModelSelection::Unmanaged);
+        };
+        // The durable handover identifies Build even on resume. Never trust prompt text.
+        if service
+            .planning_authority
+            .handed_work_for_task(workspace, task_id)
+            .map_err(|_| WorkerStartDeferred)?
+            .is_none()
+        {
+            return Ok(ImplementationModelSelection::Unmanaged);
+        }
+        let mut settings = store.try_load().map_err(|_| WorkerStartDeferred)?;
+        if !settings.allows(crate::domain::akra_work::engine::Engine::Codex, None) {
+            return Err(WorkerStartDeferred.into());
+        }
+        Ok(settings
+            .stages
+            .remove(&crate::domain::akra_work::attempt::Role::Build)
+            .map_or(
+                ImplementationModelSelection::Auto,
+                ImplementationModelSelection::Manual,
+            ))
+    }
+
     pub(super) fn validate_handed_work_start(
         &self,
         workspace: &str,
@@ -593,6 +627,22 @@ impl ParallelModeTurnService {
             }
         }
         Ok(prompt)
+    }
+
+    /// No model turn was dispatched: return the exact reservation before normal cleanup.
+    pub(crate) fn defer_unstarted_work_order(
+        &self,
+        workspace: &str,
+        lease: &ParallelModeSlotLeaseSnapshot,
+    ) -> Option<String> {
+        if let Err(error) = self
+            .parallel_mode_service
+            .planning_authority
+            .defer_unstarted_work_order_launch(workspace, lease)
+        {
+            return Some(format!("deferred reservation was preserved: {error}"));
+        }
+        self.release_unstarted_work_order_after_control(lease)
     }
 
     pub(crate) fn release_unstarted_work_order_after_control(
