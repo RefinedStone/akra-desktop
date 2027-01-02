@@ -34,6 +34,16 @@ export function useWatches(source: AkraSurfaceSource, snapshot: ReadResult, work
     setSelection(v?.work.projectId ? {source, id: v.work.id, project: v.work.projectId.id, generation: v.work.projectId.generation} : undefined);
   };
   const card = cards.find(c => c.workId === chosen?.work.id);
+  // A previously confirmed absence only keeps local inputs mounted. It is never current
+  // authority to register: run() still requires an authoritative fresh list and work version.
+  const previous = rows?.scope.snapshot;
+  const registrationDraft = !!(chosen?.work.stage === "done" && rows?.scope.source === source &&
+    previous?.projects && previous.lockChanges === snapshot.lockChanges &&
+    !rows.cards.some(c => c.workId === chosen.work.id) &&
+    previous.works.some(v => v.work.id === chosen.work.id && v.work.version === chosen.work.version &&
+      v.work.stage === "done" && v.work.projectId?.id === chosen.work.projectId?.id &&
+      v.work.projectId?.generation === chosen.work.projectId?.generation &&
+      visibleWork(v, owner(previous.projects!, v.work))));
   const decisions = cards.filter(c => c.kind !== "ci" && (c.status === "changed" || c.status === "reconfirm"));
   const alerts = cards.filter(c => c.kind === "ci" && c.status === "changed");
   const run = async (request: WatchRequest) => {
@@ -70,7 +80,7 @@ export function useWatches(source: AkraSurfaceSource, snapshot: ReadResult, work
     } catch {
       if (serial.current === ticket && current.current === scope) {
         setFailed(scope);
-        setRows(undefined);
+        // Keep prior absence only for the local draft; failed scope invalidates all displayed cards and writes.
       }
     } finally {
       if (write) {
@@ -105,7 +115,7 @@ export function useWatches(source: AkraSurfaceSource, snapshot: ReadResult, work
     return () => window.removeEventListener("focus", refresh);
   }, [scope]);
   const choices = available.filter(v => v === chosen || [...decisions, ...alerts].some(c => c.workId === v.work.id));
-  return { run, select, chosen, card, choices, decisions, alerts, cards, loaded, problem: failed === scope,
+  return { run, select, chosen, card, choices, decisions, alerts, cards, loaded, registrationDraft, problem: failed === scope,
     busy: busy || reading === scope, supported: !!source.watch && many };
 }
 const statusLabels = {
@@ -145,7 +155,7 @@ function displayValue(value: WatchCard["observed"]): string {
 
 export function WatchSheet({ view, state, back }: { view: WorkView; state: ReturnType<typeof useWatches>; back(): void }) {
   const { work } = view;
-  const { card, choices, loaded, problem, busy, run, select } = state;
+  const { card, choices, loaded, registrationDraft, problem, busy, run, select } = state;
   const [path, setPath] = useState("");
   const [pointer, setPointer] = useState("");
   const [kind, setKind] = useState<"json" | "ci">("json");
@@ -191,7 +201,8 @@ export function WatchSheet({ view, state, back }: { view: WorkView; state: Retur
           <button disabled={busy} onClick={() => act("grant")}>{t("akra.guard.grant")}</button>
         </details>}
         <button className="akra-link" disabled={busy} onClick={() => act("revoke")}>{t("akra.guard.revoke")}</button>
-      </> : <>
+      </> : null}
+      {registrationDraft && <>
         <label>{t("akra.guard.checkKind")}<select value={kind} onChange={e => setKind(e.target.value === "ci" ? "ci" : "json")}>
           <option value="json">{t("akra.guard.jsonKind")}</option>
           <option value="ci">{t("akra.guard.ciKind")}</option>
@@ -215,7 +226,7 @@ export function WatchSheet({ view, state, back }: { view: WorkView; state: Retur
       </>}
       {ci && card?.status === "changed" && <button type="button" ref={first} disabled={busy} onClick={() => act("later")}>{t("akra.guard.ciLater")}</button>}
       {ci && card?.status !== "stopped" && card?.status !== "replaced" && <button type="button" disabled={busy || ci.readsLeft <= 0 || ci.until <= Date.now()} onClick={() => act("recheck")}>{t("akra.guard.ciRecheck")}</button>}
-      {loaded && !problem && !card && work.stage === "done" && <button className="primary" disabled={busy || (kind === "ci" ? !validWorkflow : !path || !pointer)} onClick={() => act("register")}>{t("akra.guard.start")}</button>}
+      {registrationDraft && <button className="primary" disabled={!loaded || problem || busy || (kind === "ci" ? !validWorkflow : !path || !pointer)} onClick={() => act("register")}>{t("akra.guard.start")}</button>}
       <button disabled={busy} onClick={() => void run({ action: "list" })}>{t("akra.guard.refresh")}</button>
     </div>
   </section>;
