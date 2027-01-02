@@ -789,3 +789,71 @@ fn a_separate_project_build_never_replays_a_foreign_lend_from_an_older_version()
     assert!(world.jobs().is_empty());
     assert_eq!(context.state.lock().unwrap().lends.len(), 2);
 }
+
+/// 보낸 것인지 모르는 사이 출처가 새 결정으로 바뀌었다. 같은 시도에는 그때 채택한 답만 보낸다.
+#[test]
+fn a_separate_project_build_retries_the_adopted_snapshot_after_replacement() {
+    for (locked, mismatch) in [(false, false), (true, false), (false, true)] {
+        let (world, context) = adopted(Engine::Codex);
+        world.kernel.unknown.store(true, SeqCst);
+        world.step();
+        assert!(world.jobs().is_empty());
+        let first = world.builder("c-1").id;
+        {
+            let mut state = context.state.lock().unwrap();
+            if !mismatch {
+                state.listed.pieces[1].piece.text = "이번에는 이틀 전에 알린다".into();
+            }
+            state.found.pieces.clear();
+            let saved = state
+                .lends
+                .iter_mut()
+                .find(|l| l.piece.project_id == OTHER)
+                .unwrap();
+            assert_eq!(saved.attempt_id, first);
+            assert_eq!(saved.piece.text, TEXT);
+            if mismatch {
+                saved.piece.text = "채택하지 않은 답".into();
+            }
+        }
+        set_locked(&context, OTHER, locked);
+        let step = world.run();
+        let sent = world.sent_by(Engine::Codex);
+        if locked || mismatch {
+            assert_eq!(step, Step::AskPerson);
+            assert!(sent.is_empty());
+        } else {
+            assert_eq!(sent.len(), 1, "{:?}", world.questions());
+            assert_eq!(world.builder("c-1").id, first);
+            assert!(sent[0].contains(TEXT));
+            assert!(!sent[0].contains("이틀 전에"));
+        }
+    }
+}
+
+/// 이전 버전에서 자료를 빌린 직후 시도를 저장하기 전에 꺼졌다.
+#[test]
+fn a_separate_project_build_checks_old_lends_before_the_first_send() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        for foreign in [false, true] {
+            let (world, context) = assigned(engine);
+            let next = world.crash.seen.load(SeqCst);
+            *world.crash.at.lock().unwrap() = Some((next, false));
+            assert!(catch_unwind(AssertUnwindSafe(|| world.step())).is_err());
+            assert!(world.attempts().is_empty());
+            assert!(world.sent_by(engine).is_empty());
+            {
+                let mut state = context.state.lock().unwrap();
+                assert_eq!(state.lends.len(), 1, "{engine:?}");
+                if foreign {
+                    let mut prior = state.lends[0].clone();
+                    prior.piece = ReadPiece::from(&state.listed.pieces[1].piece);
+                    state.lends.push(prior);
+                }
+            }
+            let step = world.run();
+            assert_eq!(step == Step::AskPerson, foreign, "{engine:?}");
+            assert_eq!(world.sent_by(engine).len(), usize::from(!foreign));
+        }
+    }
+}

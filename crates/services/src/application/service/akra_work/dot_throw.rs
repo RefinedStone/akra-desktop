@@ -451,17 +451,26 @@ impl DotThrowService {
         let listed = port.list()?;
         let current_project = current_project(work, &listed);
         // 잠기지 않은 결정은 조각이 지워졌거나 글이 바뀌었어도 막지 않는다. 일이 정한 답을 보낸다. 이름을 가린 것은 바뀐 것이 아니다.
+        let prior = port.lends(&[attempt.to_owned()])?.lends;
         let names = listed.locked_names(None, &[]);
         let lendable = |decision: &Decision, past: &PieceRef| {
+            if decision.locked || is_locked(&listed, &past.project_id) {
+                return true;
+            }
             let answer = decision.answer.as_ref().map(|it| names.mask(it));
-            let mut pieces = listed.pieces.iter().map(|entry| &entry.piece);
-            decision.locked
-                || is_locked(&listed, &past.project_id)
-                || pieces.any(|it| {
-                    it.id == past.piece_id
-                        && it.project_id == past.project_id
-                        && answer.as_ref() == Some(&names.mask(&it.text))
-                })
+            // 같은 시도에서 다시 빌리면 목록의 새 글이 아닌 처음 빌린 글이 돌아온다.
+            // 나누어 맡긴 일이 채택했는지도 그 글과 견준다.
+            if work.project_id.is_some()
+                && let Some(saved) = prior.iter().find(|l| reference(&l.piece) == *past)
+            {
+                return answer.as_ref() == Some(&names.mask(&saved.piece.text));
+            }
+            listed.pieces.iter().any(|entry| {
+                let it = &entry.piece;
+                it.id == past.piece_id
+                    && it.project_id == past.project_id
+                    && answer.as_ref() == Some(&names.mask(&it.text))
+            })
         };
         let required: Vec<_> = kept
             .filter_map(|d| past_piece(d).filter(|past| lendable(d, past)))
@@ -486,7 +495,6 @@ impl DotThrowService {
         };
         let mut pieces = required.clone();
         // 허락을 기다리거나 전송을 재시도하는 사이 원문이 바뀌어도 이미 기록한 조각을 빠뜨리지 않는다.
-        let prior = port.lends(&[attempt.to_owned()])?.lends;
         if resend && prior.is_empty() {
             return Err(BorrowError::Unavailable);
         }
