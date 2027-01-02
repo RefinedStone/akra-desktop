@@ -1076,7 +1076,17 @@ async function watch(s) {
       throw new Error("watch "+action+" failed", {cause:error});
     }
   };
-  const work = (await s.get()).works[0].work;
+  // Completion is followed by recording the Dot's last reply. Take a stable version
+  // after that receipt, so a raced approval is never retried on the user's behalf.
+  await until(s, () => s.events.some(e => e.method === "model" && e.reply &&
+    JSON.parse(e.input.data).untrustedData?.dotText), "final Dot reply recorded");
+  let version;
+  const work = await until(s,async () => {
+    const current = (await s.get()).works[0].work;
+    if (current.version === version) return current;
+    version = current.version;
+    return false;
+  }, "stable completion version");
   const base = {workId:work.id, workVersion:work.version};
   await watch("register", {...base, version:0, path:"preferences.json", pointer:"/rememberModel"});
   const [card] = await watch("list");
