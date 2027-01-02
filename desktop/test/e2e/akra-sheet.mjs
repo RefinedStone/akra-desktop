@@ -895,6 +895,13 @@ try {
       assert.doesNotMatch(await page.getByTestId("akra-workspace").evaluate(el => el.outerHTML), /SECRET-GOAL|SECRET-QUESTION|PR #999/);
       assert.equal(await page.evaluate(() => window.__akraSheetFixture.calls.length), 0, "display is never an automatic dispatch");
       await tech.locator("summary").click();
+      await tech.getByTestId("akra-hide-check").first().click();
+      await tech.getByTestId("akra-hide-all-checks").click();
+      assert.equal(await tech.count(), 0);
+      assert.equal(await page.getByTestId("akra-decisions").getByRole("button").count(), 2);
+      await page.getByTestId("akra-restore-checks").click();
+      assert.equal(await page.evaluate(() => window.__akraSheetFixture.calls.length), 0);
+      await tech.locator("summary").click();
       await tech.getByRole("button", { name: "Answer", exact: true }).click();
       assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.calls.map(c => c.params)), [
         { workId: "older-active", questionId: "technical", optionId: "yes" },
