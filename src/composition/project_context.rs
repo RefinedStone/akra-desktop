@@ -16,6 +16,7 @@ use futures_util::stream::{self, BoxStream};
 use tokio::sync::watch;
 
 use crate::adapter::outbound::app_server::thread_transcript::AppServerThreadTranscript;
+use crate::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
 use crate::adapter::outbound::db::sqlite_project_context_store::SqliteProjectContextStore;
 use crate::adapter::outbound::db::sqlite_talk_index::SqliteTalkIndex;
 use crate::adapter::outbound::git::akra_work_code::GitAkraWorkCodeAdapter;
@@ -146,6 +147,7 @@ enum Event {
 }
 
 pub(crate) struct ProjectContext {
+    home: PathBuf,
     /// 장부의 상태를 읽은 뒤에 만든다. 읽지 못했으면 없다: 꺼짐으로 답하지 않고 오류로 답한다.
     service: OnceLock<ProjectContextService>,
     collect: Arc<ProjectContextCollectService>,
@@ -171,6 +173,15 @@ impl ProjectContext {
         idle: Idle,
     ) -> Arc<Self> {
         let store = Arc::new(SqliteProjectContextStore::new(home));
+        // Also replay when the work host is disabled or was not constructed.
+        // An error leaves the durable tombstones intact; a subsequent forget
+        // or work-store open retries, and watches cannot use forgotten rows.
+        if let Err(error) = SqliteAkraWorkStore::reconcile_existing(
+            &super::akra_work::work_directory(home),
+            store.clone(),
+        ) {
+            tracing::warn!(%error, "could not reconcile forgotten work watches");
+        }
         let index = Arc::new(TalkIndex {
             home: home.to_owned(),
             store: store.clone(),
@@ -235,6 +246,7 @@ impl ProjectContext {
                 );
             });
             Self {
+                home: home.to_owned(),
                 service: OnceLock::new(),
                 collect: collect.clone(),
                 sources: Arc::new(Sources {
@@ -530,7 +542,17 @@ impl ProjectContextPort for ProjectContext {
     }
 
     fn forget(&self, request: ForgetRequest) -> ContextResult<ForgottenProject> {
-        self.then_announce_locks(self.service()?.forget(request))
+        let answer = self.then_announce_locks(self.service()?.forget(request));
+        // Even a failed index erase can follow a committed context tombstone.
+        // Purge after that commit, independent of all V4 switches and polling.
+        if matches!(&answer, Ok(_) | Err(ProjectContextError::Storage(_))) {
+            SqliteAkraWorkStore::reconcile_existing(
+                &super::akra_work::work_directory(&self.home),
+                self.sources.store.clone(),
+            )
+            .map_err(|error| ProjectContextError::Storage(format!("{error:#}")))?;
+        }
+        answer
     }
 
     fn clear_index(&self, request: ClearIndexRequest) -> ContextResult<ContextStatus> {

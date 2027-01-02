@@ -9,6 +9,7 @@ use crate::application::port::outbound::akra_work_store_port::{
 };
 use crate::domain::akra_work::share::{Limits, Place};
 use crate::domain::akra_work::speech::{PartState, ProjectKey, SpeechPart, legacy_part};
+use crate::domain::project_context::ForgottenProject;
 
 pub(super) const VERSION: i64 = 2;
 pub(super) const WITH_SOURCES: i64 = 3;
@@ -33,9 +34,59 @@ pub(super) fn prepare(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+fn forgotten_watch(row: &WatchRecord, markers: &[ForgottenProject]) -> bool {
+    let forgotten = |project: &ProjectKey| {
+        markers.iter().any(|marker| {
+            project.id == marker.project_id
+                && project.generation.checked_add(1) == Some(marker.generation)
+        })
+    };
+    forgotten(&row.watch.target().project)
+        || row
+            .watch
+            .check()
+            .sources
+            .iter()
+            .any(|source| forgotten(&source.project))
+}
+
+impl SqliteAkraWorkStore {
+    pub(super) fn purge_forgotten_watches(&self, tx: &Transaction<'_>) -> Result<()> {
+        let Some(context) = &self.1 else {
+            return Ok(());
+        };
+        if schema_version(tx)? < WITH_WATCH {
+            return Ok(());
+        }
+        let watches = rows::<WatchRecord>(tx, "SELECT payload FROM work_watch", [])?;
+        if watches.is_empty() {
+            return Ok(());
+        }
+        // Lock order is work transaction -> committed context read. The context
+        // transaction is never held while beginning a work transaction.
+        let markers = context.forgotten()?;
+        let mut removed = false;
+        for row in watches.iter().filter(|row| forgotten_watch(row, &markers)) {
+            removed |= tx.execute("DELETE FROM work_watch WHERE work_id=?1", [&row.work_id])? > 0;
+        }
+        if removed {
+            // As in the context ledger, remove obsolete cell bytes which can
+            // survive movement between SQLite pages despite secure_delete.
+            tx.execute_batch(
+                "CREATE TEMP TABLE kept_watch AS SELECT * FROM work_watch;
+                DELETE FROM work_watch;
+                INSERT INTO work_watch SELECT * FROM kept_watch;
+                DROP TABLE kept_watch;",
+            )?;
+        }
+        Ok(())
+    }
+}
+
 impl ManyProjectStore for SqliteAkraWorkStore {
     fn watches(&self) -> StoreResult<Vec<WatchRecord>> {
-        self.read(|tx| {
+        self.write(|tx| {
+            self.purge_forgotten_watches(tx)?;
             if schema_version(tx)? < WITH_WATCH {
                 return Ok(Vec::new());
             }
@@ -51,6 +102,11 @@ impl ManyProjectStore for SqliteAkraWorkStore {
         update_work: bool,
     ) -> StoreResult<()> {
         self.write(|tx|{
+            // A late observer cannot recreate a forgotten generation, even if
+            // its original row is already gone and it retries version zero.
+            if let (Some(row), Some(context)) = (next, &self.1) {
+                ensure!(!forgotten_watch(row, &context.forgotten()?), AkraWorkStoreError::Stale);
+            }
             prepare(tx)?;
             if schema_version(tx)?==VERSION{
                 tx.execute_batch(SOURCES)?;
