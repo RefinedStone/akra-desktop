@@ -47,6 +47,101 @@ pub(super) fn locate(workspace: &str, previous: &str, path: &str) -> Result<Opti
 }
 
 fn exact_move(before: &Source, after: &Source, path: &str) -> Result<Option<LocatedFile>> {
+    let Some(moved) = exact_move_pair(before, after, path)? else {
+        return Ok(None);
+    };
+    // The end trees alone cannot distinguish a move from a deletion and a later
+    // independent addition with the same bytes. Require one actual transition on
+    // the development branch's first-parent history affecting either address.
+    let Some((parent, commit)) = single_transition(before, after, path, &moved.path)? else {
+        return Ok(None);
+    };
+    if parent != before.commit || commit != after.commit {
+        let from = Source {
+            workspace: before.workspace.clone(),
+            commit: parent,
+        };
+        let to = Source {
+            workspace: after.workspace.clone(),
+            commit,
+        };
+        let Some(transition) = exact_move_pair(&from, &to, path)? else {
+            return Ok(None);
+        };
+        if transition.path != moved.path || transition.file.text != moved.file.text {
+            return Ok(None);
+        }
+    }
+    Ok(Some(moved))
+}
+
+/// Bound the ancestry search and refuse a rewritten or partially available chain.
+/// The two paths must have changed in precisely one first-parent commit.
+fn single_transition(
+    before: &Source,
+    after: &Source,
+    old: &str,
+    new: &str,
+) -> Result<Option<(String, String)>> {
+    const MAX_HISTORY: usize = 256;
+    let range = format!("{}..{}", before.commit, after.commit);
+    let chain = git(
+        &after.workspace,
+        &[
+            "rev-list",
+            "--first-parent",
+            "--parents",
+            "--max-count=257",
+            &range,
+        ],
+        MAX_LISTING_BYTES,
+    )?;
+    let changed = git(
+        &after.workspace,
+        &[
+            "rev-list",
+            "--first-parent",
+            "--full-history",
+            "--max-count=2",
+            &range,
+            "--",
+            old,
+            new,
+        ],
+        256,
+    )?;
+    let changed = std::str::from_utf8(&changed)?.lines().collect::<Vec<_>>();
+    if changed.len() != 1 || !is_git_commit_id(changed[0]) {
+        return Ok(None);
+    }
+    let mut expected = after.commit.as_str();
+    let mut found = None;
+    let chain = std::str::from_utf8(&chain)?.lines().collect::<Vec<_>>();
+    if chain.len() > MAX_HISTORY {
+        return Ok(None);
+    }
+    for line in chain {
+        let ids: Vec<_> = line.split(' ').collect();
+        if ids.len() < 2
+            || ids[0] != expected
+            || !ids
+                .iter()
+                .all(|id| is_git_commit_id(id) && id.len() == before.commit.len())
+        {
+            return Ok(None);
+        }
+        if ids[0] == changed[0] {
+            found = Some((ids[1].to_owned(), ids[0].to_owned()));
+        }
+        expected = ids[1];
+    }
+    if expected != before.commit {
+        return Ok(None);
+    }
+    Ok(found)
+}
+
+fn exact_move_pair(before: &Source, after: &Source, path: &str) -> Result<Option<LocatedFile>> {
     let Ok(Entry::File { blob_sha, text, .. }) =
         read_path(&before.workspace, &before.commit, path, MAX_FILE_BYTES)
     else {

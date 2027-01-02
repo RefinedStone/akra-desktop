@@ -320,7 +320,15 @@ pub(super) fn oid_line(bytes: &[u8]) -> Result<String, Error> {
 
 pub(super) fn git(workspace: &Path, args: &[&str], maximum: usize) -> Result<Vec<u8>, Error> {
     let mut command = safe_git_command(workspace);
-    command.arg("--literal-pathspecs").args(args);
+    // A local info/grafts file can fabricate ancestry even when replacement
+    // refs are disabled. Exact committed evidence must ignore these grafts.
+    command
+        .env(
+            "GIT_GRAFT_FILE",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .arg("--literal-pathspecs")
+        .args(args);
     let child = subprocess::spawn(&mut command).map_err(|_| Error::Unavailable)?;
     let output = subprocess::wait_with_output_timeout_and_limits(
         child,
