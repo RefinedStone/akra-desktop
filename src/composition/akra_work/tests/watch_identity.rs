@@ -161,6 +161,10 @@ fn watched(world: &World) -> crate::application::port::outbound::akra_work_store
 /// stopped. This is synthetic fixture data, not a product migration shortcut.
 fn omit_legacy_adoption(world: &World) {
     let mut value = serde_json::to_value(watched(world)).unwrap();
+    write_legacy_row(world, &mut value);
+}
+
+fn write_legacy_row(world: &World, value: &mut Value) {
     value
         .as_object_mut()
         .unwrap()
@@ -331,8 +335,7 @@ fn complete_fixture(world: &World, chunk_id: &str, number: u64) -> String {
     message_id
 }
 
-#[tokio::test]
-async fn re_adopting_a_watch_cannot_reuse_an_old_repair_or_receipt_after_restart() {
+async fn setup() -> (World, ContextWorld, Arc<Projects>, Arc<Code>) {
     let context = ContextWorld::new();
     context.turn_on();
     context.collected(3);
@@ -388,6 +391,153 @@ async fn re_adopting_a_watch_cannot_reuse_an_old_repair_or_receipt_after_restart
         code.clone(),
     );
 
+    (world, context, projects, code)
+}
+
+/// Seed an already-sent attempt and its matching message in the synthetic
+/// ledger/room. No call to the Dot send port is involved.
+fn active_fixture(world: &World, chunk_id: &str) -> Attempt {
+    let mut work = live_work(world);
+    let chunk = work.chunks.last_mut().unwrap();
+    assert_eq!(chunk.id, chunk_id);
+    let id = format!("{chunk_id}/fixture-active");
+    let request_id = format!("{id}/first");
+    let message_id = format!("{id}/room-message");
+    let at = world.clock.load(Ordering::SeqCst);
+    let text = "fixture submitted repair".to_owned();
+    world.dots.room.lock().unwrap().push(DotMessage {
+        id: message_id.clone(),
+        created_at: DateTime::from_timestamp_millis(at).unwrap().to_rfc3339(),
+        author: "Me".into(),
+        from_dot: false,
+        text: text.clone(),
+        reply_to: None,
+        thread_attachments: vec![],
+        sender_id: "me".into(),
+        request_id: Some(request_id.clone()),
+    });
+    let attempt = Attempt {
+        id: id.clone(),
+        work_id: work.id.clone(),
+        chunk_id: Some(chunk_id.into()),
+        role: Role::Build,
+        engine: Engine::Dot,
+        revision: chunk.revision,
+        state: AttemptState::Thrown,
+        started_at: at,
+        throw: Some(Throw {
+            dot_id: "dot-1".into(),
+            room_id: "room-1".into(),
+            account: ACCOUNT.into(),
+            messages: vec![ThrowMessage {
+                request_id,
+                kind: MessageKind::First,
+                text,
+                sent: Some(SentMessage {
+                    message_id,
+                    at,
+                    service_time: true,
+                }),
+                not_sent: false,
+            }],
+        }),
+        ..cycle::attempt()
+    };
+    chunk.state = ChunkState::Building;
+    chunk.attempt_id = Some(id);
+    work.budget.sends_left -= 1;
+    world
+        .ledger()
+        .save(
+            &mut work,
+            WorkChange {
+                attempts: std::slice::from_ref(&attempt),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    attempt
+}
+
+#[tokio::test]
+async fn old_format_active_repair_attempt_and_receipt_survive_restart() {
+    let (mut world, context, projects, code) = setup().await;
+    action(&world, "register", Some("/flag")).await;
+    let before = watched(&world);
+    let old_id = format!(
+        "{ID}/watch/{}-{}",
+        before.version,
+        before.watch.problem().unwrap().id
+    );
+    action(&world, "once", None).await;
+    world.stop().await;
+    // Recreate the previous release's exact reservation ID throughout its
+    // serialized state, including the domain repair request ID.
+    let row = watched(&world);
+    let new_id = row.follow_up.as_ref().unwrap();
+    let mut legacy: Value = serde_json::from_str(
+        &serde_json::to_string(&row)
+            .unwrap()
+            .replace(new_id, &old_id),
+    )
+    .unwrap();
+    write_legacy_row(&world, &mut legacy);
+    let mut work = live_work(&world);
+    work.chunks.last_mut().unwrap().id = old_id.clone();
+    world
+        .ledger()
+        .save(&mut work, WorkChange::default())
+        .unwrap();
+    let attempt = active_fixture(&world, &old_id);
+    let receipt = Receipt {
+        attempt_id: attempt.id.clone(),
+        result: ReceiptResult::Quiet,
+        line: "fixture prior observation".into(),
+        refs: vec![],
+        touches: vec![old_id.clone()],
+        target: None,
+        revision: attempt.revision,
+    };
+    world
+        .ledger()
+        .save(
+            &mut live_work(&world),
+            WorkChange {
+                receipt: Some(&receipt),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let original = live_work(&world);
+    let legacy_row = watched(&world);
+    assert!(legacy_row.adoption_version.is_none());
+    let original_attempts = world.ledger().attempts(Some(ID)).unwrap();
+    let original_receipts = world.ledger().receipts(ID).unwrap();
+    open(&mut world, context.context(), projects, code);
+    assert_eq!(watched(&world), legacy_row);
+    assert_eq!(live_work(&world), original);
+    assert_eq!(
+        world.ledger().attempts(Some(ID)).unwrap(),
+        original_attempts
+    );
+    assert_eq!(world.ledger().receipts(ID).unwrap(), original_receipts);
+    assert!(original_attempts.contains(&attempt));
+    assert!(original_receipts.contains(&receipt));
+    let observed: ThrowRecord = ask(world.host(), DOTS_LOOK_METHOD, json!({"id":ID}))
+        .await
+        .unwrap();
+    assert_eq!(observed.attempt.id, attempt.id);
+    assert_eq!(observed.attempt.throw, attempt.throw);
+    assert_eq!(observed.attempt.chunk_id, Some(old_id.clone()));
+    assert!(observed.receipts.contains(&receipt));
+    assert_eq!(watched(&world).follow_up.as_deref(), Some(old_id.as_str()));
+    assert_eq!(world.dots.sends(), 0);
+    assert!(world.github.merges.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn re_adopting_a_watch_cannot_reuse_an_old_repair_or_receipt_after_restart() {
+    let (mut world, context, projects, code) = setup().await;
     let mut old_click: Option<Value> = None;
     let mut old_ids: Vec<String> = Vec::new();
     let mut old_reply: Option<String> = None;
@@ -498,6 +648,56 @@ async fn re_adopting_a_watch_cannot_reuse_an_old_repair_or_receipt_after_restart
     assert_eq!(newest.chunks.last().unwrap().state, ChunkState::Waiting);
     assert_eq!(live_work(&world).chunks.len(), 3);
     assert_eq!(world.ledger().receipts(ID).unwrap().len(), 3);
+
+    // The new attempt now exists, with an actual persisted, distinct sent
+    // message in the same fake room. A reply addressed to an old attempt must
+    // not become current evidence, even if that PR exists on the right base.
+    let prior_receipts = world.ledger().receipts(ID).unwrap();
+    let active = active_fixture(&world, &old_ids[2]);
+    world.pull(999);
+    world
+        .github
+        .pulls
+        .lock()
+        .unwrap()
+        .last_mut()
+        .unwrap()
+        .pull_request
+        .base_branch = "dev".into();
+    world.reply(
+        "https://github.com/sample/booking/pull/999",
+        old_reply.as_ref().unwrap(),
+    );
+    let observed: ThrowRecord = ask(world.host(), DOTS_LOOK_METHOD, json!({"id":ID}))
+        .await
+        .unwrap();
+    assert_eq!(observed.attempt.id, active.id);
+    assert!(observed.attempt.linked.is_none());
+    assert!(
+        observed
+            .attempt
+            .observation
+            .as_ref()
+            .unwrap()
+            .replies
+            .is_empty()
+    );
+    assert!(
+        observed
+            .receipts
+            .iter()
+            .all(|r| r.attempt_id == active.id && r.target.is_none())
+    );
+    let current = live_work(&world);
+    assert_eq!(current.chunks.last().unwrap().state, ChunkState::Building);
+    assert_eq!(
+        current.chunks.last().unwrap().attempt_id.as_deref(),
+        Some(active.id.as_str())
+    );
+    assert!(current.chunks.last().unwrap().pull.is_none());
+    assert_eq!(&current.chunks[..2], &newest.chunks[..2]);
+    let receipts = world.ledger().receipts(ID).unwrap();
+    assert_eq!(&receipts[..prior_receipts.len()], prior_receipts.as_slice());
     assert_eq!(world.dots.sends(), 0);
     assert!(world.github.merges.lock().unwrap().is_empty());
 }
