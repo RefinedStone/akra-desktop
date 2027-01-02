@@ -88,6 +88,12 @@ function openPull(s, repo, attempt, baseSha) {
 
 function github(s, name, { repository, query }) {
   const repo = projectOf(s.repos, repository);
+  if (name === "github.remoteHead") {
+    assert.equal(repo.branch, "dev");
+    const git = (...args) => s.world.git(repo.folder, ...args);
+    assert.equal(git("remote", "get-url", "origin"), "https://github.com/" + repo.remote + ".git");
+    return git("rev-parse", "refs/heads/dev");
+  }
   assert.equal(query.name, repo.remote);
   const same = s.pulls.filter(p => p.repositoryId === repo.id);
   if (name === "github.list") return same.toReversed();
@@ -1162,6 +1168,11 @@ async function watch(s) {
   if (s.label === "auto" || s.label === "moving") {
     await until(s, () => s.messages.length === 3,"one permitted repair",100_000);
     assert.match(s.messages[2].text,/rememberModel/);
+    const repairSend = s.events.findIndex(event => event.method === "dot.send" &&
+      event.input.requestId === s.messages[2].requestId);
+    const attested = s.events.findIndex(event => event.method === "github.remoteHead" &&
+      event.input.repository.id === repo.id && event.result === problem.commit);
+    assert.ok(attested >= 0 && repairSend > attested, "remote proof must precede the repair");
     if (s.label === "moving") {
       const [old] = await watch("list");
       git("commit","--allow-empty","-qm","unrelated development");

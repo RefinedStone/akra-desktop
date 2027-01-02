@@ -9,6 +9,9 @@ use serde::Deserialize;
 
 use super::*;
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotRequest;
+use crate::application::port::outbound::akra_work_code_port::{
+    AkraWorkCodePort, CodeFile, LocatedFile, PinnedFile,
+};
 
 static WORLD: OnceLock<Arc<WorldPorts>> = OnceLock::new();
 const WAIT: Duration = Duration::from_secs(45);
@@ -106,6 +109,47 @@ pub(in crate::composition) fn fixture_directory() -> Option<&'static Path> {
 
 pub(in crate::composition) fn dots() -> Option<Arc<dyn DotsPort>> {
     Some(WORLD.get()?.clone())
+}
+
+pub(in crate::composition::akra_work) fn code() -> Option<Arc<dyn AkraWorkCodePort>> {
+    Some(WORLD.get()?.clone())
+}
+
+impl AkraWorkCodePort for WorldPorts {
+    fn paths(&self, repository: &WorkRepository) -> Result<Vec<String>> {
+        GitAkraWorkCodeAdapter.paths(repository)
+    }
+
+    fn read(&self, repository: &WorkRepository, paths: &[String]) -> Result<Vec<CodeFile>> {
+        GitAkraWorkCodeAdapter.read(repository, paths)
+    }
+
+    fn read_at(&self, workspace: &str, revision: &str, path: &str) -> Result<Option<PinnedFile>> {
+        GitAkraWorkCodeAdapter.read_at(workspace, revision, path)
+    }
+
+    fn watch_file(
+        &self,
+        workspace: &str,
+        previous_commit: &str,
+        previous_path: &str,
+    ) -> Result<Option<LocatedFile>> {
+        GitAkraWorkCodeAdapter.watch_file(workspace, previous_commit, previous_path)
+    }
+
+    fn remote_dev_head(&self, repository: &WorkRepository) -> Result<String> {
+        // The JS fake provider verifies the exact repository ID, workspace and
+        // branch, then reads the synthetic remote's development branch rather
+        // than the (possibly stale) local tracking ref. No network or auth.
+        let head: String = serde_json::from_value(
+            self.call("github.remoteHead", json!({"repository": repository}))?,
+        )?;
+        ensure!(
+            crate::domain::git_graph::is_git_commit_id(&head),
+            "invalid fixture remote HEAD"
+        );
+        Ok(head)
+    }
 }
 
 pub(in crate::composition::akra_work) fn connections(home: &Path) -> Option<WorkConnections> {
