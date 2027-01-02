@@ -103,43 +103,79 @@
 }
 .akra-work-select { min-width: 0; margin: 0 var(--space-4) var(--space-2); color: var(--text); background: var(--bg-elevated); border: 1px solid var(--line-strong); border-radius: var(--radius-s); padding: var(--space-1-half) var(--space-2); font: inherit; }
 
-/* 여러 프로젝트. 대화와 한 장이 각각 스크롤되며 탭과 정할 것은 남는다. */
-.akra-workspace[data-many]:not(.akra-alone) { display: grid; grid-template-columns: minmax(0, 44fr) minmax(0, 56fr); grid-template-rows: minmax(0, 1fr); }
-.akra-jumps { display: flex; align-items: center; flex-wrap: wrap; flex: none; gap: var(--space-1-half); max-height: 22%; overflow-y: auto; margin: 0 var(--space-4) var(--space-2); padding: var(--space-2) var(--space-1); border-block: 1px solid var(--line); font-size: var(--text-m); }
-.akra-jumps b { margin-right: var(--space-1); }
-.akra-workspace .akra-jumps button { max-width: 100%; padding: var(--space-1) var(--space-2); font-size: var(--text-m); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.akra-decision { flex: none; display: grid; gap: var(--space-1); padding: var(--space-1); border-radius: var(--radius-m); }
-.akra-decision h3 { font-size: var(--text-m); font-weight: 600; }
+/* V3: keep the conversation primary; the right pane is an overview, not a second chat. */
+.akra-workspace[data-many]:not(.akra-alone) { width: 100%; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 62fr) minmax(0, 38fr); grid-template-rows: minmax(0, 1fr); }
+.akra-decision-nav { flex: none; max-height: 22%; overflow-y: auto; margin: 0 var(--space-4) var(--space-2); border-block: 1px solid var(--line); font-size: var(--text-m); }
+.akra-decision-nav summary, .akra-technical summary, .akra-focus-completed summary, .akra-focus-goal summary { cursor: pointer; color: var(--text-2); font-weight: 600; padding: var(--space-1) 0; }
+.akra-jumps { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1) 0 var(--space-2); }
+.akra-workspace .akra-jumps button, .akra-workspace .akra-decision-single button { max-width: 100%; min-width: 0; padding: var(--space-1) var(--space-2); font-size: var(--text-s); white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.akra-decision-single { padding: var(--space-1) 0; }
+.akra-focus-settings { font-size: var(--text-s); color: var(--text-2); }
+.akra-focus-settings summary { cursor: pointer; }
+.akra-workspace[data-many] .akra-head { flex-wrap: wrap; gap: var(--space-1); }
+.akra-workspace[data-many] .akra-head button { white-space: normal; max-width: 100%; overflow-wrap: anywhere; font-size: var(--text-s); }
+.akra-workspace[data-many] .akra-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.akra-workspace[data-many] .akra-entry textarea { width: 100%; min-width: 0; }
+.akra-workspace[data-many] .akra-entry button { white-space: normal; overflow-wrap: anywhere; }
+
+.akra-decision { flex: none; display: grid; gap: var(--space-1); padding: var(--space-1) 0; border-radius: var(--radius-m); }
+.akra-decision h3 { font-size: var(--text-s); font-weight: 600; color: var(--text-2); }
 .akra-decision:focus, .akra-projects [role="tabpanel"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.akra-technical { flex: none; border: 1px solid var(--line); border-radius: var(--radius-m); padding: var(--space-2); font-size: var(--text-m); }
+.akra-technical .akra-choice { background: var(--bg-sunken); }
 .akra-workspace[data-many] .akra-options button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.akra-tab-strip { display: flex; align-items: center; border-bottom: 1px solid var(--line); padding-inline: var(--space-3); gap: var(--space-2); }
-.akra-tabs { display: flex; flex: 1; min-width: 0; gap: var(--space-1); padding-block: var(--space-2); overflow-x: auto; }
-.akra-workspace .akra-tabs button { display: grid; flex: none; max-width: min(88%, 14rem); gap: var(--space-half); text-align: left; padding: var(--space-2); background: transparent; border-color: transparent; }
-.akra-workspace .akra-tabs button:focus-visible { outline-offset: -2px; }
-.akra-workspace .akra-tabs button[aria-selected="true"] { background: var(--bg-active); font-weight: 600; }
-.akra-tabs span { display: block; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
-.akra-tabs small, .akra-others small { display: block; font-size: var(--text-s); color: var(--text-2); font-weight: 400; }
-.akra-tabs [aria-selected="true"] small { color: var(--accent); }
-.akra-others { max-width: 35%; overflow-wrap: anywhere; }
-.akra-follow { padding: var(--space-2) var(--space-4); }
-.akra-projects .akra-project-hint { margin-inline: var(--space-4); font-size: var(--text-m); line-height: 1.4; color: var(--text-2); }
+.akra-focus-head { display: flex; flex: none; align-items: baseline; justify-content: space-between; gap: var(--space-1); flex-wrap: wrap; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--line); }
+.akra-focus-head h2 { font-size: var(--text-l); }
+.akra-focus-list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); overflow-wrap: anywhere; }
+.akra-focus-project { flex: none; min-width: 0; display: grid; gap: var(--space-1); border: 1px solid var(--line); border-radius: var(--radius-m); padding: var(--space-2); }
+.akra-workspace button.akra-focus-project-head { display: flex; gap: var(--space-2); align-items: baseline; justify-content: space-between; text-align: left; min-width: 0; padding: var(--space-1); border: 0; background: none; font-weight: 600; color: var(--text); }
+.akra-focus-project-head span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.akra-focus-project-head small, .akra-focus-count { flex: none; font-size: var(--text-s); font-weight: 400; color: var(--text-2); }
+.akra-workspace button.akra-focus-project-head[aria-selected="true"] { color: var(--accent); }
+.akra-focus-project > ul, .akra-focus-completed > ul { display: grid; gap: var(--space-1); }
+.akra-focus-work { min-width: 0; padding: var(--space-2); background: var(--bg-sunken); border: 1px solid transparent; border-radius: var(--radius-s); }
+.akra-focus-work:has([aria-pressed="true"]) { border-color: var(--accent); }
+.akra-workspace button.akra-focus-open { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-1); padding: 0; border: 0; background: transparent; text-align: left; }
+.akra-focus-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-m); font-weight: 600; }
+.akra-focus-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-1); font-size: var(--text-s); color: var(--text-2); margin-top: var(--space-half); }
+.akra-focus-meta span { max-width: 100%; border-radius: var(--radius-s); padding: var(--space-half) var(--space-1); background: var(--bg-elevated); overflow-wrap: anywhere; }
+.akra-focus-note { margin-top: var(--space-1); color: var(--text-2); font-size: var(--text-s); line-height: 1.4; }
+.akra-focus-completed { flex: none; font-size: var(--text-s); }
+.akra-focus-completed .akra-focus-project { margin-top: var(--space-1); }
+.akra-projects[data-detail-open] .akra-focus-list { flex: 0 1 38%; min-height: 80px; border-bottom: 1px solid var(--line); }
+.akra-focus-detail { flex: 1; overflow-y: auto; }
+.akra-follow { flex: none; padding: var(--space-2) var(--space-4); }
+.akra-projects .akra-project-hint { font-size: var(--text-s); line-height: 1.4; color: var(--text-2); }
+.akra-focus-detail > .akra-project-hint { margin-inline: var(--space-4); }
+.akra-focus-detail .akra-sheet { min-height: 130px; }
+.akra-focus-goal { margin-top: var(--space-1); font-size: var(--text-m); }
 .akra-correct { margin-top: var(--space-3); font-size: var(--text-m); }
 .akra-correct summary { cursor: pointer; color: var(--text-2); }
 .akra-correct[open] { display: grid; gap: var(--space-2); }
 .akra-correct .akra-options { margin-top: var(--space-2); }
-@container (max-width: 680px) {
-  .akra-workspace[data-many]:not(.akra-alone) > .akra-column { grid-column: 1 / -1; grid-row: 1; }
-  .akra-workspace[data-many]:not(.akra-alone) > .akra-talk { height: 56%; border: 0; }
-  .akra-workspace[data-many] > .akra-projects { align-self: end; height: 44%; border-top: 1px solid var(--line); }
-  .akra-workspace[data-many] :is(.akra-head, .akra-composer, .akra-follow, .akra-tabs, .akra-jumps) { padding-block: var(--space-1); }
-  .akra-workspace[data-many] .akra-tabs button { padding: var(--space-1) var(--space-2); }
+@container (max-width: 740px) {
+  .akra-workspace[data-many]:not(.akra-alone) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 64fr) minmax(0, 36fr); }
+  .akra-workspace[data-many]:not(.akra-alone) > .akra-talk { grid-row: 1; border: 0; }
+  .akra-workspace[data-many] > .akra-projects { grid-row: 2; border-top: 1px solid var(--line); }
+  .akra-workspace[data-many]:has(.akra-projects[data-detail-open]) { grid-template-rows: minmax(0, 48fr) minmax(0, 52fr); }
+  .akra-workspace[data-many] :is(.akra-head, .akra-composer, .akra-follow, .akra-focus-head, .akra-focus-list) { padding-block: var(--space-1); }
   .akra-workspace[data-many] .akra-scroll { padding-block: var(--space-1); }
   .akra-workspace[data-many] .akra-goal { font-size: var(--text-l); }
-  .akra-workspace[data-many] .akra-composer textarea { max-height: min(100px, 16vh); }
-  .akra-projects [role="tabpanel"] { overflow-y: auto; }
-  .akra-projects .akra-sheet { min-height: 90px; }
+  .akra-workspace[data-many] .akra-composer textarea { max-height: min(100px, 16vh); min-width: 0; }
+  .akra-projects[data-detail-open] .akra-focus-list { min-height: 45px; flex-basis: 30%; }
 }
 
 .akra-stage-settings { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); font-size: var(--text-s); min-width: 0; }
 .akra-stage-settings select { min-width: 0; max-width: 100%; padding: var(--space-1); background: var(--bg-elevated); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius-m); font: inherit; }
 .akra-stage-settings span { overflow-wrap: anywhere; }
+
+/* A closed overview must not reserve an empty grid track. Below 740px the default is conversation-only. */
+.akra-workspace[data-many][data-panel-collapsed]:not(.akra-alone) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.akra-workspace[data-many][data-panel-collapsed] > .akra-projects { display: none; }
+.akra-workspace[data-many][data-panel-collapsed] > .akra-talk { grid-row: 1; border: 0; width: 100%; }
+@container (max-width: 740px) {
+  .akra-workspace[data-many] .akra-decision-nav { margin-inline: var(--space-2); max-height: 20%; }
+  .akra-workspace[data-many] .akra-head > .akra-grow { flex: 1 1 0; }
+  .akra-workspace[data-many] .akra-focus-settings { max-height: 12vh; overflow-y: auto; }
+  .akra-workspace[data-many] .akra-composer .akra-dim { font-size: var(--text-s); line-height: 1.35; }
+}

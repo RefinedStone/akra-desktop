@@ -111,6 +111,8 @@ export interface Said {
 }
 export interface WorkView {
   readonly work: Work;
+  /** V3: explicitly classified technical questions, never inferred from wording. */
+  readonly technicalQuestionIds?: readonly string[];
   /** 던진 적이 있으면 여는 단추를 둔다. */
   readonly dotRoom: { readonly dotId: string; readonly roomId: string } | null;
   /** 적기만 했고 기획을 시작하지 않았다. */
