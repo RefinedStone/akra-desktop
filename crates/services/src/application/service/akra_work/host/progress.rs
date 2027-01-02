@@ -2,12 +2,15 @@
 //! The cache contains local snapshots, not prompts, and is discarded at a catalogue change.
 use super::super::listen::ListenService;
 use super::{AkraWorkHost, Value};
+use crate::application::port::outbound::akra_work_project_port::AkraWorkProjectPort;
 use crate::application::port::outbound::akra_work_store_port::WorkBatch;
 use crate::domain::akra_work::{
     ChunkState, Said, Speaker, WorkStage,
     speech::{ProjectKey, legacy_part},
 };
-use crate::domain::project_context::{PieceKind, PieceStatus, ProjectPlace, ReadPiece, SourceKind};
+use crate::domain::project_context::{
+    PieceKind, PieceStatus, Project, ProjectPlace, ReadPiece, SourceKind,
+};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -41,6 +44,7 @@ struct Entry {
     branch: String,
     sha: String,
     at: i64,
+    places: Vec<ProjectPlace>,
     stages: Vec<(u32, String, ReadPiece)>,
 }
 
@@ -53,6 +57,103 @@ fn same(a: &str, b: &str) -> bool {
 
 fn in_scope(request: Option<&str>, root: &str) -> bool {
     request.is_none_or(|workspace| same(workspace, root))
+}
+
+fn place_path(place: &ProjectPlace) -> &str {
+    match place {
+        ProjectPlace::Repository { workspace, .. } => workspace,
+        ProjectPlace::Folder { path } => path,
+    }
+}
+
+fn place_matches(place: &ProjectPlace, workspace: &str) -> bool {
+    same(place_path(place), workspace)
+}
+
+fn unique_places(project: &Project, known: &[Project]) -> bool {
+    // A second registered project must not lend the same checkout, even if
+    // it has a different ID or names the git repository through another path.
+    !known
+        .iter()
+        .filter(|other| other.id != project.id)
+        .any(|other| {
+            project.places.iter().any(|a| {
+                other.places.iter().any(|b| {
+                    same(place_path(a), place_path(b))
+                        || matches!((a, b), (ProjectPlace::Repository { repository_id: x, .. },
+                                     ProjectPlace::Repository { repository_id: y, .. }) if x == y)
+                })
+            })
+        })
+}
+
+fn key(project: &Project) -> ProjectKey {
+    ProjectKey {
+        id: project.id.clone(),
+        generation: project.generation,
+    }
+}
+
+fn selected_projects<'a>(
+    known: &'a [Project],
+    id: Option<&str>,
+    workspace: Option<&str>,
+) -> Vec<&'a Project> {
+    known
+        .iter()
+        .filter(|p| {
+            id.is_none_or(|id| id == p.id)
+                && workspace.is_none_or(|path| p.places.iter().any(|p| place_matches(p, path)))
+        })
+        .collect()
+}
+
+fn fresh(now: i64, at: i64) -> bool {
+    now.checked_sub(at)
+        .is_some_and(|age| (0..WEEK).contains(&age))
+}
+
+fn authorized(project: &Project, entry: &Entry, workspace: Option<&str>) -> bool {
+    !project.locked && project.places == entry.places && in_scope(workspace, &entry.root)
+}
+
+fn same_checkout(projects: &dyn AkraWorkProjectPort, key: &ProjectKey, entry: &Entry) -> bool {
+    projects
+        .local(key)
+        .ok()
+        .is_some_and(|(name, root, branch)| {
+            name == entry.repo && same(&root, &entry.root) && branch == entry.branch
+        })
+}
+
+fn same_scope(before: &[&Project], after: &[&Project]) -> bool {
+    before.len() == after.len() && before.iter().all(|project| after.contains(project))
+}
+
+fn retain_authorized(
+    entries: &mut BTreeMap<ProjectKey, Entry>,
+    selected: &[&Project],
+    known: &[Project],
+    workspace: Option<&str>,
+) {
+    let ambiguous_workspace = workspace.is_some() && selected.len() != 1;
+    entries.retain(|k, entry| {
+        !ambiguous_workspace
+            && selected
+                .iter()
+                .any(|p| key(p) == *k && authorized(p, entry, workspace) && unique_places(p, known))
+    });
+}
+
+fn complete_scope(selected: &[&Project], entries: &BTreeMap<ProjectKey, Entry>, now: i64) -> bool {
+    selected
+        .iter()
+        .filter(|p| !p.locked)
+        .all(|p| entries.get(&key(p)).is_some_and(|e| fresh(now, e.at)))
+}
+
+fn work_checkout(entry: &Entry, repo: &crate::domain::akra_work::WorkRepository) -> bool {
+    same(&entry.root, &repo.workspace.0) && entry.branch == repo.base_branch.0
 }
 
 #[test]
@@ -197,25 +298,16 @@ impl AkraWorkHost {
     pub(super) fn prepare_progress(&self, request: Prepare) -> Result<Value> {
         let projects = self.many_projects().context("akra_many_projects_off")?;
         let locks = projects.lock_changes();
-        let known = self
-            .project_context()
-            .context("akra_context_missing")?
-            .known()?;
-        let mut selected = known.iter().filter(|p| {
-            !p.locked
-                && p.places.iter().any(|place| match place {
-                    ProjectPlace::Repository { workspace, .. } => {
-                        same(workspace, &request.workspace)
-                    }
-                    ProjectPlace::Folder { path } => same(path, &request.workspace),
-                })
-        });
-        let p = selected.next().context("akra_project_unavailable")?;
-        ensure!(selected.next().is_none(), "akra_project_ambiguous");
-        let key = ProjectKey {
-            id: p.id.clone(),
-            generation: p.generation,
-        };
+        let context = self.project_context().context("akra_context_missing")?;
+        let known = context.known_for_display()?;
+        let selected = selected_projects(&known, None, Some(&request.workspace));
+        ensure!(selected.len() <= 1, "akra_project_ambiguous");
+        let p = selected.first().context("akra_project_unavailable")?;
+        ensure!(
+            !p.locked && unique_places(p, &known),
+            "akra_project_unavailable"
+        );
+        let key = key(p);
         let (repo, root, branch) = projects.local(&key)?;
         let code = &self.planner.get().context("akra_planner_missing")?.code;
         let head = format!("origin/{branch}");
@@ -234,7 +326,8 @@ impl AkraWorkHost {
                 && previous.repo == repo
                 && previous.sha == sha
                 && previous.branch == branch
-                && now - previous.at < WEEK
+                && previous.places == p.places
+                && fresh(now, previous.at)
             {
                 return Ok(serde_json::json!({"prepared":previous.stages.len()}));
             }
@@ -293,6 +386,14 @@ impl AkraWorkHost {
             stages.push((r.plan, r.stage, piece));
         }
         let count = stages.len();
+        let current = context.known_for_display()?;
+        ensure!(
+            same_scope(
+                &selected,
+                &selected_projects(&current, None, Some(&request.workspace))
+            ) && unique_places(p, &current),
+            "akra_project_changed"
+        );
         let mut cache = self
             .prepared
             .lock()
@@ -302,7 +403,7 @@ impl AkraWorkHost {
             cache.by_project.clear();
             cache.locks = locks
         }
-        cache.by_project.retain(|_, e| now - e.at < WEEK);
+        cache.by_project.retain(|_, e| fresh(now, e.at));
         cache.by_project.insert(
             key,
             Entry {
@@ -311,6 +412,7 @@ impl AkraWorkHost {
                 branch,
                 sha,
                 at: now,
+                places: p.places.clone(),
                 stages,
             },
         );
@@ -332,6 +434,10 @@ impl AkraWorkHost {
         };
         let locks = projects.lock_changes();
         let now = (self.now)();
+        let context = self.project_context().context("akra_context_missing")?;
+        let known = context.known_for_display()?;
+        let selected =
+            selected_projects(&known, ask.project_id.as_deref(), ask.workspace.as_deref());
         let mut entries = {
             let mut cache = self
                 .prepared
@@ -344,10 +450,11 @@ impl AkraWorkHost {
         };
         let mut evidence = Vec::new();
         let mut sources = std::collections::BTreeSet::new();
-        entries.retain(|key, entry| {
-            ask.project_id.as_ref().is_none_or(|id| id == &key.id)
-                && in_scope(ask.workspace.as_deref(), &entry.root)
-        });
+        retain_authorized(&mut entries, &selected, &known, ask.workspace.as_deref());
+        // An unprepared registered project can contain the same stage. Do not
+        // claim a global answer is unique merely because only one was cached.
+        let complete = complete_scope(&selected, &entries, now);
+        let single_scope = selected.len() == 1;
         let text = if let Query::Stage(plan, stage) = query {
             let mut matches = Vec::new();
             for (key, entry) in &entries {
@@ -357,33 +464,34 @@ impl AkraWorkHost {
                     }
                 }
             }
+            let candidates = matches.len();
+            let mut checked = BTreeMap::new();
+            matches.retain(|(key, entry, _, _)| {
+                *checked
+                    .entry((*key).clone())
+                    .or_insert_with(|| same_checkout(projects.as_ref(), key, entry))
+            });
+            let lost_candidates = candidates != matches.len();
             match matches.as_slice() {
                 [] => format!(
                     "{stage}의 판정 기록을 확인하지 못했습니다. 프로젝트와 계획 번호를 알려 주세요."
                 ),
+                [_] if !single_scope && (!complete || lost_candidates) => format!(
+                    "{stage}의 전체 범위를 확인하지 못했습니다. 프로젝트와 계획 번호를 알려 주세요."
+                ),
                 [(key, entry, number, piece)] => {
                     let mut piece = (*piece).clone();
-                    let current = projects
-                        .local(key)
-                        .ok()
-                        .is_some_and(|(name, root, branch)| {
-                            name == entry.repo && root == entry.root && branch == entry.branch
+                    let current = self
+                        .planner
+                        .get()
+                        .and_then(|p| {
+                            p.code
+                                .read_at(&entry.root, &format!("origin/{}", entry.branch), INDEX)
+                                .ok()
+                                .flatten()
                         })
-                        && self
-                            .planner
-                            .get()
-                            .and_then(|p| {
-                                p.code
-                                    .read_at(
-                                        &entry.root,
-                                        &format!("origin/{}", entry.branch),
-                                        INDEX,
-                                    )
-                                    .ok()
-                                    .flatten()
-                            })
-                            .is_some_and(|i| i.commit == entry.sha)
-                        && (0..WEEK).contains(&(now - entry.at));
+                        .is_some_and(|i| i.commit == entry.sha)
+                        && fresh(now, entry.at);
                     if !current {
                         piece.status = PieceStatus::NeedsReview
                     }
@@ -418,15 +526,20 @@ impl AkraWorkHost {
         } else {
             let works = self.store.works()?;
             let mut rows = Vec::new();
+            let mut checked = BTreeMap::new();
             for w in works.iter().rev() {
                 let Some(key) = &w.project_id else { continue };
                 let Some(e) = entries.get(key) else {
                     continue;
                 };
-                if w.repository
-                    .as_ref()
-                    .is_none_or(|r| !same(&e.root, &r.workspace.0))
+                if w.repository.as_ref().is_none_or(|r| !work_checkout(e, r))
                     || w.stage == WorkStage::Stopped
+                {
+                    continue;
+                }
+                if !*checked
+                    .entry(key.clone())
+                    .or_insert_with(|| same_checkout(projects.as_ref(), key, e))
                 {
                     continue;
                 }
@@ -465,10 +578,27 @@ impl AkraWorkHost {
             if rows.is_empty() {
                 "현재 확인한 프로젝트에서 해당 작업 기록을 찾지 못했습니다.".into()
             } else {
-                rows.join("\n")
+                format!(
+                    "{}\n현재 확인한 프로젝트의 장부 기준입니다. 실행 중인 앱 반영 여부는 미확인입니다.",
+                    rows.join("\n")
+                )
             }
         };
-        ensure!(projects.lock_changes() == locks, "akra_project_changed");
+        let current = context.known_for_display()?;
+        ensure!(
+            same_scope(
+                &selected,
+                &selected_projects(
+                    &current,
+                    ask.project_id.as_deref(),
+                    ask.workspace.as_deref()
+                )
+            ) && sources.iter().all(|source| current
+                .iter()
+                .any(|p| key(p) == *source && unique_places(p, &current)))
+                && projects.lock_changes() == locks,
+            "akra_project_changed"
+        );
         let reply = Said {
             number: 0,
             who: Speaker::Akra,
@@ -501,3 +631,6 @@ impl AkraWorkHost {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+mod scope_tests;
