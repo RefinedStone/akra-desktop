@@ -26,6 +26,8 @@ const definitions = [
 ];
 const passed = (what) => { scenarios.push(what); console.log("PASS " + what); };
 const path = "index.js";
+const autoWatch = label => ["auto", "moving", "atomic-race", "atomic-unsupported", "atomic-lost"].includes(label);
+const watchScenario = label => label === "watch" || autoWatch(label);
 const note = "어디에 표시할까요?";
 const refund = "환불 표시 색상은 다홍 한 가지로 정했습니다.";
 
@@ -100,7 +102,41 @@ function github(s, name, { repository, query }) {
   const p = same.find(item => item.number === query.number);
   assert.ok(p, "pull belongs to this repository");
   if (name === "github.read") return p;
+  if (name === "github.mergeExactRepair") {
+    assert.equal(p.body, "fixture repair");
+    assert.equal(repo.branch, "dev");
+    assert.equal(query.method, "Rebase");
+    const git = (...args) => s.world.git(repo.folder, ...args);
+    assert.equal(git("remote", "get-url", "origin"), "https://github.com/" + repo.remote + ".git");
+    // Deliberately change the independent fixture remote tip *after* all
+    // service preflight checks, at the provider effect boundary. The old
+    // local origin/dev ref is untouched.
+    if (s.label === "atomic-race") git("commit", "--allow-empty", "-qm", "concurrent provider change");
+    if (s.label === "atomic-unsupported") return "unsupported";
+    // This fixture owns the serialized PR record and compares pinned repo,
+    // PR/head, branch and its actual Git ref, not the earlier GET response.
+    if (p.mergeSha !== null || query.head !== p.headSha || query.baseBranch !== p.baseBranch ||
+        query.base?.[0] !== repo.id || query.base?.[1] !== p.baseSha ||
+        git("rev-parse", "refs/heads/" + p.headBranch) !== query.head ||
+        git("rev-parse", "refs/heads/dev") !== query.base[1]) return "blocked";
+    assert.deepEqual(git("rev-list", "--parents", "-n", "1", query.head).split(" "),
+      [query.head, query.base[1]], "synthetic repair has exactly one direct base parent");
+    assert.equal(git("branch", "--show-current"), "dev");
+    // Git's expected-old-value CAS applies to the actual isolated branch
+    // ref. Detach first so switching back updates the working tree.
+    git("switch", "--quiet", "--detach");
+    try {
+      git("update-ref", "refs/heads/dev", query.head, query.base[1]);
+    } finally {
+      git("switch", "--quiet", "dev");
+    }
+    p.mergeSha = git("rev-parse", "HEAD");
+    assert.equal(p.mergeSha, p.headSha);
+    s.merged.push({ id: repo.id, number: p.number });
+    return p.mergeSha;
+  }
   assert.equal(name, "github.merge");
+  assert.notEqual(p.body, "fixture repair", "JSON repairs may never use generic merge");
   assert.equal(p.mergeSha, null, "merge only once");
   assert.equal(query.head, p.headSha);
   assert.equal(query.baseBranch, p.baseBranch);
@@ -160,7 +196,7 @@ function model(s, request) {
     });
     return { result: "person", line: "위치를 골라 주세요.", artifact: coverage ? { plan, coverage } : plan };
   }
-  assert.match(request.data, ["auto", "moving"].includes(s.label) ? /export const ready|rememberModel/ : /export const ready/);
+  assert.match(request.data, autoWatch(s.label) ? /export const ready|rememberModel/ : /export const ready/);
   return { result: "pass", line: "검토를 통과했습니다.", artifact: { findings: [] } };
 }
 
@@ -396,8 +432,8 @@ function auditModel(s, input) {
 }
 
 function audit(s) {
-  if (["watch", "auto", "moving"].includes(s.label)) {
-    assert.equal(s.merged.length, s.label === "watch" ? 1 : 2);
+  if (watchScenario(s.label)) {
+    assert.equal(s.merged.length, ["watch", "atomic-race", "atomic-unsupported"].includes(s.label) ? 1 : 2);
     assert.equal(s.messages.filter(m => !m.fromDot).length, 2);
     assert.equal(s.jobs.size, 0);
     return [];
@@ -473,7 +509,7 @@ async function scenario(label, test) {
   try {
     // 맥락을 켜기 전후의 스위치를 검증한다. 빈 홈의 자동 켜기는 akra-context-gateway에서 따로 본다.
     writeFileSync(world.at("akra", "previous-install"), "", { mode: 0o600 });
-    s.repos = seed(world, label === "borrow", ["watch", "auto", "moving"].includes(label), ["progress", "cold"].includes(label));
+    s.repos = seed(world, label === "borrow", watchScenario(label), ["progress", "cold"].includes(label));
     if (label !== "switches") await configure(s);
     await test(s);
     if (s.error) throw s.error;
@@ -1150,7 +1186,7 @@ async function watch(s) {
   }
   const [card] = await watch("list");
   assert.equal(card.status,"healthy");
-  if (s.label === "auto" || s.label === "moving") {
+  if (autoWatch(s.label)) {
     assert.equal(card.ready,true);
     await watch("grant", {...base,workVersion:(await s.get()).works[0].work.version,version:card.version});
   }
@@ -1165,7 +1201,7 @@ async function watch(s) {
   const [problem] = await watch("list");
   assert.equal(problem.expected,true);
   assert.equal(problem.observed,false);
-  if (s.label === "auto" || s.label === "moving") {
+  if (autoWatch(s.label)) {
     await until(s, () => s.messages.length === 3,"one permitted repair",100_000);
     assert.match(s.messages[2].text,/rememberModel/);
     const repairSend = s.events.findIndex(event => event.method === "dot.send" &&
@@ -1192,8 +1228,42 @@ async function watch(s) {
     s.messages.push({ id: "msg-4", text: "#" + repair.number, createdAt: new Date().toISOString(),
       fromDot: true, replyTo: s.messages[2].id });
     count(s,"dot",-1);
+    if (s.label === "atomic-lost") s.after = row => row.method === "github.mergeExactRepair";
     writeFileSync(s.world.at("effects", "live"), "2");
+    const exact = () => s.events.filter(event => event.method === "github.mergeExactRepair");
+    const genericRepair = () => s.events.filter(event => event.method === "github.merge" && event.input.query.number === repair.number);
+    if (["atomic-race", "atomic-unsupported"].includes(s.label)) {
+      await until(s, async () => exact().some(event => event.reply) &&
+        (await s.get()).works[0].work.questions.some(q => q.text.includes("#" + repair.number)), "definite refusal and person question",100_000);
+      assert.equal(s.merged.length,1);
+      assert.equal(exact().length,1);
+      assert.equal(genericRepair().length,0);
+      assert.equal(read(join(repo.folder,"preferences.json")).rememberModel,false);
+      await reboot(s,ui);
+      assert.equal(s.merged.length,1);
+      assert.equal(exact().length,1);
+      assert.equal(genericRepair().length,0);
+      assert.notEqual((await watch("list"))[0].status,"restored");
+      passed("V4 exact atomic repair refusal is unsent and never falls back after restart: " + s.label);
+      return;
+    }
+    if (s.label === "atomic-lost") {
+      await until(s, () => s.merged.length === 2 && exact()[0]?.lost, "atomic merge before lost reply", 100_000);
+      assert.equal(exact().length,1);
+      await reboot(s,ui);
+      await until(s, async () => (await s.get()).works[0].work.stage === "done","read-only integrated repair reconciliation",100_000);
+      update();
+      assert.notEqual((await watch("list"))[0].status,"restored", "lost reply cannot claim direct atomic provenance");
+      assert.equal(s.merged.length,2);
+      assert.equal(exact().length,1);
+      assert.equal(genericRepair().length,0);
+      passed("V4 atomic merge lost reply is reconciled after restart, with no redispatch or false attribution");
+      return;
+    }
     await until(s,async () => (await s.get()).works[0].work.stage === "done" && s.merged.length === 2,"independent review and merge",100_000);
+    assert.equal(exact().length,1);
+    assert.equal(exact()[0].result,repair.mergeSha);
+    assert.equal(genericRepair().length,0);
     assert.equal((await watch("list"))[0].status,"merged");
     update();
     const [restored] = await watch("list");
@@ -1245,6 +1315,9 @@ async function watch(s) {
   passed("V4 observation, 647px sheet, defer, restart, one winner across two clients and revocation");
 }
 
+await scenario("atomic-race", watch);
+await scenario("atomic-unsupported", watch);
+await scenario("atomic-lost", watch);
 await scenario("moving", watch);
 await scenario("auto", watch);
 await scenario("watch", watch);

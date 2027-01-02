@@ -762,6 +762,26 @@ fn merging_sends_the_expected_head_once_and_nothing_that_skips_a_rule() {
 }
 
 #[test]
+fn exact_repair_is_unsupported_by_the_head_only_rest_endpoint() {
+    use crate::application::port::outbound::github_pull_request_port::GithubExactRepairMergeRequest;
+    let (port, api) = FakeGithub::default().port();
+    let request = GithubExactRepairMergeRequest {
+        target: target(),
+        repository_id: "repo-node".into(),
+        base_branch: "dev".into(),
+        base_sha: sha(NEW_HEAD),
+        head_sha: sha(HEAD),
+        method: GithubMergeMethod::Rebase,
+    };
+    assert_eq!(
+        port.merge_exact_repair_if(&request, &|| true).unwrap(),
+        GithubPullRequestMergeOutcome::AtomicBaseUnsupported
+    );
+    assert!(api.gets.lock().unwrap().is_empty());
+    assert_eq!(api.sent(), 0);
+}
+
+#[test]
 fn a_pull_request_that_cannot_merge_is_never_sent() {
     use GithubPullRequestMergeOutcome::*;
     let state = |state: &str| with(open(), "/mergeable_state", json!(state));

@@ -180,7 +180,8 @@ fn proof(
     else {
         return None;
     };
-    if merge_proof.pull != *pull
+    if !merge_proof.atomic_base
+        || merge_proof.pull != *pull
         || merge_proof.base_sha != failed_head
         || merge_proof.confirmed_at < repair.basis.at
         || merge_proof.confirmed_at >= repair.until

@@ -1,6 +1,7 @@
 //! One linked PR, one isolated review, then a fresh B2 decision. No polling,
 //! dot sends or automatic recovery of a merge with an unknown outcome.
 pub mod facts;
+mod repair_merge;
 mod risk_patch;
 mod risk_paths;
 pub use risk_patch::PatchMatch;
@@ -634,6 +635,15 @@ impl ReviewService<'_> {
         if !self.allowed(&current.work, now(), cancel, &authority) {
             return Ok(ReviewOutcome::Next(Next::AskPerson));
         }
+        let route = repair_merge::route(
+            self.specialist.ledger,
+            &current.work,
+            &current.builder,
+            &permit,
+        );
+        if route == repair_merge::Route::Denied {
+            return Ok(ReviewOutcome::Next(Next::AskPerson));
+        }
         // Claim the single merge dispatch with CAS. After a crash or lost
         // acknowledgement only observation can settle this intent.
         review.state = AttemptState::Looking;
@@ -661,7 +671,13 @@ impl ReviewService<'_> {
         let still_current = || {
             // The GitHub adapter may spend time checking remote facts after
             // the reservation. Recheck live authority at its final send boundary.
-            if !super::host::guard::within_scope(&current.work, self.specialist.dots, fresh)
+            if repair_merge::route(
+                self.specialist.ledger,
+                &current.work,
+                &current.builder,
+                &permit,
+            ) != route
+                || !super::host::guard::within_scope(&current.work, self.specialist.dots, fresh)
                 || !self.allowed(&current.work, now(), cancel, &authority)
             {
                 return false;
@@ -681,27 +697,24 @@ impl ReviewService<'_> {
                 });
             active && !cancel.load(Ordering::Acquire)
         };
-        let repair_merge = current
-            .builder
-            .chunk_id
-            .as_ref()
-            .filter(|id| id.contains("/watch/"))
-            .map(|_| {
-                (
-                    permit.pull.clone(),
-                    permit.base_sha.clone(),
-                    review.id.clone(),
-                )
-            });
+        let repair_merge = (route == repair_merge::Route::ExactRepair).then(|| {
+            (
+                permit.pull.clone(),
+                permit.base_sha.clone(),
+                review.id.clone(),
+            )
+        });
         let result = if allowed && !cancel.load(Ordering::Acquire) {
-            Some(self.github.merge_if(
+            Some(repair_merge::dispatch(
+                self.github,
+                route,
                 &GithubPullRequestMergeRequest {
                     target: request.target.clone(),
-                    expected_head_sha: GithubCommitSha::new(permit.pull.head_sha),
-                    expected_base_branch: permit.base_branch,
+                    expected_head_sha: GithubCommitSha::new(&permit.pull.head_sha),
+                    expected_base_branch: permit.base_branch.clone(),
                     expected_base: Some((
-                        permit.pull.repository_id,
-                        GithubCommitSha::new(permit.base_sha),
+                        permit.pull.repository_id.clone(),
+                        GithubCommitSha::new(&permit.base_sha),
                     )),
                     method: GithubMergeMethod::Rebase,
                 },
@@ -730,8 +743,9 @@ impl ReviewService<'_> {
     }
 }
 
-/// Only a direct acknowledgement binds the exact permitted repair head to
-/// this merge request. Reconciliation remains a normal merged Work outcome.
+/// Only a direct acknowledgement from the atomic repair operation binds
+/// both the exact permitted repair head and base to this merge request.
+/// Reconciliation remains a normal merged Work outcome.
 fn confirmed_merge_outcome(
     outcome: Outcome,
     repair: Option<(PullRef, String, String)>,
@@ -742,6 +756,7 @@ fn confirmed_merge_outcome(
             ReviewOutcome::VerifiedRepairMerge {
                 merge_sha,
                 proof: RepairIntegrationProof {
+                    atomic_base: true,
                     pull,
                     base_sha,
                     review_attempt_id,
@@ -779,6 +794,7 @@ mod repair_merge_proof_tests {
             ReviewOutcome::VerifiedRepairMerge {
                 merge_sha: merge_sha.clone(),
                 proof: RepairIntegrationProof {
+                    atomic_base: true,
                     pull: pull.clone(),
                     base_sha: base.clone(),
                     review_attempt_id: reviewed.clone(),

@@ -149,6 +149,9 @@ impl GithubPullRequestPort for GithubPullRequestAdapter {
         })
     }
 
+    // GitHub's REST merge endpoint compares only the requested HEAD SHA;
+    // a base-tip GET does not make the merge atomic. Deliberately inherit
+    // the port's fail-closed merge_exact_repair_if implementation.
     fn merge(
         &self,
         request: &GithubPullRequestMergeRequest,

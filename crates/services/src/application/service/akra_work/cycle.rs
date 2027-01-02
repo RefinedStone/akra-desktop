@@ -648,6 +648,10 @@ impl CycleService<'_> {
             | ReviewOutcome::Blocked(PullMergeDecision::Rejected(
                 PullMergeRejection::LinkedHeadChanged,
             )) => self.look_again(built),
+            ReviewOutcome::Merge(Merge::AtomicBaseUnsupported) => Ok(Act::Ask(blocked_line(
+                number,
+                "저장소가 확인한 기준 커밋을 고정한 자동 병합을 지원하지 않습니다",
+            ))),
             ReviewOutcome::Merge(refused) => {
                 tracing::info!(?refused, number, "the pull request is not merged");
                 Ok(Act::Ask(blocked_line(

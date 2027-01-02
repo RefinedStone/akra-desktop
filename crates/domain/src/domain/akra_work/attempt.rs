@@ -264,11 +264,16 @@ pub enum ReceiptTarget {
 }
 
 /// Only the successful guarded repair merge path records this fact; the API
-/// confirmed integration of the exact CAS-protected PR head before this time.
-/// A merged PR discovered later has no such proof.
+/// confirmed integration of the exact PR head before this time.
+/// Older receipts did not attest that the provider atomically compared the
+/// base tip. A merged PR discovered later has no such proof.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepairIntegrationProof {
+    /// True only for a direct acknowledgement of the exact atomic repair
+    /// operation. Legacy receipts remain readable, but are not new evidence.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub atomic_base: bool,
     pub pull: PullRef,
     pub base_sha: String,
     pub review_attempt_id: String,

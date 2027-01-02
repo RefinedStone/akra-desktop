@@ -495,6 +495,33 @@ impl GithubPullRequestPort for Pulls {
         )?;
         Ok(p.observation())
     }
+    fn merge_exact_repair_if(
+        &self,
+        r: &crate::application::port::outbound::github_pull_request_port::GithubExactRepairMergeRequest,
+        allowed: &dyn Fn() -> bool,
+    ) -> PullResult<GithubPullRequestMergeOutcome> {
+        if !allowed() {
+            return Ok(GithubPullRequestMergeOutcome::BlockedByRules);
+        }
+        let query = json!({"name":r.target.repository,"number":r.target.number,
+            "head":r.head_sha.as_str(),"baseBranch":r.base_branch,
+            "base":[r.repository_id,r.base_sha.as_str()],"method":format!("{:?}",r.method)});
+        // A timeout after sending can mean the isolated provider already
+        // integrated the commit, so do not classify it as definitely unsent.
+        Ok(match self.ask::<String>("github.mergeExactRepair", query) {
+            Ok(result) if result == "blocked" => GithubPullRequestMergeOutcome::BlockedByRules,
+            Ok(result) if result == "unsupported" => {
+                GithubPullRequestMergeOutcome::AtomicBaseUnsupported
+            }
+            Ok(sha) if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                GithubPullRequestMergeOutcome::Merged {
+                    merge_sha: GithubCommitSha::new(sha),
+                }
+            }
+            _ => GithubPullRequestMergeOutcome::Unknown,
+        })
+    }
+
     fn merge(
         &self,
         r: &GithubPullRequestMergeRequest,
