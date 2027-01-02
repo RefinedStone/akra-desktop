@@ -387,3 +387,177 @@ async fn actual_blocking_dispatch_keeps_lease_until_provider_returns() {
     assert!(!duplicate && !over_limit && !done_early);
     assert!(!workers.busy());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn panicking_provider_releases_lease_and_wakes_a_waiting_read_exactly_once() {
+    use std::sync::atomic::AtomicUsize;
+    let workers = Arc::new(CiWorkers::default());
+    let gate = Arc::new(Mutex::new(()));
+    let first_work = work();
+    let first_row = adopted(&first_work);
+    let first_ledger = Arc::new(Ledger::new(&first_work, &first_row, None));
+    let mut third_work = work();
+    third_work.id = "third".into();
+    let third_row = adopted(&third_work);
+    let third_ledger = Arc::new(Ledger::new(&third_work, &third_row, None));
+    let initial_reads = first_row.ci.as_ref().unwrap().reads_left;
+    let first_count = Arc::new(AtomicUsize::new(0));
+    let (wake, mut waiting) = tokio::sync::watch::channel(());
+    let (first_entered_tx, first_entered_rx) = channel();
+    let (panic_tx, panic_rx) = channel();
+    let (second_entered_tx, second_entered_rx) = channel();
+    let (second_release_tx, second_release_rx) = channel();
+    let (second_done_tx, second_done_rx) = channel();
+    let (third_entered_tx, third_entered_rx) = channel();
+    let (third_release_tx, third_release_rx) = channel();
+    let (third_done_tx, third_done_rx) = channel();
+
+    let first = {
+        let ledger = first_ledger.clone();
+        let gate = gate.clone();
+        let count = first_count.clone();
+        let id = first_work.id.clone();
+        workers.dispatch(
+            &id,
+            move || {
+                let mut row = first_row;
+                let read = CiRead {
+                    ledger: ledger.as_ref(),
+                    store: ledger.as_ref(),
+                    fresh: &|| ledger.fresh(),
+                    now: &|| ledger.now(),
+                    gate: &gate,
+                };
+                let _ = read.poll(
+                    &first_work,
+                    &mut row,
+                    || {},
+                    |_, _| {
+                        first_entered_tx.send(()).unwrap();
+                        panic_rx.recv().unwrap();
+                        panic!("fixture provider panic")
+                    },
+                );
+            },
+            move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                wake.send_replace(());
+            },
+        )
+    };
+    let second = workers.dispatch(
+        "second",
+        move || {
+            second_entered_tx.send(()).unwrap();
+            second_release_rx.recv().unwrap();
+        },
+        move || {
+            second_done_tx.send(()).unwrap();
+        },
+    );
+    let first_started = first_entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .is_ok();
+    let second_started = second_entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .is_ok();
+    let deferred = !workers.dispatch("third", || panic!("third started without a lease"), || {});
+    let before = third_ledger.state.lock().unwrap().writes;
+
+    // Simulate the production scanner waiting on its change notification.
+    // The third read must start after the panicking worker's completion wake,
+    // without waiting for the other provider to return or a periodic scan.
+    let waiter = {
+        let workers = workers.clone();
+        let ledger = third_ledger.clone();
+        let gate = gate.clone();
+        tokio::spawn(async move {
+            waiting.changed().await.unwrap();
+            workers.dispatch(
+                "third",
+                move || {
+                    let mut row = third_row;
+                    let read = CiRead {
+                        ledger: ledger.as_ref(),
+                        store: ledger.as_ref(),
+                        fresh: &|| ledger.fresh(),
+                        now: &|| ledger.now(),
+                        gate: &gate,
+                    };
+                    read.poll(
+                        &third_work,
+                        &mut row,
+                        || {},
+                        |_, _| {
+                            third_entered_tx.send(()).unwrap();
+                            third_release_rx.recv().unwrap();
+                            Ok(Some(snapshot('b', 2, true)))
+                        },
+                    )
+                    .unwrap();
+                },
+                move || {
+                    third_done_tx.send(()).unwrap();
+                },
+            )
+        })
+    };
+    let _ = panic_tx.send(());
+    let third_started = third_entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .is_ok();
+    let no_duplicate = !workers.dispatch("third", || panic!("duplicate third"), || {});
+    let overlap = workers.busy() && second_done_rx.try_recv().is_err();
+
+    // Always unblock both providers so a failed regression cannot hang the test.
+    let _ = third_release_tx.send(());
+    let _ = second_release_tx.send(());
+    if !third_started {
+        waiter.abort();
+    }
+    let submitted = waiter.await.unwrap_or(false);
+    let third_done = third_done_rx.recv_timeout(Duration::from_secs(5)).is_ok();
+    let second_done = second_done_rx.recv_timeout(Duration::from_secs(5)).is_ok();
+    assert!(
+        first
+            && second
+            && first_started
+            && second_started
+            && deferred
+            && third_started
+            && submitted
+            && no_duplicate
+            && overlap
+            && third_done
+            && second_done
+    );
+    assert_eq!(before, 0);
+    assert_eq!(first_count.load(Ordering::SeqCst), 1);
+    let first = first_ledger.watches().unwrap().pop().unwrap();
+    assert_eq!(first.ci.as_ref().unwrap().reads_left + 1, initial_reads);
+    assert!(first.ci.as_ref().unwrap().current.is_none());
+    assert!(first.ci.as_ref().unwrap().attempts.is_empty());
+    let third = third_ledger.watches().unwrap().pop().unwrap();
+    assert_eq!(third.ci.as_ref().unwrap().reads_left + 1, initial_reads);
+    assert_eq!(third_ledger.state.lock().unwrap().writes, 2);
+    assert!(!workers.busy());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn completion_panic_during_worker_unwind_cannot_abort_or_hold_a_lease() {
+    let workers = Arc::new(CiWorkers::default());
+    let (done_tx, done_rx) = channel();
+    let submitted = workers.dispatch(
+        "one",
+        || panic!("fixture worker panic"),
+        move || {
+            done_tx.send(()).unwrap();
+            panic!("fixture completion panic")
+        },
+    );
+    assert!(submitted && done_rx.recv_timeout(Duration::from_secs(5)).is_ok());
+    // Notification runs only after the original lease is released.
+    let next = workers.claim("one").unwrap();
+    drop(next);
+    assert!(!workers.busy());
+}

@@ -470,6 +470,30 @@ struct CiLease {
     work: String,
 }
 
+/// Release the active slot before waking waiters on both return and unwind.
+/// A completion callback panic must not become a second panic inside unwinding.
+struct CiCompletion<F: FnOnce()> {
+    lease: Option<CiLease>,
+    done: Option<F>,
+}
+
+impl<F: FnOnce()> Drop for CiCompletion<F> {
+    fn drop(&mut self) {
+        drop(self.lease.take());
+        if let Some(done) = self.done.take() {
+            let already_unwinding = std::thread::panicking();
+            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(done)) {
+                if already_unwinding {
+                    // Avoid both a double panic and a panic in the payload's destructor.
+                    std::mem::forget(payload);
+                } else {
+                    std::panic::resume_unwind(payload);
+                }
+            }
+        }
+    }
+}
+
 impl CiWorkers {
     fn claim(self: &Arc<Self>, work: &str) -> Option<CiLease> {
         let mut active = self
@@ -497,10 +521,13 @@ impl CiWorkers {
         let Some(lease) = self.claim(work) else {
             return false;
         };
+        let completion = CiCompletion {
+            lease: Some(lease),
+            done: Some(done),
+        };
         let _job = runtime.spawn_blocking(move || {
+            let _completion = completion;
             run();
-            drop(lease);
-            done();
         });
         true
     }
