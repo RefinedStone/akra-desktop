@@ -1562,6 +1562,8 @@ mod tests {
                 submission,
             )) = attached
                 .command_input(KernelCommand::SubmitPrompt {
+                    model: None,
+                    effort: None,
                     thread_id: "thread-fixture".into(),
                     prompt: "stay in this worktree".into(),
                 })

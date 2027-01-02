@@ -130,6 +130,17 @@ log_path = os.environ.get("AKRA_FAKE_APP_SERVER_LOG")
 scenario = os.environ.get("AKRA_FAKE_APP_SERVER_SCENARIO", "")
 marker_path = os.environ.get("AKRA_FAKE_APP_SERVER_MARKER")
 
+selection_peer = scenario.startswith("cli_selection")
+sticky = {"model": "gpt-featured", "effort": "low"}
+if scenario == "cli_selection_drift":
+    sticky["effort"] = "medium"
+if selection_peer and os.path.exists(log_path):
+    with open(log_path, encoding="utf-8") as previous:
+        for line in previous:
+            record = json.loads(line)
+            if record.get("method") == "fake/settings":
+                sticky = record["params"]
+
 def log_request(request):
     if not log_path:
         return
@@ -241,6 +252,7 @@ for line in sys.stdin:
     params = request.get("params") or {}
 
     if method == "initialize":
+        experimental = params.get("capabilities", {}).get("experimentalApi", False)
         send({
             "id": request_id,
             "result": {
@@ -266,6 +278,18 @@ for line in sys.stdin:
     elif method == "config/read" and scenario.startswith("continuation_implementation"):
         send({"id":request_id, "result":{"config":{"model":"gpt-default","model_reasoning_effort":"low"}}})
     elif method == "model/list":
+        if selection_peer:
+            second = params.get("cursor") == "next-page"
+            efforts = ["medium", "xhigh"] if second else ["low", "medium"]
+            send({"id": request_id, "result": {
+                "data": [{
+                    "model": "model-B" if second else "gpt-featured",
+                    "defaultReasoningEffort": "medium",
+                    "supportedReasoningEfforts": [{"reasoningEffort": e} for e in efforts],
+                }],
+                "nextCursor": None if second else "next-page",
+            }})
+            continue
         if scenario.startswith("continuation_implementation"):
             if scenario == "continuation_implementation_catalog_error":
                 send_error(request_id, "catalog offline")
@@ -326,6 +350,8 @@ for line in sys.stdin:
             record["reasoningEffort"] = "low"
         if scenario == "cli_empty_read_invalid_id":
             record["id"] += " "
+        if scenario == "cli_selection_busy":
+            record["status"] = {"type":"active","activeFlags":[]}
         if scenario == "continuation_read_mismatch":
             record["id"] = "another-thread"
         if scenario == "continuation_cwd_mismatch":
@@ -374,7 +400,29 @@ for line in sys.stdin:
                 **runtime_envelope(params, "gpt-applied"),
             },
         })
+    elif method == "thread/settings/update" and selection_peer:
+        if scenario == "cli_selection_stable" and not experimental:
+            send_error(request_id, "thread/settings/update requires experimentalApi")
+            continue
+        if scenario == "cli_selection_old" or (scenario == "cli_selection_lost_restore" and sticky["model"] == "model-B"):
+            send_error(request_id, "settings not applied")
+            continue
+        sticky.update({key: params[key] for key in sticky})
+        log_request({"method": "fake/settings", "params": sticky})
+        send({"id": request_id, "result": {}})
     elif method == "thread/resume":
+        if selection_peer:
+            log_request({"method": "fake/before_resume", "params": sticky})
+            sticky["model"] = params.get("model") or sticky["model"]
+            record = thread_record(params["threadId"])
+            if scenario == "cli_selection_busy_resume":
+                record["status"] = {"type":"active","activeFlags":[]}
+            send({"id": request_id, "result": {
+                "thread": record,
+                **runtime_envelope(params, sticky["model"]),
+                "reasoningEffort": sticky["effort"],
+            }})
+            continue
         if scenario.startswith("continuation_implementation"):
             # Each isolated connection is a new process. Preserve the thread's prior
             # turn override on disk, as a real backend does across resume.
@@ -395,7 +443,10 @@ for line in sys.stdin:
             },
         })
     elif method == "turn/start":
-        if scenario in ["fail_turn_start", "continuation_fail_turn_start"]:
+        if selection_peer:
+            sticky.update({key: params[key] for key in sticky if key in params})
+            log_request({"method": "fake/settings", "params": sticky})
+        if scenario in ["fail_turn_start", "continuation_fail_turn_start", "cli_selection_error"]:
             send_error(request_id, "forced turn/start failure")
             continue
         thread_id = params.get("threadId", "started-thread")
@@ -532,6 +583,8 @@ for line in sys.stdin:
             })
         terminal_status = {
             "terminal_interrupted": "interrupted",
+            "cli_selection_interrupted": "interrupted",
+            "cli_selection_failed": "failed",
             "terminal_failed": "failed",
             "terminal_unknown": "inProgress",
         }.get(scenario, "completed")

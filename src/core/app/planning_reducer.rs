@@ -155,6 +155,12 @@ impl PlanningFeatureReducer {
         self.workspace_operations.accept(correlation)
     }
 
+    pub(super) fn active_manual_prompt_correlation(&self) -> Option<ManualPromptCorrelation> {
+        self.in_flight_manual_prompt_preparation
+            .as_ref()
+            .map(|active| active.correlation.clone())
+    }
+
     pub(super) fn begin_manual_prompt_preparation(
         &mut self,
         intent: ManualPromptPreparationIntent,

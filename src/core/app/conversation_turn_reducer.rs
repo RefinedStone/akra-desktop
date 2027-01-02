@@ -2001,6 +2001,7 @@ impl ConversationTurnFeatureReducer {
             "test turn submission must not supersede an active generation"
         );
         let request = TurnSubmissionRequest {
+            turn_overrides: None,
             transcript_text: String::new(),
             workspace_directory: "/workspace".to_string(),
             thread_id: None,
@@ -2122,6 +2123,7 @@ mod tests {
 
     fn turn_request() -> TurnSubmissionRequest {
         TurnSubmissionRequest {
+            turn_overrides: None,
             transcript_text: String::new(),
             workspace_directory: "/workspace".to_string(),
             thread_id: None,

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 fn prompt() -> CoreInput {
     CoreInput::Command(AppCommand::SubmitThreadPrompt(Box::new(
         ThreadPromptSubmission {
+            turn_overrides: None,
             workspace_directory: WORKSPACE.to_owned(),
             thread_id: CATALOG_THREADS[0].to_owned(),
             prompt: "once".to_owned(),

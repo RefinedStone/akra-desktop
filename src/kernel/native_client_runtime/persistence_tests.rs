@@ -423,6 +423,7 @@ fn delayed_preparation_uses_its_command_receipt_not_an_unrelated_later_write() {
     runtime.dispatch_client_command(
         super::KernelClientCommand::Core(AppCommand::SubmitThreadPrompt(Box::new(
             ThreadPromptSubmission {
+                turn_overrides: None,
                 workspace_directory: "/workspace".into(),
                 thread_id: "thread-2".into(),
                 prompt: "fixture delayed prompt".into(),

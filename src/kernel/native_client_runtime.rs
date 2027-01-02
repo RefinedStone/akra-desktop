@@ -2753,24 +2753,35 @@ pub(crate) mod tests {
 
     /// 닫혀 있으면 기록한 턴이 끝나지 않는다. 시험이 커널을 바쁘게 둔다 (G2, #2804).
     #[derive(Clone, Default)]
-    pub(crate) struct TurnGate(Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+    pub(crate) struct TurnGate {
+        pub(crate) durable_planning: bool,
+        state: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+        pub(crate) selections: Arc<std::sync::Mutex<Vec<ConversationTurnOptions>>>,
+    }
 
     impl TurnGate {
+        pub(crate) fn with_durable_planning() -> Self {
+            Self {
+                durable_planning: true,
+                ..Self::default()
+            }
+        }
+
         pub(crate) fn closed() -> Self {
             let gate = Self::default();
-            *gate.0.0.lock().expect("turn gate should lock") = true;
+            *gate.state.0.lock().expect("turn gate should lock") = true;
             gate
         }
 
         pub(crate) fn open(&self) {
-            *self.0.0.lock().expect("turn gate should lock") = false;
-            self.0.1.notify_all();
+            *self.state.0.lock().expect("turn gate should lock") = false;
+            self.state.1.notify_all();
         }
 
         fn wait(&self) {
-            let mut closed = self.0.0.lock().expect("turn gate should lock");
+            let mut closed = self.state.0.lock().expect("turn gate should lock");
             while *closed {
-                closed = self.0.1.wait(closed).expect("turn gate should lock");
+                closed = self.state.1.wait(closed).expect("turn gate should lock");
             }
         }
     }
@@ -2844,6 +2855,53 @@ pub(crate) mod tests {
             unreachable!("headless test continues an existing thread")
         }
 
+        fn run_turn_stream_with_overrides(
+            &self,
+            thread_id: &str,
+            prompt: &str,
+            image_paths: &[String],
+            options: ConversationTurnOptions,
+            overrides: Option<crate::domain::conversation::ConversationTurnSelection>,
+            event_sender: crate::application::port::conversation_stream::ConversationStreamSender,
+        ) -> anyhow::Result<ConversationTurnTerminalReceipt> {
+            if let Some(selection) = overrides {
+                use crate::application::port::conversation_stream::ConversationStreamEvent as Event;
+
+                if selection.options.model.as_deref() == Some("unavailable") {
+                    let message = crate::domain::conversation::TURN_SELECTION_UNAVAILABLE;
+                    let _ = event_sender.send(Event::Failed {
+                        message: message.to_string(),
+                    });
+                    anyhow::bail!(message);
+                }
+                self.gate.selections.lock().unwrap().push(selection.options);
+                self.turns
+                    .lock()
+                    .unwrap()
+                    .push((thread_id.to_string(), prompt.to_string()));
+                self.gate.wait();
+                let _ = event_sender.send(Event::ThreadPrepared {
+                    thread_id: thread_id.to_string(),
+                    cwd: selection.thread_cwd,
+                    title: "Selected turn".into(),
+                    runtime_envelope: Box::default(),
+                });
+                let _ = event_sender.send(Event::TurnStarted {
+                    turn_id: "selected-turn-1".to_string(),
+                    runtime_request: Box::default(),
+                });
+                let _ = event_sender.send(Event::TurnTerminal {
+                    receipt: ConversationTurnTerminalReceipt::completed(
+                        thread_id,
+                        "selected-turn-1",
+                        Vec::new(),
+                    ),
+                });
+                anyhow::bail!(crate::domain::conversation::TURN_SELECTION_RESTORE_FAILED);
+            }
+            self.run_turn_stream(thread_id, prompt, image_paths, options, event_sender)
+        }
+
         fn run_turn_stream(
             &self,
             thread_id: &str,
@@ -2902,6 +2960,7 @@ pub(crate) mod tests {
         let NativeClientDispatchOutcome::Core(outcome) = runtime.dispatch_client_event(
             NativeClientEvent::core(CoreInput::Command(AppCommand::SubmitThreadPrompt(
                 Box::new(crate::core::app::ThreadPromptSubmission {
+                    turn_overrides: None,
                     workspace_directory: "/workspace".to_string(),
                     thread_id: "thread-9".to_string(),
                     prompt: "fix the test".to_string(),
@@ -2957,6 +3016,7 @@ pub(crate) mod tests {
         let _ = stream(&mut runtime, first, failed());
         let _ = runtime.dispatch_client_event(NativeClientEvent::core(CoreInput::Command(
             AppCommand::SubmitThreadPrompt(Box::new(crate::core::app::ThreadPromptSubmission {
+                turn_overrides: None,
                 workspace_directory: "/workspace".to_string(),
                 thread_id: "thread-1".to_string(),
                 prompt: "fix the test".to_string(),
@@ -3860,11 +3920,19 @@ pub(crate) mod tests {
         gate: TurnGate,
     ) -> (NativeClientRuntime, RecordedTurns, RecordedSteers) {
         // 제품처럼 저장소의 계획을 읽는다. Windows 는 폴더의 계획 파일을 바로 읽지 않는다.
-        let planning = test_planning_services(Arc::new(
-            FilesystemPlanningWorkspaceAdapter::with_repo_scoped_store(Arc::new(
-                crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter::new(),
-            )),
-        ));
+        let db = Arc::new(crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter::new());
+        let planning = if gate.durable_planning {
+            PlanningServices::from_ports(
+                Arc::new(FilesystemPlanningWorkspaceAdapter::with_repo_scoped_store(db.clone())),
+                db.clone(),
+                db,
+                Arc::new(crate::application::port::outbound::planning_worker_port::NoopPlanningWorkerPort),
+            )
+        } else {
+            test_planning_services(Arc::new(
+                FilesystemPlanningWorkspaceAdapter::with_repo_scoped_store(db),
+            ))
+        };
         let parallel = test_parallel_mode_control_plane_composition(planning.clone());
         let parallel_turns = parallel.parallel_mode_turn_service();
         let port = Arc::new(RecordingTurnRuntimePort {
