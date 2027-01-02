@@ -529,7 +529,7 @@ async function all(s) {
   await until(s, async () => (await s.get()).works.filter(v => v.work.stage === "done").length === 2, "two finished", 385_000);
   await until(s, async () => (await answers.count()) === 1, "only the third question remains");
   await tab(main, third).click();
-  await main.at("akra-project-hint").filter({ hasText: "정할 것" }).waitFor();
+  await main.at("akra-project-hint").filter({ hasText: "내 결정" }).waitFor();
   assert.equal((await s.get()).projects.find(p => p.id === third.key).reason, "answer");
   assert.deepEqual(s.merged.map(m => m.id).sort(), [first.id, second.id].sort());
   passed("one project waits for the person's answer while two repositories finish");
