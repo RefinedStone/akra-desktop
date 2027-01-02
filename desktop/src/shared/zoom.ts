@@ -1,6 +1,6 @@
 // 영역별 확대 값이다 (#2626, plan 26 U-3 을 바꾼다). 창의 페이지 배율은 늘 100% 이다. renderer 가 영역마다 CSS `zoom` 을
 // 건다. main 이 값을 저장하고 모든 창에 알린다.
-export const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
+const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
 export const WHEEL_ZOOM_STEP_PX = 60;
 export const BROWSER_PAGE_WHEEL_ZOOM = "akra:browser-page-wheel-zoom";
 
@@ -13,7 +13,7 @@ export const SHELL_ZOOM_SCOPES = ["sidebar", "topbar"] as const;
 /** 터미널은 xterm 글자 크기에 곱한다. `browser-page` 는 브라우저 패널 안의 웹 페이지 자체이다. */
 export const OTHER_ZOOM_SCOPES = ["terminal", "dot", "dot-window", "chat", "browser-page"] as const;
 
-type FixedZoomScope = (typeof BODY_ZOOM_SCOPES)[number] | (typeof SHELL_ZOOM_SCOPES)[number] | (typeof OTHER_ZOOM_SCOPES)[number];
+export type FixedZoomScope = (typeof BODY_ZOOM_SCOPES)[number] | (typeof SHELL_ZOOM_SCOPES)[number] | (typeof OTHER_ZOOM_SCOPES)[number];
 /** 오른쪽 패널은 탭(패널 id)마다 값을 둔다. 확장 패널도 같다. */
 export type ZoomScope = FixedZoomScope | `panel:${string}`;
 /** 값이 없는 영역은 100% 이다. */
@@ -74,14 +74,4 @@ export function stepZoomFactors(factors: ZoomFactors, scope: ZoomScope, directio
   if (factor === 1) delete next[scope];
   else next[scope] = factor;
   return next;
-}
-
-/** 배율 알림과 설정 창에 쓰는 영역 이름이다. 패널은 패널 이름을 받아 붙인다. */
-export function zoomScopeLabel(scope: ZoomScope, panelLabel?: string): string {
-  if (scope.startsWith("panel:")) return panelLabel ?? scope.slice("panel:".length);
-  const labels: Record<FixedZoomScope, string> = {
-    home: "홈", fleet: "Fleet", thread: "본문", remote: "클라우드 본문", sidebar: "사이드바", topbar: "위 막대",
-    terminal: "터미널", dot: "dot 옆 칸", "dot-window": "dot 창", chat: "ChatGPT 옆 칸", "browser-page": "웹 페이지",
-  };
-  return labels[scope as FixedZoomScope];
 }

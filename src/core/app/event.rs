@@ -1,5 +1,4 @@
 use super::ManualPromptPreparationAdmission;
-use super::ReviewCenterSnapshot;
 use super::{
     AppSnapshot, ConversationReadySnapshot, ConversationRuntimeSnapshot, ConversationSnapshot,
     SessionCatalogReadySnapshot, SessionCatalogSnapshot,
@@ -8,32 +7,18 @@ use super::{
     ApprovalDecisionAdmission, ApprovalDecisionCorrelation, ApprovalReviewPersistenceCorrelation,
 };
 use super::{
-    ConversationLoadCorrelation, GithubReviewPollCorrelation, GithubReviewPollingSetupCorrelation,
-    GithubReviewPollingSetupResult, ParallelPeekLoadCorrelation, PlanningDoctorSnapshot,
-    PlanningEditorMutationResult, PlanningEditorSessionSnapshot, PlanningEditorStageSnapshot,
-    PlanningRuntimeRefreshCorrelation, PlanningRuntimeRefreshSnapshot,
-    PlanningSimpleDraftPromotionSnapshot, PlanningSimpleDraftStageSnapshot,
-    PlanningWorkspaceOperationAdmission, PlanningWorkspaceOperationCorrelation,
-    PlanningWorkspaceResetSnapshot, PostTurnEvaluationCorrelation, PostTurnRouteResolution,
-    ReviewCenterLoadCorrelation, SessionCatalogLoadCorrelation, SessionRenameAdmission,
-    SessionRenameCorrelation, StartupCheckCorrelation,
+    ConversationLoadCorrelation, PlanningDoctorSnapshot, PlanningRuntimeRefreshCorrelation,
+    PlanningRuntimeRefreshSnapshot, PlanningWorkspaceOperationAdmission,
+    PlanningWorkspaceOperationCorrelation, PlanningWorkspaceResetSnapshot,
+    PostTurnEvaluationCorrelation, PostTurnRouteResolution, SessionCatalogLoadCorrelation,
+    SessionRenameAdmission, SessionRenameCorrelation,
 };
-use super::{
-    ConversationPreferencePersistenceCorrelation, ConversationPreferencePersistenceResult,
-};
-use super::{DirectionsMaintenanceLoadCorrelation, DirectionsMaintenanceSummarySnapshot};
-use super::{
-    QueueAuthorityLoadCorrelation, QueueAuthorityLoadError, QueueAuthoritySnapshot,
-    QueueMutationCorrelation, QueueMutationResult,
-};
-use super::{StartupReadySnapshot, StartupSnapshot};
 use super::{StopRequestAdmission, StopRequestAttempt, StopRequestCorrelation};
 use super::{TurnSteerAdmission, TurnSteerCorrelation};
 use super::{
     TurnStreamEvent, TurnStreamSnapshot, TurnSubmissionAdmission, TurnSubmissionCorrelation,
 };
 use crate::domain::conversation::ConversationTurnSteerReceipt;
-use crate::domain::github_review::GithubPullRequestPollResult;
 use crate::domain::parallel_mode::{ParallelModeReadinessSnapshot, ParallelModeSupervisorSnapshot};
 use crate::domain::planning::{
     ManualPromptOutcome, PlanningWorkerPanelState, PostTurnExecution, RuntimeProjection,
@@ -49,10 +34,8 @@ pub struct SessionRenameAcceptedSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreInput {
     Command(super::AppCommand),
-    // 호스트의 시계이다 (plan 18 K1-1). 무엇을 할지는 core 가 정한다 (예: GitHub 리뷰 폴링).
-    Tick {
-        now: std::time::Instant,
-    },
+    // 호스트의 한 주기이다 (plan 18 K1-1). core 가 할 일은 없고, 호스트가 이 dispatch 뒤에 턴 뒤 단계를 다시 본다.
+    Tick,
     EffectCompleted(CoreEffectCompletion),
     ConversationStreamUpdated {
         correlation: TurnSubmissionCorrelation,
@@ -78,10 +61,6 @@ pub enum CoreInput {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreEffectCompletion {
-    StartupChecksLoaded {
-        correlation: StartupCheckCorrelation,
-        result: Result<Box<StartupReadySnapshot>, String>,
-    },
     SessionCatalogLoaded {
         correlation: SessionCatalogLoadCorrelation,
         result: Result<SessionCatalogReadySnapshot, String>,
@@ -94,22 +73,6 @@ pub enum CoreEffectCompletion {
         correlation: ConversationLoadCorrelation,
         result: Result<Box<ConversationReadySnapshot>, String>,
     },
-    ParallelPeekConversationLoaded {
-        correlation: ParallelPeekLoadCorrelation,
-        result: Result<Box<ConversationReadySnapshot>, String>,
-    },
-    ReviewCenterLoaded {
-        correlation: ReviewCenterLoadCorrelation,
-        snapshot: ReviewCenterSnapshot,
-    },
-    QueueAuthorityLoaded {
-        correlation: QueueAuthorityLoadCorrelation,
-        result: Result<Box<QueueAuthoritySnapshot>, QueueAuthorityLoadError>,
-    },
-    DirectionsMaintenanceLoaded {
-        correlation: DirectionsMaintenanceLoadCorrelation,
-        result: Result<Box<DirectionsMaintenanceSummarySnapshot>, String>,
-    },
     PlanningRuntimeLoaded {
         correlation: PlanningRuntimeRefreshCorrelation,
         result: Result<Box<PlanningRuntimeRefreshSnapshot>, String>,
@@ -117,30 +80,6 @@ pub enum CoreEffectCompletion {
     PlanningWorkspaceResetCompleted {
         correlation: PlanningWorkspaceOperationCorrelation,
         result: Result<Box<PlanningWorkspaceResetSnapshot>, String>,
-    },
-    PlanningSimpleDraftStaged {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningSimpleDraftStageSnapshot>, String>,
-    },
-    PlanningEditorStaged {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningEditorStageSnapshot>, String>,
-    },
-    PlanningEditorMutationCompleted {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningEditorMutationResult>, String>,
-    },
-    PlanningSimpleEditorLoaded {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningEditorSessionSnapshot>, String>,
-    },
-    PlanningSimpleDraftPromoted {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningSimpleDraftPromotionSnapshot>, String>,
-    },
-    QueueMutationCompleted {
-        correlation: QueueMutationCorrelation,
-        result: Box<QueueMutationResult>,
     },
     StopRequestAttemptCompleted {
         correlation: StopRequestCorrelation,
@@ -159,18 +98,6 @@ pub enum CoreEffectCompletion {
         correlation: ApprovalReviewPersistenceCorrelation,
         result: Result<(), String>,
     },
-    ConversationPreferencesPersisted {
-        correlation: ConversationPreferencePersistenceCorrelation,
-        result: ConversationPreferencePersistenceResult,
-    },
-    GithubReviewPollingSetupCompleted {
-        correlation: GithubReviewPollingSetupCorrelation,
-        result: Result<GithubReviewPollingSetupResult, String>,
-    },
-    GithubReviewPollCompleted {
-        correlation: GithubReviewPollCorrelation,
-        result: Result<Box<GithubPullRequestPollResult>, String>,
-    },
     ManualPromptPrepared(Box<ManualPromptOutcome>),
     PostTurnEvaluationCompleted {
         correlation: PostTurnEvaluationCorrelation,
@@ -182,14 +109,10 @@ pub enum CoreEffectCompletion {
 pub enum AppEvent {
     /*
      * SnapshotChanged is the neutral output event for the skeleton. Concrete
-     * slices can add narrower events such as StartupChanged while preserving the
+     * slices can add narrower events such as SessionCatalogChanged while preserving the
      * same core-to-inbound adapter direction.
      */
     SnapshotChanged(Arc<AppSnapshot>),
-    StartupChanged {
-        correlation: StartupCheckCorrelation,
-        snapshot: StartupSnapshot,
-    },
     SessionCatalogChanged(SessionCatalogSnapshot),
     SessionRenameAdmissionResolved(SessionRenameAdmission),
     SessionRenameCompleted {
@@ -199,31 +122,6 @@ pub enum AppEvent {
     ConversationChanged {
         correlation: Option<ConversationLoadCorrelation>,
         snapshot: ConversationSnapshot,
-    },
-    ParallelPeekConversationLoaded {
-        correlation: ParallelPeekLoadCorrelation,
-        result: Result<Box<ConversationReadySnapshot>, String>,
-    },
-    ReviewCenterLoadStarted {
-        correlation: ReviewCenterLoadCorrelation,
-    },
-    ReviewCenterLoaded {
-        correlation: ReviewCenterLoadCorrelation,
-        snapshot: ReviewCenterSnapshot,
-    },
-    QueueAuthorityLoadStarted {
-        correlation: QueueAuthorityLoadCorrelation,
-    },
-    QueueAuthorityLoaded {
-        correlation: QueueAuthorityLoadCorrelation,
-        result: Result<Box<QueueAuthoritySnapshot>, QueueAuthorityLoadError>,
-    },
-    DirectionsMaintenanceLoadStarted {
-        correlation: DirectionsMaintenanceLoadCorrelation,
-    },
-    DirectionsMaintenanceLoaded {
-        correlation: DirectionsMaintenanceLoadCorrelation,
-        result: Result<Box<DirectionsMaintenanceSummarySnapshot>, String>,
     },
     PlanningRuntimeRefreshStarted {
         correlation: PlanningRuntimeRefreshCorrelation,
@@ -239,33 +137,6 @@ pub enum AppEvent {
     PlanningWorkspaceResetCompleted {
         correlation: PlanningWorkspaceOperationCorrelation,
         result: Result<Box<PlanningWorkspaceResetSnapshot>, String>,
-    },
-    PlanningSimpleDraftStaged {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningSimpleDraftStageSnapshot>, String>,
-    },
-    PlanningEditorStaged {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningEditorStageSnapshot>, String>,
-    },
-    PlanningEditorMutationCompleted {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningEditorMutationResult>, String>,
-    },
-    PlanningSimpleEditorLoaded {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningEditorSessionSnapshot>, String>,
-    },
-    PlanningSimpleDraftPromoted {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningSimpleDraftPromotionSnapshot>, String>,
-    },
-    QueueMutationStarted {
-        correlation: QueueMutationCorrelation,
-    },
-    QueueMutationCompleted {
-        correlation: QueueMutationCorrelation,
-        result: Box<QueueMutationResult>,
     },
     StopRequestAdmissionResolved(StopRequestAdmission),
     StopRequestAttemptCompleted {
@@ -285,25 +156,7 @@ pub enum AppEvent {
         correlation: ApprovalDecisionCorrelation,
         result: Result<(), String>,
     },
-    ConversationPreferencesPersisted {
-        correlation: ConversationPreferencePersistenceCorrelation,
-        result: ConversationPreferencePersistenceResult,
-    },
     ConversationRuntimeAuthorityChanged(Box<ConversationRuntimeSnapshot>),
-    GithubReviewPollingSetupStarted {
-        correlation: GithubReviewPollingSetupCorrelation,
-    },
-    GithubReviewPollingSetupCompleted {
-        correlation: GithubReviewPollingSetupCorrelation,
-        result: Result<GithubReviewPollingSetupResult, String>,
-    },
-    GithubReviewPollStarted {
-        correlation: GithubReviewPollCorrelation,
-    },
-    GithubReviewPollCompleted {
-        correlation: GithubReviewPollCorrelation,
-        result: Result<Box<GithubPullRequestPollResult>, String>,
-    },
     TurnStreamSnapshotChanged(Box<TurnStreamSnapshot>),
     ManualPromptPrepared(Box<ManualPromptOutcome>),
     PostTurnEvaluationStarted(PlanningWorkerPanelState),

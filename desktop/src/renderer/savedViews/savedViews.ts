@@ -14,7 +14,7 @@ export interface SavedView {
   readonly savedAt: string;
 }
 
-export const SAVED_VIEWS_KEY = "akra.savedViews";
+const SAVED_VIEWS_KEY = "akra.savedViews";
 export const SAVED_VIEW_LIMIT = 50;
 
 /** 읽을 수 있는 항목만 준다. 틀린 항목은 버린다. */
@@ -90,4 +90,11 @@ export function saveView(source: Required<ViewSource>, view: AgentView): boolean
 
 export function removeSavedView(source: ViewSource): boolean {
   return write(withoutSavedView(snapshot(), source));
+}
+
+/** 지운 항목을 저장한 시각의 자리에 돌려놓는다. 그사이에 같은 보기를 다시 저장했으면 그것을 둔다. */
+export function restoreSavedView(entry: SavedView): boolean {
+  const list = snapshot();
+  const at = list.findLastIndex((saved) => saved.savedAt > entry.savedAt) + 1;
+  return list.length !== withoutSavedView(list, entry).length || write(list.toSpliced(at, 0, entry).slice(0, SAVED_VIEW_LIMIT));
 }

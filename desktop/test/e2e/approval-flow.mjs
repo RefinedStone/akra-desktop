@@ -1,7 +1,9 @@
 // 화면 시험 (P3 §8): 빌드한 앱을 가짜 Gateway 에 붙여 승인 흐름을 재생한다. 실제 codex 와 턴은 쓰지 않는다.
 // 사이드바 → 스레드 열기 → replay 된 승인 요청 → 허용 → 녹화된 턴이 끝까지 스트리밍 → 입력창이 새 턴 상태.
 // Electron 실행 파일과 화면이 필요하므로 CI 가 아니라 로컬에서 `npm run e2e` 로 실행한다.
+import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -13,7 +15,8 @@ const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fake
 
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.APPROVAL_TURN_RECORDING]);
-const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1" };
+const userData = mkdtempSync(join(tmpdir(), "akra-approval-flow-"));
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 
 const failures = [];
@@ -30,6 +33,17 @@ try {
   await page.getByTestId("approval").waitFor({ timeout: 15_000 });
   check("replayed approval shows in the thread and the sidebar", (await page.getByTestId("approval-badge").count()) === 1);
   check("composer offers interrupt while the turn runs", (await page.getByTestId("composer-interrupt").count()) === 1);
+
+  // 가장 큰 글자와 가장 작은 창에서도 답하는 단추가 모두 창 안에 있다.
+  await page.evaluate(() => window.akra.settings.set({ fonts: { ui: 24, reading: 24 } }));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(800, 600));
+  await page.waitForFunction(() => innerWidth <= 800 && getComputedStyle(document.querySelector("[data-testid=approval-accept]")).fontSize === "23px");
+  const answers = await page.getByTestId("approval").locator(".approval-buttons").evaluate((row) => {
+    const area = row.closest(".approvals");
+    return { extra: area.scrollWidth - area.clientWidth, over: [...row.children].map((button) => Math.round(button.getBoundingClientRect().right - area.getBoundingClientRect().right)) };
+  });
+  check(`every answer button stays in the window (${JSON.stringify(answers)})`, answers.extra <= 0 && answers.over.length >= 3 && answers.over.every((over) => over <= 0));
+  await page.evaluate(() => window.akra.settings.set({ fonts: { ui: 13, reading: 15 } }));
 
   const composer = page.getByTestId("composer-input");
   await composer.fill("아직 작성 중");
@@ -53,5 +67,6 @@ try {
   for (const window of app.windows()) await window.close();
   await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);
   await gateway.close();
+  rmSync(userData, { recursive: true, force: true, maxRetries: 5 });
 }
 process.exit(failures.length === 0 ? 0 : 1);

@@ -71,7 +71,7 @@ Rust를 설치한 뒤 저장소 루트에서 아래 명령을 실행하세요. D
 cargo test --locked --lib kernel_simulation_replay_fixture_or_file
 ```
 
-실제 저장소 커널에 [미리 정해 둔 입력](../../src/composition/kernel_host/simulation/replay/fixtures/manual-turn-v1.json)을
+실제 저장소 커널에 [미리 정해 둔 입력](../../src/kernel/kernel_host/simulation/replay/fixtures/manual-turn-v1.json)을
 순서대로 넣습니다. 시계와 작업자는 모의 환경을 사용합니다. 수동 요청이 끝난 뒤 자동 후속 작업이
 멈추면 테스트 1개가 통과합니다. 모델을 호출하지 않습니다. [재생 가이드](../validation/kernel-scenario-replay.md)
 

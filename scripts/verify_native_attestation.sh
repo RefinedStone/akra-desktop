@@ -47,12 +47,13 @@ if ! version_output=$(gh --version 2>/dev/null) || ! [[ "${version_output}" =~ $
   exit 1
 fi
 
+# Bash 3.2 of macOS treats an empty array as unset under `set -u`.
 for file in "${files[@]}"; do
   gh attestation verify "${file}" \
     --repo "${repo}" \
     --signer-workflow "${workflow}" \
     --source-ref "refs/tags/${tag}" \
     --source-digest "${commit}" \
-    --deny-self-hosted-runners "${predicate_flags[@]}"
+    --deny-self-hosted-runners ${predicate_flags[@]+"${predicate_flags[@]}"}
 done
 echo "verified ${description} for ${#files[@]} file(s)"

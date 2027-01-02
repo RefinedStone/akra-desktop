@@ -42,7 +42,7 @@ Rust unwind panic은 job 실패로 수습하며 다른 정상 호출은 계속�
 ```text
 cargo test --locked --lib extension --no-fail-fast
 cargo test --locked --lib adapter::inbound::kernel_protocol::tests::
-cargo test --locked --lib composition::kernel_host::simulation
+cargo test --locked --lib kernel::kernel_host::simulation
 node scripts/generate-kernel-skill.mjs --check
 node desktop/scripts/generate-kernel-protocol.mjs --check
 powershell -NoProfile -File scripts/check_native_pr.ps1 -Mode Full

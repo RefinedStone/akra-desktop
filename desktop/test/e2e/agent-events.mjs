@@ -1,6 +1,7 @@
 // 화면 시험 (plan 36 AU7, #3170): 모델이 ui_wait 로 사용자의 화면 동작을 받는다. 시험이 MCP frame 을 직접 보낸다:
 // 실제 broker(AKRA_GATEWAY_BIN) → Desktop main → 숨긴 창의 renderer. 턴은 가짜 Gateway 의 알림으로 시작하고 끝낸다.
 // 사건은 그 턴이 도는 동안만 모이고, 턴을 시작하지 않는다. 실제 codex 와 모델 턴은 쓰지 않는다.
+import { newTask } from "./fixtures/taskEditor.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -121,7 +122,7 @@ try {
 
   await page.waitForFunction(() => document.querySelector('[data-testid="kernel-edit-tasks"]')?.disabled === false, null, { timeout: 15_000 });
   await page.getByTestId("kernel-edit-tasks").click();
-  await page.getByTestId("task-editor").waitFor();
+  await newTask(page);
   await page.waitForTimeout(500);
   cursor = (await wait({ timeout_ms: 0 })).read.cursor;
 

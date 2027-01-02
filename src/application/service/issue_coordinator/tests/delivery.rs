@@ -53,7 +53,7 @@ pub(super) fn answer(h: &Harness, option: &str) {
             None,
             &StoredCommandContext {
                 human_confirmation: Some(
-                    VerifiedHumanConfirmation::from_verified(
+                    VerifiedHumanConfirmation::verified_in_test(
                         preview.target,
                         format!("desktop-confirmation:{}", "e".repeat(32)),
                     )

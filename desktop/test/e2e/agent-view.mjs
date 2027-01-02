@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 import * as fake from "../fake-gateway/fakeGateway.ts";
 import { isolatedGitEnvironment } from "./fixtures/isolatedGit.ts";
+import { acceptConfirms } from "./fixtures/confirm.mjs";
 
 const root = await mkdtemp(join(tmpdir(), "akra-agent-view-"));
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -73,7 +74,7 @@ try {
     const open = (name) => page.getByTestId("thread-entry").filter({ hasText: name }).click();
     const latest = page.locator(`[data-testid="agent-view"][data-view-id="${newId}"]`);
     // Open the remote copy first, without ever opening a local thread. Both hosts reuse the same IDs.
-    page.once("dialog", (dialog) => void dialog.accept());
+    await acceptConfirms(page);
     await page.getByRole("button", { name: "검색과 명령" }).click();
     await page.getByTestId("palette").getByText("Dots 켜기 / 끄기").click();
     await page.getByTestId("remote-thread-entry").filter({ hasText: "View A" }).click({ timeout: 15_000 });
@@ -86,6 +87,14 @@ try {
     assert.equal(stored[0].threadId, threadA);
     assert.equal(stored[0].sourceHost, "cloud");
     await open("View B");
+    // 대화를 바꾸면 입력창을 새로 만든다. 앞 대화의 것이 남으면 안 된다. View B 는 기록을 읽지 못해 압축할 것이 없다.
+    for (const [name, compaction] of [["View A", 1], ["View B", 0]]) {
+      await open(name);
+      await page.waitForFunction((count) => document.querySelector('[data-testid="composer-input"]')
+        && document.querySelectorAll('[data-testid="thread-compaction"]').length === count, compaction);
+      await page.waitForTimeout(300);
+      assert.deepEqual([await page.getByTestId("thread-compaction").count(), await page.getByTestId("composer-input").count()], [compaction, 1], `one composer in ${name}`);
+    }
     await latest.waitFor({ state: "detached", timeout: 10_000 });
     await page.getByTestId("remote-thread-entry").filter({ hasText: "View A" }).click();
     await latest.getByTestId("agent-view-save").filter({ hasText: "패널에 저장함" }).click({ timeout: 10_000 });
@@ -119,8 +128,14 @@ try {
     await page.getByTestId("right-panel").waitFor({ timeout: 5_000 });
     assert.equal(starts.length, 0, "an open action sends nothing");
 
+    // 다른 창이 같은 답을 잡고 있으면 보내지 않고 까닭을 보인다. 놓은 뒤에 다시 누르면 그 오류는 사라진다.
+    const claim = await page.evaluate(([thread, id]) => window.akra.agentUi.claimReply(thread, { kind: "view", id }), [threadA, newId]);
+    await reply.click();
+    await latest.getByRole("alert").filter({ hasText: "다른 창" }).waitFor({ timeout: 10_000 });
+    await page.evaluate((token) => window.akra.agentUi.finishReply(token, false), claim);
     await reply.click();
     await latest.getByTestId("agent-view-answered").waitFor({ timeout: 10_000 });
+    assert.equal(await latest.getByRole("alert").count(), 0, "a sent reply clears the error of the try before it");
     assert.equal(await reply.isDisabled(), true, "the answered view cannot send again");
     assert.equal(await otherReply.isDisabled(), true, "every actions part of the view shares one answer");
     await otherReply.click({ force: true }).catch(() => undefined);
@@ -150,6 +165,10 @@ try {
     await remote.getByTestId("saved-view-remove").click();
     await remote.waitFor({ state: "detached", timeout: 5_000 });
     assert.equal(await saved.count(), 1);
+    await page.getByTestId("toast-action").click();
+    await remote.waitFor({ timeout: 5_000 });
+    await remote.getByTestId("saved-view-remove").click();
+    await remote.waitFor({ state: "detached", timeout: 5_000 });
     assert.equal(await saved.getAttribute("data-view-id"), newId);
     assert.equal(await saved.locator("table tbody tr").count(), 2);
     assert.equal(await saved.locator("#raw-html, b, script, img").count(), 0);

@@ -1,10 +1,13 @@
 //! Real local listener and shutdown path, private fake Codex process with no live turns.
 use super::super::{
-    GatewayListener, IdleClock, acquire_instance_lock, finish_gateway, serve,
+    GatewayListener, IdleClock, acquire_instance_lock, finish_gateway, lifecycle::no_work, serve,
     session::GatewayServices,
 };
 use super::*;
 use crate::adapter::outbound::app_server::thread_transcript::confirmed_idle;
+use crate::application::port::inbound::goal_host_port::{
+    GoalHostPort, GoalRequest, GoalRequestError,
+};
 use crate::composition::production::acquire_repository_kernel_lock;
 use crate::composition::repository_kernel::{KERNEL_IDLE_UNLOAD_AFTER, RepositoryKernelRegistry};
 use crate::gateway_endpoint::{STOP_PATH, STOP_REQUEST};
@@ -12,9 +15,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
 
-struct LocalProcess {
+pub(super) struct LocalProcess {
     echo: Arc<EchoUpstream>,
-    status: Arc<Mutex<Value>>,
+    pub(super) status: Arc<Mutex<Value>>,
     probes: Arc<AtomicUsize>,
     stopped: AtomicBool,
 }
@@ -71,7 +74,7 @@ impl GatewayUpstreamPort for LocalProcess {
     }
 }
 
-fn local_process() -> Arc<LocalProcess> {
+pub(super) fn local_process() -> Arc<LocalProcess> {
     Arc::new(LocalProcess {
         echo: EchoUpstream::new(true),
         status: Arc::new(Mutex::new(json!({"type":"active","activeFlags":[]}))),
@@ -80,7 +83,7 @@ fn local_process() -> Arc<LocalProcess> {
     })
 }
 
-async fn connect(
+pub(super) async fn connect(
     endpoint: &str,
     path: &str,
 ) -> WebSocketStream<crate::private_ipc::PrivateIpcClientConnection> {
@@ -96,7 +99,7 @@ async fn connect(
         .0
 }
 
-async fn stop(endpoint: &str) -> bool {
+pub(super) async fn stop(endpoint: &str) -> bool {
     let mut socket = connect(endpoint, STOP_PATH).await;
     socket.send(Message::text(STOP_REQUEST)).await.unwrap();
     let frame = socket.next().await.unwrap().unwrap();
@@ -154,7 +157,8 @@ async fn last_relay_disconnect_does_not_kill_active_or_approval_waiting_local_pr
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }
-        *process.status.lock().unwrap() = json!({"type":"idle"});
+        // The last turn failed, so nothing runs.
+        *process.status.lock().unwrap() = json!({"type":"systemError"});
         while !stop(&endpoint).await {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -163,6 +167,54 @@ async fn last_relay_disconnect_does_not_kill_active_or_approval_waiting_local_pr
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn a_client_that_sends_no_websocket_request_does_not_hold_a_session() {
+    let (_silent_client, server) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
+    let accepted = tokio::time::timeout(
+        TEST_TIMEOUT,
+        super::super::session::accept_client(server, Duration::from_millis(20)),
+    )
+    .await
+    .expect("the handshake must have a time limit");
+    let error = accepted.expect_err("a silent client is not a session");
+    assert!(error.to_string().contains("timed out"), "{error:#}");
+}
+
+struct GoalsBetweenTurns(AtomicBool);
+
+impl GoalHostPort for GoalsBetweenTurns {
+    fn request(
+        self: Arc<Self>,
+        _: GoalRequest,
+    ) -> futures_util::future::BoxFuture<'static, Result<Value, GoalRequestError>> {
+        panic!("the idle check only reads")
+    }
+    fn changes(&self) -> futures_util::stream::BoxStream<'static, ()> {
+        Box::pin(futures_util::stream::empty())
+    }
+
+    fn has_pending_work(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+// The ChatGPT host reports only its running turns. A goal between two turns has none (#3927).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_goal_that_waits_for_its_next_turn_keeps_the_gateway() {
+    let process = local_process();
+    *process.status.lock().unwrap() = json!({"type":"idle"});
+    let hosts = GatewayHosts::new(process, vec![]);
+    let goals = Arc::new(GoalsBetweenTurns(AtomicBool::new(true)));
+    let services = GatewayServices {
+        goals: Some(("chatgpt-poc".into(), goals.clone())),
+        ..Default::default()
+    };
+    let kernels = Arc::default();
+    assert!(!no_work(&hosts, &kernels, &services).await);
+    goals.0.store(false, Ordering::SeqCst);
+    assert!(no_work(&hosts, &kernels, &services).await);
 }
 
 // Acknowledge a virtual tick only when the listener has completed the sweep and
@@ -220,6 +272,8 @@ async fn verify_idle_teardown() {
     let workspace = repository.workspace();
     let profile = format!("{:064x}", rand::random::<u128>());
     let lock = acquire_instance_lock(&folder.path).unwrap();
+    // A child that forks while the gateway stops keeps this open file until it runs exec.
+    let _forked = lock.try_clone().unwrap();
     let listener = GatewayListener::bind(&folder.path, &profile).unwrap();
     let kernels = Arc::new(RepositoryKernelRegistry::default());
     let (client, _) = kernels.attach(&workspace).unwrap();

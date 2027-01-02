@@ -5,7 +5,7 @@ use std::io::{IsTerminal, Read, Write};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
-use crate::adapter::goal_protocol::Request;
+use crate::application::port::goal_protocol::Request;
 
 pub(super) fn run(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
     let request = parse(args, &mut std::io::stdin().lock());
@@ -153,6 +153,7 @@ fn control(p: Value) -> Result<Request> {
                 "backendId",
                 "auto",
                 "coordinate",
+                "verified",
                 "project",
             ],
         )?;
@@ -164,7 +165,7 @@ fn control(p: Value) -> Result<Request> {
             p.get("backendId").is_none_or(|id| id == "chatgpt-poc"),
             "expected chatgpt-poc"
         );
-        for flag in ["auto", "coordinate"] {
+        for flag in ["auto", "coordinate", "verified"] {
             ensure!(
                 p.get(flag).is_none_or(Value::is_boolean),
                 "expected boolean {flag}"
@@ -220,6 +221,13 @@ fn control(p: Value) -> Result<Request> {
     } else if action == "rework" && p["confirmed"] == true {
         fields.push("confirmed");
     }
+    if action == "confirm" && p.get("unavailableConfirmed").is_some() {
+        ensure!(
+            p["unavailableConfirmed"].is_boolean(),
+            "expected boolean unavailableConfirmed"
+        );
+        fields.push("unavailableConfirmed");
+    }
     allow(&p, &fields)?;
     Ok(Request::Control(p))
 }
@@ -265,6 +273,27 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn unavailable_file_attestation_requires_the_confirm_action_and_a_boolean() {
+        let parse_stdin = |p: &Value| {
+            parse(
+                &["control".into(), "-".into()],
+                &mut p.to_string().as_bytes(),
+            )
+        };
+        let mut p = json!({"action":"confirm","id":"g","revision":7,
+            "requestKey":"cli-unavailable-01","confirmed":true,"unavailableConfirmed":true});
+        assert!(parse_stdin(&p).is_ok());
+        p["unavailableConfirmed"] = json!("true");
+        assert!(parse_stdin(&p).is_err());
+        p["unavailableConfirmed"] = json!(true);
+        p["confirmed"] = json!(false);
+        assert!(parse_stdin(&p).is_err());
+        p["confirmed"] = json!(true);
+        p["action"] = json!("confirmProcesses");
+        assert!(parse_stdin(&p).is_err());
+    }
+
+    #[test]
     fn status_accepts_only_one_exact_goal_id_and_never_supplies_a_write_key() {
         let spec: Value = serde_json::from_str(super::super::SPEC).unwrap();
         assert!(
@@ -305,7 +334,10 @@ mod tests {
     fn advertised_controls_reach_only_the_named_goal_and_require_their_keys() {
         let spec: Value = serde_json::from_str(super::super::SPEC).unwrap();
         let goals = &spec["conversation_cli"]["goals"];
-        assert_eq!(goals["version"], crate::adapter::goal_protocol::VERSION);
+        assert_eq!(
+            goals["version"],
+            crate::application::port::goal_protocol::VERSION
+        );
         let parse_stdin = |p: &Value| {
             parse(
                 &["control".into(), "-".into()],
@@ -343,7 +375,14 @@ mod tests {
             p["requestKey"] = Value::Null;
             assert!(parse_stdin(&p).is_err(), "{action}");
         }
-        for extra in ["threadId", "caller", "advice", "approved", "confirmed"] {
+        for extra in [
+            "threadId",
+            "caller",
+            "advice",
+            "approved",
+            "confirmed",
+            "unavailableConfirmed",
+        ] {
             let mut p =
                 json!({"action":"resume","id":"g","revision":7,"requestKey":"cli-goal-change-01"});
             p[extra] = json!("forged");

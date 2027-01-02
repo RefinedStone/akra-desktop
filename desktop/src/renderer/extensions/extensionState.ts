@@ -1,3 +1,5 @@
+import { t } from "../../shared/i18n";
+
 export interface ExtensionManifest {
   id: string;
   version: number;
@@ -21,15 +23,15 @@ export interface ExtensionChange {
   job_id?: string;
 }
 export function readCatalog(value: unknown): ExtensionManifest[] {
-  if (!Array.isArray(value)) throw new Error("Gateway의 확장 목록을 읽을 수 없습니다.");
+  if (!Array.isArray(value)) throw new Error(t("extensions.listUnreadable"));
   return value.map(item => {
-    if (!item || typeof item.id !== "string" || typeof item.enabled !== "boolean" || !Number.isInteger(item.version)) throw new Error("확장 목록의 형식이 맞지 않습니다.");
+    if (!item || typeof item.id !== "string" || typeof item.enabled !== "boolean" || !Number.isInteger(item.version)) throw new Error(t("extensions.listFormat"));
     if ((item.scope !== undefined && item.scope !== "repository" && item.scope !== "local_user")
       || item.version < 1
       || (item.revision !== undefined && (!Number.isSafeInteger(item.revision) || item.revision < 0))
       || (item.lifecycle !== undefined && !["enabled", "disabled", "disabling", "error"].includes(item.lifecycle))
       || (item.generation !== undefined && typeof item.generation !== "string" && !(Number.isSafeInteger(item.generation) && item.generation >= 0))) {
-      throw new Error("확장 범위와 상태 형식이 맞지 않습니다.");
+      throw new Error(t("extensions.scopeFormat"));
     }
     return {
       ...item,

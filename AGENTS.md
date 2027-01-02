@@ -36,8 +36,10 @@ Skills live in `.agents/skills/`; `.claude/skills/` links to them. Open a skill 
 
 - Dependency direction is `adapter/inbound -> core or application -> domain`; `tests/architecture_boundaries.rs`
   enforces it. Define ports only for real outbound boundaries and keep mapping in adapters.
+- What the user wants across repositories belongs to the Gateway ledger; running and checking it inside one
+  repository belongs to that kernel ([plan 65](docs/plan/65-borrowed-context.md) §4.1; proposed, only the contract exists).
 - Behavior goes into the kernel and application services. Kernel and core changes move the existing kernel one
-  property at a time (plan 19) and keep the kernel simulation test (`src/composition/kernel_host/simulation.rs`) green.
+  property at a time (plan 19) and keep the kernel simulation test (`src/kernel/kernel_host/simulation.rs`) green.
 - Write explicit, Kotlin-readable Rust with small functions and consistent
   `Service` / `Port` / `Adapter` / `Request` / `Response` / `State` names.
 - Unit tests live beside modules; integration and architecture gates live under `tests/`.

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
@@ -9,6 +10,36 @@ const job = (text, name) => text.match(new RegExp('^  ' + name + ':\\n([\\s\\S]*
 const pr = workflow('dev-pr-checks');
 const after = workflow('dev-after-merge');
 const full = workflow('native-pr-checks');
+
+test('the Node surface gate and CI Scope run every script test', () => {
+  const surfaces = readFileSync(new URL('./check_node_surfaces.sh', import.meta.url), 'utf8');
+  const globs = [...surfaces.matchAll(/^\s*(?:python3 -I -B )?(scripts\/\S+\.test\.(?:mjs|py))/gm)]
+    .map(([, glob]) => new RegExp('^' + glob.replaceAll('.', '\\.').replaceAll('*', '[^/]*') + '$'));
+  const tests = execFileSync('git', ['ls-files', 'scripts/*.test.*'], { cwd: new URL('..', import.meta.url), encoding: 'utf8' })
+    .trim().split('\n');
+  assert.ok(tests.length > 40);
+  assert.deepEqual(tests.filter(file => !globs.some(glob => glob.test(file))), []);
+  assert.match(job(full, 'scope'), /run: node --test scripts\/\*\.test\.mjs\n/);
+  for (const command of ['"${blog_python}" -I -B tests/test_tech_blog.py', '"${blog_python}" -I -B tests/test_tech_blog_studio.py',
+    'npm --prefix desktop test', 'npm --prefix desktop/packaging test']) assert.ok(surfaces.includes(`\n${command}\n`), command);
+  // Without this install the image tests of the tech blog skip in CI, and the gate still passes.
+  assert.match(surfaces, /if \[\[ -n "\$\{CI:-\}" \]\]; then[\s\S]*?--require-hashes --requirement scripts\/ci-python-requirements\.txt\nfi\n/);
+  const desktop = JSON.parse(readFileSync(new URL('../desktop/package.json', import.meta.url), 'utf8'));
+  assert.match(desktop.scripts.posttest, /"scripts\/\*\.test\.mjs"/);
+});
+
+test('jobs that run the script tests install the pinned Rust toolchain first', () => {
+  const installed = 'uses: dtolnay/rust-toolchain@';
+  for (const [lane, tests] of [
+    [job(full, 'scope'), 'run: node --test scripts/*.test.mjs'],
+    [job(full, 'node_surfaces'), 'bash scripts/check_node_surfaces.sh'],
+    [job(pr, 'node'), '--lane node'],
+    [job(after, 'node'), '--lane node'],
+  ]) {
+    assert.ok(lane.includes(installed) && lane.includes(tests), tests);
+    assert.ok(lane.indexOf(installed) < lane.indexOf(tests), tests);
+  }
+});
 
 test('small dev PR runs cancel only the same PR and always create the required gate', () => {
   assert.match(events(pr), /pull_request:/);
@@ -26,6 +57,18 @@ test('small dev PR runs cancel only the same PR and always create the required g
   assert.match(job(pr, 'gate'), /node policy\/scripts\/agent\/check-agent-docs\.mjs --root source\n/);
   assert.doesNotMatch(job(pr, 'gate'), /Check agent documents and skills\n\s+if:/);
   assert.doesNotMatch(header(pr), /contents: write|pull_request_target/);
+});
+
+test('a partial PR rerun reads the plan and each lane report from the attempt that made them', () => {
+  assert.match(job(pr, 'plan'), /plan_attempt: \$\{\{ github\.run_attempt \}\}/);
+  for (const name of ['rust', 'node', 'gate']) {
+    assert.match(job(pr, name), /name: ci-dev-plan-\$\{\{ github\.run_id \}\}-\$\{\{ needs\.plan\.outputs\.plan_attempt \}\}/, name);
+  }
+  for (const lane of ['rust', 'node']) {
+    assert.match(job(pr, lane), /\n      attempt: \$\{\{ github\.run_attempt \}\}/);
+    assert.ok(job(pr, 'gate').includes(`name: ci-dev-result-${lane}-\${{ github.run_id }}-\${{ needs.${lane}.outputs.attempt }}`));
+  }
+  assert.match(job(pr, 'gate'), /PLAN_ATTEMPT: \$\{\{ needs\.plan\.outputs\.plan_attempt \}\}/);
 });
 
 test('after-merge cancellation groups the branch rather than commit or run', () => {

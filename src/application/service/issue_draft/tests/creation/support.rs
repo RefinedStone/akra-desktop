@@ -1,14 +1,7 @@
 //! Real facade orchestration with the existing policy/template fixture and memory boundaries.
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
-
-use anyhow::{Result, bail};
-
-use super::super::{
-    FakeJournal, FakeProjectFiles, FakeRemoteIssue, FakeVaultKeyStoreAdapter, IssueDraftService,
-    fixture as update_fixture,
-};
+use super::super::FakeJournal;
+use super::super::{FakeProjectFiles, FakeRemoteIssue, fixture as update_fixture};
+use crate::adapter::outbound::vault_key_store::FakeVaultKeyStoreAdapter;
 use crate::application::port::inbound::issue_draft_port::IssueCreationTarget;
 use crate::application::port::outbound::evidence_vault_port::{
     EvidenceVaultStorePort, VaultCreationLoadRequest, VaultCreationRecordScope,
@@ -31,6 +24,7 @@ use crate::application::port::outbound::issue_update_port::{
 };
 use crate::application::service::evidence_vault_unlock::EvidenceVaultUnlockService;
 use crate::application::service::issue_creation::IssueCreationService;
+use crate::application::service::issue_draft::IssueDraftService;
 use crate::application::service::issue_policy::IssuePolicyService;
 use crate::application::service::issue_publish_journal::IssueJournaledPublishService;
 use crate::application::service::issue_template::IssueTemplateService;
@@ -39,6 +33,10 @@ use crate::domain::issue_creation::{
     IssueRepositoryReference,
 };
 use crate::domain::issue_work::{IssueLocator, IssueProvider, IssueReference};
+use anyhow::{Result, bail};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 pub(super) fn target() -> IssueCreationTarget {
     let existing = super::super::target();

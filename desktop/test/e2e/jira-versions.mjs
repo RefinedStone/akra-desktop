@@ -1,3 +1,4 @@
+import { closeApp } from "./fixtures/closeApp.mjs";
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import {answerIssue, issue as draftFixture} from "./fixtures/issue-draft-service.mjs";
@@ -33,6 +34,7 @@ const resource = {
 const changed = { [threadId]: [] };
 const profileId = "a".repeat(64);
 const requests = [], events = new EventEmitter();
+let twoIssues = false, heldTarget, heldSummary;
 let state = { profileId, provider: "jira", revision: 0, status: "disconnected", activeConnection: null, operation: null,
   capabilities: { nativeInput: true, legacyImport: true, keyring: true } };
 let gateway;
@@ -56,13 +58,16 @@ gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_
       return { result: structuredClone(state.operation) };
     }
     if (method === "akra/providers/jira/draftTarget") {
-      assert.equal(params.key,"ABC-123"); assert.deepEqual(params.connection, state.activeConnection.reference);
-      return {result:{connection:params.connection,cloudId:"11111111-2222-3333-4444-555555555555",projectId:"10001",issueId:"10002"}};
+      assert.ok(["ABC-123","ABC-124"].includes(params.key)); assert.deepEqual(params.connection, state.activeConnection.reference);
+      const result = {connection:params.connection,cloudId:"11111111-2222-3333-4444-555555555555",projectId:"10001",issueId:params.key==="ABC-123"?"10002":"10003"};
+      if (twoIssues && params.key==="ABC-123") return new Promise(resolve => { heldTarget = () => resolve({result}); });
+      return {result};
     }
-    if (method === "akra/providers/jira/summary") return { result: { siteUrl: "https://sample.atlassian.net", issues: [{
-      key: "ABC-123", summary: "Fixture Jira issue", url: resource.url, status: "In Progress", statusCategory: "indeterminate",
-      issueType: "Task", priority: null, updatedAt: "2026-11-17T00:00:00Z",
-    }] } };
+    if (method === "akra/providers/jira/summary") return Promise.resolve(heldSummary).then(() => ({ result: { siteUrl: "https://sample.atlassian.net",
+      issues: (twoIssues ? ["ABC-123", "ABC-124"] : ["ABC-123"]).map(key => ({
+        key, summary: "Fixture Jira issue", url: "https://sample.atlassian.net/browse/" + key, status: "In Progress", statusCategory: "indeterminate",
+        issueType: "Task", priority: null, updatedAt: "2026-11-17T00:00:00Z",
+      })) } }));
     if (method === "akra/providers/jira/issuePrompt") return { result: { text: "ABC-123\n" + resource.url + "\nSynthetic draft only." } };
     return { error: { code: -32601, message: "fixture unsupported" } };
   },
@@ -82,7 +87,10 @@ try {
       return original(input, init);
     };
     for (const [channel, handler] of [
-      ["akra:provider-legacy-status", async () => ({ kind: "absent" })],
+      ["akra:provider-legacy-status", async () => {
+        if (globalThis.jiraOwnerFixture.legacyFails) throw new Error("synthetic legacy read failure");
+        return { kind: "absent" };
+      }],
       ["akra:provider-migrate-legacy", async () => ({ kind: "held", reason: "notFound" })],
       ["akra:provider-prepare-disconnect", async () => ({ kind: "prepared" })],
       ["akra:provider-cleanup-legacy", async request => ({ kind: "committed", operationId: request.operationId, cleanupPending: false })],
@@ -123,19 +131,72 @@ try {
   await page.getByTestId("jira-connect-submit").click();
   await connectedRefresh;
   await page.getByTestId("jira-issue").waitFor();
-  await page.getByRole("button",{name:"마스킹 초안 열기"}).click();
+  // 버튼이 가장 많은 머리이다. 확대해도 버튼이 패널 밖으로 나가거나 서로 덮지 않는다.
+  await page.evaluate(() => { for (let step = 0; step < 5; step += 1) window.akra.zoom.step("panel:work", "in"); });
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('[data-testid="jira-panel"]'), edge = panel.getBoundingClientRect().right;
+    const boxes = [...panel.querySelectorAll(".work-header button")].map((button) => button.getBoundingClientRect());
+    return panel.currentCSSZoom === 2 && boxes.length === 3 && boxes.every((a, at) => a.right <= edge + 1
+      && boxes.slice(at + 1).every((b) => a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1));
+  }, undefined, { timeout: 10_000 });
+  await page.evaluate(() => window.akra.zoom.step("panel:work", "reset"));
+  await page.waitForFunction(() => document.querySelector('[data-testid="jira-panel"]').currentCSSZoom === 1);
+  await page.getByRole("button",{name:"수정",exact:true}).click();
   const draft = page.getByTestId("issue-draft-panel");
   await draft.getByTestId("issue-draft-body").fill("## Steps\nfixture repro\n## Impact\nfixture only");
   const published = draft.getByTestId("issue-draft-publish");
-  assert.equal(await published.isDisabled(),true);
-  await draft.getByTestId("issue-draft-approve").check(); await published.click();
+  assert.equal(await published.count(),0);
+  await draft.getByTestId("issue-draft-next").click(); await published.click();
   await draft.getByTestId("issue-draft-recheck").click();
   const submissions=draftFixture.requests.filter(r=>r.method==="akra/issue/publish");
   assert.equal(submissions.length,1); assert.equal(submissions[0].params.target.jira.issueId,"10002");
   assert.deepEqual(submissions[0].params.target.jira.connection,state.activeConnection.reference);
   assert.ok(draftFixture.requests.some(r=>r.method==="akra/issue/recheck"));
+  await draft.getByTestId("issue-draft-done").waitFor();
+  let readSummary;
+  heldSummary = new Promise(resolve => { readSummary = resolve; });
   await draft.getByTestId("issue-draft-close").click();
+  await draft.waitFor({state:"detached"});
+  await page.getByTestId("jira-refresh").filter({ hasText: "읽는 중…" }).waitFor();
+  await page.getByTestId("jira-issue").waitFor({ timeout: 5_000 });
+  readSummary(); heldSummary = undefined;
+  await page.getByTestId("jira-refresh").filter({ hasText: "새로 고침" }).waitFor();
+  console.log("PASS closing the draft shows the last list while it is read again");
   console.log("PASS selected Jira work item opened a revision-bound draft and reread an unknown outcome with no retry");
+
+  // 먼저 누른 이슈의 답이 늦게 와도, 나중에 누른 이슈에서 쓰던 글을 바꾸지 않는다.
+  twoIssues = true;
+  await page.getByTestId("jira-refresh").click();
+  await page.getByTestId("jira-issue").nth(1).waitFor();
+  const openDraft = page.getByRole("button",{name:"수정",exact:true});
+  await openDraft.nth(0).click();
+  await openDraft.nth(1).click();
+  await draft.getByRole("heading",{name:"이슈 고치기 ABC-124"}).waitFor();
+  await draft.getByTestId("issue-draft-title").fill("Typed for ABC-124");
+  await page.evaluate(() => { window.lateTarget = new Promise(done => window.akra.onMessage(text => {
+    if (text.includes('"issueId":"10002"')) setTimeout(done, 200);
+  })); });
+  heldTarget();
+  await page.evaluate(() => window.lateTarget);
+  assert.equal(await draft.getByRole("heading",{name:"이슈 고치기 ABC-124"}).count(), 1, "a late answer does not replace the open editor");
+  assert.equal(await draft.getByTestId("issue-draft-title").inputValue(), "Typed for ABC-124");
+  await draft.getByTestId("issue-draft-close").click();
+  await page.getByTestId("confirm").getByRole("button",{name:"닫기"}).click();
+  await draft.waitFor({state:"detached"});
+  console.log("PASS a late Jira draft target does not replace the editor that opened after it");
+
+  // 연결은 바뀌었고 그 뒤의 읽기만 실패했다. 폼은 닫히고 오류는 남는다.
+  await app.evaluate(() => { globalThis.jiraOwnerFixture.legacyFails = true; });
+  await page.getByRole("button",{name:"연결 변경"}).click();
+  await page.getByTestId("jira-site").fill("https://sample.atlassian.net");
+  await page.getByTestId("jira-email").fill("fixture@example.test");
+  await page.getByTestId("jira-connect-submit").click();
+  await page.getByTestId("jira-error").waitFor();
+  await page.getByTestId("jira-connect").waitFor({state:"detached"});
+  await app.evaluate(() => { globalThis.jiraOwnerFixture.legacyFails = false; });
+  gateway.sendProviderChange({ provider: "jira", profileId, revision: state.revision });
+  await page.getByTestId("jira-error").waitFor({state:"detached"});
+  console.log("PASS a changed Jira connection closes its form when only the read after it failed");
   assert.equal(gateway.receivedMethods.some(method => method.startsWith("akra/resourceVersion/")), false);
   assert.equal(await app.evaluate(() => globalThis.jiraOwnerFixture.httpCalls), 0);
   assert.equal(await page.evaluate(() => typeof window.akra.jira), "undefined");
@@ -160,7 +221,5 @@ try {
   assert.equal(JSON.stringify(await app.evaluate(() => globalThis.jiraOwnerFixture.ipc)).includes("token"), false);
   console.log("PASS Gateway-owned Jira account/context, no reverse Desktop version provider, changed/mark-read, secret-free UI/IPC and no model turns");
 } finally {
-  const exited = once(app.process(), "close", { signal: AbortSignal.timeout(15_000) });
-  for (const window of app.windows()) await window.close();
-  await exited; await gateway.close(); await rm(userData, { recursive: true, force: true });
+  await closeApp(app); await gateway.close(); await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
 }

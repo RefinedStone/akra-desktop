@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import type { GitDiffSide } from "../../shared/gitDiffContext";
+import { t } from "../../shared/i18n";
 import type { TurnDiffFileSource } from "./diff";
 import { captureTurnDiff, readTurnDiffContext, type TurnCaptureResult, type TurnContextResult, type TurnDiffCaptureSource, type TurnDiffScope } from "./turnDiffSnapshot";
+
+const REASON: Record<Extract<TurnCaptureResult | TurnContextResult, { status: "unavailable" }>["reason"], string> = {
+  size_limit: t("conversation.sourceTooLarge"), binary: t("conversation.contextBinary"), invalid_patch: t("conversation.sourceInvalid"),
+  context_not_provided: t("conversation.sourceMissing"), range_limit: t("conversation.sourceRange"), snapshot_mismatch: t("conversation.sourceChanged"),
+};
 
 export function TurnDiffContext({ source, scope }: { readonly source: TurnDiffFileSource; readonly scope: TurnDiffScope }) {
   const { origin, input: { kind, text }, file: { path, movePath } } = source;
@@ -42,27 +48,27 @@ export function TurnDiffContext({ source, scope }: { readonly source: TurnDiffFi
     }));
   };
   return <section className="diff-hint" data-testid="turn-source">
-    <p>턴 제공 원문 · {scope.turnId}</p>
+    <p>{t("conversation.sourceHint")}</p>
     {capture?.status === "captured" && <>
-      <details><summary>출처 · snapshot</summary><code data-testid="turn-source-id">{capture.snapshot.snapshotId}</code></details>
+      <details><summary>{t("conversation.sourceId")}</summary><code data-testid="turn-source-id">{capture.snapshot.snapshotId}</code></details>
       <p>{capture.snapshot.old.status === "complete" && capture.snapshot.new.status === "complete"
-        ? "제공된 파일 원문" : "부분 patch · 제공되지 않은 앞뒤 문맥은 unavailable"}</p>
+        ? t("conversation.sourceWhole") : t("conversation.sourcePart")}</p>
       <div className="review-toolbar" style={{ flexWrap: "wrap" }}>
-        <label>면 <select aria-label="턴 원문 면" value={side} onChange={event => {
+        <label>{t("conversation.side")} <select aria-label={t("conversation.sourceSide")} value={side} onChange={event => {
           const value = event.target.value;
           if (value === "old" || value === "new") { setSide(value); setResult(null); }
-        }}><option value="old">이전</option><option value="new">이후</option></select></label>
-        <label>시작 <input aria-label="턴 원문 시작 행" type="number" min={1} value={start} style={{ width: 70 }}
+        }}><option value="old">{t("conversation.old")}</option><option value="new">{t("conversation.new")}</option></select></label>
+        <label>{t("conversation.firstLineShort")} <input aria-label={t("conversation.sourceFirst")} type="number" min={1} value={start} style={{ width: 70 }}
           onChange={event => { setStart(Number.isFinite(event.target.valueAsNumber) ? event.target.valueAsNumber : ""); setResult(null); }} /></label>
-        <label>끝 <input aria-label="턴 원문 끝 행" type="number" min={1} value={end} style={{ width: 70 }}
+        <label>{t("conversation.lastLine")} <input aria-label={t("conversation.sourceLast")} type="number" min={1} value={end} style={{ width: 70 }}
           onChange={event => { setEnd(Number.isFinite(event.target.valueAsNumber) ? event.target.valueAsNumber : ""); setResult(null); }} /></label>
-        <button type="button" className="button" disabled={!valid} onClick={read}>턴 원문 범위 읽기</button>
+        <button type="button" className="button" disabled={!valid} onClick={read}>{t("conversation.readLines")}</button>
       </div>
       {result?.status === "available" && <pre data-testid="turn-source-excerpt" style={{ overflow: "auto", maxHeight: 300 }}>{result.text}</pre>}
-      {result?.status === "unavailable" && <p role="status">unavailable: {result.reason} · 현재 HEAD/파일로 채우지 않습니다.</p>}
+      {result?.status === "unavailable" && <p role="status">{t("conversation.sourceFailed", { reason: REASON[result.reason] })}</p>}
     </>}
-    {capture?.status === "unavailable" && <p role="status">unavailable: {capture.reason}</p>}
-    {error && <p role="alert">원문 snapshot을 만들 수 없습니다: {error}</p>}
-    {capture === null && error === null && <p role="status">턴 원문을 고정하는 중…</p>}
+    {capture?.status === "unavailable" && <p role="status">{t("conversation.sourceFailed", { reason: REASON[capture.reason] })}</p>}
+    {error && <p role="alert">{t("conversation.recordFailed", { reason: error })}</p>}
+    {capture === null && error === null && <p role="status">{t("common.loading")}</p>}
   </section>;
 }

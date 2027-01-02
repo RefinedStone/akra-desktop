@@ -40,9 +40,9 @@ function fixture(options: {
       if (kind === undefined) throw Object.assign(new Error("missing fixture entry"), { code: "ENOENT" });
       return metadata(kind);
     }),
-    getApplicationNameForProtocol: vi.fn((_protocol: string) => options.editor ?? "Visual Studio Code"),
-    openExternal: vi.fn(async (_url: string) => {
+    openEditor: vi.fn(async (_path: string, _exists: boolean) => {
       if (options.editorFails) throw new Error("editor failed");
+      return options.editor !== "";
     }),
     showItemInFolder: vi.fn((_path: string) => undefined),
   } satisfies IssueAutomationPolicyFileAccess;
@@ -57,8 +57,7 @@ describe("issue automation policy file opening", () => {
     const f = fixture();
     await openIssueAutomationPolicyFile(f.request, f.access);
     expect(f.access.lstat.mock.calls.map(([path]) => path)).toEqual([f.workspace, f.parent, f.target]);
-    expect(f.access.getApplicationNameForProtocol).toHaveBeenCalledWith("vscode://");
-    expect(f.access.openExternal).toHaveBeenCalledWith("vscode://file//work/repo/.akra/issue-automation.toml");
+    expect(f.access.openEditor).toHaveBeenCalledWith(f.target, true);
     expect(f.access.showItemInFolder).not.toHaveBeenCalled();
   });
 
@@ -73,7 +72,7 @@ describe("issue automation policy file opening", () => {
     f.entries.set(target, "file");
     await openIssueAutomationPolicyFile({ ...f.request, scope: "user", expectedPath: target }, f.access);
     expect(f.access.lstat).toHaveBeenCalledWith(target);
-    expect(f.access.openExternal).toHaveBeenCalledTimes(1);
+    expect(f.access.openEditor).toHaveBeenCalledTimes(1);
     expect(f.access.showItemInFolder).not.toHaveBeenCalled();
   });
 
@@ -93,21 +92,21 @@ describe("issue automation policy file opening", () => {
     const f = fixture({ platform, environment });
     await expect(openIssueAutomationPolicyFile({ ...f.request, scope: "user" }, f.access)).rejects.toThrow();
     expect(f.access.lstat).not.toHaveBeenCalled();
-    expect(f.access.openExternal).not.toHaveBeenCalled();
+    expect(f.access.openEditor).not.toHaveBeenCalled();
     expect(f.access.showItemInFolder).not.toHaveBeenCalled();
   });
 
   it("does not need a user-home fallback to open a project policy", async () => {
     const f = fixture({ environment: {} });
     await openIssueAutomationPolicyFile(f.request, f.access);
-    expect(f.access.openExternal).toHaveBeenCalledTimes(1);
+    expect(f.access.openEditor).toHaveBeenCalledTimes(1);
   });
 
   it("rejects a remote host before inspecting any local path", async () => {
     const f = fixture();
     await expect(openIssueAutomationPolicyFile({ ...f.request, host: { kind: "remote", id: "remote-example" } }, f.access)).rejects.toThrow("원격 호스트");
     expect(f.access.lstat).not.toHaveBeenCalled();
-    expect(f.access.openExternal).not.toHaveBeenCalled();
+    expect(f.access.openEditor).not.toHaveBeenCalled();
     expect(f.access.showItemInFolder).not.toHaveBeenCalled();
   });
 
@@ -124,7 +123,7 @@ describe("issue automation policy file opening", () => {
     const f = fixture();
     await expect(openIssueAutomationPolicyFile(input, f.access)).rejects.toThrow();
     expect(f.access.lstat).not.toHaveBeenCalled();
-    expect(f.access.openExternal).not.toHaveBeenCalled();
+    expect(f.access.openEditor).not.toHaveBeenCalled();
     expect(f.access.showItemInFolder).not.toHaveBeenCalled();
   });
 
@@ -143,7 +142,7 @@ describe("issue automation policy file opening", () => {
     const f = fixture();
     await expect(openIssueAutomationPolicyFile({ ...f.request, ...changed }, f.access)).rejects.toThrow();
     expect(f.access.lstat).not.toHaveBeenCalled();
-    expect(f.access.openExternal).not.toHaveBeenCalled();
+    expect(f.access.openEditor).not.toHaveBeenCalled();
   });
 
   it.each(["C:relative", "\\rooted-without-drive", "\\\\.\\pipe\\policy", "\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1"] as const)(
@@ -152,7 +151,7 @@ describe("issue automation policy file opening", () => {
       const f = fixture({ platform: "win32" });
       await expect(openIssueAutomationPolicyFile({ ...f.request, workspace }, f.access)).rejects.toThrow();
       expect(f.access.lstat).not.toHaveBeenCalled();
-      expect(f.access.openExternal).not.toHaveBeenCalled();
+      expect(f.access.openEditor).not.toHaveBeenCalled();
     },
   );
 
@@ -163,7 +162,7 @@ describe("issue automation policy file opening", () => {
       workspace: "\\\\?\\C:\\work\\repo",
       expectedPath: "\\\\?\\C:\\work\\repo\\.akra\\issue-automation.toml",
     }, f.access);
-    expect(f.access.openExternal).toHaveBeenCalledWith("vscode://file/C:/work/repo/.akra/issue-automation.toml");
+    expect(f.access.openEditor).toHaveBeenCalledWith("C:\\work\\repo\\.akra\\issue-automation.toml", true);
   });
 
   it("accepts a fully qualified Windows share with a dotted server name", async () => {
@@ -175,7 +174,7 @@ describe("issue automation policy file opening", () => {
     f.entries.set(parent, "directory");
     f.entries.set(target, "file");
     await openIssueAutomationPolicyFile({ ...f.request, workspace, expectedPath: target }, f.access);
-    expect(f.access.openExternal).toHaveBeenCalledWith("vscode://file///server.example/workspace/repo/.akra/issue-automation.toml");
+    expect(f.access.openEditor).toHaveBeenCalledWith(target, true);
   });
 
   it.each([
@@ -192,7 +191,7 @@ describe("issue automation policy file opening", () => {
     f.entries.set(part === "parent" ? f.parent : f.target, kind);
     await expect(openIssueAutomationPolicyFile(f.request, f.access)).rejects.toThrow();
     if (part === "parent") expect(f.access.lstat).not.toHaveBeenCalledWith(f.target);
-    expect(f.access.openExternal).not.toHaveBeenCalled();
+    expect(f.access.openEditor).not.toHaveBeenCalled();
     expect(f.access.showItemInFolder).not.toHaveBeenCalled();
   });
 
@@ -201,7 +200,7 @@ describe("issue automation policy file opening", () => {
     if (kind === "missing") f.entries.delete(f.workspace);
     else f.entries.set(f.workspace, kind);
     await expect(openIssueAutomationPolicyFile(f.request, f.access)).rejects.toThrow("작업 폴더");
-    expect(f.access.openExternal).not.toHaveBeenCalled();
+    expect(f.access.openEditor).not.toHaveBeenCalled();
     expect(f.access.showItemInFolder).not.toHaveBeenCalled();
   });
 
@@ -209,7 +208,7 @@ describe("issue automation policy file opening", () => {
     const f = fixture();
     f.entries.set(f.parent, "denied");
     await expect(openIssueAutomationPolicyFile(f.request, f.access)).rejects.toThrow("정책 파일 위치를 확인할 수 없습니다.");
-    expect(f.access.openExternal).not.toHaveBeenCalled();
+    expect(f.access.openEditor).not.toHaveBeenCalled();
     expect(f.access.showItemInFolder).not.toHaveBeenCalled();
   });
 
@@ -219,7 +218,7 @@ describe("issue automation policy file opening", () => {
       const f = fixture(options);
       await openIssueAutomationPolicyFile(f.request, f.access);
       expect(f.access.showItemInFolder).toHaveBeenCalledWith(f.target);
-      expect(f.access.openExternal).toHaveBeenCalledTimes(options.editor ? 1 : 0);
+      expect(f.access.openEditor).toHaveBeenCalledTimes(1);
     },
   );
 
@@ -229,7 +228,7 @@ describe("issue automation policy file opening", () => {
     f.entries.delete(f.parent);
     const before = [...f.entries.entries()];
     await openIssueAutomationPolicyFile(f.request, f.access);
-    expect(f.access.openExternal).toHaveBeenCalledWith("vscode://file//work/repo/.akra/issue-automation.toml");
+    expect(f.access.openEditor).toHaveBeenCalledWith(f.target, false);
     expect(f.access.showItemInFolder).not.toHaveBeenCalled();
     expect([...f.entries.entries()]).toEqual(before);
   });
@@ -242,20 +241,7 @@ describe("issue automation policy file opening", () => {
       ...f.request, scope: "user", expectedPath: "/users/new/deep/akra/issue-automation.toml",
     }, f.access);
     expect(f.access.showItemInFolder).toHaveBeenCalledWith("/users");
-    expect(f.access.openExternal).not.toHaveBeenCalled();
     expect([...f.entries.entries()]).toEqual(before);
-  });
-
-  it("encodes spaces, query and fragment characters and Unicode in the existing editor URL format", async () => {
-    const f = fixture();
-    const workspace = "/work/A ?# % 한글";
-    const parent = posix.join(workspace, ".akra");
-    const target = posix.join(parent, "issue-automation.toml");
-    f.entries.set(workspace, "directory");
-    f.entries.set(parent, "directory");
-    f.entries.set(target, "file");
-    await openIssueAutomationPolicyFile({ ...f.request, workspace, expectedPath: target }, f.access);
-    expect(f.access.openExternal).toHaveBeenCalledWith("vscode://file//work/A%20%3F%23%20%25%20%ED%95%9C%EA%B8%80/.akra/issue-automation.toml");
   });
 
   it("keeps a missing policy absent with real filesystem metadata", async () => {
@@ -267,7 +253,7 @@ describe("issue automation policy file opening", () => {
       await openIssueAutomationPolicyFile({ ...f.request, workspace, expectedPath: target }, { ...f.access, lstat });
       await expect(lstat(parent)).rejects.toMatchObject({ code: "ENOENT" });
       await expect(lstat(target)).rejects.toMatchObject({ code: "ENOENT" });
-      expect(f.access.openExternal).toHaveBeenCalledTimes(1);
+      expect(f.access.openEditor).toHaveBeenCalledTimes(1);
       expect(f.access.showItemInFolder).not.toHaveBeenCalled();
     } finally {
       await rm(workspace, { recursive: true, force: true });
@@ -291,7 +277,7 @@ describe("issue automation policy file opening", () => {
       await expect(openIssueAutomationPolicyFile({
         ...f.request, workspace, expectedPath: join(workspace, ".akra", "issue-automation.toml"),
       }, { ...f.access, lstat })).rejects.toThrow("부모");
-      expect(f.access.openExternal).not.toHaveBeenCalled();
+      expect(f.access.openEditor).not.toHaveBeenCalled();
       expect(f.access.showItemInFolder).not.toHaveBeenCalled();
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -314,7 +300,7 @@ describe("issue automation policy file opening", () => {
       ...f.request, scope: "user", expectedPath: f.paths.normalize(expectedPath),
     }, f.access)).rejects.toThrow();
     expect(f.access.lstat).not.toHaveBeenCalled();
-    expect(f.access.openExternal).not.toHaveBeenCalled();
+    expect(f.access.openEditor).not.toHaveBeenCalled();
     expect(f.access.showItemInFolder).not.toHaveBeenCalled();
   });
 
@@ -346,7 +332,7 @@ describe("issue automation policy file opening", () => {
         ...f.request, workspace, scope: "user", expectedPath,
       }, { ...f.access, lstat: inspect })).rejects.toThrow("경로");
       expect(inspect).not.toHaveBeenCalled();
-      expect(f.access.openExternal).not.toHaveBeenCalled();
+      expect(f.access.openEditor).not.toHaveBeenCalled();
       expect(f.access.showItemInFolder).not.toHaveBeenCalled();
       expect(await readFile(actual, "utf8")).toBe("observed-policy");
       expect(await readFile(normalized, "utf8")).toBe("different-policy");

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { t } from "../../shared/i18n";
 import { useDesktopStore } from "../session/desktopStore";
 import type { EvidencePreview } from "../../shared/evidencePreview";
 
@@ -23,8 +24,8 @@ export function EvidencePreviewButton({ target, runReview }: {
       setStatus("failed");
     }
   };
-  return <><button type="button" disabled={status === "pending"} onClick={() => void show()}>정제된 증거 열기</button>
-    {runReview && <><button type="button" disabled={status === "pending"} onClick={() => void show("pass")}>증거 보고 통과 확인</button>
-      <button type="button" disabled={status === "pending"} onClick={() => void show("fail")}>증거 보고 실패 확인</button></>}
-    {status === "failed" && <span role="status">증거를 열 수 없습니다. 현재 기준을 다시 조회하세요.</span>}</>;
+  return <><button type="button" className="button" disabled={status === "pending"} onClick={() => void show()}>{t("kernel.openEvidence")}</button>
+    {runReview && <><button type="button" className="button" disabled={status === "pending"} onClick={() => void show("pass")}>{t("kernel.evidencePass")}</button>
+      <button type="button" className="button" disabled={status === "pending"} onClick={() => void show("fail")}>{t("kernel.evidenceFail")}</button></>}
+    {status === "failed" && <span role="status">{t("kernel.evidenceNotOpened")}</span>}</>;
 }

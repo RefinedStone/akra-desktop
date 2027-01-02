@@ -1,5 +1,9 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { askConfirm } from "../design/askConfirm";
 import { stepNav } from "./navHistory";
+import { holdUnsavedEdits } from "./unsavedEdits";
+
+vi.mock("../design/askConfirm", () => ({ askConfirm: vi.fn() }));
 
 let ui: typeof import("./uiStore");
 let initial: import("./uiStore").UiState;
@@ -20,6 +24,100 @@ afterEach(() => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
+});
+
+describe("theme", () => {
+  const stored = new Map<string, string>();
+  const system = { matches: false, listener: () => {} };
+  let onStorage: (event: { key: string }) => void, stop: () => void, writable = true;
+  const turnSystem = (dark: boolean) => { system.matches = dark; system.listener(); };
+  const now = () => { const { theme, themeChoice, themeRevision } = ui.useUiStore.getState(); return { theme, themeChoice, themeRevision }; };
+  beforeEach(() => {
+    stored.clear();
+    writable = true;
+    Object.assign(window, {
+      localStorage: { getItem: (key: string) => stored.get(key) ?? null, removeItem: (key: string) => stored.delete(key),
+        setItem: (key: string, value: string) => { if (!writable) throw new Error("full"); stored.set(key, value); } },
+      matchMedia: () => ({ matches: system.matches, addEventListener: (_: string, run: () => void) => { system.listener = run; }, removeEventListener: () => { system.listener = () => {}; } }),
+      addEventListener: (_: string, run: typeof onStorage) => { onStorage = run; }, removeEventListener: () => {},
+    });
+    system.matches = false;
+    stop = ui.followOtherWindows();
+  });
+  afterEach(() => { stop(); Object.assign(window, { localStorage: { getItem: () => null }, matchMedia: () => ({ matches: false }) }); });
+
+  it("follows the system until the person picks, and again after the person goes back", () => {
+    turnSystem(true);
+    expect(now()).toMatchObject({ theme: "dark", themeChoice: "system" });
+    ui.setTheme("light");
+    turnSystem(false);
+    turnSystem(true);
+    expect(now()).toMatchObject({ theme: "light", themeChoice: "light" });
+    ui.setTheme("system");
+    expect(now()).toMatchObject({ theme: "dark", themeChoice: "system" });
+    expect(stored.size).toBe(0);
+  });
+
+  it("counts a new choice of the same colour, so that an older prepared change is refused", () => {
+    ui.setTheme("light");
+    const before = now().themeRevision;
+    ui.setTheme("light");
+    expect(now().themeRevision).toBe(before);
+    ui.setTheme("system");
+    expect(now()).toEqual({ theme: "light", themeChoice: "system", themeRevision: before + 1 });
+  });
+
+  it("keeps a choice that could not be saved, and takes the choice of another window", () => {
+    writable = false;
+    ui.setTheme("light");
+    onStorage({ key: "akra.other" });
+    turnSystem(true);
+    expect(now()).toMatchObject({ theme: "light", themeChoice: "light" });
+    stored.set("akra.theme", "dark");
+    onStorage({ key: "akra.theme" });
+    expect(now()).toMatchObject({ theme: "dark", themeChoice: "dark" });
+  });
+});
+
+describe("notices", () => {
+  const focus = { hasFocus: () => true };
+  const shown = () => ui.useUiStore.getState().toasts.map(({ text }) => text);
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("document", focus);
+    Object.assign(window, { setInterval: (run: () => void, ms: number) => setInterval(run, ms), clearInterval: (id: never) => clearInterval(id) });
+  });
+  afterEach(() => {
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+    focus.hasFocus = () => true;
+  });
+
+  it("stay long enough to read and count only while the window is watched", () => {
+    const failure = "push 실패: ".padEnd(100, "가");
+    ui.toast("복사했습니다");
+    focus.hasFocus = () => false;
+    vi.advanceTimersByTime(600_000);
+    expect(shown()).toEqual(["복사했습니다"]);
+    focus.hasFocus = () => true;
+    ui.toast(failure);
+    vi.advanceTimersByTime(3_000);
+    expect(shown()).toEqual([failure]);
+    vi.advanceTimersByTime(7_000);
+    expect(shown()).toEqual([failure]);
+    vi.advanceTimersByTime(1_000);
+    expect(shown()).toEqual([]);
+  });
+
+  it("can be closed, and keep only the last five", () => {
+    for (let index = 0; index < 7; index += 1) ui.toast(`알림 ${index}`);
+    expect(shown()).toEqual(["알림 2", "알림 3", "알림 4", "알림 5", "알림 6"]);
+    ui.dismissToast(ui.useUiStore.getState().toasts[0]!.id);
+    expect(shown()).toEqual(["알림 3", "알림 4", "알림 5", "알림 6"]);
+    focus.hasFocus = () => false;
+    vi.advanceTimersByTime(200);
+    expect(vi.getTimerCount()).toBe(4);
+  });
 });
 
 describe("navigation out of a maximized issues panel", () => {
@@ -153,6 +251,29 @@ describe("drafts that survive a restart (#2839)", () => {
       expect(ui.storedDrafts()).toEqual({ "dot:d1": "dot text" });
       ui.handOffToNewThread("moved text");
       expect(ui.storedDrafts()[ui.HOME_DRAFT]).toBe("moved text");
+      ui.setDraft(ui.HOME_DRAFT, "typed prompt");
+      ui.handOffToNewThread("moved text");
+      ui.handOffToNewThread("moved text");
+      expect(ui.storedDrafts()[ui.HOME_DRAFT]).toBe("typed prompt\n\nmoved text");
+    } finally {
+      Object.assign(window, { localStorage: original });
+    }
+  });
+
+  it("removes every draft of a deleted conversation, also what another window wrote", () => {
+    const storage = memory();
+    const original = window.localStorage;
+    Object.assign(window, { localStorage: storage });
+    try {
+      ui.setDraft("deleted-1", "mine");
+      ui.setDraft("kept-1", "stays");
+      const theirs = (id: string, key: string) => storage.setItem(`akra.draft-record:${id}`, JSON.stringify({ schemaVersion: 1, key, text: "theirs", attachments: [], revision: Date.now() + 1_000 }));
+      theirs("a", "deleted-1");
+      theirs("b", JSON.stringify(["file-draft-v1", "host", "/work", "deleted-1"]));
+      ui.forgetDrafts("deleted-1");
+      expect(ui.storedDrafts()).toEqual({ "kept-1": "stays" });
+      expect([...storage.values.values()].filter((value) => /mine|theirs/.test(value))).toEqual([]);
+      expect(ui.useUiStore.getState().drafts["deleted-1"]).toBe("");
     } finally {
       Object.assign(window, { localStorage: original });
     }
@@ -232,6 +353,79 @@ describe("drafts that survive a restart (#2839)", () => {
     } finally { now.mockRestore(); Object.assign(window, { localStorage: original }); }
   });
 
+  it("does not delete the draft that another window wrote after this window's last one", () => {
+    const storage = memory();
+    const original = window.localStorage;
+    Object.assign(window, { localStorage: storage });
+    try {
+      ui.setDraft("delegation:/two-windows", "sent from this window");
+      const [[, mine]] = [...storage.values] as [[string, string]];
+      storage.setItem("akra.draft-record:other-window", JSON.stringify({ ...JSON.parse(mine), text: "typed in the other window", revision: JSON.parse(mine).revision + 1 }));
+      ui.setDraft("delegation:/two-windows", "");
+      expect(ui.useUiStore.getState().drafts["delegation:/two-windows"]).toBe("");
+      expect(ui.storedDrafts()).toEqual({ "delegation:/two-windows": "typed in the other window" });
+    } finally { Object.assign(window, { localStorage: original }); }
+  });
+
+  it("keeps the draft of another window when the handed text and comment go", () => {
+    const storage = memory();
+    const original = window.localStorage;
+    Object.assign(window, { localStorage: storage });
+    try {
+      const comment = (id: string, included: boolean) => ({ attachmentId: id, included, filePath: "a.ts", startLine: 1, endLine: 1, before: "", selected: "x", after: "", diffExcerpt: "", feedback: "" }) as never;
+      // 빼 둔 의견(2)은 넘기지 않았으므로 이 창에 남는다. 그때에도 다른 창의 글을 덮지 않는다.
+      for (const kept of [[], [comment("2", false)]]) {
+        storage.values.clear();
+        ui.setDraft("handed", "copied here");
+        ui.setFileList("handed", [comment("1", true), ...kept]);
+        const mine = JSON.parse([...storage.values].at(-1)![1]);
+        storage.setItem("akra.draft-record:other-window", JSON.stringify({ ...mine, text: "typed in the other window", attachments: [], revision: mine.revision + 1 }));
+        ui.clearHandedDraft("handed");
+        const { drafts, fileLists } = ui.useUiStore.getState();
+        expect([drafts.handed, fileLists.handed]).toEqual(["", kept]);
+        expect(ui.storedDrafts()).toEqual({ handed: "typed in the other window" });
+      }
+    } finally { Object.assign(window, { localStorage: original }); }
+  });
+
+  it("removes only what was sent and never writes this window's text over the other window's", async () => {
+    const storage = memory();
+    const original = window.localStorage;
+    Object.assign(window, { localStorage: storage });
+    try {
+      const comment = (attachmentId: string, included: boolean) => ({ schemaVersion: 1, attachmentId, included, draftRevision: 1, createdAt: "", repositoryId: "", worktreeId: "", snapshotId: "",
+        manifestId: "", fingerprint: "", origin: { hostId: "h", threadId: "t", worktree: "/w" }, side: "new", sourceKind: "index_worktree", filePath: "a.ts", startLine: 1, endLine: 1,
+        before: "", selected: "x", after: "", diffExcerpt: "", feedback: "", partial: false, truncated: false, useOriginal: false, turnId: null, oldPath: null, headOid: null, staleReason: null }) as const;
+      const [sent, added, excluded] = [comment("1", true), comment("2", true), comment("3", false)];
+      ui.setFileList("sent", [sent, added, excluded]);
+      ui.setDraft("sent", "typed after sending");
+      ui.clearSentDraft("sent", "typed after sending", [sent]);
+      expect(ui.useUiStore.getState().fileLists.sent).toEqual([added, excluded]);
+      expect((await import("./draftStorage")).storedDraftRecords()).toMatchObject([{ key: "sent", text: "typed after sending", attachments: [added, excluded] }]);
+      const mine = JSON.parse([...storage.values].at(-1)![1]);
+      storage.setItem("akra.draft-record:other-window", JSON.stringify({ ...mine, text: "typed in the other window", attachments: [], revision: mine.revision + 1 }));
+      ui.clearSentDraft("sent", "typed after sending", [added]);
+      expect(ui.storedDrafts()).toEqual({ sent: "typed in the other window" });
+    } finally { Object.assign(window, { localStorage: original }); }
+  });
+
+  it("keeps a form in the same store and reads an unreadable record as no form", () => {
+    const storage = memory();
+    const original = window.localStorage;
+    Object.assign(window, { localStorage: storage });
+    try {
+      ui.setFormDraft("delegation:/work", { text: "instruction", mode: "new" });
+      expect(ui.formDraft("delegation:/work")).toEqual({ text: "instruction", mode: "new" });
+      expect(Object.keys(ui.storedDrafts())).toEqual(["delegation:/work"]);
+      ui.setFormDraft("delegation:/work", null);
+      expect(ui.formDraft("delegation:/work")).toBeNull();
+      expect(ui.storedDrafts()).toEqual({});
+      ui.setDraft("delegation:/work", "{broken");
+      expect(ui.formDraft("delegation:/work")).toBeNull();
+      ui.setDraft("delegation:/work", "");
+    } finally { Object.assign(window, { localStorage: original }); }
+  });
+
   it("keeps typing in memory when persistent storage rejects writes", () => {
     const storage = memory();
     storage.setItem = () => { throw new Error("QuotaExceededError"); };
@@ -280,6 +474,21 @@ describe("remote host writes (plan 37 A2)", () => {
     expect(ui.shownRemoteHosts(true, [], "cloud,chatgpt-poc")).toEqual(["cloud", "chatgpt-poc"]);
   });
 
+  it("shows the Claude Code of this computer only after its own switch", () => {
+    expect(ui.shownRemoteHosts(true, [], "cloud,claude")).toEqual(["cloud"]);
+    expect(ui.shownRemoteHosts(true, ["claude"], "cloud,claude")).toEqual(["cloud", "claude"]);
+    expect(ui.shownRemoteHosts(false, ["claude"], "cloud,claude")).toEqual(["claude"]);
+    // 사이드바가 닫힌 동안 설정에서 켜고 꺼도 다시 권하지 않는다.
+    expect(ui.useUiStore.getState().claudeOfferDone).toBe(false);
+    const original = window.localStorage, stored = new Map<string, string>();
+    Object.assign(window, { localStorage: { setItem: (key: string, value: string) => stored.set(key, value) } });
+    ui.setRemoteHostWrites("claude", true);
+    ui.setRemoteHostWrites("claude", false);
+    Object.assign(window, { localStorage: original });
+    expect(ui.useUiStore.getState().claudeOfferDone).toBe(true);
+    expect(stored.get("akra.claudeOffer")).toBe("1");
+  });
+
   it("shows only the allowed host while Dots is off and never allows the Dots cloud host", () => {
     ui.setRemoteHostWrites("chatgpt-poc", true);
     ui.setRemoteHostWrites(ui.DOTS_CLOUD_HOST, true);
@@ -310,5 +519,49 @@ describe("account sidebar ownership", () => {
       .toEqual(["chatgpt-poc", "cloud", "other"]);
     expect(ui.shownRemoteHosts(false, ["other", "chatgpt-poc"], "chatgpt-poc,cloud,other,chatgpt-poc"))
       .toEqual(["chatgpt-poc", "other"]);
+  });
+});
+
+describe("버릴 글이 있는 패널", () => {
+  let release: () => void;
+  let answer: (discard: boolean) => void;
+  const panel = () => ui.useUiStore.getState().panel;
+  const reply = async (discard: boolean) => { answer(discard); await Promise.resolve(); await Promise.resolve(); };
+  beforeEach(() => {
+    vi.mocked(askConfirm).mockReset().mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    ui.useUiStore.setState({ panel: "work" });
+    release = holdUnsavedEdits("버릴까요?");
+  });
+  afterEach(() => release());
+
+  it("바꾸기 전에 한 번 묻고, 취소하면 그대로이고, 버리면 마지막에 부른 패널을 연다", async () => {
+    ui.openPanel("review");
+    expect(panel()).toBe("work");
+    await reply(false);
+    expect(panel()).toBe("work");
+    ui.openPanel("review");
+    ui.togglePanel("graph");
+    expect(askConfirm).toHaveBeenCalledTimes(2);
+    await reply(true);
+    expect(panel()).toBe("graph");
+  });
+
+  it("닫기도 묻고, 함께 바뀌는 보기는 바로 바뀐다", async () => {
+    ui.useUiStore.setState({ panel: null, view: "fleet" });
+    expect(ui.useUiStore.getState()).toMatchObject({ panel: "work", view: "fleet" });
+    await reply(true);
+    expect(panel()).toBeNull();
+  });
+
+  it("대화를 옮기거나, 버릴 글이 없거나, 이미 버린다고 답했으면 묻지 않는다", () => {
+    ui.visit({ view: "thread", threadId: "thread-a" });
+    expect(panel()).toBe("work");
+    ui.discardingUnsaved(() => ui.openPanel("review"));
+    expect(panel()).toBe("review");
+    release();
+    release = holdUnsavedEdits();
+    ui.openPanel("work");
+    expect(panel()).toBe("work");
+    expect(askConfirm).not.toHaveBeenCalled();
   });
 });

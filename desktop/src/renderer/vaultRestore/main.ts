@@ -4,11 +4,11 @@ import {
   type VaultApprovedMapping,
   type VaultField,
   type VaultReconnectReview,
-  type VaultRestoreAction,
   type VaultRestoreViewState,
-  vaultRestoreView,
 } from "../../shared/vaultRestore";
 import type { AkraVaultRestoreBridge } from "../../shared/bridge";
+import { language, locale, t } from "../../shared/i18n";
+import { type VaultRestoreAction, vaultRestoreView } from "./view";
 import "../design/tokens.css";
 import "./vaultRestore.css";
 
@@ -16,12 +16,16 @@ const root = document.getElementById("root");
 if (!root) {
   throw new Error("root element is missing");
 }
+document.documentElement.lang = language();
+document.title = t("vaultRestore.restored");
+// 이 창의 저장 공간은 따로여서 앱에서 고른 테마를 모른다. OS 의 테마를 쓴다.
+document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 // 이 HTML 은 전용 preload 만 읽는다. 일반 화면의 AkraBridge 를 이 창에 적용하지 않는다.
 import { archivePreview } from "./backupPreview";
 
 const bridge = (window as unknown as { readonly akra: AkraVaultRestoreBridge }).akra.vaultRestore;
-const FIELD_LABEL: Record<VaultField, string> = { title: "제목", body: "본문" };
-const ACTION_LABEL: Record<VaultRestoreAction, string> = { unlock: "확인하고 열기", lock: "잠그기", review: "재연결 검토" };
+const FIELD_LABEL: Record<VaultField, string> = { title: t("common.title"), body: t("vaultRestore.body") };
+const ACTION_LABEL: Record<VaultRestoreAction, string> = { unlock: t("vaultRestore.unlock"), lock: t("vaultRestore.lock"), review: t("vaultRestore.review") };
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, testId?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -48,8 +52,8 @@ function reviewForm(review: VaultReconnectReview, generation: number): HTMLEleme
     const fieldset = element("fieldset");
     fieldset.dataset.testid = "vault-reconnect-marker";
     fieldset.append(element("legend", marker.marker));
-    fieldset.append(element("p", `기존 공유본: ${FIELD_LABEL[marker.previous.field]} ${marker.previous.position}번째 바이트`));
-    if (marker.candidates.length === 0) fieldset.append(element("p", "지금 공유본에 이 표식이 없습니다."));
+    fieldset.append(element("p", t("vaultRestore.previousPlace", { field: FIELD_LABEL[marker.previous.field], position: marker.previous.position })));
+    if (marker.candidates.length === 0) fieldset.append(element("p", t("vaultRestore.markerGone")));
     const option = (label: string, mapping: VaultApprovedMapping | null, checked: boolean) => {
       const row = element("label");
       const radio = element("input");
@@ -60,20 +64,20 @@ function reviewForm(review: VaultReconnectReview, generation: number): HTMLEleme
       row.append(radio, ` ${label}`);
       fieldset.append(row);
     };
-    option("연결하지 않음 (표식으로 남김)", null, true);
+    option(t("vaultRestore.leaveMarker"), null, true);
     for (const candidate of marker.candidates) {
       const mapping = { marker: marker.marker, field: candidate.field, position: candidate.position };
-      option(`지금 공유본: ${FIELD_LABEL[candidate.field]} ${candidate.position}번째 바이트 — ${candidate.context}`, mapping, false);
+      option(t("vaultRestore.currentPlace", { field: FIELD_LABEL[candidate.field], position: candidate.position, context: candidate.context }), mapping, false);
     }
     return fieldset;
   });
-  const confirm = button("고른 표식 재연결", "vault-reconnect-confirm", () => {
+  const confirm = button(t("vaultRestore.reconnect"), "vault-reconnect-confirm", () => {
     confirm.disabled = true;
     bridge.reconnect(generation, [...choices.values()].filter((mapping) => mapping !== null));
   });
   return [
-    ...section("지금 공유본 · 제목", review.publishedTitle, "vault-review-title"),
-    ...section("지금 공유본 · 본문", review.publishedBody, "vault-review-body"),
+    ...section(t("vaultRestore.publishedTitle"), review.publishedTitle, "vault-review-title"),
+    ...section(t("vaultRestore.publishedBody"), review.publishedBody, "vault-review-body"),
     ...fieldsets,
     confirm,
   ];
@@ -88,8 +92,8 @@ function render(state: VaultRestoreViewState, viewGeneration = -1, backupAvailab
   const heading = element("h1", view.heading, "vault-restore-heading");
   const nodes: HTMLElement[] = [heading, element("p", view.detail, "vault-restore-detail")];
   if (state.phase === "restored") {
-    nodes.push(...section("제목", state.title, "vault-restored-title"), ...section("본문", state.body, "vault-restored-body"));
-    const until = element("p", `${new Date(state.expiresAt).toLocaleTimeString()} 에 다시 잠깁니다.`);
+    nodes.push(...section(t("common.title"), state.title, "vault-restored-title"), ...section(t("vaultRestore.body"), state.body, "vault-restored-body"));
+    const until = element("p", t("vaultRestore.relocksAt", { time: new Date(state.expiresAt).toLocaleTimeString(locale()) }));
     until.className = "muted";
     nodes.push(until);
   }

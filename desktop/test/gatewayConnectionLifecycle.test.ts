@@ -86,3 +86,26 @@ it("drops intentionally retired handshakes and cancels a queued timer on close",
   expect(waiting.open).toHaveBeenCalledTimes(1);
   expect(waiting.connection.send("late")).toBe(false);
 });
+
+it("names what blocks the connection only when it is not a short break (plan 57)", async () => {
+  const { connection, sockets, onState } = transport();
+  const causes = () => onState.mock.calls.map(([state]) => state).filter((state) => state.phase === "disconnected").map((state) => state.cause);
+  connection.start();
+  for (const delay of [1_000, 2_000, 4_000]) {
+    sockets.at(-1)!.end(1006);
+    await vi.advanceTimersByTimeAsync(delay);
+  }
+  expect(causes()).toEqual([undefined, undefined, "gateway"]);
+
+  // Codex 가 없는 Gateway 는 붙자마자 닫는다. 붙은 것만으로 간격을 처음으로 돌리지 않는다.
+  sockets.at(-1)!.open();
+  sockets.at(-1)!.end(1013);
+  expect(onState.mock.lastCall![0]).toMatchObject({ cause: "codex", retryInMs: 8_000 });
+  await vi.advanceTimersByTimeAsync(8_000);
+  sockets.at(-1)!.open();
+  sockets.at(-1)!.emit("message", Buffer.from("answer"), false);
+  sockets.at(-1)!.end(1006);
+  expect(onState.mock.lastCall![0]).toMatchObject({ retryInMs: 1_000 });
+  expect(onState.mock.lastCall![0]).not.toHaveProperty("cause");
+  connection.close();
+});

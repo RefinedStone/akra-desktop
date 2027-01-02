@@ -1,7 +1,6 @@
 use super::*;
-use crate::application::port::inbound::stored_command_port::{
-    StoredCommandContext, issue_confirmation::VerifiedHumanConfirmation,
-};
+use crate::application::port::inbound::stored_command_port::StoredCommandContext;
+use crate::application::port::inbound::stored_command_port::issue_confirmation::VerifiedHumanConfirmation;
 use crate::application::port::outbound::issue_automation_store_port::IssueCollectionModeSaveResult;
 use crate::domain::issue_automation::delivery::{
     IssueDeliveryDiff, IssueDeliveryDiffFile, IssueDeliveryDiffLines, IssueDeliveryRiskReason,
@@ -120,7 +119,7 @@ fn answer_delivery(coordinator: &IssueCoordinatorService, request: &IssueDecisio
             None,
             &StoredCommandContext {
                 human_confirmation: Some(
-                    VerifiedHumanConfirmation::from_verified(
+                    VerifiedHumanConfirmation::verified_in_test(
                         preview.target,
                         format!("desktop-confirmation:{}", "f".repeat(32)),
                     )

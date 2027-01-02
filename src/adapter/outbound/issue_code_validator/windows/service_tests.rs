@@ -1,5 +1,5 @@
-use super::tests::Fixture;
 use crate::adapter::outbound::issue_code_validator::SandboxedIssueCodeValidatorRunnerAdapter;
+use crate::adapter::outbound::issue_code_validator::windows_test_support::Fixture;
 use crate::application::port::outbound::issue_code_validator_runner_port::{
     IssueCodeValidatorCancellation, IssueCodeValidatorNotRun as NotRun,
     IssueCodeValidatorRunOutcome as Outcome,

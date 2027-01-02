@@ -3,11 +3,12 @@
 // update 는 `@@` hunk 부터 시작하는 unified diff (`---`/`+++` 머리 없음).
 // `turn/diff/updated` 의 diff 는 파일마다 `diff --git` 머리가 붙은 git 형식이다.
 import type { GitFileDiff } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
 import type { FileUpdateChange } from "../../shared/protocol/generated/v2/FileUpdateChange";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 
-export type DiffLineKind = "add" | "del" | "context" | "hunk" | "meta";
-export type DiffFileKind = "add" | "delete" | "update";
+type DiffLineKind = "add" | "del" | "context" | "hunk" | "meta";
+type DiffFileKind = "add" | "delete" | "update";
 
 export interface DiffLine {
   kind: DiffLineKind;
@@ -22,6 +23,8 @@ export interface DiffFile {
   lines: DiffLine[];
   added: number;
   removed: number;
+  /** git 이 줄로 비교하지 않은 파일이다. */
+  binary?: true;
 }
 
 function splitLines(text: string): string[] {
@@ -147,7 +150,7 @@ function gitHeaderPaths(rest: string): [string, string] {
 /** git 형식 diff (`turn/diff/updated`, `gitDiffToRemote`) 를 파일별로 나눈다. */
 export function parseGitDiff(diff: string): DiffFile[] {
   const files: DiffFile[] = [];
-  let header: { from: string; to: string; kind: DiffFileKind; renameTo: string | null } | null = null;
+  let header: { from: string; to: string; kind: DiffFileKind; renameTo: string | null; binary?: true } | null = null;
   let lines: DiffLine[] = [];
   let inHunks = false;
 
@@ -155,7 +158,7 @@ export function parseGitDiff(diff: string): DiffFile[] {
     if (!header) return;
     const path = header.kind === "add" ? header.to : header.from;
     const movePath = header.renameTo ?? (header.kind === "update" && header.from !== header.to ? header.to : null);
-    files.push(diffFile(path, header.kind, movePath, lines));
+    files.push({ ...diffFile(path, header.kind, movePath, lines), ...(header.binary && { binary: true }) });
   };
 
   for (const line of splitLines(diff)) {
@@ -177,6 +180,8 @@ export function parseGitDiff(diff: string): DiffFile[] {
       header.kind = "add";
     } else if (line.startsWith("deleted file mode")) {
       header.kind = "delete";
+    } else if (line.startsWith("Binary files ") || line === "GIT binary patch") {
+      header.binary = true;
     } else if (line.startsWith("rename to ")) {
       header.renameTo = pathField(line.slice("rename to ".length));
     } else if (line.startsWith("--- ") && line !== "--- /dev/null") {
@@ -192,24 +197,24 @@ export function parseGitDiff(diff: string): DiffFile[] {
 /** 변경 파일 하나의 읽은 결과이다. 줄로 그릴 수 없는 변경은 diff 없이 그 이유만 준다. */
 export function fileFromDiff(diff: GitFileDiff, path: string): { diff: DiffFile | null; note: string | null } {
   if (diff.kind === "binary" || (diff.kind === "gitDiff" && /^(Binary files .* differ|GIT binary patch)\r?$/m.test(diff.text))) {
-    return { diff: null, note: "바이너리 파일입니다." };
+    return { diff: null, note: t("conversation.binaryFile") };
   }
-  const note = diff.truncated ? "부분 표시: 앞 1 MB 만 읽었습니다. 그 뒤의 변경은 보이지 않습니다." : null;
+  const note = diff.truncated ? t("conversation.partFirstMegabyte") : null;
   if (diff.kind === "content") {
-    if (diff.text === "") return { diff: null, note: "빈 파일입니다. 표시할 줄이 없습니다." };
+    if (diff.text === "") return { diff: null, note: t("conversation.emptyFileNoLines") };
     return { diff: diffFileFromChange({ path, kind: { type: "add" }, diff: diff.text }), note };
   }
   // A submodule (mode 160000) patch has only commit-id rows. They are not file lines, so they are never selectable.
   const commits = [...diff.text.matchAll(/^([-+])Subproject commit (\S+)$/gm)];
   if (commits.length > 0 && /^(index \S+|new file mode|deleted file mode) 160000\r?$/m.test(diff.text)) {
-    const commit = (sign: string) => commits.find((match) => match[1] === sign)?.[2] ?? "없음";
-    return { diff: null, note: `하위 모듈(submodule) 커밋 변경: ${commit("-")} → ${commit("+")}` };
+    const commit = (sign: string) => commits.find((match) => match[1] === sign)?.[2] ?? t("conversation.none");
+    return { diff: null, note: t("conversation.submodule", { from: commit("-"), to: commit("+") }) };
   }
-  if (diff.text.trim() === "") return { diff: null, note: "이 비교 기준에는 변경이 없습니다." };
+  if (diff.text.trim() === "") return { diff: null, note: t("conversation.noChangeHere") };
   const file = parseGitDiff(diff.text).find((candidate) => candidate.path === path || candidate.movePath === path);
   const hasLines = file !== undefined && file.lines.length > 0;
   const mode = /^old mode (\d+)\r?\nnew mode (\d+)\r?$/m.exec(diff.text);
-  const empty = mode ? `파일 모드만 바뀌었습니다: ${mode[1]} → ${mode[2]}` : "줄 단위 변경이 없습니다 (이름이나 모드만 바뀐 변경).";
+  const empty = mode ? t("conversation.modeChanged", { from: mode[1]!, to: mode[2]! }) : t("conversation.onlyNameOrMode");
   return { diff: hasLines ? file : null, note: hasLines ? note : (note ?? empty) };
 }
 
@@ -238,10 +243,6 @@ export function turnDiffSources(diff: string | null, items: readonly ThreadItem[
       file: diffFileFromChange(change), origin: `item:${item.id}:${index}`,
       input: { kind: change.kind.type, text: change.diff },
     })) : []);
-}
-
-export function turnDiffFiles(diff: string | null, items: readonly ThreadItem[]): DiffFile[] {
-  return turnDiffSources(diff, items).map((source) => source.file);
 }
 
 export function totalCounts(files: readonly DiffFile[]): { added: number; removed: number } {

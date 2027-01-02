@@ -177,3 +177,66 @@ fn typed_delete_is_scoped_and_retries_after_interruption_without_allowing_backup
         "two"
     );
 }
+
+#[test]
+fn a_held_publication_blocks_vault_maintenance_only_if_it_may_have_been_sent() {
+    use crate::application::port::inbound::vault_maintenance_port::VaultMaintenancePort;
+    use crate::application::port::outbound::issue_publish_intent_journal_port::IssuePublishIntentJournalPort;
+    use crate::domain::issue_publish_intent::{IssuePublishIntentRecord, IssuePublishIntentState};
+    use crate::domain::issue_work::IssueFieldHash;
+
+    let root = vault_fs::DisposableVault::new();
+    let vault_root = root.0.join("vault");
+    vault_fs::prepare_writer_root(&vault_root).unwrap();
+    let runtime = root.0.join("runtime");
+    vault_fs::prepare_writer_root(&runtime).unwrap();
+    let journal = Arc::new(IssuePublishIntentJournalAdapter::new(move |_| {
+        Ok(runtime.clone())
+    }));
+    let workspace = "/fixture/workspace";
+    let issue = IssueReference {
+        provider: IssueProvider::GitHub,
+        server_id: "github.com".to_owned(),
+        repository_id: "R_fixture".to_owned(),
+        issue_id: "I_held".to_owned(),
+        project_scope: IssueProjectScope {
+            workspace_dir: workspace.to_owned(),
+        },
+    };
+    let maintenance = LocalVaultMaintenance {
+        workspace: workspace.to_owned(),
+        vault: Arc::new(FilesystemEvidenceVaultStoreAdapter::new(vault_root)),
+        journal: journal.clone(),
+        key: VaultRecordKey {
+            key_id: "fixture-key".to_owned(),
+            key: VaultKey::new(vec![19; 32]),
+        },
+    };
+    for (write_attempted, allowed) in [(None, false), (Some(true), false), (Some(false), true)] {
+        journal
+            .save(
+                workspace,
+                &IssuePublishIntentRecord {
+                    intent_id: "held".to_owned(),
+                    issue: issue.clone(),
+                    previous_hash: IssueFieldHash::of_fields("Old", "old"),
+                    approved_hash: IssueFieldHash::of_fields("New", "new"),
+                    pending_vault_fields: Vec::new(),
+                    state: IssuePublishIntentState::Held,
+                    observed_hash: None,
+                    restore_link_finalized: false,
+                    restore_binding_attempt: None,
+                    write_response_mismatch: false,
+                    write_attempted,
+                    sequence: 1,
+                },
+            )
+            .unwrap();
+        let result = maintenance.maintain(
+            issue.clone(),
+            VaultLifecycleAction::DeleteIssue,
+            &mut || Ok(true),
+        );
+        assert_eq!(result.is_ok(), allowed, "{write_attempted:?}: {result:?}");
+    }
+}

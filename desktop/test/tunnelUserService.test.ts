@@ -45,7 +45,7 @@ async function fixture() {
   const entries = async () => (await readFile(trace, "utf8").catch(() => "")).trim().split("\n").filter(Boolean)
     .map(line => JSON.parse(line) as [string, string, boolean]);
   async function open(home: string, power = new Power()) {
-    const service = await openTunnelUserService({ location: "managed", home, receipt: "", runtimeStore: "" }, power);
+    const service = await openTunnelUserService({ home, receipt: "", runtimeStore: "" }, power);
     services.push(service);
     return { service, power };
   }
@@ -94,19 +94,6 @@ test("reopens the same profile after supervisor exit and a stopped profile stays
   const { service: third } = await open(home);
   expect(await third.status()).toMatchObject({ owner: "available" });
   expect((await entries()).at(-2)).toEqual(["recover", home, false]);
-});
-
-test("remote and external selections cannot install or run a local worker", async () => {
-  const { installed, install, entries } = await fixture();
-  for (const location of ["remote", "external"] as const) {
-    const service = await openTunnelUserService({ location }, new Power());
-    services.push(service);
-    expect(await service.status()).toEqual({ status: "ok", owner: location, running: null, ready: null });
-    expect(await service.control({ operation: "start" })).toEqual({ status: location === "remote" ? "unavailable" : "external" });
-  }
-  expect(installed).not.toHaveBeenCalled();
-  expect(install).not.toHaveBeenCalled();
-  expect(await entries()).toEqual([]);
 });
 
 test("an older installed bundle cannot silently fall back to unowned control", async () => {

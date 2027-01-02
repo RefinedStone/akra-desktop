@@ -21,6 +21,15 @@ export function isJiraIssueUrl(site: unknown, input: unknown): input is string {
   return input.startsWith(prefix) && isJiraIssueKey(input.slice(prefix.length));
 }
 
+/** Codex 의 로그인 화면이다. app-server 가 준 주소를 브라우저로 열기 전에 본다. */
+export function isCodexLoginUrl(input: unknown): input is string {
+  if (typeof input !== "string" || input.length > 8_192) return false;
+  try {
+    const url = new URL(input);
+    return url.origin === "https://auth.openai.com" && !url.username && !url.password;
+  } catch { return false; }
+}
+
 export function isLinearIssueUrl(input: unknown): input is string {
   if (typeof input !== "string" || input.length > 2_048
     || !input.startsWith("https://linear.app/") || /[\s\\\u0000-\u001f\u007f]/.test(input)) return false;

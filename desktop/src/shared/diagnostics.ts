@@ -1,5 +1,5 @@
 /** A10: 로컬 Gateway 연결 진단. 원문과 파일 경로는 이 계약에 넣지 않는다. */
-export interface DiagnosticVersions {
+interface DiagnosticVersions {
   gatewayVersion?: string | null;
   codexVersion?: string | null;
 }

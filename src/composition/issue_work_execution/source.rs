@@ -109,14 +109,8 @@ fn select_delivery_target(
             expected_source,
         )
         .map_err(|error| anyhow!(error))?;
-        if let Some(lease) = lease {
-            let target = lease
-                .delivery_target
-                .as_ref()
-                .ok_or_else(|| anyhow!("the delivery lease has no frozen integration base"))?;
-            if target.integration_base_commit_sha != record.source_base_commit_sha {
-                bail!("the delivery base does not match the current lease generation");
-            }
+        if lease.is_some_and(|lease| !record.matches_lease_source_range(lease)) {
+            bail!("the delivery base does not match the current lease generation");
         }
         let candidate = DeliveryTarget {
             task_id: task_id.into(),

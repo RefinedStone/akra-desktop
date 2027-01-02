@@ -1,27 +1,44 @@
 import { app, dialog, Menu, Tray, type BrowserWindow, type NativeImage } from "electron";
 
+import { UNSAVED_TEXTS, type UnsavedText } from "../shared/bridge";
+import { t } from "../shared/i18n";
+
 export interface WindowWork {
   browser: string[];
   ui: string[];
   cli: boolean;
   reservations: number;
+  /** 에이전트가 켜 둔 명령이다. 창이 닫혀 대화의 구독자가 없어지면 Codex 가 1분 뒤에 끝낸다. 트레이로 숨기면 계속 돈다. */
+  commands: number;
+  unsaved: readonly UnsavedText[];
   terminals: number;
 }
 
+const TEXT_NAMES: Record<UnsavedText, string> = {
+  issue: t("main.unsavedIssue"), task: t("main.unsavedTask"), taskSave: t("main.unsavedTaskSave"), commit: t("main.unsavedCommit"), pullRequest: t("main.unsavedPullRequest"),
+  image: t("main.unsavedImage"), draft: t("main.unsavedDraft"),
+};
+const textNames = (texts: readonly UnsavedText[]) => texts.map(kind => TEXT_NAMES[kind]).join(", ");
+
+/** renderer 가 알린 값에서 아는 종류만 한 번씩 받는다. */
+export const unsavedTexts = (value: unknown): readonly UnsavedText[] =>
+  Array.isArray(value) ? UNSAVED_TEXTS.filter(kind => value.includes(kind)) : [];
+
 // Never put page titles, prompts, URLs or shell command lines in the OS dialog.
 function describe(window: BrowserWindow, work: WindowWork): string[] {
-  const id = (thread: string) => /^[\w.:-]{1,80}$/.test(thread) ? thread : "(ID 생략)";
+  const id = (thread: string) => /^[\w.:-]{1,80}$/.test(thread) ? thread : t("main.idOmitted");
   // Summarize *within* a kind, never cut off a later owner or a different kind.
-  const threads = ([first, ...rest]: string[]) => "대화 " + id(first!) + (rest.length ? " 외 " + rest.length + "건" : "");
+  const threads = ([first, ...rest]: string[]) => rest.length ? t("main.threadsMore", { thread: id(first!), count: rest.length }) : t("main.threadNamed", { thread: id(first!) });
   const items = [
-    ...(work.browser.length ? ["내장 브라우저 · " + threads(work.browser)] : []),
-    ...(work.ui.length ? ["화면 조작 요청 · " + threads(work.ui) + " (창을 숨기면 응답이 늦어질 수 있음)"] : []),
-    ...(work.cli ? ["외부 CLI 화면 요청·승인 대기 (트레이로 숨겨도 연결 종료)"] : []),
-    ...(work.terminals ? ["내장 터미널 " + work.terminals + "개"] : []),
-    ...(work.reservations ? ["예약 입력 " + (work.reservations >= 10_000 ? "10,000건 이상" : work.reservations + "건") +
-      " (창을 닫으면 목록 삭제)"] : []),
+    ...(work.browser.length ? [t("main.workBrowser", { threads: threads(work.browser) })] : []),
+    ...(work.ui.length ? [t("main.workScreen", { threads: threads(work.ui) })] : []),
+    ...(work.cli ? [t("main.workCli")] : []),
+    ...(work.terminals ? [t("main.workTerminals", { count: work.terminals })] : []),
+    ...(work.commands ? [t("main.workCommands", { count: work.commands })] : []),
+    ...(work.reservations ? [work.reservations >= 10_000 ? t("main.workQueuedMany") : t("main.workQueued", { count: work.reservations })] : []),
+    ...(work.unsaved.length ? [t("main.workUnsaved", { texts: textNames(work.unsaved) })] : []),
   ];
-  return items.length ? ["창 " + window.id + " · " + items.join(" / ")] : [];
+  return items.length ? [t("main.windowWork", { window: window.id, work: items.join(" / ") })] : [];
 }
 
 /** Both the window close and application quit hooks run before any owner is released. */
@@ -49,12 +66,12 @@ export class DesktopExitGuard {
     if (!lines.length) return true;
     this.asking = true;
     try {
-      const buttons = ["취소", ...(this.icon ? ["트레이로 최소화"] : []), quit ? "종료" : "창 닫기"];
+      const buttons = [t("common.cancel"), ...(this.icon ? [t("main.toTray")] : []), quit ? t("main.quit") : t("main.closeWindow")];
       const options: Electron.MessageBoxSyncOptions = {
         type: "warning", buttons, defaultId: 0, cancelId: 0, noLink: true,
-        message: (quit ? "앱을 종료하면" : "창을 닫으면") + " 다음 작업이 중단될 수 있습니다.",
+        message: quit ? t("main.askQuit") : t("main.askClose"),
         detail: [...lines,
-          "", "독립 실행 중인 목표는 계속됩니다. 다시 열면 기존 대화의 진행 상태를 먼저 확인하세요."].join("\n"),
+          "", t("main.goalsContinue")].join("\n"),
       };
       const owner = live.find(window => window.isVisible());
       const choice = owner ? dialog.showMessageBoxSync(owner, options) : dialog.showMessageBoxSync(options);
@@ -69,20 +86,38 @@ export class DesktopExitGuard {
     }
   }
 
+  /** Reloading replaces the page, so only text that lives in the page is asked about. */
+  allowReload(window: BrowserWindow): boolean {
+    if (this.asking) return false;
+    const { unsaved } = this.workFor(window.webContents.id);
+    if (!unsaved.length) return true;
+    this.asking = true;
+    try {
+      return dialog.showMessageBoxSync(window, {
+        type: "warning", buttons: [t("common.cancel"), t("common.refresh")], defaultId: 0, cancelId: 0, noLink: true,
+        message: t("main.askReload"), detail: textNames(unsaved),
+      }) === 1;
+    } catch {
+      return false;
+    } finally {
+      this.asking = false;
+    }
+  }
+
   private keepInTray(windows: BrowserWindow[], icon: NativeImage): void {
     if (!this.tray) {
       try {
         this.tray = new Tray(icon);
         this.tray.setToolTip("Akra ADE");
         this.tray.setContextMenu(Menu.buildFromTemplate([
-          { label: "Akra ADE 열기", click: () => this.restore() },
-          { label: "종료", click: () => app.quit() },
+          { label: t("main.openAkra"), click: () => this.restore() },
+          { label: t("main.quit"), click: () => app.quit() },
         ]));
         this.tray.on("click", () => this.restore());
       } catch {
         this.dispose();
         this.icon = undefined;
-        dialog.showErrorBox("Akra ADE", "트레이를 열 수 없어 창을 유지합니다.");
+        dialog.showErrorBox("Akra ADE", t("main.trayFailed"));
         return;
       }
     }

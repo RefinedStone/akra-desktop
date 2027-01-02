@@ -25,7 +25,7 @@ describe("fitMenuPosition", () => {
 
   it("pins to the window edge when neither side fits", () => {
     expect(fitMenuPosition({ x: 100, y: 150 }, menu, viewport)).toEqual({ x: 100, y: 150 });
-    expect(fitMenuPosition({ x: 100, y: 150 }, { width: 170, height: 500 }, viewport)).toEqual({ x: 100, y: 0 });
+    expect(fitMenuPosition({ x: 100, y: 150 }, { width: 170, height: 500 }, viewport)).toEqual({ x: 100, y: 100 });
     expect(fitMenuPosition({ x: 100, y: 10 }, { width: 170, height: 700 }, viewport)).toEqual({ x: 100, y: 0 });
   });
 });

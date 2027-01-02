@@ -16,7 +16,7 @@ export type DesktopAgentReviewRequest =
   | { method: "review/read" }
   | { method: "review/navigate"; targetId: string; navigation: DesktopAgentReviewNavigation };
 
-export type DesktopAgentReviewNavigation =
+type DesktopAgentReviewNavigation =
   | { kind: "select" | "open" }
   | { kind: "line"; side: GitDiffSide; line: number };
 
@@ -34,7 +34,7 @@ export type DesktopAgentAction = DesktopAgentRequest & {
   deadline: number;
 };
 
-export type DesktopAgentView = "home" | "thread" | "fleet";
+type DesktopAgentView = "home" | "thread" | "fleet";
 
 export type DesktopAgentGuard = "needs_user" | "user_editing" | "stale" | "timeout" | "busy" | "denied";
 

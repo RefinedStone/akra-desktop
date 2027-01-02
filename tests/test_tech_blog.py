@@ -12,7 +12,10 @@ import time
 import unittest
 from unittest.mock import patch
 
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +59,8 @@ class BlogWorkflowTest(unittest.TestCase):
         return result.returncode, json.loads(result.stdout)
 
     def add_captures(self):
+        if Image is None:
+            self.skipTest("Pillow 가 없다")
         (self.root / "assets").mkdir()
         for i, figure in enumerate(self.brief["figures"]):
             buffer = BytesIO()

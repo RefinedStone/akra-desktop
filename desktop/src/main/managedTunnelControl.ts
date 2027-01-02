@@ -1,5 +1,4 @@
 import { fork, type ChildProcess } from "node:child_process";
-import { readFile, rm, writeFile } from "node:fs/promises";
 import { resolveTunnelClientState } from "akra-tunnel-core/tunnel";
 import type { TunnelControlRequest, TunnelControlResult, TunnelManagementStatus } from "../shared/tunnelMonitor";
 import type { InstalledBundle } from "./managedTunnelBundle";
@@ -10,17 +9,12 @@ const operationTimeoutMs = 300_000;
 type Request = TunnelControlRequest | { operation: "recover" | "status" };
 type Reply = { id: number; ok: boolean; configured?: boolean; error?: string; owner?: unknown; running?: unknown; ready?: unknown };
 type WorkerResult = TunnelControlResult & { owner?: unknown; running?: unknown; ready?: unknown };
-type RuntimeProfile = { home: string; stateDirectory: string | undefined; recoveryBinding: string };
+type RuntimeProfile = { home: string; stateDirectory: string | undefined };
 const isolatedEnv = new Set(["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "AKRA_TUNNEL_RUNTIME_KEY",
   "TUNNEL_CLIENT_STATE_DIR", "AKRA_TUNNEL_HOME", "AKRA_TUNNEL_RUNTIME_HOME", "AKRA_TUNNEL_PROJECT_ROOT", "AKRA_TUNNEL_NODE_BIN"]);
 
 function runtimeProfile(home: string): RuntimeProfile {
-  const state = resolveTunnelClientState(home);
-  return {
-    home,
-    stateDirectory: state.directory,
-    recoveryBinding: state.directory === undefined ? home : JSON.stringify([home, state.directory]),
-  };
+  return { home, stateDirectory: resolveTunnelClientState(home).directory };
 }
 
 export function parseTunnelControlRequest(value: unknown): TunnelControlRequest | null {
@@ -34,6 +28,7 @@ export function parseTunnelControlRequest(value: unknown): TunnelControlRequest 
   return null;
 }
 
+/** The bundle's durable ownership record decides if a recovery request restarts the client. */
 export class ManagedTunnelControl {
   private worker: { child: ChildProcess; entry: string; home: string; stateDirectory: string | undefined } | undefined;
   private pending = new Map<number, (result: WorkerResult) => void>();
@@ -49,8 +44,6 @@ export class ManagedTunnelControl {
   constructor(
     private readonly installed: () => Promise<InstalledBundle | undefined>,
     private readonly home: () => string,
-    // The standalone worker uses the bundle's durable ownership record.
-    private readonly recoveryPreference: string | null,
     private readonly isScreenLocked: () => boolean = () => false,
   ) {}
 
@@ -63,15 +56,14 @@ export class ManagedTunnelControl {
       return { status: "failed" };
     }
 
-    if (request.operation !== "stop") return this.enqueue(() => this.applyControl(request, profile));
+    if (request.operation !== "stop") return this.enqueue(() => this.send(request, profile));
 
     // A stop can arrive while recovery is waiting for the installed runtime.
     this.pendingStops += 1;
-    return this.enqueue(() => this.applyControl(request, profile)).finally(() => { this.pendingStops -= 1; });
+    return this.enqueue(() => this.send(request, profile)).finally(() => { this.pendingStops -= 1; });
   }
 
   async status(): Promise<TunnelManagementStatus> {
-    if (this.recoveryPreference !== null) return { status: "unavailable" };
     try {
       const result = await this.enqueue(() => this.send({ operation: "status" }, runtimeProfile(this.home())));
       if (result.status !== "ok") return result;
@@ -94,30 +86,9 @@ export class ManagedTunnelControl {
     return queued;
   }
 
-  private async applyControl(request: TunnelControlRequest, profile: RuntimeProfile): Promise<TunnelControlResult> {
-    try {
-      if (request.operation === "stop" && this.recoveryPreference !== null) {
-        const preference = await readFile(this.recoveryPreference, "utf8").catch((error: NodeJS.ErrnoException) => {
-          if (error.code === "ENOENT") return null;
-          throw error;
-        });
-        // Cancel this profile's recovery before the worker can lose the stop reply.
-        if (preference === profile.recoveryBinding) await rm(this.recoveryPreference, { force: true });
-      }
-      const result = await this.send(request, profile);
-      if (request.operation === "start" && result.status === "ok" && this.recoveryPreference !== null) {
-        await writeFile(this.recoveryPreference, profile.recoveryBinding, { mode: 0o600 });
-      }
-      return result;
-    } catch {
-      return { status: "failed" };
-    }
-  }
-
   watch() {
     if (this.disposed || this.timer) return;
     this.timer = setInterval(() => void this.recover(), recoveryIntervalMs);
-    if (this.recoveryPreference !== null) this.timer.unref();
     void this.recover();
   }
 
@@ -127,7 +98,7 @@ export class ManagedTunnelControl {
       return;
     }
     const wasHeld = this.holds.delete(reason);
-    if (this.holds.size || (!wasHeld && this.recoveryPreference === null)) return;
+    if (this.holds.size || !wasHeld) return;
     if (this.recovering) this.recoverAfterCurrent = true;
     else void this.recover();
   }
@@ -139,8 +110,6 @@ export class ManagedTunnelControl {
       await this.enqueue(async () => {
         if (this.recoveryBlocked()) return;
         const profile = runtimeProfile(this.home());
-        if (this.recoveryPreference !== null
-          && await readFile(this.recoveryPreference, "utf8").catch(() => null) !== profile.recoveryBinding) return;
         await this.send({ operation: "recover" }, profile);
       });
     } catch {
@@ -158,12 +127,13 @@ export class ManagedTunnelControl {
     if (this.disposed) return { status: "unavailable" };
     try {
       const bundle = await this.installed();
-      if (this.disposed || bundle?.desktopControlVersion !== 1
-        || (this.recoveryPreference === null && bundle.desktopManagedOwnershipVersion !== 1)) return { status: "unavailable" };
+      if (this.disposed || bundle?.desktopControlVersion !== 1 || bundle.desktopManagedOwnershipVersion !== 1) {
+        return { status: "unavailable" };
+      }
       if (request.operation === "recover") {
         if (this.recoveryBlocked()) return { status: "busy" };
         const selected = runtimeProfile(this.home());
-        if (selected.recoveryBinding !== profile.recoveryBinding || selected.stateDirectory !== profile.stateDirectory) {
+        if (selected.home !== profile.home || selected.stateDirectory !== profile.stateDirectory) {
           return { status: "busy" };
         }
         // A recovery sent after the wake already covers that wake.
@@ -195,7 +165,7 @@ export class ManagedTunnelControl {
       && current.child.connected) return current.child;
     this.disconnect();
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !isolatedEnv.has(name.toUpperCase())));
-    const child = fork(bundle.cli, [this.recoveryPreference === null ? "desktop-managed-control" : "desktop-control"], {
+    const child = fork(bundle.cli, ["desktop-managed-control"], {
       cwd: bundle.manager, execPath: bundle.node, execArgv: [], windowsHide: true,
       env: { ...env, AKRA_TUNNEL_HOME: home, AKRA_TUNNEL_RUNTIME_HOME: bundle.artifactHome,
         AKRA_TUNNEL_PROJECT_ROOT: bundle.manager, AKRA_TUNNEL_NODE_BIN: bundle.node,

@@ -10,7 +10,9 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const MANIFEST_VERSION = 1;
+import { t } from "../shared/i18n";
+
+const MANIFEST_VERSION = 1;
 
 /** shortcut: 고정 한도이다. 스킬은 작은 글 묶음이다. 더 큰 스킬이 나오면 설정으로 옮긴다. */
 export const SKILL_LIMITS = { files: 500, fileBytes: 2 * 1024 * 1024, totalBytes: 16 * 1024 * 1024 };
@@ -44,34 +46,34 @@ const RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
 /** 스킬 폴더 기준 경로를 검사한다. 받을 수 없으면 이유를 돌려준다. */
 export function relativePathProblem(path: string): string | null {
-  if (path.length === 0) return "빈 경로";
-  if (path.startsWith("/")) return "절대 경로";
+  if (path.length === 0) return t("main.pathEmpty");
+  if (path.startsWith("/")) return t("main.pathAbsolute");
   for (const segment of path.split("/")) {
-    if (segment === "" || segment === "." || segment === "..") return "루트 밖을 가리킬 수 있는 경로";
-    if (FORBIDDEN_CHARACTERS.test(segment)) return "받을 수 없는 글자 (역슬래시, 드라이브, 제어 문자)";
-    if (RESERVED_NAMES.test(segment) || /[. ]$/.test(segment)) return "Windows 가 받지 않는 이름";
-    if (segment.toLowerCase() === ".git") return ".git 폴더";
+    if (segment === "" || segment === "." || segment === "..") return t("main.pathEscapes");
+    if (FORBIDDEN_CHARACTERS.test(segment)) return t("main.pathCharacter");
+    if (RESERVED_NAMES.test(segment) || /[. ]$/.test(segment)) return t("main.pathWindows");
+    if (segment.toLowerCase() === ".git") return t("main.pathGit");
   }
   return null;
 }
 
 /** 묶음 전체를 검사한다: 경로, 대소문자만 다른 중복, 파일 수와 크기 한도. */
 export function assertBundle(files: readonly SkillFile[]): void {
-  if (files.length > SKILL_LIMITS.files) throw new SkillBundleError(`파일이 너무 많습니다 (${files.length}개, 한도 ${SKILL_LIMITS.files}개).`);
+  if (files.length > SKILL_LIMITS.files) throw new SkillBundleError(t("main.bundleFiles", { number: files.length, limit: SKILL_LIMITS.files }));
   const seen = new Set<string>();
   let total = 0;
   for (const file of files) {
     const problem = relativePathProblem(file.path);
-    if (problem) throw new SkillBundleError(`받을 수 없는 경로입니다 (${problem}): ${JSON.stringify(file.path)}`);
+    if (problem) throw new SkillBundleError(t("main.bundlePath", { problem, path: JSON.stringify(file.path) }));
     // 대소문자를 구분하지 않는 파일시스템에서는 두 파일이 하나를 덮어쓴다.
     const folded = file.path.toLowerCase();
-    if (seen.has(folded)) throw new SkillBundleError(`대소문자만 다른 경로가 겹칩니다: ${file.path}`);
+    if (seen.has(folded)) throw new SkillBundleError(t("main.bundleCase", { path: file.path }));
     seen.add(folded);
-    if (file.bytes.length > SKILL_LIMITS.fileBytes) throw new SkillBundleError(`파일이 너무 큽니다: ${file.path}`);
+    if (file.bytes.length > SKILL_LIMITS.fileBytes) throw new SkillBundleError(t("main.bundleFileSize", { path: file.path }));
     total += file.bytes.length;
   }
-  if (total > SKILL_LIMITS.totalBytes) throw new SkillBundleError("파일 묶음이 너무 큽니다.");
-  if (!files.some((file) => file.path === "SKILL.md")) throw new SkillBundleError("SKILL.md 가 없습니다.");
+  if (total > SKILL_LIMITS.totalBytes) throw new SkillBundleError(t("main.bundleSize"));
+  if (!files.some((file) => file.path === "SKILL.md")) throw new SkillBundleError(t("main.bundleNoSkill"));
 }
 
 /**
@@ -86,20 +88,20 @@ export function readSkillFiles(directory: string): SkillFile[] {
       const path = relative ? `${relative}/${name}` : name;
       const target = join(absolute, name);
       const stat = lstatSync(target);
-      if (stat.isSymbolicLink()) throw new SkillBundleError(`심볼릭 링크가 있습니다: ${path}`);
+      if (stat.isSymbolicLink()) throw new SkillBundleError(t("main.bundleLink", { path }));
       if (stat.isDirectory()) {
         walk(target, path);
       } else if (stat.isFile()) {
-        if (stat.size > SKILL_LIMITS.fileBytes) throw new SkillBundleError(`파일이 너무 큽니다: ${path}`);
-        if (files.length >= SKILL_LIMITS.files) throw new SkillBundleError(`파일이 너무 많습니다 (한도 ${SKILL_LIMITS.files}개).`);
+        if (stat.size > SKILL_LIMITS.fileBytes) throw new SkillBundleError(t("main.bundleFileSize", { path }));
+        if (files.length >= SKILL_LIMITS.files) throw new SkillBundleError(t("main.bundleFilesLimit", { limit: SKILL_LIMITS.files }));
         files.push({ path, bytes: readFileSync(target), executable: (stat.mode & 0o111) !== 0 });
       } else {
-        throw new SkillBundleError(`일반 파일이 아닙니다: ${path}`);
+        throw new SkillBundleError(t("main.bundleNotFile", { path }));
       }
     }
   };
   const root = lstatSync(directory);
-  if (root.isSymbolicLink() || !root.isDirectory()) throw new SkillBundleError("스킬 폴더가 폴더가 아니거나 링크입니다.");
+  if (root.isSymbolicLink() || !root.isDirectory()) throw new SkillBundleError(t("main.skillFolderInvalid"));
   walk(directory, "");
   assertBundle(files);
   return files;

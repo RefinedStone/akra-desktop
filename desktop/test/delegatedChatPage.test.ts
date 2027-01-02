@@ -131,7 +131,8 @@ test("the view debugger attaches once, detaches, reattaches, and reports an outs
 test("only Input, Emulation and the named upload commands reach the debugger", async () => {
   const { window, debug } = fakeChatWindow();
   const cdp = createDelegatedChatPage(window as never).cdp!;
-  cdp.attach("1.3");
+  await cdp.attach("1.3");
+  debug.sendCommand.mockClear();
   await cdp.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter" });
   await cdp.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
   await cdp.sendCommand("Network.enable", {});
@@ -145,7 +146,8 @@ test("only Input, Emulation and the named upload commands reach the debugger", a
 test("the page uploads only files Desktop wrote for a running send", async () => {
   const { window, debug } = fakeChatWindow();
   const cdp = createDelegatedChatPage(window as never).cdp!;
-  cdp.attach("1.3");
+  await cdp.attach("1.3");
+  debug.sendCommand.mockClear();
   const uploads = await writeChatUploads([{ mimeType: "image/png", data: "iVBORw0KGgo=" }]);
   const [file] = uploads.files.map(({ path }) => path);
   expect(basename(file!)).toBe("akra-image-1-" + createHash("sha256").update(Buffer.from("iVBORw0KGgo=", "base64")).digest("hex").slice(0, 12) + ".png");
@@ -178,7 +180,8 @@ test("the debugger refuses a manual handoff, a new automation generation, and a 
   for (const change of ["manual", "generation", "destroyed"]) {
     const { window, debug, destroy } = fakeChatWindow();
     const cdp = createDelegatedChatPage(window as never).cdp!;
-    cdp.attach("1.3");
+    await cdp.attach("1.3");
+    debug.sendCommand.mockClear();
     if (change === "manual") window.isManual = true;
     else if (change === "generation") window.automationGeneration++;
     else destroy();
@@ -191,7 +194,8 @@ test("the debugger refuses a manual handoff, a new automation generation, and a 
 test("Input needs the chat page; a page left on a sign-in provider gets no input", async () => {
   const { window, debug, navigate } = fakeChatWindow();
   const page = createDelegatedChatPage(window as never);
-  page.cdp!.attach("1.3");
+  await page.cdp!.attach("1.3");
+  debug.sendCommand.mockClear();
   for (const outside of ["https://accounts.google.com/signin", "about:blank", "https://chatgpt.com.evil.example/"]) {
     navigate(outside);
     await expect(page.evaluate(() => 1, undefined)).rejects.toThrow("chat_page_unavailable");
@@ -237,6 +241,61 @@ test("focus forces the hidden view size and turns on focus emulation", async () 
   }));
   expect(debug.isAttached()).toBe(true);
   expect(debug.sendCommand).toHaveBeenCalledWith("Emulation.setFocusEmulationEnabled", { enabled: true });
+});
+
+test("a replaced page port and a view in manual use are not prepared", async () => {
+  const { window, debug } = fakeChatWindow();
+  const contents = window.getContents();
+  const old = createDelegatedChatPage(window as never);
+  await old.focus();
+  const page = createDelegatedChatPage(window as never);
+  contents.enableDeviceEmulation.mockClear();
+  debug.sendCommand.mockClear();
+  await expect(old.focus()).rejects.toThrow("chat_manual_action");
+  // A newer page, or a person, takes the view while the attach of a new focus is still pending.
+  let current = page;
+  for (const take of [() => { current = createDelegatedChatPage(window as never); }, () => { window.isManual = true; }]) {
+    debug.detach();
+    debug.sendCommand.mockClear();
+    debug.sendCommand.mockImplementationOnce(async () => { take(); return {}; });
+    await expect(current.focus()).rejects.toThrow("chat_manual_action");
+    expect(debug.sendCommand).toHaveBeenCalledTimes(1);
+  }
+  expect(contents.enableDeviceEmulation).not.toHaveBeenCalled();
+});
+
+test("an approval click in a new Web Host has a prepared view, without a send before it", async () => {
+  const { window, debug } = fakeChatWindow();
+  const cdp = createDelegatedChatPage(window as never).cdp!;
+  await cdp.attach("1.3");
+  await cdp.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", x: 1, y: 1 });
+  expect(window.getContents().enableDeviceEmulation).toHaveBeenCalledTimes(1);
+  expect(debug.sendCommand.mock.calls.map(([method]) => method)).toEqual(["Emulation.setFocusEmulationEnabled", "Input.dispatchMouseEvent"]);
+  // A manual handoff detaches the debugger. The next attach prepares the view again.
+  detachDelegatedChatDebugger(window.getContents() as never);
+  await cdp.attach("1.3");
+  await cdp.attach("1.3");
+  expect(window.getContents().enableDeviceEmulation).toHaveBeenCalledTimes(2);
+});
+
+test("a view that never loaded a page is prepared by its load, not by the debugger attach", async () => {
+  const { window, navigate } = fakeChatWindow();
+  const events = new EventEmitter();
+  const contents = Object.assign(window.getContents(), {
+    on: events.on.bind(events), off: events.off.bind(events),
+    loadURL: async () => {
+      events.emit("did-start-navigation", {}, url, false, true);
+      navigate(url);
+      events.emit("did-navigate", {}, url);
+      events.emit("dom-ready");
+    },
+  });
+  navigate("");
+  const page = createDelegatedChatPage(window as never);
+  await page.cdp!.attach("1.3");
+  expect(contents.enableDeviceEmulation).not.toHaveBeenCalled();
+  await page.load(url);
+  expect(contents.enableDeviceEmulation).toHaveBeenCalledTimes(1);
 });
 
 test("a view smaller than 320x240 stops before the core sends, with a structural reason", async () => {

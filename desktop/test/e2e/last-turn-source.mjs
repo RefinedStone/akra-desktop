@@ -1,7 +1,7 @@
 // Actual Desktop transcript reduction and rendering; only the Gateway transport is a replay.
+import { closeApp } from "./fixtures/closeApp.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
 import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
+import { refreshReview } from "./fixtures/reviewMenu.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(pathToFileURL(join(desktop, "test/fake-gateway/fakeGateway.ts")).href);
@@ -82,7 +83,6 @@ try {
             if (mode === "items") {
               const progress = worktree.getByTestId("delivery-progress");
               const mark = row.getByTestId("git-file-reviewed");
-              const refresh = worktree.getByRole("button", { name: "새로 고침", exact: true });
               await progress.getByText("검토 0/1", { exact: true }).waitFor();
               await mark.click();
               await row.locator('[data-testid="git-file-reviewed"][aria-pressed="true"]').waitFor();
@@ -90,29 +90,42 @@ try {
               await page.getByTestId("review-toggle").getByText("다음: 커밋", { exact: true }).waitFor();
               await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
               await captureViewport({ path: join(evidence, "delivery-reviewed.png"), animations: "disabled", stage: "delivery review capture" });
-              await refresh.click();
+              await refreshReview(page);
               await row.and(page.locator("details:not([open])")).waitFor();
               await row.locator('[data-testid="git-file-reviewed"][aria-pressed="true"]').waitFor();
+              // "안 본 파일만" 은 본 파일을 뺀다. 답변의 파일 링크는 그 파일을 그래도 연다. 접으면 다시 빠진다.
+              const unread = worktree.getByTestId("review-unread-only");
+              await unread.click();
+              await row.waitFor({ state: "detached" });
+              await worktree.getByText("모두 보았습니다.", { exact: true }).waitFor();
+              await progress.getByText("검토 1/1", { exact: true }).waitFor();
+              await changes.getByRole("button", { name: "변경 패널에서 file.txt 열기" }).click();
+              await row.and(page.locator("details[open]")).waitFor();
+              await row.locator("summary").first().click();
+              await row.waitFor({ state: "detached" });
               await writeFile(join(root, "file.txt"), "CHANGED_DISK\n");
-              await refresh.click();
+              await refreshReview(page);
               await progress.getByText("검토 0/1", { exact: true }).waitFor();
               await progress.getByRole("button", { name: "안 본 파일 열기", exact: true }).click();
               await row.locator('[data-testid="git-file-reviewed"][aria-pressed="false"]').waitFor();
+              assert.equal(await unread.getAttribute("aria-pressed"), "true", "the filter survives a refresh");
+              await unread.click();
               console.log("PASS reviewed file survives a refresh and clears after a same-size change");
             }
             await page.getByTestId("review-toggle").click();
           }
           await changes.getByTestId("diff-file").locator("summary").first().click();
+          await changes.getByTestId("turn-source-toggle").locator("summary").first().click();
           const source = changes.getByTestId("turn-source");
-          await source.getByRole("button", { name: "턴 원문 범위 읽기" }).waitFor();
+          await source.getByRole("button", { name: "이 줄 읽기" }).waitFor();
           const id = await source.getByTestId("turn-source-id").textContent();
           assert.match(id, /^[a-f0-9]{64}$/);
           if (snapshotId) assert.equal(id, snapshotId, "Reopening must use the same supplied turn data, not new disk content.");
           snapshotId = id;
-          await source.getByLabel("턴 원문 면").selectOption("old");
-          await source.getByLabel("턴 원문 시작 행").fill("10");
-          await source.getByLabel("턴 원문 끝 행").fill("11");
-          await source.getByRole("button", { name: "턴 원문 범위 읽기" }).click();
+          await source.getByLabel("기록에서 읽을 쪽").selectOption("old");
+          await source.getByLabel("기록에서 읽을 첫 줄").fill("10");
+          await source.getByLabel("기록에서 읽을 끝 줄").fill("11");
+          await source.getByRole("button", { name: "이 줄 읽기" }).click();
           assert.equal(await source.getByTestId("turn-source-excerpt").textContent(), `${prefix}_OLD\n${prefix}_SHARED\n`);
           await writeFile(join(root, "file.txt"), `${mode}_${pass}_LATER_DISK\n`);
           if (mode === "items") {
@@ -123,29 +136,27 @@ try {
             assert.equal(await source.getByTestId("turn-source-excerpt").count(), 1, "A streamed reply must not clear the visible recorded range.");
             assert.equal(await source.getByTestId("turn-source-excerpt").textContent(), `${prefix}_OLD\n${prefix}_SHARED\n`);
             assert.equal(await source.getByTestId("turn-source-id").textContent(), snapshotId);
-            assert.equal(await source.getByLabel("턴 원문 면").inputValue(), "old");
-            assert.equal(await source.getByLabel("턴 원문 시작 행").inputValue(), "10");
-            assert.equal(await source.getByLabel("턴 원문 끝 행").inputValue(), "11");
+            assert.equal(await source.getByLabel("기록에서 읽을 쪽").inputValue(), "old");
+            assert.equal(await source.getByLabel("기록에서 읽을 첫 줄").inputValue(), "10");
+            assert.equal(await source.getByLabel("기록에서 읽을 끝 줄").inputValue(), "11");
           }
-          await source.getByRole("button", { name: "턴 원문 범위 읽기" }).click();
+          await source.getByRole("button", { name: "이 줄 읽기" }).click();
           assert.equal(await source.getByTestId("turn-source-excerpt").textContent(), `${prefix}_OLD\n${prefix}_SHARED\n`);
-          await source.getByLabel("턴 원문 면").selectOption("new");
-          await source.getByLabel("턴 원문 시작 행").fill("20");
-          await source.getByLabel("턴 원문 끝 행").fill("21");
-          await source.getByRole("button", { name: "턴 원문 범위 읽기" }).click();
+          await source.getByLabel("기록에서 읽을 쪽").selectOption("new");
+          await source.getByLabel("기록에서 읽을 첫 줄").fill("20");
+          await source.getByLabel("기록에서 읽을 끝 줄").fill("21");
+          await source.getByRole("button", { name: "이 줄 읽기" }).click();
           assert.equal(await source.getByTestId("turn-source-excerpt").textContent(), `${prefix}_NEW\n${prefix}_SHARED\n`);
           await captureViewport({ path: join(evidence, `${mode}-${pass}-excerpt.png`), animations: "disabled", stage: `${mode}-${pass} excerpt capture` });
-          await source.getByLabel("턴 원문 시작 행").fill("19");
-          await source.getByRole("button", { name: "턴 원문 범위 읽기" }).click();
-          await source.getByRole("status").filter({ hasText: "unavailable: context_not_provided" }).waitFor();
+          await source.getByLabel("기록에서 읽을 첫 줄").fill("19");
+          await source.getByRole("button", { name: "이 줄 읽기" }).click();
+          await source.getByRole("status").filter({ hasText: "이 변경에 없는 줄입니다" }).waitFor();
           assert.equal(await source.getByTestId("turn-source-excerpt").count(), 0);
           await targetWindow.evaluate(window => window.setSize(1000, 800));
           await assertHidden(`${mode}-${pass} narrow resize`);
           await captureViewport({ path: join(evidence, `${mode}-${pass}-unavailable.png`), animations: "disabled", stage: `${mode}-${pass} unavailable capture` });
         } finally {
-          const exited = once(app.process(), "exit", { signal: AbortSignal.timeout(10_000) });
-          for (const window of app.windows()) await window.close();
-          await exited;
+          await closeApp(app);
         }
       }
       assert.equal(gateway.receivedMethods.filter(method => method === "turn/start" || method === "turn/steer").length, 0);

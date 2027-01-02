@@ -1,6 +1,8 @@
+import { t } from "./i18n";
+
 // Provider credential wire values. A secret never belongs in a public DTO.
 export type Provider = "jira" | "linear";
-export type JiraDeployment = "cloud" | "server";
+type JiraDeployment = "cloud" | "server";
 export interface ConnectionConfiguration {
   readonly siteUrl?: string;
   readonly deployment?: JiraDeployment;
@@ -12,16 +14,16 @@ export interface ConnectionRef {
   readonly connectionId: string;
   readonly revision: number;
 }
-export interface ConnectionMetadata {
+interface ConnectionMetadata {
   readonly configuration: ConnectionConfiguration;
   readonly accountId: string;
   readonly accountName: string;
 }
-export interface ConnectionSummary {
+interface ConnectionSummary {
   readonly reference: ConnectionRef;
   readonly metadata: ConnectionMetadata;
 }
-export interface ConnectRequest {
+interface ConnectRequest {
   readonly operationId: string;
   readonly profileId: string;
   readonly provider: Provider;
@@ -30,8 +32,8 @@ export interface ConnectRequest {
 }
 export type DisconnectRequest = Omit<ConnectRequest, "configuration">;
 export type CredentialOperationRequest = Omit<DisconnectRequest, "expectedRevision">;
-export type CredentialOperationKind = "connect" | "legacyImport" | "disconnect";
-export type CredentialOperationStatus = "awaitingInput" | "prepared" | "verifying" | "storing" | "committed" | "cancelled" | "superseded" | "failed" | "outcomeUnknown";
+type CredentialOperationKind = "connect" | "legacyImport" | "disconnect";
+type CredentialOperationStatus = "awaitingInput" | "prepared" | "verifying" | "storing" | "committed" | "cancelled" | "superseded" | "failed" | "outcomeUnknown";
 export type CredentialError = "invalidRequest" | "unsupported" | "locked" | "unavailable" | "conflict" | "busy" | "cancelled" | "outcomeUnknown" | "corrupt" | "tooLarge" | "capacityExceeded" | "notConnected" | "notFound" | "unauthorized";
 export interface OperationReceipt {
   readonly operationId: string;
@@ -70,7 +72,7 @@ export type LegacyMigrationResult =
   | { readonly kind: "held"; readonly reason: CredentialError }
   | { readonly kind: "unknown"; readonly operationId: string };
 export type LegacyDisconnectPreparation = { readonly kind: "prepared" } | { readonly kind: "held"; readonly reason: CredentialError };
-export interface ProviderLinkRequest {
+interface ProviderLinkRequest {
   readonly connection: ConnectionRef;
   readonly url: string;
 }
@@ -91,7 +93,7 @@ export function isSnapshotId(value: unknown): value is string { return isProfile
 export function isOperationId(value: unknown): value is string { return typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value); }
 export function isRevision(value: unknown): value is number { return typeof value === "number" && Number.isSafeInteger(value) && value >= 0; }
 export function isCredentialError(value: unknown): value is CredentialError { return typeof value === "string" && ERROR_CODES.includes(value); }
-function invalid(): never { throw new Error("자격 증명 서비스의 응답이 올바르지 않습니다."); }
+function invalid(): never { throw new Error(t("shared.credentialAnswer")); }
 export function publicRecord(value: unknown, allowed: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !allowed.includes(key))) invalid();
   return value as Record<string, unknown>;
@@ -179,13 +181,13 @@ export function operationPending(operation: OperationReceipt | null): boolean {
 }
 export function credentialMessage(code: CredentialError): string {
   const messages: Record<CredentialError, string> = {
-    invalidRequest: "연결 요청이 올바르지 않습니다.", unsupported: "이 Gateway에서는 이 연결 기능을 지원하지 않습니다.",
-    locked: "OS 키 저장소가 잠겼거나 접근이 허용되지 않았습니다.", unavailable: "자격 증명 서비스를 사용할 수 없습니다.",
-    conflict: "연결이 바뀌었습니다. 현재 상태를 다시 확인하세요.", busy: "이미 진행 중인 연결 작업이 있습니다.",
-    cancelled: "연결 작업을 취소했습니다.", outcomeUnknown: "저장 결과를 아직 확인하지 못했습니다. 상태 확인을 눌러 주세요.",
-    corrupt: "연결 상태를 읽을 수 없습니다. 기존 자격 증명은 유지했습니다.", tooLarge: "기존 자격 증명이 지원 크기를 넘어서 옮기지 않았습니다.",
-    capacityExceeded: "연결 작업 기록이 가득 찼습니다.", notConnected: "연결되어 있지 않습니다.",
-    notFound: "연결 작업을 찾을 수 없습니다.", unauthorized: "Gateway의 소유자 또는 프로필을 확인할 수 없습니다.",
+    invalidRequest: t("shared.credentialRequest"), unsupported: t("shared.credentialUnsupported"),
+    locked: t("shared.credentialLocked"), unavailable: t("shared.credentialUnavailable"),
+    conflict: t("shared.credentialConflict"), busy: t("shared.credentialBusy"),
+    cancelled: t("shared.credentialCancelled"), outcomeUnknown: t("shared.credentialUnknown"),
+    corrupt: t("shared.credentialCorrupt"), tooLarge: t("shared.credentialTooLarge"),
+    capacityExceeded: t("shared.credentialFull"), notConnected: t("shared.credentialMissing"),
+    notFound: t("shared.credentialNotFound"), unauthorized: t("shared.credentialOwner"),
   };
   return messages[code];
 }

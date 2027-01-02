@@ -1,21 +1,23 @@
 //! `workspace.rs` 의 시험이다. 실제 git 과 실제 작업 엔진을 임시 저장소에서 돌린다. 작업 엔진(application 서비스)을
 //! 쓰므로 adapter 의 본문과 다른 파일에 둔다: outbound adapter 의 본문은 서비스에 의존하지 않는다.
-
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
-
 use super::*;
 use crate::adapter::outbound::git::history::GitHistoryAdapter;
 use crate::application::port::inbound::git_operation_port::{
     GitOperationOutcome, GitOperationPort,
 };
 use crate::application::port::outbound::git_operation_journal_port::GitOperationJournalPort;
+use crate::application::port::outbound::git_workspace_port::GitWorkspacePort;
 use crate::application::service::git_operation::GitOperationService;
 use crate::domain::git_operation::{
     GitOperation, GitOperationBlockerCode, GitOperationRecord, fold_git_operation_records,
 };
 use crate::test_utils::git_command;
+use anyhow::Result;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 fn git(directory: &Path, args: &[&str]) {
     let status = git_command()
@@ -395,42 +397,6 @@ fn a_filter_in_the_repository_configuration_refuses_the_repository() {
     // 계획 뒤에 설정이 생긴 경우이다. 고치는 명령이 실행 직전에 다시 본다.
     assert!(GitWorkspaceAdapter.reset_to(&repository, &base).is_err());
     assert_ne!(git_text(&directory, &["rev-parse", "main"]), base);
-    let _ = std::fs::remove_dir_all(&directory);
-}
-
-#[test]
-fn the_line_endings_of_the_user_reach_the_commands_in_the_order_of_git() {
-    let system = "core.autocrlf true\ncore.eol CRLF\ncore.fscache true\n";
-    assert_eq!(
-        line_ending_overrides(&["", "", system]),
-        ["-c", "core.autocrlf=true", "-c", "core.eol=crlf"]
-    );
-    // 사용자 설정이 시스템 설정을 이긴다.
-    assert_eq!(
-        line_ending_overrides(&["", "core.autocrlf false\n", system]),
-        ["-c", "core.autocrlf=false", "-c", "core.eol=crlf"]
-    );
-    // 저장소 설정에 있는 키는 주지 않는다. 이 git 이 그 값을 이미 읽고, `-c` 는 그 값을 덮는다.
-    assert_eq!(
-        line_ending_overrides(&["core.autocrlf input\n", "core.autocrlf false\n", system]),
-        ["-c", "core.eol=crlf"]
-    );
-    // 목록에 없는 값은 명령에 주지 않는다.
-    assert!(line_ending_overrides(&["", "core.autocrlf yes; rm -rf\n", ""]).is_empty());
-    assert!(line_ending_overrides(&["", "", ""]).is_empty());
-}
-
-#[test]
-fn every_command_that_touches_files_stays_out_of_submodules() {
-    let directory = temp_repository("overrides");
-    commit_file(&directory, "a.txt", "one\n", "base");
-
-    let overrides = CommandOverrides::read(&directory).unwrap();
-    let args = overrides.with(&["switch", "--detach"]);
-
-    // `-c` 는 하위 명령 앞에 온다. 줄 끝 값은 이 기기의 설정에 따라 그 사이에 올 수 있다.
-    assert_eq!(args[..2], ["-c", "submodule.recurse=false"]);
-    assert_eq!(args[args.len() - 2..], ["switch", "--detach"]);
     let _ = std::fs::remove_dir_all(&directory);
 }
 

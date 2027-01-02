@@ -3,22 +3,23 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { AgentUiBridge, AgentUiThreadState } from "../../shared/agentUi";
 import type { AkraReference } from "../../shared/akraReference";
+import { t } from "../../shared/i18n";
 import { openAkraReference } from "../session/akraReferences";
 import { useDesktopStore } from "../session/desktopStore";
 import { useSettings } from "../session/settingsStore";
 import { hasUnsavedEdits } from "../session/unsavedEdits";
 import { useAgentUi } from "./agentUiHost";
 import { invalidateScreenWatch, runningTurnId, screenWatchEpoch, subscribeScreenWatchEpoch, watchScreen } from "./screenEvents";
-import { useUiStore } from "../session/uiStore";
+import { discardingUnsaved, useUiStore } from "../session/uiStore";
 
 /** 칩에 보일 목적지이다. 사람이 어디로 가는지 알고 누른다. */
-export function describeReference(reference: AkraReference): string {
+function describeReference(reference: AkraReference): string {
   switch (reference.kind) {
-    case "panel": return `패널 ${reference.id}`;
-    case "review": return `변경 파일 ${reference.path}${reference.line === undefined ? "" : `:${reference.line}`}`;
-    case "commit": return `커밋 ${reference.sha.slice(0, 12)}`;
-    case "task": return `작업 ${reference.id}`;
-    case "thread": return `대화 ${reference.id.slice(0, 8)}`;
+    case "panel": return t("agentUi.panel", { id: reference.id });
+    case "review": return t("agentUi.file", { path: reference.line === undefined ? reference.path : `${reference.path}:${reference.line}` });
+    case "commit": return t("agentUi.commit", { id: reference.sha.slice(0, 12) });
+    case "task": return t("agentUi.task", { id: reference.id });
+    case "thread": return t("agentUi.conversation", { id: reference.id.slice(0, 8) });
   }
 }
 
@@ -55,6 +56,7 @@ export function AgentUiBar({ bridge, threadId, onOpenThread, onReconnect }: {
   const openPointed = (reference: AkraReference) => {
     useAgentUi.setState({ pointer: null });
     if (reference.kind === "thread") onOpenThread(reference.id);
+    else if (confirming) discardingUnsaved(() => openAkraReference(reference));
     else openAkraReference(reference);
   };
   const requestOpen = (reference: AkraReference) => {
@@ -72,7 +74,7 @@ export function AgentUiBar({ bridge, threadId, onOpenThread, onReconnect }: {
   if (!threadId || !setting || (!canToggle && pointed === null)) return null;
   return (
     <div className="agent-ui-bar" data-testid="agent-ui-bar">
-      {watching && <span className="agent-ui-opened" data-testid="agent-ui-watching">AI 가 이 창을 보는 중</span>}
+      {watching && <span className="agent-ui-opened" data-testid="agent-ui-watching">{t("agentUi.watching")}</span>}
       {thread && canToggle && (
         <button type="button" className="agent-ui-toggle" aria-pressed={thread.enabled} data-testid="agent-ui-toggle"
           onClick={() => void bridge.setEnabled(threadId, !thread.enabled).then(() => {
@@ -80,22 +82,22 @@ export function AgentUiBar({ bridge, threadId, onOpenThread, onReconnect }: {
             if (!thread.enabled && useSettings.getState().agentUi &&
                 useDesktopStore.getState().openThreadId === threadId && useUiStore.getState().view === "thread") onReconnect();
           }).catch(() => undefined)}>
-          {thread.enabled ? "AI 화면 조작 켜짐 · 이 대화에서 끄기" : "AI 화면 조작 꺼짐 · 켜기"}
+          {thread.enabled ? t("agentUi.controlOn") : t("agentUi.controlOff")}
         </button>
       )}
       {pointed !== null && (
         <span className="agent-ui-pointer" data-testid="agent-ui-pointer">
-          {pointer?.held && <span>{pointer.held === "dialog" ? "대화 상자가 열려 있어 열지 않음" : "편집 중이라 열지 않음"}</span>}
+          {pointer?.held && <span>{pointer.held === "dialog" ? t("agentUi.heldDialog") : t("agentUi.heldEditing")}</span>}
           {confirming ? (
             <>
-              <span data-testid="agent-ui-pointer-confirm">저장하지 않은 편집이 사라질 수 있습니다.</span>
-              <button type="button" onClick={() => openPointed(pointed)}>그래도 열기</button>
-              <button type="button" onClick={() => setConfirming(false)}>취소</button>
+              <span data-testid="agent-ui-pointer-confirm">{t("agentUi.unsaved")}</span>
+              <button type="button" onClick={() => openPointed(pointed)}>{t("agentUi.openAnyway")}</button>
+              <button type="button" onClick={() => setConfirming(false)}>{t("common.cancel")}</button>
             </>
           ) : (
-            <button type="button" onClick={() => requestOpen(pointed)}>{`AI 가 가리킴 · ${describeReference(pointed)} 열기`}</button>
+            <button type="button" onClick={() => requestOpen(pointed)}>{t("agentUi.pointed", { place: describeReference(pointed) })}</button>
           )}
-          <button type="button" className="icon-button" aria-label="가리킴 닫기" onClick={() => useAgentUi.setState({ pointer: null })}>×</button>
+          <button type="button" className="icon-button" title={t("agentUi.closePointer")} aria-label={t("agentUi.closePointer")} onClick={() => useAgentUi.setState({ pointer: null })}>×</button>
         </span>
       )}
     </div>

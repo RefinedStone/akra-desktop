@@ -137,7 +137,7 @@ fn execution_detail_queries_do_not_observe_publish_recover_or_mutate_policy() {
     for _ in 0..3 {
         let view = ready(service.issue(&h.fixture.reference("I_001")).unwrap());
         assert_eq!(view.state, IssueExecutionState::InReview);
-        assert_eq!(view.state_label, "리뷰 중");
+        assert_eq!(view.state_label, "In review");
         assert_eq!(view.execution_attempts, 1);
         assert_eq!(view.execution_attempt_limit, Some(3));
         assert_eq!(

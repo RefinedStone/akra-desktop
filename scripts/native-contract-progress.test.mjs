@@ -71,7 +71,7 @@ function fixtureProcessIsAlive(pid) {
     try {
       const stat = readFileSync("/proc/" + pid + "/stat", "utf8");
       if (stat.slice(stat.lastIndexOf(")") + 1).trimStart().startsWith("Z ")) return false;
-    } catch (error) { if (error.code === "ENOENT") return false; throw error; }
+    } catch (error) { if (["ENOENT", "ESRCH"].includes(error.code)) return false; throw error; }
   }
   return true;
 }

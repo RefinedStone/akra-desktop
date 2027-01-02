@@ -1,23 +1,15 @@
 use super::{
     ApprovalDecisionCorrelation, ApprovalReviewPersistenceCorrelation, ConversationLoadCorrelation,
-    ConversationPreferencePersistenceCorrelation, DirectionsMaintenanceLoadCorrelation,
-    GithubReviewPollCorrelation, GithubReviewPollingSetupCorrelation,
-    GithubReviewPollingSetupRequest, ParallelPeekLoadCorrelation, PlanningEditorMutationRequest,
     PlanningRuntimeRefreshCorrelation, PlanningWorkspaceOperationCorrelation,
-    PostTurnEvaluationCorrelation, QueueAuthorityLoadCorrelation, QueueMutationCorrelation,
-    ReviewCenterLoadCorrelation, SessionCatalogLoadCorrelation, SessionRenameCorrelation,
-    StartupCheckCorrelation, StopRequestAttempt, StopRequestCorrelation, TurnSteerCorrelation,
-    TurnSubmissionCorrelation, TurnSubmissionRequest,
+    PostTurnEvaluationCorrelation, SessionCatalogLoadCorrelation, SessionRenameCorrelation,
+    StopRequestAttempt, StopRequestCorrelation, TurnSteerCorrelation, TurnSubmissionCorrelation,
+    TurnSubmissionRequest,
 };
 use crate::domain::conversation::ConversationTurnSteerRequest;
-use crate::domain::github_review::GithubPullRequestPollState;
 use crate::domain::planning::{ManualPromptRequest, PostTurnRequest};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreEffect {
-    RunStartupChecks {
-        correlation: StartupCheckCorrelation,
-    },
     LoadSessionCatalog {
         correlation: SessionCatalogLoadCorrelation,
     },
@@ -28,47 +20,13 @@ pub enum CoreEffect {
         correlation: ConversationLoadCorrelation,
         fallback_workspace_directory: String,
     },
-    LoadParallelPeekConversation {
-        correlation: ParallelPeekLoadCorrelation,
-    },
-    LoadReviewCenter {
-        correlation: ReviewCenterLoadCorrelation,
-    },
-    LoadQueueAuthority {
-        correlation: QueueAuthorityLoadCorrelation,
-    },
-    LoadDirectionsMaintenance {
-        correlation: DirectionsMaintenanceLoadCorrelation,
-    },
     LoadPlanningRuntime {
         correlation: PlanningRuntimeRefreshCorrelation,
     },
     ResetPlanningWorkspace {
         correlation: PlanningWorkspaceOperationCorrelation,
     },
-    StageSimplePlanningDraft {
-        correlation: PlanningWorkspaceOperationCorrelation,
-    },
-    StagePlanningEditor {
-        correlation: PlanningWorkspaceOperationCorrelation,
-    },
-    MutatePlanningEditor {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        request: Box<PlanningEditorMutationRequest>,
-    },
-    LoadSimplePlanningEditor {
-        correlation: PlanningWorkspaceOperationCorrelation,
-    },
-    PromoteSimplePlanningDraft {
-        correlation: PlanningWorkspaceOperationCorrelation,
-    },
-    ExecuteQueueMutation {
-        correlation: QueueMutationCorrelation,
-    },
     PrepareManualPrompt(Box<ManualPromptRequest>),
-    CancelManualPromptPreparation {
-        correlation: crate::domain::planning::ManualPromptCorrelation,
-    },
     SubmitTurn {
         correlation: TurnSubmissionCorrelation,
         request: Box<TurnSubmissionRequest>,
@@ -96,20 +54,21 @@ pub enum CoreEffect {
     PersistApprovalReview {
         correlation: ApprovalReviewPersistenceCorrelation,
     },
-    PersistConversationPreferences {
-        correlation: ConversationPreferencePersistenceCorrelation,
-    },
-    SetupGithubReviewPolling {
-        correlation: GithubReviewPollingSetupCorrelation,
-        request: GithubReviewPollingSetupRequest,
-    },
-    PollGithubReview {
-        setup_correlation: GithubReviewPollingSetupCorrelation,
-        correlation: GithubReviewPollCorrelation,
-        previous_state: Option<GithubPullRequestPollState>,
-    },
     EvaluatePostTurn {
         correlation: PostTurnEvaluationCorrelation,
         request: Box<PostTurnRequest>,
     },
+}
+
+impl CoreEffect {
+    /*
+     * 그 판단의 기록이 저장된 뒤에만 나가는 효과이다 (#3934). 모델이 같은 일을 두 번 받으면 되돌릴 수 없으므로, 강제
+     * 종료 뒤의 재전송과 되돌린 프롬프트를 기록으로 가려야 한다.
+     */
+    pub(crate) fn waits_for_its_record(&self) -> bool {
+        matches!(
+            self,
+            Self::PrepareManualPrompt(_) | Self::SubmitTurn { .. } | Self::SteerTurn { .. }
+        )
+    }
 }

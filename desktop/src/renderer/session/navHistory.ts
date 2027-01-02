@@ -17,7 +17,7 @@ export const INITIAL_NAV: NavHistory = { entries: [{ view: "home" }], index: 0 }
 
 const NAV_LIMIT = 100;
 
-export function sameNavEntry(left: NavEntry, right: NavEntry): boolean {
+function sameNavEntry(left: NavEntry, right: NavEntry): boolean {
   if (left.view === "thread" && right.view === "thread") return left.threadId === right.threadId;
   if (left.view === "remote" && right.view === "remote") return left.host === right.host && left.threadId === right.threadId;
   return left.view === right.view;

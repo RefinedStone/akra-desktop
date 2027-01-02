@@ -105,7 +105,7 @@ fn import_copies_the_published_store_and_the_current_queue_reads_it() {
         let connection = rusqlite::Connection::open(&database).expect("legacy store");
         connection
             .execute_batch(include_str!(
-                "../src/adapter/outbound/db/sqlite_planning_authority_adapter/tests/published_v5.sql"
+                "../crates/outbound/src/adapter/outbound/db/sqlite_planning_authority_adapter/tests/published_v5.sql"
             ))
             .expect("published schema");
         connection

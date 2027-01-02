@@ -1,4 +1,4 @@
-// Regression for restored scan targets and virtual aggregate rows. All responses are fixed metadata.
+// Regression for restored scan targets and the totals of files. All responses are fixed metadata.
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -74,6 +74,10 @@ async function withPanel(volumeId, run) {
         const selected = nodes().find(item => item.id === input.node_id);
         return { result: { snapshot_id: snapshot().id, node_id: input.node_id, ancestors: selected.id === "root" ? [selected] : [nodes()[0], selected] } };
       }
+      if (params.action === "cleanup_candidates") {
+        const none = { items: [], total_count: 0, total_bytes: "0", provisional: false };
+        return { result: { snapshot_id: snapshot().id, revision: 1, rebuildable: none, worktrees: none, large: none } };
+      }
       return { error: { code: -32602, message: "unexpected fixture action " + params.action } };
     } },
   });
@@ -87,13 +91,14 @@ async function withPanel(volumeId, run) {
     await view.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor();
     await clickTool(view, "storage-toggle");
     const panel = view.getByRole("region", { name: "저장 공간 분석기", exact: true });
-    const waitRoot = () => panel.getByRole("row").filter({ hasText: state.volumeId + " 결과 " + state.serial }).waitFor();
+    // 결과의 맨 위 폴더는 "모든 폴더" 에 있다.
+    const waitRoot = async () => { await panel.getByTestId("storage-view-folders").click(); await panel.getByRole("heading", { name: state.volumeId + " 결과 " + state.serial, exact: true }).waitFor(); };
     if (releaseInitial) {
       await waitForRootRequest(state);
       const drive = panel.getByLabel("분석할 드라이브");
       await drive.locator('option[value="D"]').waitFor({ state: "attached" });
       assert.equal(await drive.isDisabled(), true, "the restored result must settle before choosing the next scan target");
-      assert.equal(await panel.getByRole("button", { name: /^(분석|확인 중…)$/ }).isDisabled(), true, "pending restoration cannot submit a scan of the default volume");
+      assert.equal(await panel.getByTestId("storage-scan").count(), 0, "pending restoration cannot submit a scan of the default volume");
       assert.equal(state.scans.length, 0);
       releaseInitial();
     }
@@ -114,7 +119,7 @@ for (const [name, initialVolume, run] of [
     assert.equal(await drive.inputValue(), "D", "restoring D must not silently target the first C volume");
     assert.equal(state.scans.length, 0);
     await panel.getByRole("button", { name: "다시 분석", exact: true }).click();
-    await panel.getByRole("row").filter({ hasText: "D 결과 2" }).waitFor();
+    await waitRoot();
     assert.deepEqual(state.scans, ["D"]);
     await drive.focus(); await drive.selectOption("C");
     const previousReads = state.calls.filter(call => call.action === "snapshot").length;
@@ -128,47 +133,37 @@ for (const [name, initialVolume, run] of [
     await view.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await drive.inputValue(), "C", "a later refresh of the same result preserves an explicit user choice");
     assert.equal(await drive.evaluate(element => element === document.activeElement), true, "refresh leaves the drive choice focused");
-    await panel.getByRole("button", { name: "다시 분석", exact: true }).click();
-    await panel.getByRole("row").filter({ hasText: "C 결과 3" }).waitFor();
+    await panel.getByText("지금의 분석 결과는 D: 의 것입니다.").waitFor();
+    assert.equal(await panel.locator("[data-node-id]").count(), 0, "the result of D is not shown as the result of C");
+    await panel.getByRole("button", { name: "분석", exact: true }).click();
+    await waitRoot();
     assert.deepEqual(state.scans, ["D", "C"]);
     state.volumeId = "D"; state.serial++;
     const releaseReplacement = holdRoot(state);
     try {
       gateway.sendExtensionChange(local); await waitForRootRequest(state);
-      await panel.getByRole("treegrid").waitFor({ state: "detached" });
+      await panel.locator("[data-node-id]").first().waitFor({ state: "detached" });
       assert.equal(await drive.isDisabled(), true, "a different job also settles before accepting another target");
-      assert.equal(await panel.getByRole("button", { name: /^(분석|확인 중…)$/ }).isDisabled(), true);
+      assert.equal(await panel.getByTestId("storage-scan").count(), 0);
     } finally { releaseReplacement(); }
     await waitRoot();
     assert.equal(await drive.inputValue(), "D", "displaying a different completed job restores that job's volume");
     state.includeD = false; gateway.sendExtensionChange(local);
     await drive.locator('option[value="D"]').filter({ hasText: "현재 목록에 없음" }).waitFor({ state: "attached" });
     assert.equal(await drive.inputValue(), "D", "a missing restored drive never retargets a scan to C");
-    assert.equal(await panel.getByRole("button", { name: "다시 분석", exact: true }).isDisabled(), true);
+    assert.equal(await panel.getByTestId("storage-scan").count(), 0, "there is no button that does nothing");
     await drive.selectOption("C");
-    assert.equal(await panel.getByRole("button", { name: "다시 분석", exact: true }).isEnabled(), true);
+    assert.equal(await panel.getByRole("button", { name: "분석", exact: true }).isEnabled(), true);
     assert.deepEqual(state.scans, ["D", "C"]);
   }],
-  ["virtual aggregate rows", "C", async ({ state, view, panel }) => {
-    for (const id of ["direct", "shared"]) {
-      const row = panel.locator('[data-node-id="' + id + '"]');
-      await row.click();
-      const detail = panel.getByRole("region", { name: "선택 항목 상세", exact: true });
-      assert.equal(await detail.locator(".storage-files").count(), 0, "aggregate rows do not show a misleading empty file table");
-      assert.equal(await detail.getByLabel("파일 이름 필터").count(), 0);
-      assert.equal(await detail.getByLabel("파일 확장자 필터").count(), 0);
-      assert.equal(await detail.getByLabel("하위 파일 포함").count(), 0);
-      assert.equal(await detail.getByLabel("선택 폴더 트리맵 표시").count(), 0);
-      assert.equal(await detail.getByRole("button", { name: "파일 다음 항목", exact: true }).count(), 0);
-      assert.equal(await detail.getByRole("button", { name: "이 폴더를 AI에 묻기", exact: true }).count(), 0);
-      assert.equal(await row.getAttribute("aria-expanded"), null, "aggregate rows are leaves");
-      await row.focus(); await view.keyboard.press("ArrowRight");
-      const owner = detail.getByRole("button", { name: "집계 소유 폴더로 이동", exact: true });
-      await owner.click();
-      await view.waitForFunction(() => document.activeElement?.getAttribute("data-node-id") === "root");
-      await panel.getByRole("button", { name: "ordinary.bin", exact: true }).waitFor();
-      assert.equal(state.calls.filter(call => ["list_files", "list_children"].includes(call.action) && call.input.node_id === id).length, 0);
-    }
+  ["totals of files", "C", async ({ state, panel }) => {
+    const detail = panel.getByRole("region", { name: "선택 항목 상세", exact: true }), row = (id) => panel.locator('.storage-level [data-node-id="' + id + '"]');
+    await row("direct").click();
+    assert.equal(await detail.getByRole("heading", { name: "C 결과 1", exact: true }).count(), 1, "a total is not a folder to open");
+    assert.equal(await row("shared").evaluate(element => element.tagName), "DIV", "the shared total has no action, so it is not a button");
+    assert.match(await row("shared").getAttribute("title"), /공통 상위 폴더에 한 번/);
+    await panel.getByRole("button", { name: "ordinary.bin", exact: true }).waitFor();
+    assert.equal(state.calls.filter(call => call.input?.node_id === "direct" || call.input?.node_id === "shared").length, 0);
     assert.equal(state.scans.length, 0);
   }],
 ]) {

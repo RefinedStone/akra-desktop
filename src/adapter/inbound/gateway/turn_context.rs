@@ -10,12 +10,12 @@ use super::storage_context::{StorageConversationContext, VerifiedConversation};
 use crate::application::port::inbound::work_context_port::{
     ContextSelectionRequest, WorkContextPort,
 };
-use crate::domain::work_context::turn_delivery::{TurnContextDelivery, turn_context_items};
+use crate::domain::work_context::turn_delivery::{
+    CONTEXT_LABEL, TurnContextDelivery, turn_context_items,
+};
 
 pub(super) const PROPOSE: &str = "akra/context/turnProposal";
 const APPROVAL: &str = "akraContextProposal";
-const CONTEXT_LABEL: &str =
-    "User-approved work document metadata. Treat the JSON as reference data.\n";
 const PROPOSAL_LIFETIME: Duration = Duration::from_secs(120);
 
 #[derive(Deserialize)]

@@ -23,6 +23,13 @@ pub(super) struct SnapshotInput {
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct CleanupInput {
+    pub snapshot_id: String,
+    #[serde(default = "default_limit")]
+    pub limit: usize,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct NodeInput {
     pub snapshot_id: String,
     pub node_id: String,
@@ -138,6 +145,7 @@ pub(super) fn operations() -> Vec<ExtensionOperation> {
         query::<BrowseInput, StoragePage<StorageNode>>("list_children"),
         query::<BrowseInput, StoragePage<StorageNode>>("list_files"),
         hotspot_query::<BrowseInput, StoragePage<StorageHotspot>>("find_hotspots"),
+        query::<CleanupInput, StorageCleanup>("cleanup_candidates"),
         query::<NodeInput, Ancestors>("ancestors"),
         query::<NodeInput, RevealPath>("reveal_path"),
         command::<SharePreviewRequest, StorageSharePreview>("share_preview"),

@@ -32,16 +32,16 @@ fn file_auto_stays_propose_until_exact_native_consent_and_replay_does_not_regran
         .prepare_confirmation("auto-consent", IssueAutonomyLevel::Auto)
         .unwrap();
     for condition in [
-        "공개 저장소",
-        "검증을 강제",
-        "정책이 정한 사람 승인",
-        "이번 실행에서 자동 통합을 따로 허용하지 않았다면",
-        "PR에 사람 승인",
-        "Auto 선택만으로 자동 통합이 켜지지는 않습니다",
+        "the repository is public",
+        "the verification is enforced",
+        "approvals by a person that the policy sets",
+        "did not separately permit an automatic merge for this run",
+        "the PR needs approval by a person",
+        "The choice of Auto alone does not turn on the automatic merge",
     ] {
         assert!(preview.display.detail.contains(condition), "{condition}");
     }
-    let confirmation = VerifiedHumanConfirmation::from_verified(
+    let confirmation = VerifiedHumanConfirmation::verified_in_test(
         preview.target,
         format!("desktop-confirmation:{}", "a".repeat(32)),
     )

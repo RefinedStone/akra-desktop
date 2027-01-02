@@ -1,6 +1,7 @@
 // 커밋 그래프의 자료이다 (plan 27 G1, G2). Gateway 의 `akra/git/graph` 가 저장소의 커밋을 쪽 단위로 준다. 레인 배치는
 // Gateway 가 정한다. 여기서는 답을 읽고, 쪽을 잇고, 커밋마다 붙일 라벨과 스레드 배지를 정하고, 읽은 줄에서 찾는다.
 // 저장소를 고치는 일은 없다.
+import { locale, t } from "../../shared/i18n";
 import type { GatewayRequest } from "../work/notionHub";
 import { ROW_HEIGHT, type RowLanes } from "./graphGeometry";
 
@@ -160,7 +161,7 @@ function rowFrom(entry: unknown): GitGraphRow[] {
 export function graphPageFrom(result: unknown): GitGraphPage {
   const page = result as Record<string, unknown> | null;
   if (!page || typeof page.repository !== "boolean" || !Array.isArray(page.rows) || !Array.isArray(page.refs)) {
-    throw new Error("커밋 그래프의 형식을 알 수 없습니다.");
+    throw new Error(t("git.graphFormat"));
   }
   return {
     repository: page.repository,
@@ -185,11 +186,11 @@ export async function fetchFirstGraphPage(request: GatewayRequest, cwd: string, 
     const page = await fetchGraphPage(request, cwd, null, limit);
     if (!page.stale) return page;
   }
-  throw new Error("커밋 그래프를 읽는 사이에 저장소가 바뀌었습니다. 다시 읽어 주십시오.");
+  throw new Error(t("git.graphMoved"));
 }
 
 export function loadedFromFirstPage(cwd: string, page: GitGraphPage): LoadedGitGraph {
-  if (page.stale) throw new Error("커밋 그래프를 읽는 사이에 저장소가 바뀌었습니다. 다시 읽어 주십시오.");
+  if (page.stale) throw new Error(t("git.graphMoved"));
   return {
     phase: "loaded",
     cwd,
@@ -214,7 +215,7 @@ export async function fetchGraphRows(request: GatewayRequest, cwd: string, atLea
   let loaded = loadedFromFirstPage(cwd, await fetchFirstGraphPage(request, cwd, pageRows > 0 ? pageRows : undefined));
   while (loaded.next !== null && loaded.rows.length < atLeast) {
     const page = await fetchGraphPage(request, cwd, loaded.next, Math.min(GIT_GRAPH_PAGE_LIMIT_MAX, atLeast - loaded.rows.length));
-    if (page.stale) throw new Error("커밋 그래프를 읽는 사이에 저장소가 바뀌었습니다.");
+    if (page.stale) throw new Error(t("git.graphMovedShort"));
     loaded = appendPage(loaded, page);
   }
   return loaded;
@@ -244,10 +245,10 @@ export async function fetchRefsState(request: GatewayRequest, cwd: string): Prom
  */
 export function unfinishedWork(progress: GitWorktreeProgress | null, refs: readonly GitRef[], head: string | null): string[] {
   const parts: string[] = [];
-  if(progress?.rewrittenRemote) parts.push(`원격 base가 다시 쓰였습니다: ${progress.rewrittenRemote}`);
-  if (progress?.operation) parts.push(`${progress.operation} 진행 중`);
-  if (progress && progress.conflictedFiles > 0) parts.push(`충돌 파일 ${progress.conflictedFiles}개`);
-  if (head && !refs.some((ref) => ref.head)) parts.push(`HEAD 분리 (${shortSha(head)})`);
+  if(progress?.rewrittenRemote) parts.push(t("git.remoteRewritten", { base: progress.rewrittenRemote }));
+  if (progress?.operation) parts.push(t("git.operationRunning", { operation: progress.operation }));
+  if (progress && progress.conflictedFiles > 0) parts.push(t("git.conflicts", { count: progress.conflictedFiles }));
+  if (head && !refs.some((ref) => ref.head)) parts.push(t("git.detached", { sha: shortSha(head) }));
   return parts;
 }
 
@@ -256,7 +257,7 @@ export function commitDetailFrom(result: unknown): GitCommitDetail | null {
   const commit = (result as Record<string, unknown> | null)?.commit as Record<string, unknown> | null | undefined;
   if (commit === null) return null;
   const id = text(commit?.id);
-  if (!commit || !id) throw new Error("커밋 상세의 형식을 알 수 없습니다.");
+  if (!commit || !id) throw new Error(t("git.detailFormat"));
   const seconds = (value: unknown) => (typeof value === "number" ? value : 0);
   return {
     id,
@@ -348,7 +349,7 @@ export function samePath(left: string, right: string): boolean {
 }
 
 /** `folder` 가 든 작업 트리이다. 작업 트리가 겹치면 가장 깊은 것이다. 어느 작업 트리에도 없으면 `null` 이다. */
-export function worktreeOf(folder: string, worktrees: readonly GitWorktree[]): GitWorktree | null {
+export function worktreeOf<T extends Pick<GitWorktree, "path">>(folder: string, worktrees: readonly T[]): T | null {
   const path = comparablePath(folder);
   const owners = worktrees.filter((worktree) => {
     const root = comparablePath(worktree.path);
@@ -358,7 +359,7 @@ export function worktreeOf(folder: string, worktrees: readonly GitWorktree[]): G
 }
 
 /** `folder` 와 같은 작업 트리에 폴더가 있는 스레드들의 id 이다. */
-export function threadIdsInWorktreeOf(folder: string, worktrees: readonly GitWorktree[], folders: readonly BadgeFolder[]): string[] {
+export function threadIdsInWorktreeOf(folder: string, worktrees: readonly Pick<GitWorktree, "path">[], folders: readonly BadgeFolder[]): string[] {
   const owner = worktreeOf(folder, worktrees);
   if (!owner) return [];
   return folders.filter((candidate) => worktreeOf(candidate.cwd, worktrees) === owner).flatMap((candidate) => candidate.threads.map((thread) => thread.id));
@@ -441,16 +442,19 @@ const DAY = 24 * HOUR;
 
 /** 시각을 이 컴퓨터의 날짜와 시간으로 쓴다. */
 export function fullTime(unixSeconds: number): string {
-  return unixSeconds > 0 ? new Date(unixSeconds * 1000).toLocaleString() : "";
+  return unixSeconds > 0 ? new Date(unixSeconds * 1000).toLocaleString(locale()) : "";
 }
 
 /** 작성 시각을 짧게 쓴다. 30 일이 넘으면 날짜를 쓴다. */
 export function relativeTime(unixSeconds: number, nowMs: number): string {
   if (unixSeconds <= 0) return "";
   const elapsed = Math.max(0, Math.floor(nowMs / 1000) - unixSeconds);
-  if (elapsed < MINUTE) return "방금";
-  if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)}분 전`;
-  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)}시간 전`;
-  if (elapsed < 30 * DAY) return `${Math.floor(elapsed / DAY)}일 전`;
-  return new Date(unixSeconds * 1000).toISOString().slice(0, 10);
+  if (elapsed < MINUTE) return t("common.ageNow");
+  if (elapsed < HOUR) return t("common.ago", { age: t("common.ageMinutes", { minutes: Math.floor(elapsed / MINUTE) }) });
+  if (elapsed < DAY) return t("common.ago", { age: t("common.ageHours", { hours: Math.floor(elapsed / HOUR) }) });
+  if (elapsed < 30 * DAY) return t("common.ago", { age: t("common.ageDays", { days: Math.floor(elapsed / DAY) }) });
+  const date = new Date(unixSeconds * 1000);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
 }

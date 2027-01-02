@@ -72,7 +72,8 @@ function inCapturedArea(element) {
     box = { left: Math.max(box.left, area.left), top: Math.max(box.top, area.top), right: Math.min(box.right, area.right), bottom: Math.min(box.bottom, area.bottom) };
   };
   clip({ left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight });
-  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+  // 모달 창은 맨 위 층에 그려지므로 그 바깥의 스크롤 영역에 잘리지 않는다.
+  for (let parent = element.matches(":modal") ? null : element.parentElement; parent; parent = parent.matches(":modal") ? null : parent.parentElement) {
     const style = window.getComputedStyle(parent);
     if (style.overflowX !== "visible" || style.overflowY !== "visible") clip(parent.getBoundingClientRect());
   }
@@ -99,6 +100,29 @@ const SLOT_REGIONS = {
   "conversation-end": '[data-slot="conversation-end"]',
   // 대화 위의 줄과 입력창도 시안이 든 칸만 뺀다 (plan 45).
   "conversation-top": '[data-slot="conversation-top"]', composer: '[data-slot="composer"]',
+  // 위 막대와 패널 머리의 일부이다 (plan 48).
+  "top-tools": '[data-slot="top-tools"]', "panel-tabs": '[data-slot="panel-tabs"]',
+  // 변경 패널의 내용이다 (plan 49).
+  "review-panel": '[data-slot="review-panel"]',
+  // ChatGPT 대화 위의 목표 한 줄이다 (plan 51).
+  "goal-panel": '[data-slot="goal-panel"]',
+  // 설정 창이다 (plan 52). 시안이 창의 크기도 바꾼다.
+  settings: ".settings-modal",
+  // 작업 편집 창 (plan 54) 과 새 이슈 화면 (plan 55) 이다.
+  "task-editor": '[data-slot="task-editor"]', "issue-create": '[data-slot="issue-create"]', "issue-panel": '[data-slot="issue-panel"]',
+  // 새 스레드 화면의 제목 아래이다 (plan 57).
+  "home-start": '[data-slot="home-start"]',
+  // 끝난 턴의 과정이다 (plan 58). 높이가 바뀌면 대화의 스크롤도 바뀌므로 대화 전체를 뺀다.
+  "turn-work": '[data-testid="conversation"]',
+  // 긴 대화의 질문 한 줄이다 (plan 59).
+  "question-nav": '[data-slot="question-nav"]',
+  // Akra 패널의 내용이다 (plan 61).
+  "kernel-panel": '[data-slot="kernel-panel"]',
+  // 그래프 패널의 내용이다 (plan 62).
+  "git-graph": '[data-slot="git-graph"]',
+  "skills-panel": '[data-slot="skills-panel"]',
+  // 저장 공간 패널의 내용이다 (plan 64).
+  "storage-panel": '[data-slot="storage-panel"]',
 };
 
 /**
@@ -194,6 +218,9 @@ try {
       const before = await missingNow(page, stage);
       assert.deepEqual(before, [], `${where}: not shown before the capture: ${before.join(", ")}`);
       const png = join(dir, `${stageName}.png`);
+      // 숨긴 창의 첫 캡처는 지난 프레임일 수 있다. 한 번 찍어 새 프레임을 그리게 한 뒤 다시 찍는다.
+      await hidden.captureViewport({ path: png, stage: where });
+      await page.waitForTimeout(SETTLE_MS);
       await hidden.captureViewport({ path: png, stage: where });
       const after = await missingNow(page, stage);
       assert.deepEqual(after, [], `${where}: not shown after the capture: ${after.join(", ")}`);

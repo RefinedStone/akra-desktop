@@ -2,8 +2,8 @@
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import { classifyChangedPaths } from "./ci-scope.mjs";
+import { isMain } from "./is-main.mjs";
 
 const SCHEMA = 1;
 const PLATFORMS = new Set(["linux", "macos", "windows"]);
@@ -580,7 +580,7 @@ function main(args) {
   if (args.includes("--explain")) console.error(explainPlan(plan));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   try { main(process.argv.slice(2)); } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

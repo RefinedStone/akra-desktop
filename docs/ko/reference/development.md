@@ -8,16 +8,20 @@
 ## 저장소 지도
 
 - `src/core/`: headless app command/effect/completion/snapshot runtime
-- `src/domain/`: 순수 conversation, session, planning, parallel, terminal, review model
-- `src/application/service/`: use-case orchestration과 control-plane service
-- `src/application/port/`: adapter와 독립적인 application 경계 계약
-- `src/application/port/inbound/`: adapter-facing use-case interface와 request/response 계약
-- `src/application/port/outbound/`: application 소유 integration capability 계약
+- `crates/domain/src/domain/`: 순수 conversation, session, planning, parallel, terminal, review model (package `akra-domain`)
+- `crates/platform/src/`: 설정, 진단, private 파일, 로컬 IPC, subprocess 와 공용 시험 도우미 (package `akra-platform`)
+- `crates/services/src/application/service/`: use-case orchestration과 control-plane service (package `akra-services`)
+- `src/application/service/`: outbound adapter나 composition이 필요한 service 시험만 둔다
+- `crates/ports/src/application/port/`: adapter와 독립적인 application 경계 계약 (package `akra-ports`)
+- `crates/ports/src/application/port/inbound/`: adapter-facing use-case interface와 request/response 계약
+- `crates/ports/src/application/port/outbound/`: application 소유 integration capability 계약
 - `src/adapter/inbound/{cli,gateway,admin_api,telegram_bot}/`: 운영 adapter
 - `desktop/`: Gateway를 사용하는 Electron 앱
-- `src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundary
+- `crates/outbound/src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundary (package `akra-outbound`)
+- `src/adapter/outbound/`: service나 composition이 필요한 outbound adapter 시험만 둔다
 - `src/composition/`: production dependency wiring
-- `schema/`: app-server protocol snapshot과 provenance
+- `schema/`: app-server protocol snapshot과 provenance. Codex를 올린 뒤
+  `bash scripts/refresh_codex_app_server_schema.sh`로 다시 만듭니다
 - `templates/admin/`, `assets/admin/`: Admin UI template과 packaged asset
 - `npm/`: launcher, platform package, Node test
 - `scripts/`: validation, packaging, GitHub identity, planning, cleanup helper
@@ -70,7 +74,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
 ```
 
-Unit test는 module 옆에, integration test는 `tests/` 아래에 둡니다. 시작 진단, app-server parsing,
+Unit test는 module 옆에, integration test는 `tests/` 아래에 둡니다. App-server parsing,
 stream reduction, session mapping, planning authority mutation, parallel recovery boundary를 우선합니다.
 
 전체 Rust 시험과 POSIX 검증은 계획기가 지시하거나 사용자가 요청한 경우에 실행합니다.
@@ -219,7 +223,9 @@ bash scripts/cleanup_merged_worktrees.sh --apply \
   --branch codex/docs-native-platform-reference
 ```
 
-Helper는 clean하고 merge된 non-root worktree만 제거합니다. 원격 branch는 실제 원격 tip이 정리한
+Helper는 clean하고 merge된 non-root worktree만 제거합니다. `--branch`나 `--path`가 없으면 모든 worktree를
+검사하며, 자기 commit이 없는 branch와 `.env`, `artifacts/`처럼 build 결과가 아닌 ignored 파일이 있는 worktree도
+남깁니다. 원격 branch는 실제 원격 tip이 정리한
 local tip과 같거나 base에 merge된 경우에만 그 tip을 lease로 걸고 삭제합니다. 디렉터리가 사라진
 worktree는 branch 삭제 전에 prune하고, lock된 것은 건너뜁니다. `--force-dirty`는 남은 churn을 버려도 되는
 완료 branch 하나에만 명시적으로 사용합니다. `akra-agent/slot-*`에는 사용하지 않습니다. 해당

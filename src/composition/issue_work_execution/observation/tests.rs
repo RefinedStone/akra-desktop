@@ -847,14 +847,13 @@ fn postintegration_successor_keeps_integration_identity_and_counts_only_fresh_ve
     assert_eq!(fresh.current_terminal_id, None);
     assert_eq!(fresh.terminals, before.terminals);
     let done = IssueExecutionProgress::default()
-        .reconcile(&before, 1, 1, 0)
+        .reconcile_with_budget(&before, 1, 1, Some(0))
         .unwrap()
-        .reconcile(&fresh, 0, 0, 0)
+        .reconcile_with_budget(&fresh, 0, 0, Some(0))
         .unwrap();
     assert_eq!(done.state, IssueExecutionState::Done);
     assert_eq!(done.attempts.execution, 1);
     assert_eq!(done.attempts.verification, 1);
-    assert!(!done.allows_additional_execution(100));
 
     let failed = checkpoint(&successor, 1)
         .transition(PrValidationEvent::Fail(
@@ -866,7 +865,7 @@ fn postintegration_successor_keeps_integration_identity_and_counts_only_fresh_ve
     assert_ne!(after.current_terminal_id, before.current_terminal_id);
     assert_eq!(after.terminals.len(), 2);
     assert_eq!(observe(failed), after);
-    let still_done = done.reconcile(&after, 0, 1, 0).unwrap();
+    let still_done = done.reconcile_with_budget(&after, 0, 1, Some(0)).unwrap();
     assert_eq!(still_done.state, IssueExecutionState::Done);
     assert_eq!(still_done.attempts.execution, 1);
     assert_eq!(still_done.attempts.verification, 2);

@@ -1,16 +1,20 @@
-use std::collections::BTreeMap;
-use std::sync::Arc;
-
+use crate::adapter::outbound::db::sqlite_planning_authority_adapter::SqlitePlanningAuthorityAdapter;
+use crate::adapter::outbound::db::sqlite_planning_authority_adapter::work_orders_test_support::*;
+use crate::application::port::outbound::planning_task_repository_port::PlanningTaskAuthorityMutationAudit;
 use crate::application::port::outbound::planning_work_order_repository_port::{
-    PlanningWorkControlRepositoryPort, PlanningWorkLinkReference, PlanningWorkPermit,
-    PlanningWorkPermitBasis, PlanningWorkPermitRepositoryPort, PlanningWorkPermitStage,
+    PlanningWorkControlRepositoryPort, PlanningWorkLinkReference, PlanningWorkOrderRecord,
+    PlanningWorkOrderRegistration, PlanningWorkOrderRegistrationResult,
+    PlanningWorkOrderRepositoryPort, PlanningWorkPermit, PlanningWorkPermitBasis,
+    PlanningWorkPermitRepositoryPort, PlanningWorkPermitStage,
 };
 use crate::application::service::planning::task_mutation::PlanningTaskCreateInput;
 use crate::application::service::planning::{PlanningWorkOrderRequest, PlanningWorkOrderService};
-use crate::domain::planning::PriorityQueueService;
+use crate::domain::planning::{
+    OriginSessionKind, PriorityQueueService, TaskAuthorityDocument, TaskMutationProvenance,
+};
 use anyhow::Result;
-
-use super::*;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 const ORDER: &str = "legacy-order";
 const ORIGIN: &str = "synthetic-source";
@@ -319,7 +323,7 @@ fn legacy_publication_reference_rejects_identity_and_authority_changes() {
 #[test]
 fn legacy_publication_reference_preserves_existing_closing_policy_on_exact_replay() {
     let workspace = legacy_workspace("existing-closing-reference", ORIGIN);
-    ensure_work_order_tables(&connection(&workspace)).unwrap();
+    ensure_work_order_tables(&connection(&workspace));
     let closing = PlanningWorkLinkReference {
         close_on_merge: true,
         ..reference()
@@ -348,7 +352,7 @@ fn legacy_publication_reference_preserves_existing_closing_policy_on_exact_repla
 fn legacy_publication_reference_validates_durable_lineage_and_permit_identity_before_insert() {
     for corrupt_permit in [false, true] {
         let workspace = legacy_workspace("legacy-reference-invalid-lineage", ORIGIN);
-        ensure_work_order_tables(&connection(&workspace)).unwrap();
+        ensure_work_order_tables(&connection(&workspace));
         if corrupt_permit {
             let mut permits = stored(&workspace, ORDER).permits;
             permits[0].work_order_id = "another-order".into();

@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::storage_context::VerifiedConversation;
 use crate::application::port::inbound::conversation_auxiliary_port::{
-    AuxiliaryKind, AuxiliaryRequest, AuxiliaryTaskEvidence, MAX_FRAME_BYTES, valid_prior_users,
+    AuxiliaryKind, AuxiliaryRequest, AuxiliaryTaskEvidence, valid_prior_users,
 };
 
 const MAX_SOURCES: usize = 128;
@@ -737,9 +737,8 @@ impl AuxiliarySources {
         let Ok(mut sources) = self.0.lock() else {
             return Some(SourceInvalidation::All);
         };
-        if text.len() > MAX_FRAME_BYTES {
-            sources.lose_history();
-        } else if let Ok(message) = serde_json::from_str::<Value>(text) {
+        // The retained texts have their own limits. A large valid frame is normal traffic.
+        if let Ok(message) = serde_json::from_str::<Value>(text) {
             if client {
                 sources.client(&message);
             } else {
@@ -1322,12 +1321,38 @@ mod context_tests {
         begin(&s, 1, "review only");
         done(&s, 1, "review only", "done");
         assert_eq!(
-            s.upstream_message(&"x".repeat(MAX_FRAME_BYTES + 1)),
+            s.upstream_message(&"x".repeat(25_000)),
             Some(SourceInvalidation::All)
         );
         begin(&s, 2, "continue");
         done(&s, 2, "continue", "done");
         assert!(s.authorize_context(&req(2, "continue", "done")).is_none());
+    }
+
+    #[test]
+    fn a_large_frame_about_other_threads_keeps_the_history() {
+        let s = tracked();
+        begin(&s, 1, "review only");
+        done(&s, 1, "review only", "done");
+        let threads: Vec<_> = (0..100)
+            .map(|i| json!({"id":format!("other{i}"),"preview":"p".repeat(900)}))
+            .collect();
+        send(
+            &s,
+            json!({"id":50,"method":"thread/list","params":{"limit":100}}),
+        );
+        receive(&s, json!({"id":50,"result":{"data":threads}}));
+        receive(
+            &s,
+            json!({"method":"item/completed","params":{"threadId":"other1","turnId":"u9","item":{
+                "id":"c","type":"commandExecution","aggregatedOutput":"x".repeat(100_000)}}}),
+        );
+        begin(&s, 2, "continue");
+        done(&s, 2, "continue", "done");
+        assert_eq!(
+            s.authorize_context(&req(2, "continue", "done")),
+            Some(vec!["review only".to_owned()])
+        );
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { t } from "../../shared/i18n";
 import {
   operationPending, type LegacyAvailability, type ProviderConnectionBridge, type ProviderCredentialState,
 } from "../../shared/providerCredentials";
@@ -13,27 +14,29 @@ export function useProviderConnection(bridge: ProviderConnectionBridge) {
   const [legacy, setLegacy] = useState<LegacyAvailability>({ kind: "absent" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Kept apart from the error of an action: the next successful read clears only this one.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const alive = useRef(false);
   const loadSequence = useRef(0);
   const actionSequence = useRef(0);
-  const message = (cause: unknown) => cause instanceof ProviderGatewayError ? cause.message : "연결 상태를 확인할 수 없습니다. 다시 확인해 주세요.";
+  const message = (cause: unknown) => cause instanceof ProviderGatewayError ? cause.message : t("work.connectionStateUnknown");
 
   const reload = useCallback(async () => {
     const sequence = ++loadSequence.current;
     try {
       const current = await bridge.status();
       if (!alive.current || sequence !== loadSequence.current) return;
-      setState(current);
+      setState(current); setLoadError(null);
       const available = await bridge.legacyStatus();
       if (alive.current && sequence === loadSequence.current) setLegacy(available);
     } catch (cause) {
-      if (alive.current && sequence === loadSequence.current) setError(message(cause));
+      if (alive.current && sequence === loadSequence.current) setLoadError(message(cause));
     }
   }, [bridge]);
 
   useEffect(() => {
     alive.current = true;
-    setState(null); setError(null); setBusy(false); setLegacy({ kind: "absent" });
+    setState(null); setError(null); setLoadError(null); setBusy(false); setLegacy({ kind: "absent" });
     const unsubscribe = bridge.onChanged(changed => {
       if (changed) { setState(null); loadSequence.current++; }
       void reload();
@@ -44,16 +47,21 @@ export function useProviderConnection(bridge: ProviderConnectionBridge) {
 
   const run = useCallback(async (action: () => Promise<ProviderCredentialState>): Promise<boolean> => {
     const sequence = ++actionSequence.current;
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setLoadError(null);
     try {
       const current = await action();
       if (!alive.current || sequence !== actionSequence.current) return false;
-      loadSequence.current++;
-      setState(current);
-      const available = await bridge.legacyStatus();
-      if (!alive.current || sequence !== actionSequence.current) return false;
-      setLegacy(available);
-      return true;
+      const read = ++loadSequence.current;
+      const newest = () => alive.current && sequence === actionSequence.current && read === loadSequence.current;
+      setState(current); setLoadError(null);
+      // The action is done. A failed read after it is a read error, and the next good read clears it.
+      try {
+        const available = await bridge.legacyStatus();
+        if (newest()) setLegacy(available);
+      } catch (cause) {
+        if (newest()) setLoadError(message(cause));
+      }
+      return alive.current && sequence === actionSequence.current;
     } catch (cause) {
       if (!alive.current || sequence !== actionSequence.current) return false;
       setError(message(cause));
@@ -65,7 +73,7 @@ export function useProviderConnection(bridge: ProviderConnectionBridge) {
   }, [bridge, reload]);
 
   return {
-    state, legacy, busy, error, run, reload,
+    state, legacy, busy, error: error ?? loadError, run, reload,
     pending: operationPending(state?.operation ?? null),
     canConnect: state?.capabilities.nativeInput === true && state.capabilities.keyring,
     canCleanLegacy: state?.capabilities.legacyImport === true && state.status === "disconnected" && state.revision > 0 &&

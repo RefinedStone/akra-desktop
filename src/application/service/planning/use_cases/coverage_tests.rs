@@ -1,27 +1,45 @@
-use std::collections::VecDeque;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use anyhow::{Result, anyhow};
-
 use super::*;
 use crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter;
 use crate::application::port::outbound::planning_authority_port::NoopPlanningAuthorityPort;
 use crate::application::port::outbound::planning_task_repository_port::{
-    NoopPlanningTaskRepositoryPort, PlanningDirectionAuthorityCommit, PlanningTaskRepositoryPort,
+    NoopPlanningTaskRepositoryPort, PlanningDirectionAuthorityCommit, PlanningTaskAuthorityCommit,
+    PlanningTaskRepositoryPort,
 };
 use crate::application::port::outbound::planning_worker_port::{
     NoopPlanningWorkerPort, PlanningWorkerPort, PlanningWorkerRequest, PlanningWorkerResponse,
     test_planning_worker_runtime_envelope,
 };
 use crate::application::service::planning::PlanningServices;
+use crate::application::service::planning::repair::prompt::PlanningRepairRetryReason;
+use crate::application::service::planning::repair::reconciliation::{
+    PlanningExecutionSnapshot, PlanningRepairRequest,
+};
+use crate::application::service::planning::runtime::facade::{
+    PlanningRuntimeAutoFollowDecision, PlanningRuntimeAutoFollowPreviewRequest,
+    PlanningRuntimeAutoFollowRequest, PlanningTaskHandoff,
+};
+use crate::application::service::planning::runtime::policy::{
+    PlanningRuntimeStatusProjectionRequest, PlanningRuntimeSummaryLineRequest,
+};
+use crate::application::service::planning::runtime::prompt::{
+    PlanningRuntimeProjection, PlanningRuntimeWorkspaceStatus,
+};
+use crate::application::service::planning::worker::orchestration::{
+    PlanningLedgerRepairRequest, PlanningQueueRefreshMode, PlanningQueueRefreshRequest,
+};
+use crate::domain::parallel_agent_profile::ParallelAgentProfile;
 use crate::domain::planning::{
     DirectionCatalogDocument, DirectionDefinition, DirectionState, ManualPromptIntakeOutcome,
-    ManualPromptIntakeRequest, PLANNING_FORMAT_VERSION, PriorityQueueTask, QueueIdleConfig,
-    QueueIdlePolicy, RESULT_OUTPUT_FILE_PATH, TaskStatus,
+    ManualPromptIntakeRequest, PLANNING_FORMAT_VERSION, PriorityQueueProjection, PriorityQueueTask,
+    QueueIdleConfig, QueueIdlePolicy, RESULT_OUTPUT_FILE_PATH, TaskActor, TaskAuthorityDocument,
+    TaskDefinition, TaskStatus,
 };
+use anyhow::{Result, anyhow};
+use std::collections::VecDeque;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 struct ScriptedWorkerPort {
     actions: Mutex<VecDeque<ScriptedWorkerAction>>,
@@ -170,15 +188,19 @@ fn runtime_facade_wrappers_delegate_prompt_handoff_preview_status_and_manual_int
         });
     assert!(matches!(intake, ManualPromptIntakeOutcome::Rejected { .. }));
 
+    let queued_workspace = TempPlanningWorkspace::new("planning-use-cases-queued-task");
+    seed_queue_head(&queued_workspace);
     let queued = planning
         .runtime
-        .build_queued_task_handoff(&projection)
+        .build_queued_task_handoff(queued_workspace.path_str(), &projection)
+        .expect("the queued task should load")
         .expect("ready queue head should build a main handoff");
     assert_eq!(queued.task.task_id, "task-1");
     assert_eq!(
         planning
             .runtime
-            .build_main_session_task_handoff(&sample_queue_head())
+            .build_main_session_task_handoff(queued_workspace.path_str(), &sample_queue_head())
+            .expect("the queued task should load")
             .task
             .task_title,
         "Queue head"
@@ -186,13 +208,15 @@ fn runtime_facade_wrappers_delegate_prompt_handoff_preview_status_and_manual_int
     assert_eq!(
         planning
             .runtime
-            .build_sub_session_task_handoff(&sample_queue_head())
+            .build_sub_session_task_handoff(queued_workspace.path_str(), &sample_queue_head())
+            .expect("the queued task should load")
             .task
             .task_id,
         "task-1"
     );
 
     let profile = ParallelAgentProfile {
+        engine: Default::default(),
         agent_id: "agent-coverage".to_string(),
         display_name: "Coverage".to_string(),
         role: "Verifier".to_string(),
@@ -203,12 +227,18 @@ fn runtime_facade_wrappers_delegate_prompt_handoff_preview_status_and_manual_int
     };
     let profiled = planning
         .runtime
-        .build_sub_session_task_handoff_with_agent_profile(&sample_queue_head(), &profile);
+        .build_sub_session_task_handoff_with_agent_profile(
+            queued_workspace.path_str(),
+            &sample_queue_head(),
+            &profile,
+        )
+        .expect("the queued task should load");
     assert!(profiled.developer_instructions.contains("Check edge cases"));
 
     let decision = planning
         .runtime
         .decide_auto_follow(PlanningRuntimeAutoFollowRequest {
+            workspace_directory: queued_workspace.path_str(),
             stop_keyword: "stop",
             last_message: "completed",
             projection: &projection,
@@ -222,6 +252,7 @@ fn runtime_facade_wrappers_delegate_prompt_handoff_preview_status_and_manual_int
         planning
             .runtime
             .build_auto_follow_preview(PlanningRuntimeAutoFollowPreviewRequest {
+                workspace_directory: queued_workspace.path_str(),
                 stop_keyword: "stop",
                 last_message: Some("completed"),
                 projection: &projection,
@@ -427,11 +458,10 @@ fn reconcile_post_turn_preserves_content_when_current_snapshot_cannot_be_read() 
 }
 
 #[test]
-fn worker_refresh_repair_and_prepared_wrappers_delegate_to_orchestration() {
+fn worker_refresh_and_repair_wrappers_delegate_to_orchestration() {
     let workspace = TempPlanningWorkspace::new("planning-use-cases-worker-wrappers");
     let worker = Arc::new(ScriptedWorkerPort::new([
         ScriptedWorkerAction::Message("refresh summary"),
-        ScriptedWorkerAction::Message("prepared refresh summary"),
         ScriptedWorkerAction::Message("repair summary"),
     ]));
     let planning = planning_services(
@@ -469,17 +499,10 @@ fn worker_refresh_repair_and_prepared_wrappers_delegate_to_orchestration() {
             ),
         },
     );
-    let PlanningPostTurnQueueRefreshPreparation::Ready(prepared) = prepared else {
-        panic!("ready projection should prepare queue refresh");
-    };
-    let prepared_outcome = planning
-        .worker
-        .refresh_prepared_queue_from_reply(&prepared)
-        .expect("prepared queue refresh should reuse stored request data");
-    assert_eq!(
-        prepared_outcome.worker_summary.as_deref(),
-        Some("prepared refresh summary")
-    );
+    assert!(matches!(
+        prepared,
+        PlanningPostTurnQueueRefreshPreparation::Ready(_)
+    ));
 
     let repair_request = sample_repair_request();
     let ledger_request = PlanningLedgerRepairRequest {
@@ -504,7 +527,7 @@ fn worker_refresh_repair_and_prepared_wrappers_delegate_to_orchestration() {
     assert_eq!(repair.worker_summary.as_deref(), Some("repair summary"));
 
     let requests = worker.requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 2);
     assert!(requests.iter().all(|request| {
         request.workspace_directory == workspace.path_str() && !request.prompt.trim().is_empty()
     }));
@@ -670,30 +693,6 @@ fn queue_refresh_finalization_reports_proposal_promotion_failure() {
     );
 }
 
-#[test]
-fn official_completion_failure_projection_and_repeat_detail_cover_empty_and_changed_edges() {
-    let projection = PlanningRuntimeProjection::ready(
-        "prompt".to_string(),
-        "queue summary".to_string(),
-        Some(sample_queue_head()),
-    );
-    let failure = official_completion_failure_projection(&projection, "   ");
-    assert_eq!(
-        failure.auto_follow_pause_reason(),
-        Some(OFFICIAL_COMPLETION_REFRESH_FAILURE_BLOCK_REASON)
-    );
-
-    let previous = projection_with_signature(Some(7));
-    let current = projection_with_signature(Some(7));
-    let mut different_id = sample_handoff();
-    different_id.task_id = "other-task".to_string();
-    assert!(repeated_queue_head_detail(Some(&different_id), &previous, &current).is_none());
-
-    let mut changed_title = sample_handoff();
-    changed_title.task_title = "Changed title".to_string();
-    assert!(repeated_queue_head_detail(Some(&changed_title), &previous, &current).is_none());
-}
-
 fn planning_services(
     repository: Arc<dyn PlanningTaskRepositoryPort>,
     worker: Arc<dyn PlanningWorkerPort>,
@@ -704,6 +703,49 @@ fn planning_services(
         repository,
         worker,
     )
+}
+
+fn seed_queue_head(workspace: &TempPlanningWorkspace) {
+    let repository = NoopPlanningTaskRepositoryPort;
+    seed_direction_catalog(&repository, workspace.path_str(), QueueIdlePolicy::Stop, "");
+    let queue_head = sample_queue_head();
+    repository
+        .commit_task_authority_snapshot(
+            workspace.path_str(),
+            PlanningTaskAuthorityCommit {
+                observed_planning_revision: None,
+                task_authority: &TaskAuthorityDocument {
+                    version: PLANNING_FORMAT_VERSION,
+                    tasks: vec![TaskDefinition {
+                        id: queue_head.task_id.clone(),
+                        direction_id: queue_head.direction_id.clone(),
+                        direction_relation_note: "covers direction".to_string(),
+                        title: queue_head.task_title.clone(),
+                        description: "Queue head description".to_string(),
+                        acceptance: Vec::new(),
+                        acceptance_revision: 0,
+                        status: queue_head.status,
+                        base_priority: queue_head.combined_priority,
+                        dynamic_priority_delta: 0,
+                        priority_reason: String::new(),
+                        depends_on: Vec::new(),
+                        blocked_by: Vec::new(),
+                        created_by: TaskActor::System,
+                        last_updated_by: TaskActor::System,
+                        source_turn_id: None,
+                        provenance: Default::default(),
+                        updated_at: queue_head.updated_at.clone(),
+                    }],
+                },
+                queue_projection: &PriorityQueueProjection {
+                    next_task: Some(queue_head),
+                    active_tasks: Vec::new(),
+                    proposed_tasks: Vec::new(),
+                    skipped_tasks: Vec::new(),
+                },
+            },
+        )
+        .expect("task authority should seed");
 }
 
 fn seed_direction_catalog(
@@ -759,6 +801,7 @@ fn decide_post_turn_skip(
             stop_keyword: "stop",
             stop_keyword_matched: false,
             no_file_changes_stop_matched: false,
+            workspace_directory: "/unused",
             runtime_projection: projection,
         }) {
         PlanningPostTurnAutoFollowDecision::Skip(reason) => reason,
@@ -803,13 +846,4 @@ fn sample_repair_request() -> PlanningRepairRequest {
         rejected_task_authority_json: Some("{}".to_string()),
         rejected_archive_path: Some("rejected/task-authority.json".to_string()),
     }
-}
-
-fn projection_with_signature(signature: Option<u64>) -> PlanningRuntimeProjection {
-    PlanningRuntimeProjection::ready(
-        "prompt".to_string(),
-        "queue summary".to_string(),
-        Some(sample_queue_head()),
-    )
-    .with_test_signatures(None, signature)
 }

@@ -43,7 +43,7 @@
 - **원본 분석:** 일반 파일은 attributes 기반 메타데이터를 읽는다. 파일 본문 비교·hash·삭제·이동, index refresh·fetch·worktree prune을 분석 기능으로 실행하지 않는다. reparse/offline/recall 대상은 따라가거나 내려받지 않고 미확인 사유를 남긴다.
 - **Git 제어 파일:** 검증한 `.git` 경로 포인터·config·cached index와 제한된 `.gitignore`/`info/exclude` 읽기는 보호 근거를 위한 예외다. ignore 평가는 분석기 소유 임시 복사본에서 수행한다. [사용 계약](../reference/storage-analysis.md#6-gitakra-보호-근거)에 크기·개수·시간 상한과 unknown 처리를 명시한다.
 - **자체 저장:** job 상태·색인 SQLite·임시 ignore 복사본의 쓰기와 정리는 허용된다. reader/worker 수명 및 소유 확인을 통과한 분석기 파일만 정리하며, 사용자 폴더의 정리 기능을 제공하는 것은 아니다.
-- **실제 보존 회귀:** [기존 Git 관측 시험](../../src/adapter/outbound/storage_analysis/tests.rs)의 index 보존과 filter/diff/textconv trap, [G2 시험](../../src/adapter/outbound/storage_analysis/worktree/g2_tests.rs)의 index/config/index.lock 보존과 데이터 읽기 거절, [정리 시험](../../src/adapter/outbound/storage_analysis/evidence_tests.rs)의 나중에 생성된 비소유 파일 보존을 연결한다. 실행 근거는 §3의 해당 소스 기록이다.
+- **실제 보존 회귀:** [기존 Git 관측 시험](../../crates/outbound/src/adapter/outbound/storage_analysis/tests.rs)의 index 보존과 filter/diff/textconv trap, [G2 시험](../../crates/outbound/src/adapter/outbound/storage_analysis/worktree/g2_tests.rs)의 index/config/index.lock 보존과 데이터 읽기 거절, [정리 시험](../../crates/outbound/src/adapter/outbound/storage_analysis/evidence_tests.rs)의 나중에 생성된 비소유 파일 보존을 연결한다. 실행 근거는 §3의 해당 소스 기록이다.
 - **별도 보장 아님:** 파일 시스템이 분석 도중 바뀌지 않는다는 보장, 같은 stat의 내용 동일성, 모든 클라우드 공급자의 hydration 계측, 다른 OS 사용자·외부 도구까지의 샌드박스는 포함하지 않는다. `status_unknown`과 부분 관측을 보존한다.
 
 ## 5. 목표값, 미측정과 후속 범위

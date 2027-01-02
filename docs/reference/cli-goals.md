@@ -28,6 +28,9 @@ Gateway 시작 시 `AKRA_CHATGPT_SHIM=1` 또는 `$AKRA_HOME/chatgpt-shim/enabled
    호스트가 등록된 웹 실행기와 로그인 계정을 확인하고, 기획을 접수하기 전에 계정 지문을 비공개로 고정한다.
    웹 실행기가 남아 있으면 CLI를 종료해도 해당 목표를 처리할 수 있다. 이후 계정이 바뀌면 첫 전송도 거절된다.
    `requestId`는 목표 ID가 된다(영숫자, `-`, `_`로 1~64자). `auto: true`는 유효한 계획의 자동 승인까지 허용한다.
+   `verified: true`는 자동 실행이 사람 전용 완료 기준을 통과 처리하지 못하게 한다. 그 단계는 `confirm`을 기다린다.
+   다음 단계도 커널이 승인된 순서와 선행 관계로만 고른다. 만들 때만 정하며, 기존 목표는 이 방식으로 바뀌지 않는다.
+   `goal/capabilities`에 `verifiedGoals: true`가 없는 이전 Gateway에는 요청을 보내지 않고 거절한다.
 
 ```json
 {"action":"plan","threadId":"<threadId>","requestId":"example-goal-01","goal":"변경 전후를 비교한다","auto":false}
@@ -59,12 +62,19 @@ Gateway가 조회 요청을 거절하면 RPC 오류 코드와 CLI 공통 안내�
 
 - `edit`: `tasks`와 필요하면 `reason`을 보낸다. 단계별 `id`, `title`, `scope`,
   `deliverables`, `acceptanceCriteria`, `dependsOn`은 ADE와 같은 규칙을 따른다.
+  완료 기준에 `changes-only:src,docs/a.md`를 쓰면 호스트가 그 단계에서 바뀐 파일을 직접 비교한다
+  ([규칙](../plan/40-goal-orchestration.md#완료-기준과-검증-근거)).
   `approve`는 계획 실행을 허용한다. `auto`와 `autoHandoff`는 `enabled`로 켜고 끈다.
 - `pause`는 이후 작업을 보류한다. `resume`은 다시 진행한다. `stop`은 현재 작업의 중단을 요청하고
   `cancel`은 남은 목표를 취소한다. 둘 다 외부 프로세스 종료를 보장하지 않는다.
 - `check`는 기존 실행을 재확인한다. 불명 상태를 새 턴으로 덮지 않는다.
   `retryNotSent`는 미전송이 확인된 경우에만, `confirmProcesses`는 실제 종료를 직접 확인한 경우에만 쓴다.
   `confirm`과 `rework`는 검증 결과에 따른 완료 확인과 보완 요청이다.
+  자동 실행이 꺼진 목표에서 Akra가 읽을 수 없는 `file:`·`contains:` 조건은
+  `confirm`에 `unavailableConfirmed:true`를 추가해 직접 확인할 수 있다.
+  외부 실행 종료를 먼저 확인해야 하며, 같은 시도의 조건을 다시 읽어 상태가 바뀌면 완료하지 않고 새 결과를 돌려준다.
+  기계 기록은 `Unavailable`로 남고 별도의 사용자 확인 기록을 보존한다. 실패한 조건은 보완 요청이나
+  일시적인 읽기 불가만으로 잊지 않으며, 기계가 통과를 확인해야 해제된다. 변경 범위·호스트·GitHub 조건은 이 경로에서 면제하지 않는다.
 - `answer`는 사용자 답변인 `answer`를, `handoff`는 대상의 `threadId`를, `linkPr`는 `link`를 받는다.
   `advise`, 외부 게시 및 호스트 용량 변경은 이 명령의 범위가 아니다.
 
@@ -77,13 +87,13 @@ Gateway가 조회 요청을 거절하면 RPC 오류 코드와 CLI 공통 안내�
 준비 상태가 나빠도 요청할 수 있다. 최종 판단과 버전 검사는 호스트가 한다. 접수는 완료가 아니다.
 응답을 받지 못하면 먼저 목록을 다시 확인한다. 빈 대화와 목표 변경은 같은 입력과
 같은 `requestKey`(영숫자 또는 `-_:.`로 16~128자), 기획은 원래 `requestId`와 같은 입력으로만
-재조회한다. 새 목표는 기획 당시의 `auto`·`coordinate`를 기억해 같은 ID로 다른 설정을 보내면 거절한다.
+재조회한다. 새 목표는 기획 당시의 `auto`·`coordinate`·`verified`를 기억해 같은 ID로 다른 설정을 보내면 거절한다.
 처음 설정을 저장하지 않은 기존 목표는 현재 기록이 기준이다. 재요청으로 설정을 바꾸지 않는다.
 같은 키로 다른 목표를 제어하지 않는다. 새 변경은 최신 `revision`과 새 키가 필요하다.
 
 ### 목록과 표시 상태의 경계
 
-- 호스트는 저장된 목표를 통째로 반환하지 않는다. [허용한 조회 필드](../../src/application/service/goals/wire.rs)만
+- 호스트는 저장된 목표를 통째로 반환하지 않는다. [허용한 조회 필드](../../crates/services/src/application/service/goals/wire.rs)만
   최근 목표부터 반환한다. 저장된 `target`·`active`·`last`와 이어가기의 `remaining`·`sequence`는 제외한다. 사용자가 작성한 목표·단계·결정·이력은
   목록에 포함되므로 외부 공유용 요약이 아니다.
 - `goals`는 필수다. `projects`는 프로젝트가 있을 때의 집계이고, `replayed`는 해당 요청 키로 변경을 이미 반영했는지 나타낸다.
@@ -92,6 +102,9 @@ Gateway가 조회 요청을 거절하면 RPC 오류 코드와 CLI 공통 안내�
 - [Desktop 응답 파서](../../desktop/src/renderer/session/goalSnapshot.ts)는 모르는 추가 필드를 무시한다.
   손상된 필수값·모르는 실행 상태는 조회 오류로 처리한다. 화면용 목표 배열은 그 뒤에 만든다.
   PR 머지 기록과 별도의 검토 승인, 사람이 확인해야 하는 조건을 구분한다.
+- 파일 직접 확인은 `userConfirmedFiles: [{taskId, confirmedAt, criteria}]`로만 투영한다. 전체 내부 검증 원장은
+  반환하지 않는다. `verification.unresolvedFailures`는 아직 기계 통과로 해제되지 않은 조건 인덱스다.
+  직접 확인 또는 실패 기억을 사용하는 원장은 schema 5가 필요하므로 이전 실행기가 다시 쓰지 못한다.
 - [공유 합성 사례](../../tests/fixtures/goal_contract_v1.json)의 `snapshot`은 Rust 서비스의 목록 응답과
   TypeScript 파서, 실제 Electron 창·preload·IPC를 거치는 모사 Gateway 시험이 함께 사용한다.
   `scenarios`는 실행 정책과 투영 시험을 대조할 사례 이름이며 응답에 포함하지 않는다.
@@ -105,4 +118,4 @@ Gateway가 조회 요청을 거절하면 RPC 오류 코드와 CLI 공통 안내�
   `read`, `watch`, `interrupt`, `request-approval`은 기존 웹 절차와 승인 경계를 유지한다.
   웹 실행기가 지원하지 않는 조향을 새 전송으로 대체하지 않는다.
 - `tests/goal_cli.rs`는 격리한 가짜 Gateway와 실제 CLI를, `chatgpt_shim/tests/goals.rs`는
-  가짜 실행기와 실제 호스트의 두 연결을 검증한다. 설치본이나 실계정 검증을 뜻하지 않는다.
+  가짜 실행기와 실제 Gateway 세션의 두 연결을 검증한다. 설치본이나 실계정 검증을 뜻하지 않는다.

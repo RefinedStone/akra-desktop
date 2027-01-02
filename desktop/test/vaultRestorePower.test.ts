@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { vaultRestorePowerHold } from "../src/main/vaultRestorePower";
-import { vaultRestoreView } from "../src/shared/vaultRestore";
+import { vaultRestoreView } from "../src/renderer/vaultRestore/view";
 
 describe("Vault Desktop OS lock admission", () => {
   for (const platform of ["win32", "darwin"] as const) {

@@ -89,8 +89,15 @@ jobs:
         with:
           node-version: 22
 
+      # Before the tests: parallel test files run cargo and rustc, and rustup would install the pinned
+      # toolchain in each of them at the same time. The components are those of rust-toolchain.toml.
+      - name: Install Rust metadata toolchain
+        uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff # 1.95.0
+        with:
+          components: rustfmt, clippy
+
       - name: Test CI and agent planning policy
-        run: node --test scripts/ci-scope.test.mjs scripts/crate-boundaries.test.mjs scripts/agent-plan.test.mjs scripts/ci-performance.test.mjs scripts/ci-quality-bench.test.mjs scripts/ci-quality-cli.test.mjs scripts/ci-quality-actionlint.test.mjs scripts/ci-quality-zizmor.test.mjs scripts/ci-quality-dependency-review.test.mjs scripts/native-rust-contracts.test.mjs scripts/ci-rust-test-inventory.test.mjs scripts/ci-cache.test.mjs scripts/native-confirmation-build-options.test.mjs scripts/native-contract-progress.test.mjs scripts/ci-contract-targets.test.mjs scripts/ci-impact-plan.test.mjs scripts/ci-cache-inputs.test.mjs scripts/ci-plan-inputs.test.mjs scripts/ci-workflow-plan.test.mjs scripts/ci-rust-test-profile.test.mjs scripts/ci-dev-plan.test.mjs scripts/ci-dev-execution.test.mjs scripts/ci-dev-control.test.mjs scripts/ci-dev-workflows.test.mjs scripts/configure-release-tags.test.mjs scripts/sonar-coverage.test.mjs scripts/sonar-import.test.mjs scripts/sonar-observation.test.mjs scripts/sonar-quality.test.mjs scripts/sonar-report.test.mjs scripts/ci-quality-jscpd.test.mjs scripts/ci-quality-gitleaks.test.mjs scripts/ci-quality-cargo-deny.test.mjs scripts/ci-quality-codeql.test.mjs scripts/ci-quality-codeql-sarif.test.mjs scripts/ci-quality-scorecard.test.mjs scripts/ci-quality-sbom.test.mjs scripts/ci-quality-cargo-mutants.test.mjs
+        run: node --test scripts/*.test.mjs
 
       - name: Test Sonar report extraction
         run: python3 -I -B scripts/sonar-unpack-report.test.py
@@ -104,10 +111,6 @@ jobs:
           AKRA_CI_REF: ${{ github.ref }}
           AKRA_CI_REQUESTED_SCOPE: full
         run: node scripts/ci-scope.mjs classify
-
-      - name: Install Rust metadata toolchain
-        if: steps.classify.outputs.rust == 'true' || steps.classify.outputs.portable == 'true'
-        uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff # 1.95.0
 
       - name: Create immutable dependency validation plan
         id: impact
@@ -474,6 +477,12 @@ jobs:
             assets/admin/game/package-lock.json
             desktop/package-lock.json
 
+      # As in `scope`: the parallel test files run cargo, and rustup must not install the pinned toolchain inside them.
+      - name: Install Rust metadata toolchain
+        uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff # 1.95.0
+        with:
+          components: rustfmt, clippy
+
       - name: Check desktop E2E runner contracts
         run: node --test desktop/scripts/run-e2e.test.mjs
 
@@ -497,17 +506,17 @@ jobs:
           retention-days: 14
 
   desktop_e2e:
-    name: Desktop Screen Tests (${{ matrix.shard }}/2)
+    name: Desktop Screen Tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: scope
     if: needs.scope.outputs.node == 'true'
     runs-on: ubuntu-latest
-    # Both screen shards hit the former 20-minute job budget in #3290.
-    # Keep the same required jobs and all specs; allow setup and cleanup headroom.
+    # Three shards took 16 to 30 minutes, and shard 1 was cancelled twice at the limit (2026-12-24).
+    # Add a shard before the budget is near again.
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -567,7 +576,7 @@ jobs:
         env:
           CI: "true"
           XDG_CURRENT_DESKTOP: GNOME
-          AKRA_E2E_SHARD: ${{ matrix.shard }}/2
+          AKRA_E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
           node scripts/ci-performance.mjs run desktop-e2e-${{ matrix.shard }} -- dbus-run-session -- bash -euo pipefail -c '
             printf "%s" "akra-ci-fixture-keyring" | gnome-keyring-daemon --unlock --components=secrets
@@ -594,15 +603,16 @@ jobs:
     needs: scope
     if: needs.scope.outputs.portable == 'true' && needs.scope.outputs.impact-mode != 'selective'
     runs-on: ${{ matrix.runner }}
-    # Keep trusted pushes unsplit so only a complete Windows job can save its cache.
     timeout-minutes: ${{ matrix.target == 'x86_64-pc-windows-msvc' && 90 || 60 }}
     strategy:
       fail-fast: false
+      # This workflow never saves a cache, so each target can run in two shards. Prerelease Cache Warm stays unsplit.
       matrix:
-        include: >-
-          ${{ fromJSON(github.event_name == 'pull_request'
-            && '[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"windows-x86_64","shard":"remaining"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"windows-x86_64-verification","shard":"verification"},{"runner":"macos-15","target":"aarch64-apple-darwin","label":"macos-aarch64"}]'
-            || '[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"windows-x86_64","shard":"full"},{"runner":"macos-15","target":"aarch64-apple-darwin","label":"macos-aarch64"}]') }}
+        include:
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, label: windows-x86_64, shard: remaining }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, label: windows-x86_64-verification, shard: verification }
+          - { runner: macos-15, target: aarch64-apple-darwin, label: macos-aarch64, shard: remaining }
+          - { runner: macos-15, target: aarch64-apple-darwin, label: macos-aarch64-verification, shard: verification }
     steps:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -682,7 +692,7 @@ jobs:
         run: node scripts/ci-performance.mjs run windows-portable -- bash scripts/check_windows_portable.sh --shard "$AKRA_WINDOWS_PORTABLE_SHARD"
 
       - name: Check native target
-        if: matrix.target != 'x86_64-pc-windows-msvc'
+        if: matrix.target != 'x86_64-pc-windows-msvc' && matrix.shard == 'remaining'
         shell: bash
         run: node scripts/ci-performance.mjs run native-check -- cargo check --workspace --locked --all-features --lib --bins --timings --target "${{ matrix.target }}"
 
@@ -692,15 +702,17 @@ jobs:
         env:
           AKRA_CI_TARGET: ${{ matrix.target }}
           AKRA_CI_FEATURES: all
+          AKRA_PORTABLE_SHARD: ${{ matrix.shard }}
         run: |
           node scripts/ci-performance.mjs run native-contracts -- \
             node scripts/run_native_rust_contracts.mjs --include-members --all-features \
-            --target "${{ matrix.target }}" --timings -- \
+            --target "${{ matrix.target }}" --timings --portable-shard "$AKRA_PORTABLE_SHARD" -- \
             'adapter::outbound::issue_code_validator::' \
             'process_liveness::tests::' \
             'trusted_executable::tests::native_' \
             'private_sqlite::tests::' \
             'sqlite_issue_automation_restart_registry::tests::' \
+            'adapter::outbound::text_embedder::' \
             'application::service::issue_coordinator::tests::autonomy::' \
             'composition::issue_collection::restart_registry_tests::' \
             'composition::repository_kernel::restart_tests::' \
@@ -718,7 +730,7 @@ jobs:
             'application::service::issue_coordinator::tests::jira::' \
             'application::service::issue_feedback::tests::jira::' \
             'sqlite_issue_automation_store::feedback::tests::jira::' \
-            'adapter::inbound::kernel_protocol::issue_automation::triage::tests::' \
+            'kernel_protocol::issue_automation::triage::tests::' \
             'application::port::outbound::planning_work_order_repository_port::tests::jira_' \
             'application::service::parallel_mode::tests::pool::lease::malformed_jira_branch_keys_' \
             'application::service::parallel_mode::distributor::delivery::github::tests::jira_pr_metadata_' \
@@ -752,22 +764,22 @@ jobs:
             'worker_evidence::' \
             'domain::planning::verification::' \
             'domain::kernel_event::task_verification::' \
-            'adapter::inbound::kernel_protocol::task_verification::' \
+            'kernel_protocol::task_verification::' \
             'kernel_events::tests::task_evidence_receipts_survive_ack_loss_retention_and_reject_changed_payload' \
             'task_evidence_outbox::tests::host_verification_' \
             'application::service::task_verification::tests::' \
             'application::service::task_evidence::tests::verification::' \
-            'composition::native_client_runtime::task_verification_tests::' \
+            'kernel::native_client_runtime::task_verification_tests::' \
             'composition::kernel_command_execution::tests::task_verification::' \
             'configuration::tests::evidence::' \
             'adapter::inbound::cli::tests::config_evidence_mode_' \
             'composition::production::delivery_evidence::tests::' \
             'domain::planning::delivery_evidence::' \
             'application::service::task_delivery_evidence::tests::' \
-            'composition::kernel_host::simulation::issue_decision::human_confirmation::autonomy::' \
+            'kernel::kernel_host::simulation::issue_decision::human_confirmation::autonomy::' \
             'sqlite_issue_automation_store::autonomy::tests::' \
             'application::service::issue_coordinator::tests::auto_delivery::' \
-            'adapter::inbound::kernel_protocol::issue_autonomy::' \
+            'kernel_protocol::issue_autonomy::' \
             'domain::issue_automation::arbiter::tests::arbiter_input_fingerprints_reject_missing_or_unbounded_provenance' \
             'domain::issue_automation::arbiter::tests::arbiter_legacy_input_json_keeps_its_bytes_until_a_binding_generation_exists' \
             'application::service::issue_binding_admission::tests::' \
@@ -780,9 +792,9 @@ jobs:
             'application::service::issue_intervention::tests::issue_intervention_reserves_internal_autonomy_and_binding_pause_command_ids' \
             'sqlite_planning_authority_adapter::work_orders::tests::permits::action::' \
             'adapter::outbound::issue_assessment_model::tests::denied_actual_dispatch_never_falls_back_to_an_unguarded_backend' \
-            'adapter::inbound::kernel_protocol::issue_binding_pause::' \
-            'composition::native_client_runtime::tests::binding_pause::' \
-            'composition::kernel_host::simulation::issue_decision::human_confirmation::binding_pause::' \
+            'kernel_protocol::issue_binding_pause::' \
+            'kernel::native_client_runtime::tests::binding_pause::' \
+            'kernel::kernel_host::simulation::issue_decision::human_confirmation::binding_pause::' \
             'kernel_events::tests::binding_pause_receipt_deduplicates_after_retention_and_rejects_changed_payload' \
             'adapter::outbound::app_server::tests::binding_admission::' \
             'adapter::outbound::app_server::codex_thread::tests::binding_admission::' \
@@ -794,13 +806,14 @@ jobs:
             'trusted_executable::fingerprint::tests::' \
             'subprocess::controlled::tests::' \
             'adapter::outbound::git::task_verification::tests::' \
+            'adapter::outbound::git::workspace::tests::' \
             'parallel_mode::tests::pool::lease::task_verification::' \
             'application::service::parallel_mode::orchestrator_loop::tests::automatic_verification::' \
             'application::service::post_turn_evaluation::tests::automatic_verification::' \
             'application::service::parallel_mode::tests::automatic_verification::'
 
       - name: Test the built macOS confirmation process
-        if: matrix.target != 'x86_64-pc-windows-msvc'
+        if: matrix.target != 'x86_64-pc-windows-msvc' && matrix.shard == 'remaining'
         env:
           CARGO_BUILD_TARGET: ${{ matrix.target }}
         run: node scripts/ci-performance.mjs run native-confirmation -- node scripts/check_native_confirmation_process.mjs --all-features --target "${{ matrix.target }}" --timings

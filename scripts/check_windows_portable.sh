@@ -23,7 +23,7 @@ case "${1:-}" in
   --shard)
     case "${2:-}:$#" in
       full:2) ;;
-      remaining:2|verification:2) shard="$2"; shard_args=(--windows-portable-shard "${shard}") ;;
+      remaining:2|verification:2) shard="$2"; shard_args=(--portable-shard "${shard}") ;;
       *) printf 'Expected one Windows portable shard: full, remaining, or verification.\n' >&2; exit 2 ;;
     esac
     ;;
@@ -55,6 +55,7 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'filesystem::issue_creation_journal::' \
   'application::service::parallel_mode::tests::issue_automation_flow::' \
   'sqlite_issue_automation_restart_registry::tests::' \
+  'adapter::outbound::text_embedder::' \
   'application::service::issue_coordinator::tests::autonomy::' \
   'composition::issue_collection::restart_registry_tests::' \
   'composition::repository_kernel::restart_tests::' \
@@ -83,16 +84,18 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'worker_evidence::' \
   'domain::planning::verification::' \
   'domain::kernel_event::task_verification::' \
-  'adapter::inbound::kernel_protocol::task_verification::' \
+  'kernel_protocol::task_verification::' \
   'kernel_events::tests::task_evidence_receipts_survive_ack_loss_retention_and_reject_changed_payload' \
   'task_evidence_outbox::tests::host_verification_' \
   'application::service::task_verification::tests::' \
   'application::service::task_evidence::tests::verification::' \
-  'composition::native_client_runtime::task_verification_tests::' \
+  'kernel::native_client_runtime::task_verification_tests::' \
   'composition::kernel_command_execution::tests::task_verification::' \
   'trusted_executable::fingerprint::tests::' \
   'subprocess::controlled::tests::' \
   'adapter::outbound::git::task_verification::tests::' \
+  'adapter::outbound::git::workspace::tests::' \
+  'adapter::outbound::storage_analysis::volume_tests::storage_analysis_scan_of_a_drive_path_skips_its_own_index' \
   'parallel_mode::tests::pool::lease::task_verification::' \
   'trace_event_log::tests::exact_trace_file_rejects_windows_' \
   'trace_event_log::tests::windows_trace_file_and_rolling_directory_receive_private_owner_acl' \
@@ -104,6 +107,7 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'admin_json_mutations_require_header_csrf_and_share_reset_guard' \
   'application::service::parallel_mode::pool::paths::tests::' \
   'reconcile_provisions_missing_slots_into_idle_baselines' \
+  'reconcile_archives_a_running_slot_when_its_owner_and_children_are_gone' \
   'host_owned_worker_commit_' \
   'configuration::tests::evidence::' \
   'adapter::inbound::cli::tests::config_evidence_mode_' \
@@ -118,10 +122,10 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'application::service::parallel_mode::orchestrator_loop::tests::automatic_verification::' \
   'application::service::post_turn_evaluation::tests::automatic_verification::' \
   'application::service::parallel_mode::tests::automatic_verification::' \
-  'composition::kernel_host::simulation::issue_decision::human_confirmation::autonomy::' \
+  'kernel::kernel_host::simulation::issue_decision::human_confirmation::autonomy::' \
   'sqlite_issue_automation_store::autonomy::tests::' \
   'application::service::issue_coordinator::tests::auto_delivery::' \
-  'adapter::inbound::kernel_protocol::issue_autonomy::' \
+  'kernel_protocol::issue_autonomy::' \
   'sqlite_planning_authority_adapter::work_orders::tests::permits::delivery_review::auto_delivery::' \
   'domain::issue_automation::arbiter::tests::arbiter_input_fingerprints_reject_missing_or_unbounded_provenance' \
   'domain::issue_automation::arbiter::tests::arbiter_legacy_input_json_keeps_its_bytes_until_a_binding_generation_exists' \
@@ -135,9 +139,9 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'application::service::issue_intervention::tests::issue_intervention_reserves_internal_autonomy_and_binding_pause_command_ids' \
   'sqlite_planning_authority_adapter::work_orders::tests::permits::action::' \
   'adapter::outbound::issue_assessment_model::tests::denied_actual_dispatch_never_falls_back_to_an_unguarded_backend' \
-  'adapter::inbound::kernel_protocol::issue_binding_pause::' \
-  'composition::native_client_runtime::tests::binding_pause::' \
-  'composition::kernel_host::simulation::issue_decision::human_confirmation::binding_pause::' \
+  'kernel_protocol::issue_binding_pause::' \
+  'kernel::native_client_runtime::tests::binding_pause::' \
+  'kernel::kernel_host::simulation::issue_decision::human_confirmation::binding_pause::' \
   'kernel_events::tests::binding_pause_receipt_deduplicates_after_retention_and_rejects_changed_payload' \
   'provider_credentials' \
   'provider_work' \
@@ -152,7 +156,7 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'application::service::issue_coordinator::tests::jira::' \
   'application::service::issue_feedback::tests::jira::' \
   'sqlite_issue_automation_store::feedback::tests::jira::' \
-  'adapter::inbound::kernel_protocol::issue_automation::triage::tests::' \
+  'kernel_protocol::issue_automation::triage::tests::' \
   'application::port::outbound::planning_work_order_repository_port::tests::jira_' \
   'application::service::parallel_mode::tests::pool::lease::malformed_jira_branch_keys_' \
   'application::service::parallel_mode::distributor::delivery::github::tests::jira_pr_metadata_' \

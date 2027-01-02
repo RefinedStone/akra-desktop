@@ -1,9 +1,10 @@
 // 블로그 글의 상태와 단계 표시이다 (plan 31). 화면 저장소를 읽지 않는 함수만 둔다.
+import { t } from "../../shared/i18n";
 import type { ExtensionCall } from "./repositoryExtensions";
 
 export type State = "running" | "reviewed" | "findings" | "edited" | "stopped";
 export type Stage = "collect" | "write" | "review" | "revise";
-export type Commit = { sha: string; time: number; subject: string };
+type Commit = { sha: string; time: number; subject: string };
 export type Targets = { commits: Commit[]; fresh: number; selected: string[]; first: boolean; limit: number; codex: boolean };
 export type Task = "generate" | "revise" | "review";
 export type Summary = { id: string; title: string; state: State; stage: Stage | null; task: Task | null; updated: number | null; unread?: boolean; failed?: boolean };
@@ -22,8 +23,8 @@ export type Article = Summary & {
 };
 
 export const STAGES: { id: Stage; label: string }[] = [
-  { id: "collect", label: "근거 모으기" }, { id: "write", label: "초안 쓰기" },
-  { id: "review", label: "검수" }, { id: "revise", label: "고쳐 쓰기" },
+  { id: "collect", label: t("extensions.stageCollect") }, { id: "write", label: t("extensions.stageDraft") },
+  { id: "review", label: t("extensions.review") }, { id: "revise", label: t("extensions.stageRevise") },
 ];
 /** 작업마다 보이는 단계이다. 사람이 시작한 다시 쓰기와 검수는 자기 단계만 보인다. */
 export function taskStages(task: Task | null): typeof STAGES {
@@ -43,7 +44,7 @@ export function taskMarks(task: Task | null, stage: Stage | null, attempt: numbe
 export type Mark = "done" | "active" | "failed" | "wait";
 
 export function stateLabel(state: State, findings: number): string {
-  return { running: "만드는 중", reviewed: "검수 통과", findings: `지적 ${findings}건`, edited: "검수 안 함", stopped: "멈춤" }[state];
+  return { running: t("extensions.stateRunning"), reviewed: t("extensions.stateReviewed"), findings: t("extensions.stateFindings", { count: findings }), edited: t("extensions.stateEdited"), stopped: t("extensions.stateStopped") }[state];
 }
 
 /** 단계마다 끝남, 지금, 멈춤, 기다림 중 하나다. 고쳐 쓰기 뒤의 검수는 "검수"가 다시 지금이 된다. */
@@ -74,10 +75,10 @@ export function blogActivity(articles: Summary[]): BlogActivity {
 }
 
 export function activityTitle({ running, unread, stopped }: Omit<BlogActivity, "next">): string {
-  if (running) return "기술 블로그 · 글을 만드는 중";
-  if (stopped) return `기술 블로그 · 멈춘 글 ${stopped}개`;
-  if (unread) return `기술 블로그 · 새 글 ${unread}개`;
-  return "기술 블로그";
+  if (running) return t("extensions.activityWriting");
+  if (stopped) return t("extensions.activityStopped", { count: stopped });
+  if (unread) return t("extensions.activityNew", { count: unread });
+  return t("extensions.blog");
 }
 
 /** 앞의 목록에서 만드는 중이던 글 가운데, 지금 끝나서 읽지 않은 결과가 된 글이다. 사람이 취소한 글은 빠진다. */
@@ -98,8 +99,8 @@ export async function jobArticle(call: ExtensionCall, receipt: Receipt, wait = (
   for (let waited = 0; ; waited += JOB_POLL_MS) {
     const id = job.progress?.article_id ?? job.result?.id;
     if (id) return id;
-    if (["failed", "cancelled", "interrupted", "completed"].includes(job.state)) throw new Error(job.error || "작업이 글을 맡지 못했습니다.");
-    if (waited >= JOB_START_LIMIT_MS) throw new Error("작업이 아직 시작되지 않았습니다. 잠시 뒤 글 목록을 확인하세요.");
+    if (["failed", "cancelled", "interrupted", "completed"].includes(job.state)) throw new Error(job.error || t("extensions.jobRefused"));
+    if (waited >= JOB_START_LIMIT_MS) throw new Error(t("extensions.jobPending"));
     await wait(JOB_POLL_MS);
     job = await call<Receipt>("job", { job_id: job.id });
   }

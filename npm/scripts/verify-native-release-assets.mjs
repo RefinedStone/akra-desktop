@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../../scripts/is-main.mjs";
 import { buildBundleContract } from "./native-release/contract.mjs";
 import { findAndVerifyArchive, verifyReleaseAssets, cleanupVerifiedReleaseAssets } from "./native-release/archives.mjs";
 import { verifyExtractedBundle } from "./native-release/tree.mjs";
@@ -85,8 +85,7 @@ async function main() {
   }
 }
 
-const invokedPath = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href : "";
-if (import.meta.url === invokedPath) {
+if (isMain(import.meta.url)) {
   main().catch((error) => {
     console.error(error);
     process.exitCode = 1;

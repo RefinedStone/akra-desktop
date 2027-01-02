@@ -1,6 +1,7 @@
 // X3: actual Electron window lifecycle and supported Tray menu. Native dialog choices
 // and hide/show are instrumented; the page broker and Gateway are fakes, not installed-account proof.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -98,6 +99,14 @@ try {
       return [s.hidden, s.shown];
     });
     assert.deepEqual(counts, [1, 1]);
+    // Starting the app again shows the tray window; the second process ends without a window of its own.
+    await app.evaluate(({ app }) => app.quit());
+    const again = spawn(createRequire(import.meta.url)("electron"), [join(fileURLToPath(import.meta.url), "../../..")],
+      { cwd: root, env, stdio: "ignore", windowsHide: true });
+    assert.equal((await once(again, "exit", { signal: AbortSignal.timeout(15_000) }))[0], 0);
+    for (let i = 0; i < 100 && await app.evaluate(() => globalThis.exitTest.shown) < 2; i++) await page.waitForTimeout(50);
+    assert.deepEqual(await app.evaluate(({ BrowserWindow }) =>
+      [globalThis.exitTest.hidden, globalThis.exitTest.shown, BrowserWindow.getAllWindows().length]), [2, 2, 1]);
     assert.equal((await page.evaluate(() => window.akra.browser.agent.status())).phase, "active");
   } else {
     assert.deepEqual(warning.buttons, ["취소", "창 닫기"]);

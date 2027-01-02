@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// 시험의 git 명령이다. 시험을 돌린 셸의 `GIT_*`(예: git hook 의 `GIT_DIR`)를 물려받지 않는다. 물려받으면 시험
-/// 폴더가 아니라 실제 작업 저장소에 `init`, `config`, `commit` 이 실행된다 (`src/test_utils.rs::git_command`).
+/// 폴더가 아니라 실제 작업 저장소에 `init`, `config`, `commit` 이 실행된다 (`crates/platform/src/test_utils.rs::git_command`).
 /// 파일 감시(`core.fsmonitor`)도 끈다. 켜져 있으면 임시 저장소마다 감시 데몬이 뜨고 남는다.
 fn git_command() -> Command {
     command_without_git_env("git")
@@ -625,6 +625,34 @@ version = "1.3.3"
     assert!(stderr.contains("release tag and Cargo.toml version do not match"));
     assert!(stderr.contains("tag version: 1.3.4"));
     assert!(stderr.contains("Cargo.toml version: 1.3.3"));
+}
+
+#[test]
+fn release_version_check_reads_the_version_that_the_root_package_inherits() {
+    let inherited = r#"[workspace.package]
+version = "1.3.4"
+
+[package]
+name = "akra-ade"
+version.workspace = true
+"#;
+    assert_success(
+        &run_release_version_check("v1.3.4", inherited),
+        "inherited release version",
+    );
+    assert!(
+        String::from_utf8_lossy(&run_release_version_check("v1.3.5", inherited).stderr)
+            .contains("Cargo.toml version: 1.3.4")
+    );
+
+    let missing = run_release_version_check(
+        "v1.3.4",
+        "[workspace]\n\n[package]\nname = \"akra-ade\"\nversion.workspace = true\n",
+    );
+    assert!(!missing.status.success());
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("[package].version must be a string")
+    );
 }
 
 #[test]
@@ -1964,10 +1992,42 @@ fn public_release_and_github_scripts_report_missing_option_values() {
     }
 }
 
+/// macOS 의 `/bin/bash` 는 3.2 라서, `set -u` 에서 빈 배열을 그대로 펼치면 멈춘다.
+#[test]
+fn verify_native_attestation_runs_without_sbom_on_the_system_bash() {
+    let root = make_records_dir();
+    write_executable_file(
+        &root.join("gh"),
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'gh version 2.102.0 (2026-01-01)'; else echo \"$*\"; fi\n",
+    );
+    let path = format!(
+        "{}:{}",
+        root.display(),
+        std::env::var("PATH").expect("PATH should be set")
+    );
+    let commit = "a".repeat(40);
+
+    let output = Command::new("/bin/bash")
+        .arg(repo_root().join("scripts/verify_native_attestation.sh"))
+        .args(["--tag", "v1.2.3", "--commit", &commit, "akra.tar.gz"])
+        .env("PATH", path)
+        .output()
+        .expect("attestation script should run");
+
+    assert_success(&output, "verify attestation without --sbom");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("attestation verify akra.tar.gz"));
+    assert!(stdout.contains("--deny-self-hosted-runners\n"));
+    assert!(stdout.contains("verified build provenance for 1 file(s)"));
+
+    fs::remove_dir_all(root).expect("attestation fixture should be removed");
+}
+
 #[test]
 fn gh_akra_auth_status_uses_explicit_token_without_scanning_username_profiles() {
     let windows_users_root = Path::new("/mnt/c/Users");
     if !windows_users_root.is_dir() {
+        eprintln!("skipped: only WSL has /mnt/c/Users");
         return;
     }
 
@@ -2103,6 +2163,24 @@ printf '200'
     assert_success(&output, "gh-akra auth status username precedence");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Logged in to github.com as akra"));
+}
+
+#[test]
+fn gh_akra_writes_valid_json_for_text_with_control_characters() {
+    let output = Command::new("bash")
+        .arg("-c")
+        .arg(r#"eval "$(sed -n '/^json_escape() {$/,/^}$/p' "$1")"; json_escape "$2""#)
+        .arg("json_escape")
+        .arg(repo_root().join("scripts/gh-akra.sh"))
+        .arg("\u{1b}[31m\"작업\"\u{7}\\\tone\r\ntwo\u{7f}")
+        .output()
+        .expect("json_escape should run");
+    assert_success(&output, "gh-akra json_escape");
+    let json = format!("\"{}\"", String::from_utf8_lossy(&output.stdout));
+    assert_eq!(
+        serde_json::from_str::<String>(&json).expect("the payload should be valid JSON"),
+        "[31m\"작업\"\\\tone\r\ntwo"
+    );
 }
 
 #[test]
@@ -3777,6 +3855,62 @@ fn cleanup_deletes_remote_branch_at_the_merged_local_tip() {
     fs::remove_dir_all(root).expect("cleanup fixture should be removed");
 }
 
+#[test]
+fn cleanup_without_target_keeps_a_new_branch_and_ignored_user_files() {
+    let (root, repo, feature_worktree) = make_cleanup_worktree_fixture();
+    assert_success(
+        &run_git(&repo, &["merge", "--ff-only", "feature"]),
+        "merge feature into main",
+    );
+    let new_worktree = root.join("new-worktree");
+    assert_success(
+        &run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "new",
+                new_worktree.to_str().expect("utf-8 path"),
+                "main",
+            ],
+        ),
+        "create new worktree",
+    );
+    fs::write(repo.join(".git/info/exclude"), ".env\ntarget/\n")
+        .expect("exclude fixture should be written");
+    assert_success(
+        &run_git(&repo, &["config", "status.showUntrackedFiles", "no"]),
+        "hide untracked files from the status of the user",
+    );
+    fs::write(feature_worktree.join(".env"), "KEY=1\n").expect("ignored file should be written");
+    fs::create_dir(feature_worktree.join("target")).expect("build output should be created");
+    fs::write(feature_worktree.join("target/out.bin"), "x")
+        .expect("build output should be written");
+
+    let output = run_cleanup(&repo, &["--apply", "--base", "main"]);
+
+    assert_success(&output, "cleanup with a new branch and ignored files");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("[skip] no commit was made on this branch"));
+    assert!(stdout.contains("[skip] ignored files would be lost (.env)"));
+    assert!(new_worktree.is_dir());
+    assert!(branch_exists(&repo, "new"));
+    assert!(feature_worktree.join(".env").is_file());
+    assert!(branch_exists(&repo, "feature"));
+
+    // Build output alone does not keep a finished worktree.
+    fs::remove_file(feature_worktree.join(".env")).expect("ignored file should be removed");
+    let output = run_cleanup(&repo, &["--apply", "--base", "main"]);
+
+    assert_success(&output, "cleanup with build output only");
+    assert!(!feature_worktree.exists());
+    assert!(!branch_exists(&repo, "feature"));
+    assert!(new_worktree.is_dir());
+
+    fs::remove_dir_all(root).expect("cleanup fixture should be removed");
+}
+
 /// `feature` 를 `main` 에 병합하고, 병합된 두 번째 worktree `later` 를 만든 뒤 `feature` 디렉터리만 지운다.
 fn make_cleanup_vanished_worktree_fixture() -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     let (root, repo, feature_worktree) = make_cleanup_worktree_fixture();
@@ -3798,6 +3932,14 @@ fn make_cleanup_vanished_worktree_fixture() -> (PathBuf, PathBuf, PathBuf, PathB
             ],
         ),
         "create later worktree",
+    );
+    assert_success(
+        &run_git(&later_worktree, &["commit", "--allow-empty", "-m", "later"]),
+        "commit later fixture",
+    );
+    assert_success(
+        &run_git(&repo, &["merge", "--ff-only", "later"]),
+        "merge later into main",
     );
     fs::remove_dir_all(&feature_worktree).expect("feature worktree dir should be removed");
     (root, repo, feature_worktree, later_worktree)
@@ -3840,11 +3982,78 @@ fn cleanup_skips_locked_vanished_worktree_and_continues_with_later_targets() {
 
     assert_success(&output, "cleanup with a locked vanished worktree");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("[skip] locked worktree with a missing path"));
+    assert!(stdout.contains("[skip] locked worktree"));
     assert!(stdout.contains("cleanup complete: removed 1 worktree(s)"));
     assert!(branch_exists(&repo, "feature"));
     assert!(!branch_exists(&repo, "later"));
     assert!(!later_worktree.exists());
+
+    fs::remove_dir_all(root).expect("cleanup fixture should be removed");
+}
+
+#[test]
+fn cleanup_skips_locked_worktree_and_continues_with_later_targets() {
+    let (root, repo, feature_worktree, later_worktree) = make_cleanup_vanished_worktree_fixture();
+    assert_success(
+        &run_git(&repo, &["worktree", "prune"]),
+        "drop the vanished worktree",
+    );
+    assert_success(
+        &run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                feature_worktree.to_str().expect("utf-8 path"),
+                "feature",
+            ],
+        ),
+        "check out feature again",
+    );
+    assert_success(
+        &run_git(
+            &repo,
+            &[
+                "worktree",
+                "lock",
+                feature_worktree.to_str().expect("utf-8 path"),
+            ],
+        ),
+        "lock the feature worktree",
+    );
+
+    let output = run_cleanup(&repo, &["--apply", "--base", "main"]);
+
+    assert_success(&output, "cleanup with a locked worktree");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("[skip] locked worktree"));
+    assert!(stdout.contains("cleanup complete: removed 1 worktree(s)"));
+    assert!(feature_worktree.is_dir());
+    assert!(branch_exists(&repo, "feature"));
+    assert!(!later_worktree.exists());
+
+    fs::remove_dir_all(root).expect("cleanup fixture should be removed");
+}
+
+#[test]
+fn cleanup_deletes_a_merged_branch_when_the_local_head_is_behind_the_base() {
+    let (root, repo, feature_worktree, _origin) = make_cleanup_remote_fixture();
+    assert_success(
+        &run_git(&repo, &["push", "origin", "main"]),
+        "push the merged base",
+    );
+    assert_success(
+        &run_git(&repo, &["reset", "--hard", "HEAD~1"]),
+        "move the local base behind origin/main",
+    );
+
+    let output = run_cleanup(&repo, &["--apply", "--base", "origin/main"]);
+
+    assert_success(&output, "cleanup with a local HEAD behind the base");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("cleanup complete: removed 1 worktree(s)"));
+    assert!(!feature_worktree.exists());
+    assert!(!branch_exists(&repo, "feature"));
 
     fs::remove_dir_all(root).expect("cleanup fixture should be removed");
 }

@@ -1,12 +1,19 @@
-use super::*;
+use crate::adapter::outbound::db::sqlite_issue_automation_store::SqliteIssueAutomationStoreAdapter;
+use crate::adapter::outbound::db::sqlite_issue_automation_store::test_support::*;
 use crate::application::port::inbound::stored_command_port::issue_confirmation::VerifiedHumanConfirmation;
 use crate::application::port::outbound::issue_automation_policy_source_port::IssueAutomationPolicySourcePort;
+use crate::application::port::outbound::issue_automation_store_port::IssueAutomationStorePort;
 use crate::application::port::outbound::issue_work_execution_port::*;
 use crate::application::service::issue_automation_policy::IssueAutomationPolicyService;
 use crate::application::service::issue_binding_admission::IssueBindingAdmission;
 use crate::application::service::issue_binding_pause::IssueBindingPauseService;
-use crate::domain::issue_automation::coordinator::IssueWorkOrder;
+use crate::domain::issue_automation::IssueAutomationBindingId;
+use crate::domain::issue_automation::binding_pause::{
+    IssueBindingPauseCompletion, IssueBindingPauseOutcome,
+};
+use crate::domain::issue_automation::coordinator::{IssueWorkCheckpoint, IssueWorkOrder};
 use crate::domain::issue_automation::work_control::{IssueWorkControl, IssueWorkControlAction};
+use anyhow::{Result, bail};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,6 +21,7 @@ use std::sync::{Arc, Mutex};
 struct Policy {
     available: AtomicBool,
     text: Mutex<String>,
+    project: Mutex<Option<String>>,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -22,6 +30,7 @@ impl Default for Policy {
             text: Mutex::new(
                 "[binding.github]\nmode='gated'\n[authority]\nautonomy_cap='gated'\n".into(),
             ),
+            project: Mutex::default(),
         }
     }
 }
@@ -33,7 +42,7 @@ impl IssueAutomationPolicySourcePort for Policy {
         Ok(Some(self.text.lock().unwrap().clone()))
     }
     fn load_project_policy_toml(&self, _: &str) -> Result<Option<String>> {
-        Ok(None)
+        Ok(self.project.lock().unwrap().clone())
     }
 }
 
@@ -99,13 +108,8 @@ impl ServiceFixture {
     fn new(label: &str) -> Self {
         let disk = Fixture::new(label);
         let store = Arc::new(disk.adapter());
-        let issue = super::super::super::tests::reference(disk.cwd(), "I_service");
-        let work = super::super::super::test_support::seed_issue_work(
-            store.as_ref(),
-            &issue,
-            &["task-service".into()],
-        )
-        .unwrap();
+        let issue = reference(disk.cwd(), "I_service");
+        let work = seed_issue_work(store.as_ref(), &issue, &["task-service".into()]).unwrap();
         let binding = store
             .resolve_issue_work_binding(disk.cwd(), &work.order.work_order_id)
             .unwrap()
@@ -234,7 +238,7 @@ fn binding_resume_policy_drift_keeps_the_binding_closed_and_preserves_human_cont
         .prepare_confirmation("resume", &fixture.binding, false, 1)
         .unwrap();
     // Only the existing verified-capability fixture is used; this is not a native broker proof test.
-    let verified = VerifiedHumanConfirmation::from_verified(
+    let verified = VerifiedHumanConfirmation::verified_in_test(
         preview.target,
         format!("desktop-confirmation:{}", "b".repeat(32)),
     )
@@ -352,7 +356,7 @@ fn binding_resume_committed_without_a_response_reopens_only_from_its_exact_compl
     let preview = service
         .prepare_confirmation("resume", &fixture.binding, false, 1)
         .unwrap();
-    let verified = VerifiedHumanConfirmation::from_verified(
+    let verified = VerifiedHumanConfirmation::verified_in_test(
         preview.target,
         format!("desktop-confirmation:{}", "c".repeat(32)),
     )
@@ -473,5 +477,31 @@ fn binding_resume_committed_without_a_response_reopens_only_from_its_exact_compl
             .unwrap()
             .authorization_epoch,
         2
+    );
+}
+
+#[test]
+fn the_resume_confirmation_shows_the_level_of_the_selected_provider() {
+    let fixture = ServiceFixture::new("binding-resume-linear");
+    *fixture.policy.text.lock().unwrap() = "[binding.linear]\nteam_id='4eb6c0b1-6f0e-4a7c-8b52-5f1a6a2f9d10'\nexpected_viewer_id='9a0d3b52-2a8b-4a55-9a5e-0c7c1b1d2e3f'\nmode='propose'\n".into();
+    // The repository chooses Linear. The user file alone does not.
+    *fixture.policy.project.lock().unwrap() = Some("[binding.linear]\n".into());
+    let service = fixture.service(fixture.admission.clone());
+    service.recover_before_runtime().unwrap();
+    service
+        .set("pause".into(), fixture.binding.clone(), true, 0, None)
+        .unwrap();
+    assert!(service.poll().unwrap());
+
+    let preview = service
+        .prepare_confirmation("resume", &fixture.binding, false, 1)
+        .unwrap();
+    assert!(
+        preview
+            .display
+            .detail
+            .contains("Current autonomy level: Propose"),
+        "{}",
+        preview.display.detail
     );
 }

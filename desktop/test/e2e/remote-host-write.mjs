@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { _electron as electron } from "playwright-core";
+import { acceptConfirms } from "./fixtures/confirm.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
@@ -18,10 +19,10 @@ const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fake
 const POC_HOST = "chatgpt-poc";
 const SECOND_HOST = "chatgpt-poc-second";
 const THREAD_ID = "01a1abfb-8f0a-7581-a8e4-c2953347f470";
-// shim 이 보내는 모양이다 (src/adapter/outbound/chatgpt_shim/wire.rs `tool_approval_request`).
+// shim 이 보내는 모양이다 (crates/outbound/src/adapter/outbound/chatgpt_shim/wire.rs `tool_approval_request`).
 const toolApproval = (id) => ({ id, method: "mcpServer/elicitation/request", params: {
   threadId: THREAD_ID, turnId: "turn-c3", serverName: "Akra Tunnel", environmentId: null, mode: "form", _meta: null,
-  message: "ChatGPT 가 Akra Tunnel 의 Run command 를 부르려 합니다.\n\nChatGPT 페이지의 승인 카드를 대신 누릅니다. Akra 자체의 권한 승인이 아닙니다.",
+  message: "Sent lead\n\nls -la\n\nSent note", akraMessage: { lead: { code: "call_tool", values: ["Akra Tunnel", "Run command"] }, details: "ls -la", note: { code: "card_answer" } },
   requestedSchema: { type: "object", properties: {} } } });
 const repliesTo = (id) => gateway.serverRequestReplies.filter((reply) => reply.requestId === id);
 async function waitForReply(id) {
@@ -97,7 +98,7 @@ const sentToRemote = (method) => gateway.remoteReceivedMethods.includes(method);
 const app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
 try {
   const page = await app.firstWindow();
-  page.on("dialog", (dialog) => void dialog.accept());
+  await acceptConfirms(page);
   const pocSection = page.locator(`[data-testid="remote-host"][data-host="${POC_HOST}"]`);
 
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
@@ -116,14 +117,19 @@ try {
   check("home opens the exact permission without enabling it", !(await write.isChecked()));
   check("the setup does not include similarly named hosts",
     await setup.getByTestId(`settings-remote-write-${SECOND_HOST}`).count() === 0);
-  const search = setup.getByTestId("settings-search");
-  await search.press("Tab");
-  check("the permission follows the filter", await write.evaluate(el => document.activeElement === el));
+  // 내부 이름을 찾는 칸에 적지 않는다. 묶음도 누를 수 있다.
+  check("the setup leaves the search empty and the groups usable", (await setup.getByTestId("settings-search").inputValue()) === ""
+    && await setup.getByTestId("settings-nav-screen").isEnabled());
+  check("the setup starts at the permission", await write.evaluate(el => document.activeElement === el));
   await page.keyboard.press("Tab");
   check("the next tab returns to the dialog close button",
     await setup.getByTitle("닫기").evaluate(el => document.activeElement === el));
   await page.keyboard.press("Shift+Tab");
   check("reverse tab returns to the permission", await write.evaluate(el => document.activeElement === el));
+  await setup.getByTestId("settings-nav-notify").click();
+  check("a group leaves the setup and goes there", (await setup.locator(".chat-setup").count()) === 0
+    && (await setup.locator(".settings-nav [aria-current]").innerText()) === "알림과 전원"
+    && await setup.locator('[data-group="notify"]').evaluate((node) => node.getBoundingClientRect().bottom <= node.closest(".settings-body").getBoundingClientRect().bottom + 1));
   await setup.getByTitle("닫기").click();
   for (const name of ["목표", "ChatGPT"]) {
     await page.keyboard.press(mod + "+k");
@@ -159,8 +165,7 @@ try {
   // A local transcript is still cached after switching to ChatGPT.
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("review-toggle").click();
-  const location = page.getByTestId("review-location");
-  await location.filter({ hasText: "이 PC · example-app" }).waitFor({ timeout: 10_000 });
+  await page.locator('[data-testid="review-location"][title^="이 PC · "][title$="example-app"]').waitFor({ timeout: 10_000 });
   await page.getByTestId("review-toggle").click();
 
   // 기존 대화를 열면 thread/resume 으로 구독하고 출처 배너와 입력창이 보인다.
@@ -175,6 +180,8 @@ try {
   const approvalCard = page.getByTestId("approval");
   await approvalCard.waitFor({ timeout: 10_000 });
   check("the PoC host shows the ChatGPT tool approval card", (await approvalCard.innerText()).includes("Akra Tunnel 의 Run command"));
+  check("a tool approval of ChatGPT is an approval, not a question", (await approvalCard.getAttribute("class")) === "approval-card"
+    && await page.getByRole("button", { name: "승인으로 이동" }).count() === 1);
   check("the tool approval card has no session-wide allow", (await page.getByTestId("approval-acceptForSession").count()) === 0);
   await page.getByTestId("elicitation-accept").click();
   await approvalCard.waitFor({ state: "detached", timeout: 10_000 });
@@ -231,6 +238,7 @@ try {
   await page.getByTestId("remote-source").filter({ hasText: SECOND_HOST }).waitFor({ timeout: 10_000 });
   check("another writable host still says it does not answer approvals", (await page.getByTestId("remote-source").innerText()).includes("승인 요청에는 답하지 않습니다"));
   gateway.sendServerRequest(SECOND_HOST, toolApproval("chatgpt-approval-e2e-2"));
+  await waitForReply("chatgpt-approval-e2e-2");
   await page.waitForTimeout(500);
   check("another writable host refuses the tool approval card", repliesTo("chatgpt-approval-e2e-2").every((reply) => reply.error !== undefined)
     && repliesTo("chatgpt-approval-e2e-2").length === 1 && (await page.getByTestId("approval").count()) === 0);
@@ -243,8 +251,7 @@ try {
   check("A and B drafts are isolated on navigation", await composer.inputValue() === "private draft A");
   // The PoC host picks ChatGPT's model and thinking level for the next turn. ChatGPT has no approval or sandbox policy.
   check("the PoC composer offers the model and thinking level only", (await page.getByTestId("next-turn-settings").count()) === 1
-    && (await page.getByLabel("다음 턴 추론 수준").count()) === 1 && (await page.getByLabel("다음 턴 승인 정책").count()) === 0
-    && (await page.getByTestId("next-turn-policy-current").count()) === 0);
+    && (await page.getByTestId("next-turn-effort").count()) === 1 && (await page.getByTestId("next-turn-policy").count()) === 0);
   // 보낸 글은 원격 호스트로 간다. 가짜 호스트가 알린 턴과 항목이 보통 대화처럼 그려진다.
   await page.getByTestId("composer-input").fill("hello from Akra");
   await page.getByTestId("composer-send").click();
@@ -366,6 +373,7 @@ try {
   await page.getByTestId("remote-banner").filter({ hasText: "읽기 전용" }).waitFor({ timeout: 10_000 });
   check("the cloud conversation has no composer", (await page.getByTestId("composer-input").count()) === 0 && (await page.getByTestId("remote-source").count()) === 0);
   gateway.sendServerRequest("cloud", toolApproval("chatgpt-approval-e2e-3"));
+  await waitForReply("chatgpt-approval-e2e-3");
   await page.waitForTimeout(500);
   check("the Dots cloud host refuses the tool approval card", repliesTo("chatgpt-approval-e2e-3").length === 1 && repliesTo("chatgpt-approval-e2e-3")[0].error !== undefined);
 

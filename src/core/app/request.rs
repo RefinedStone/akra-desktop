@@ -1,28 +1,13 @@
 use crate::domain::planning::PostTurnExecution;
 use crate::domain::recent_sessions::SessionRenameRequest;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StartupCheckCorrelation {
-    pub generation: u64,
-    pub workspace_directory: String,
-}
-
-impl StartupCheckCorrelation {
-    pub fn new(generation: u64, workspace_directory: impl Into<String>) -> Self {
-        Self {
-            generation,
-            workspace_directory: workspace_directory.into(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionCatalogLoadMode {
     EnsureLoaded,
     Refresh,
 }
 
-// 세션 목록 한 페이지의 크기이다. 시작 점검 뒤 core 가 첫 페이지를 읽을 때와 화면의 새로 고침이 같은 값을 쓴다.
+// 세션 목록 한 페이지의 크기이다. core 가 모르는 thread 를 찾을 때와 클라이언트의 요청이 같은 값을 쓴다.
 pub const SESSION_CATALOG_PAGE_SIZE: usize = 10;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,78 +98,6 @@ impl ConversationLoadCorrelation {
         Self {
             generation,
             requested_thread_id: requested_thread_id.into(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParallelPeekLoadCorrelation {
-    pub generation: u64,
-    pub requested_thread_id: String,
-}
-
-impl ParallelPeekLoadCorrelation {
-    pub fn new(generation: u64, requested_thread_id: impl Into<String>) -> Self {
-        Self {
-            generation,
-            requested_thread_id: requested_thread_id.into(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReviewCenterLoadCorrelation {
-    pub generation: u64,
-    pub workspace_directory: String,
-    pub active_thread_id: Option<String>,
-}
-
-impl ReviewCenterLoadCorrelation {
-    pub fn new(
-        generation: u64,
-        workspace_directory: impl Into<String>,
-        active_thread_id: Option<String>,
-    ) -> Self {
-        Self {
-            generation,
-            workspace_directory: workspace_directory.into(),
-            active_thread_id,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QueueAuthorityLoadCorrelation {
-    pub generation: u64,
-    pub workspace_directory: String,
-    pub active_thread_id: Option<String>,
-}
-
-impl QueueAuthorityLoadCorrelation {
-    pub fn new(
-        generation: u64,
-        workspace_directory: impl Into<String>,
-        active_thread_id: Option<String>,
-    ) -> Self {
-        Self {
-            generation,
-            workspace_directory: workspace_directory.into(),
-            active_thread_id,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DirectionsMaintenanceLoadCorrelation {
-    pub generation: u64,
-    pub workspace_directory: String,
-}
-
-impl DirectionsMaintenanceLoadCorrelation {
-    pub fn new(generation: u64, workspace_directory: impl Into<String>) -> Self {
-        Self {
-            generation,
-            workspace_directory: workspace_directory.into(),
         }
     }
 }

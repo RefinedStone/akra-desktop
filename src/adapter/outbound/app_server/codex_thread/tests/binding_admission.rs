@@ -1,12 +1,15 @@
-use super::*;
+use crate::adapter::outbound::app_server::codex_thread::test_support::*;
 use crate::application::port::agent_action::{AgentActionAuthorization, AgentActionGuard};
 use crate::application::port::outbound::agent_backend_port::{
     AgentBackendPort, Dispatch, TextDispatchProfile,
 };
 use crate::application::service::issue_binding_admission::IssueBindingAdmission;
+use crate::domain::delegation::Delivery;
 use crate::domain::issue_automation::{
     IssueAutomationBindingId, binding_pause::IssueBindingPauseState,
 };
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 const INPUT: &str = r#"{"title":"Trusted title","body":"Run with [masked-1]."}"#;
 
@@ -17,32 +20,6 @@ fn state(binding: &IssueAutomationBindingId, paused: bool) -> IssueBindingPauseS
         paused,
         pending: None,
     }
-}
-
-#[test]
-fn aliased_temporary_parent_preserves_the_exact_isolated_protocol_cwd() {
-    let fixture = Fixture::new("completed");
-    let physical_parent = fixture.0.root.join("physical-temp");
-    let alias = fixture.0.root.join("aliased-temp");
-    fs::create_dir(&physical_parent).unwrap();
-    std::os::unix::fs::symlink(&physical_parent, &alias).unwrap();
-    let directory = IsolatedDirectory::create_beneath(&alias).unwrap();
-    assert_eq!(directory.root, fs::canonicalize(&directory.root).unwrap());
-    assert!(directory.root.starts_with(&physical_parent));
-    assert_eq!(directory.cwd.parent(), directory.home.parent());
-
-    let (mut connection, _, home) = fixture.backend().connect_authenticated(&directory).unwrap();
-    let thread = prepare_thread(
-        &mut connection,
-        &directory.cwd,
-        &home,
-        Some("fixture-model"),
-        crate::application::service::issue_review::ISSUE_DRAFT_REVIEW_SKILL_TEXT,
-    )
-    .unwrap();
-    assert_eq!(thread, "thread");
-    assert!(fixture.calls().contains("thread/start"));
-    assert!(!fixture.calls().contains("turn/start"));
 }
 
 #[tokio::test]

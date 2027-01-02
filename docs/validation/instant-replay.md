@@ -49,7 +49,7 @@ JSON 내부 필드도 전송량에 다시 더하지 않는다. 미확인 라우�
 - Rust 1.95.0, 기본 기능, test debug=0, 증분 빌드 끔. 위 필터 19건이 모두 통과했다.
 - 같은 테스트 바이너리에서 아래 세 범위를 함께 지정하여 162건 통과, 실패·무시 0건.
   앞의 19건이 포함되므로 두 수를 더하지 않는다.
-  `application::service::goals::tests::`, `composition::kernel_host::simulation::`,
+  `application::service::goals::tests::`, `kernel::kernel_host::simulation::`,
   `test_utils::instant_replay::`.
 - 이 기록은 선택한 테스트에 한정되며 전체 Windows 로컬 게이트와 설치본 인수를 대체하지 않는다.
 

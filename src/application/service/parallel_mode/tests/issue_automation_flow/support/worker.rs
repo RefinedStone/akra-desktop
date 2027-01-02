@@ -22,6 +22,15 @@ impl FlowFixture {
                 sample_lease_request(&task_id, "수집한 이슈의 결과", "flow-worker", "flow-result"),
             )
             .map_err(|error| anyhow!(error))?;
+        self.complete_worker(services, task_id, lease)
+    }
+
+    pub fn complete_worker(
+        &self,
+        services: &FlowServices,
+        task_id: String,
+        lease: ParallelModeSlotLeaseSnapshot,
+    ) -> Result<FlowWorkerResult> {
         services
             .parallel
             .record_workspace_slot_thread_prepared(&lease.worktree_path, "flow-worker-thread")

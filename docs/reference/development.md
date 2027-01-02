@@ -8,16 +8,25 @@ GitHub delivery workflow. `AGENTS.md` remains the compact instruction entrypoint
 ## Repository Map
 
 - `src/core/`: headless app command/effect/completion/snapshot runtime
-- `src/domain/`: pure conversation, session, planning, parallel, terminal, and review models
-- `src/application/service/`: use-case orchestration and control-plane services
-- `src/application/port/`: adapter-independent boundary contracts
-- `src/application/port/inbound/`: adapter-facing use-case interfaces and request/response contracts
-- `src/application/port/outbound/`: application-owned integration capability contracts
+- `crates/domain/src/domain/`: pure conversation, session, planning, parallel, terminal, and review models
+  (package `akra-domain`)
+- `crates/platform/src/`: configuration, diagnostics, private files, local IPC, subprocesses, and the shared
+  test helpers (package `akra-platform`)
+- `crates/services/src/application/service/`: use-case orchestration and control-plane services (package
+  `akra-services`)
+- `src/application/service/`: only the service tests that need outbound adapters or composition
+- `crates/ports/src/application/port/`: adapter-independent boundary contracts (package `akra-ports`)
+- `crates/ports/src/application/port/inbound/`: adapter-facing use-case interfaces and request/response contracts
+- `crates/ports/src/application/port/outbound/`: application-owned integration capability contracts
 - `src/adapter/inbound/{cli,gateway,admin_api,telegram_bot}/`: operator adapters
 - `desktop/`: Electron client of the Gateway
-- `src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundaries
+- `crates/outbound/src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundaries (package `akra-outbound`)
+- `src/adapter/outbound/`: only the outbound adapter tests that need services or composition
+- `src/kernel/`: the running repository kernel (host thread, runtime, effects, event journal). `src/kernel/mod.rs`
+  reexports the names that an inbound adapter may use
 - `src/composition/`: production dependency wiring
-- `schema/`: checked-in app-server protocol snapshot and provenance, and the exported Akra kernel spec
+- `schema/`: checked-in app-server protocol snapshot and provenance (rewrite it with
+  `bash scripts/refresh_codex_app_server_schema.sh` after a Codex upgrade), and the exported Akra kernel spec
   `akra-kernel-spec.json` (rewrite it with `bash scripts/refresh_akra_kernel_spec.sh` after a kernel
   protocol change; a test fails when it is stale)
 - `templates/admin/`, `assets/admin/`: Admin UI templates and packaged assets
@@ -105,7 +114,7 @@ checks host executable trust/ACL behavior, which can legitimately reject a devel
 mutable Node or package-manager install. The full `cargo test --locked` suite remains Ubuntu/CI-owned
 because many subprocess and filesystem tests intentionally assume a POSIX host.
 
-The kernel simulation test (`src/composition/kernel_host/simulation.rs`) runs the real kernel host
+The kernel simulation test (`src/kernel/kernel_host/simulation.rs`) runs the real kernel host
 with a fake clock, fake effect executor, and fake app-server, and checks kernel invariants for 24
 seeds on every `cargo test`. Run more seeds with `AKRA_SIM_SEEDS=<count>`, and reproduce a reported
 failure with `AKRA_SIM_SEED=<seed> cargo test --locked kernel_simulation`.
@@ -119,11 +128,15 @@ and `scripts/gh-akra.sh pr create` refuses commits, or a repository identity, on
 domains (`example.*`, `.example`, `.test`). The host-owned parallel worker identity
 (`akra@localhost.invalid`) stays allowed.
 
-Use unit tests beside modules and integration tests under `tests/`. Prioritize startup checks,
-app-server parsing, stream reduction, session mapping, planning authority mutations, and parallel
-recovery boundaries. Primitive-sensitive terminal changes also follow
+Use unit tests beside modules and integration tests under `tests/`. Prioritize app-server parsing,
+stream reduction, session mapping, planning authority mutations, and parallel recovery boundaries.
+Primitive-sensitive terminal changes also follow
 [the validation methodology](../validation/terminal-ui-testing-methodology.md) and attach the
 required real-terminal evidence.
+
+A unit test that reaches the planning store or a Gateway client needs `test_utils::install_test_runtime_roots()`.
+The shared fixtures `test_utils::git_command()` and `test_utils::platform_safe_temp_dir()` already call it. Without
+it the test fails with "the runtime roots are not set" and does not open the developer's own home.
 
 ### Desktop screen scenarios
 
@@ -140,7 +153,8 @@ A plan's UI variants use a scenario folder `desktop/scenarios/<plan>-<name>/`: `
 typed core values per stage and the `answer` built from them, `variants/*.tsx` holds the variant
 components, and `scenario.ts` lists the stages and `variants`. A variant fills named slots in the
 real app (`desktop/src/renderer/slots.ts`: `sidebar`, `top-bar`, `main`, `right-panel`,
-`conversation-end`) and gets the
+`conversation-end`, `conversation-top`, `composer`, `top-tools`, `panel-tabs`,
+`review-panel`, `goal-panel`, `settings`) and gets the
 stage name and the existing screen of that slot (`children`), and `goTo(stage, play)` so its buttons
 can move to another stage. With `play`, the page gets `play=1` and the variant may move on by itself
 (for example while dot works); the band removes `play`. The product entry never fills the
@@ -271,6 +285,14 @@ On POSIX, verify API writes with `bash scripts/gh-akra.sh auth write-status`. On
 native `gh api user --jq .login` check when Git Bash cannot bridge the Windows credential helper.
 Both results must match `RefinedStone` before a remote write.
 
+On Windows the embedded GitHub helper can use a private Python installation. Extract the official
+Windows embeddable package matching the Akra binary architecture into `%USERPROFILE%\.akra\tools\python` so
+`python.exe` sits directly in that folder. Keep the default isolated module search path. Verify the package checksum before extraction.
+Protect the entire installation, including DLLs, the library archive and the ._pth file.
+Only the user, administrators and SYSTEM should have write access. The helper reads the profile location from Windows
+and calls the checked interpreter directly without changing PATH. If the interpreter is absent, the
+existing trusted system `python3` lookup still applies. The standalone shell script uses its own PATH.
+
 Do not stop only because global `GITHUB_TOKEN`, connector identity, or `gh auth status` differs.
 Check the repo-local login and credential helper first. Never print credential values.
 
@@ -329,7 +351,9 @@ bash scripts/cleanup_merged_worktrees.sh --apply \
   --branch codex/docs-native-platform-reference
 ```
 
-The helper removes only a clean, merged, non-root worktree. It deletes the remote branch only when
+The helper removes only a clean, merged, non-root worktree. Without `--branch` or `--path` it checks every
+worktree, and it also keeps a branch that has no commit of its own and a worktree that holds ignored files
+other than build output, such as `.env` or `artifacts/`. It deletes the remote branch only when
 the live remote tip equals the cleaned local tip or is merged into the base, and it leases the
 delete on that tip. It prunes a worktree whose directory is gone before it deletes the branch, and
 skips a locked one. Use `--force-dirty` only for one

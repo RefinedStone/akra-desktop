@@ -2,13 +2,14 @@ import { createHash } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
+import { t } from "../shared/i18n";
 import type { TunnelImageJob } from "../shared/tunnelMonitor";
 
 const idPattern = /^[a-f0-9]{32}$/;
 const formats = new Map([[".png", "image/png"], [".webp", "image/webp"], [".jpg", "image/jpeg"]]);
 const maxResult = 32 * 1024 * 1024;
 
-function unavailable() { return new Error("이미지 작업 기록을 확인할 수 없습니다."); }
+function unavailable() { return new Error(t("main.imageJobUnknown")); }
 
 function sameObject(a: BigIntStats, b: BigIntStats) {
   return a.dev === b.dev && a.ino === b.ino;

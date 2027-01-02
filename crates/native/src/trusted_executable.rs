@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 mod fingerprint;
 pub use fingerprint::PinnedNativeExecutable;
@@ -907,6 +908,10 @@ fn resolve_from_path_with_policy(
         bail!("PATH contains no executable directories")
     }
     for directory in entries {
+        // Windows ignores an empty entry. On Unix it means the current folder and stays refused.
+        if cfg!(windows) && directory.as_os_str().is_empty() {
+            continue;
+        }
         if !directory.is_absolute() {
             bail!(
                 "PATH contains a relative executable directory `{}`",
@@ -916,6 +921,8 @@ fn resolve_from_path_with_policy(
         for name in executable_names(program) {
             let candidate = directory.join(name);
             match fs::symlink_metadata(&candidate) {
+                // A shell skips a directory with the name of the program, too.
+                Ok(metadata) if metadata.is_dir() => {}
                 Ok(_) => {
                     return validate_candidate_with_policy(&candidate, &untrusted_roots, policy)
                         .with_context(|| {
@@ -1035,13 +1042,46 @@ fn path_is_untrusted(path: &Path, roots: &[PathBuf]) -> bool {
         .any(|root| path == root || path.starts_with(root))
 }
 
+/// The folder a long-lived process moved to, and the untrusted roots of the folder it started in.
+static START_FOLDER_BOUNDARY: OnceLock<(PathBuf, Vec<PathBuf>)> = OnceLock::new();
+
+/// Moves the process to `folder`. Checks against the process folder keep the trust boundary of the
+/// start folder, so an executable of the repository that started the process stays untrusted.
+pub fn leave_start_folder(folder: &Path) -> Result<()> {
+    let start = std::env::current_dir().unwrap_or_else(|_| folder.to_path_buf());
+    // A folder outside every repository, such as the home folder, is no boundary: programs of the
+    // user are installed below it. A `.git` that cannot be checked counts as a repository.
+    let in_repository = |folder: &Path| {
+        folder
+            .ancestors()
+            .any(|folder| !matches!(folder.join(".git").try_exists(), Ok(false)))
+    };
+    let roots = if in_repository(&start)
+        || fs::canonicalize(&start).is_ok_and(|start| in_repository(&start))
+    {
+        untrusted_roots(&start)
+    } else {
+        let mut roots = Vec::new();
+        push_root(&mut roots, &source_root());
+        roots
+    };
+    std::env::set_current_dir(folder)?;
+    let _ = START_FOLDER_BOUNDARY.set((std::env::current_dir()?, roots));
+    Ok(())
+}
+
 fn untrusted_roots(cwd: &Path) -> Vec<PathBuf> {
+    if let Some((folder, roots)) = START_FOLDER_BOUNDARY.get()
+        && folder == cwd
+    {
+        return roots.clone();
+    }
     let mut roots = Vec::new();
-    push_root(&mut roots, cwd);
-    // This private workspace crate lives at crates/native. Keep the original
-    // workspace source root excluded when caller cwd is outside the checkout.
-    let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    push_root(&mut roots, &source_root);
+    // A process that starts in `/` or `C:\` would otherwise refuse every executable on the drive.
+    if cwd.parent().is_some() {
+        push_root(&mut roots, cwd);
+    }
+    push_root(&mut roots, &source_root());
 
     let mut cursor = cwd;
     loop {
@@ -1061,6 +1101,12 @@ fn untrusted_roots(cwd: &Path) -> Vec<PathBuf> {
         cursor = parent;
     }
     roots
+}
+
+/// This private workspace crate lives at crates/native. Keep the original
+/// workspace source root excluded when caller cwd is outside the checkout.
+fn source_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn push_root(roots: &mut Vec<PathBuf>, path: &Path) {
@@ -1172,7 +1218,7 @@ fn validate_windows_path(path: &Path, directory: bool) -> Result<()> {
 
     use crate::private_fs::{
         WINDOWS_FILE_FLAG_BACKUP_SEMANTICS, WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT,
-        WINDOWS_FILE_SHARE_ALL, WINDOWS_GENERIC_READ, WINDOWS_READ_CONTROL,
+        WINDOWS_FILE_SHARE_ALL, WINDOWS_GENERIC_READ, WINDOWS_READ_CONTROL, retry_identity,
         validate_windows_trusted_executable_acl, validate_windows_trusted_executable_path_identity,
     };
     let file = fs::OpenOptions::new()
@@ -1189,7 +1235,8 @@ fn validate_windows_path(path: &Path, directory: bool) -> Result<()> {
         )
         .open(path)
         .with_context(|| format!("failed to open trusted Windows path `{}`", path.display()))?;
-    validate_windows_trusted_executable_path_identity(path, &file, directory)?;
+    // Another program that creates a file in a parent directory changes its times between the two opens.
+    retry_identity(|| validate_windows_trusted_executable_path_identity(path, &file, directory))?;
     validate_windows_trusted_executable_acl(path, &file, directory)
 }
 

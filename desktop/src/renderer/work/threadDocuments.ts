@@ -1,6 +1,7 @@
 // 스레드에 나온 외부 문서이다 (plan 22). Gateway 가 스레드 기록에서 모델 없이 찾아 장부에 적은 것을 읽는다.
 // 종류(`kind`)는 Gateway 의 인식기가 정한다. 여기서는 이름표만 붙인다. 모르는 종류는 종류 이름 그대로 보인다.
 // "바뀜"도 Gateway 가 정한다: 이 스레드가 읽은 버전과 지금 버전이 다른 문서이다.
+import { t } from "../../shared/i18n";
 import type { GatewayRequest } from "./notionHub";
 
 export const CONTEXT_THREAD_METHOD = "akra/context/thread";
@@ -14,7 +15,7 @@ export interface ThreadDocument {
   key: string;
   url: string;
   title: string;
-  /** 처음 나온 곳이다: user, agent, tool */
+  /** 처음 나온 곳이다: user, agent, tool. 모르면 빈 글이다. */
   source: string;
   firstSeenAt: string;
   /** 이 스레드가 읽은 뒤에 문서가 바뀌었다. */
@@ -24,11 +25,11 @@ export interface ThreadDocument {
 export type ThreadDocumentsState =
   | { phase: "idle" }
   | { phase: "loading"; threadId: string }
-  | { phase: "loaded"; threadId: string; documents: ThreadDocument[] }
+  | { phase: "loaded"; threadId: string; documents: ThreadDocument[]; /** 문서가 없을 때의 말이다. 찾은 범위가 다를 때 있다. */ empty?: string }
   | { phase: "failed"; threadId: string; message: string };
 
 const KIND_LABELS: Record<string, string> = { notion: "Notion", jira: "Jira", github: "GitHub", linear: "Linear" };
-const SOURCE_LABELS: Record<string, string> = { user: "사용자", agent: "AI", tool: "도구" };
+const SOURCE_LABELS: Record<string, string> = { user: t("work.user"), agent: "AI", tool: t("conversation.verbTool") };
 
 export function kindLabel(kind: string): string {
   return KIND_LABELS[kind] ?? kind;
@@ -45,7 +46,7 @@ function text(value: unknown): string | undefined {
 /** Gateway 응답을 읽는다. 주소가 https 가 아니거나 필드가 빠진 항목은 뺀다. */
 export function documentsFrom(result: unknown): ThreadDocument[] {
   const resources = (result as { resources?: unknown } | null)?.resources;
-  if (!Array.isArray(resources)) throw new Error("문서 목록의 형식을 알 수 없습니다.");
+  if (!Array.isArray(resources)) throw new Error(t("work.documentsFormat"));
   return resources.flatMap((entry) => {
     const item = (entry ?? {}) as Record<string, unknown>;
     const kind = text(item.kind);
@@ -54,6 +55,16 @@ export function documentsFrom(result: unknown): ThreadDocument[] {
     if (!kind || !key || !url?.startsWith("https://")) return [];
     return [{ kind, key, url, title: text(item.title) ?? url, source: text(item.source) ?? "", firstSeenAt: text(item.firstSeenAt) ?? "", changed: item.changed === true }];
   });
+}
+
+/** Claude Code 가 대화에 적은 PR 이다. 최근 것이 앞이다: 한 대화에 PR 이 100개 넘게 있을 수 있다. 옛 host 는 주지 않는다. */
+export function pullRequestDocuments(thread: unknown): ThreadDocument[] | null {
+  const urls = (thread as { akraPullRequests?: unknown } | null)?.akraPullRequests;
+  if (!Array.isArray(urls)) return null;
+  return urls.flatMap((url): ThreadDocument[] => {
+    const [, repository, number] = /^https:\/\/[^/\s]+\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(String(url)) ?? [];
+    return repository ? [{ kind: "github", key: url, url, title: `${repository} PR #${number}`, source: "", firstSeenAt: "", changed: false }] : [];
+  }).reverse();
 }
 
 export function changedCount(documents: ThreadDocument[]): number {

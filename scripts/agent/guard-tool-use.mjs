@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixedSystemGit } from "../ci-quality-bench.mjs";
+import { isMain } from "../is-main.mjs";
 
 const PROTECTED_BRANCHES = new Set(["main", "prerelease", "dev"]);
 const GENERATED = [
@@ -196,7 +197,7 @@ export function decide(input, { root, identity, branch }) {
     const generated = GENERATED.find(({ prefix }) => path === prefix || path.startsWith(prefix));
     if (generated) return { block: true, reason: `${path} is generated. Do not edit it by hand. Fix: ${generated.fix}.` };
   }
-  if (input.tool_name !== "Bash" || typeof toolInput.command !== "string") return { block: false };
+  if ((input.tool_name !== "Bash" && input.tool_name !== "PowerShell") || typeof toolInput.command !== "string") return { block: false };
   const command = toolInput.command;
   const pushed = protectedPush(command, branch, input.cwd ?? root);
   if (pushed) {
@@ -242,7 +243,7 @@ function main() {
   return 2;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   try {
     process.exitCode = main();
   } catch (error) {

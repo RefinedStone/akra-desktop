@@ -96,12 +96,11 @@ ADE와 실행이 필요한 CLI 명령은 현재 프로필의 Gateway를 시작�
 `sandbox=danger-full-access`입니다. Main conversation, 재개 thread, hidden planning worker,
 parallel worker의 thread/turn 경계가 모두 같은 profile을 사용합니다. Repository-local 설정이 Akra의
 process 계약을 몰래 바꾸지 못하도록 project는 app-server 설정에서 계속 untrusted로 표시합니다.
-Diagnostics에는 활성 profile이 항상 보이지만, 의도된 기본값 자체를 degraded warning으로 만들지는
-않습니다.
 
 Codex 탐색은 spawn 전에 absolute launcher, native interpreter, canonical package script를 계속
-고정합니다. Ownership, ACL, repository boundary trust 실패는 기본적으로 startup을 막지 않고
-warning으로 남지만 launcher shape, native format, absolute path, package target 검증은 유지합니다.
+고정합니다. Ownership, ACL, repository boundary trust 실패는 기본적으로 startup을 막지 않으며,
+Akra는 이 실패를 진단 추적(`AKRA_TRACE`)에만 적습니다. Launcher shape, native format, absolute path, package target
+검증은 유지합니다.
 Mutation 권한이 있는 principal은 permissive하게 허용된 path를 spawn 전에 교체할 수 있습니다.
 `AKRA_REQUIRE_TRUSTED_CODEX_EXECUTABLE=1`을 설정하면 이 노출을 차단하는 기존 strict fail-closed
 trust boundary를 복원합니다. 값이 없거나 정확히 `0`이면 permissive 기본값을 유지하고, 그 외 값은
@@ -113,7 +112,8 @@ trust boundary를 복원합니다. 값이 없거나 정확히 `0`이면 permissi
 상호작용 가능한 main conversation이 검토 가능한 명령 또는 제한된 추가 권한 요청에 답할 수
 있습니다. Desktop 승인 화면 또는 정확히 일치하는 요청 ID를 사용하는 지원 CLI 명령으로 응답합니다.
 시간 초과, 중단, 연결 끊김, 잘못된 요청, 검토할 수 없는 파일 변경, 무인 worker는 승인하지 않습니다.
-세션 전체에 적용하는 승인은 저장하지 않습니다.
+세션 전체에 적용하는 승인은 저장하지 않습니다. 함께 쓰는 Gateway app-server 에서 커널은 자기가 돌리는 턴의
+요청에만 답하고, 그 턴이 띄운 sub-agent 의 승인 요청은 거절합니다. 다른 요청은 그 턴을 돌리는 클라이언트에게 맡깁니다.
 
 ## Planning 계약
 
@@ -197,7 +197,10 @@ GitHub Projects 보드의 열은 선택 조건이 될 수 있습니다. 진행 �
 보존합니다. 답변에는 검증된 사람 확인과 비어 있지 않은 공유 답변이 필요합니다. 영속 재개 claim은
 질문의 task·세션·thread·worktree·lease generation과 현재 허가를 검사한 뒤 같은 thread로 전달합니다.
 새 thread로 대신 시작하지 않습니다. 전송 결과가 불확실하면 `unknown`으로 남기고 자동 재전송하지
-않습니다. “내 대화로 열기”는 확인된 현재 thread나 공유본 초안을 열며, 내가 맡기와 턴 전송은 별도 행동입니다.
+않습니다. worker가 턴을 요청하기 전에 멈췄으면 답은 확실히 가지 않은 것입니다. 그 답은 `not_started`가
+되고, 보존한 worktree와 세션에 대해 같은 질문이 새 결정 요청으로 다시 열립니다. 답을 기다리는 작업
+지시를 취소하면 답이 올 수 없으므로, 다음 pool 정리가 worktree를 보관하고 slot을 돌려줍니다.
+“내 대화로 열기”는 확인된 현재 thread나 공유본 초안을 열며, 내가 맡기와 턴 전송은 별도 행동입니다.
 대화의 신원이 모호하면 열 수 없는 상태로 둡니다.
 
 실행 중인 이슈 worker는 `akra kernel issue ask_issue_decision`으로 선택형 질문을 직접 열 수 있습니다
@@ -347,6 +350,10 @@ GUI를 사용하는 구성으로 계획한다. WSLg GUI와 GitHub·모델 인증
   source commit을 만듭니다.
 - 전달은 source push, PR 자동화/검토 확인, 정확히 검토된 범위의 integration branch 통합, remote
   확인, identity-checked cleanup 순서로 직렬 실행됩니다.
+- `hand_over_work` 는 Akra 의 일 조각 하나를 병렬 작업으로 받습니다 (plan 65 C5). `attempt_id` 하나가 작업 하나,
+  실행 하나이고, 전달은 새 PR 을 열기만 하고 합치지 않습니다. PR 이 열리면 slot 은 바로 돌아옵니다. 결과는
+  `handed_work` 조회로 읽습니다. 자세한 것은
+  [영문 문서](../../reference/current-product.md#work-that-akra-hands-over)에 있습니다.
 - Remote, repository, visibility, integration branch, base OID, source SHA, reviewed range는 전달
   전에 고정합니다. Drift가 생기면 mutable checkout 상태로 fallback하지 않고 차단합니다.
 - 기본은 사람 review 필수입니다. Public repository 또는 autonomous delivery는 parent process의
@@ -477,11 +484,11 @@ parallel, Git, GitHub 권위를 바꾸지 않고 재생하며 PR 검증 복구 �
 - CLI: `src/adapter/inbound/cli.rs`
 - Admin: `src/adapter/inbound/admin_api/`
 - Telegram: `src/adapter/inbound/telegram_bot/`
-- Gateway: `src/adapter/inbound/gateway/`, `src/adapter/outbound/app_server/gateway_upstream.rs`
+- Gateway: `src/adapter/inbound/gateway/`, `crates/outbound/src/adapter/outbound/app_server/gateway_upstream.rs`
 - Desktop (개발 중, 계획 P2): `desktop/` — 창마다 `akra-gateway` 에 접속하는 Electron 앱. `desktop/AGENTS.md` 참고.
   "Akra" 옆 패널은 열려 있는 동안만 열린 스레드 폴더의 저장소 커널에 붙고, 일이 남은 대화, 자동 후속, 병렬 작업,
   planning 큐를 보인다 (`desktop/src/renderer/kernel/`)
-- Planning: `src/application/service/planning/`, `src/domain/planning/`
-- Parallel: `src/application/service/parallel_mode/`, `src/domain/parallel_mode/`
-- App-server adapter: `src/adapter/outbound/app_server/`
-- SQLite authority: `src/adapter/outbound/db/sqlite_planning_authority_adapter.rs`
+- Planning: `crates/services/src/application/service/planning/`, `crates/domain/src/domain/planning/`
+- Parallel: `crates/services/src/application/service/parallel_mode/`, `crates/domain/src/domain/parallel_mode/`
+- App-server adapter: `crates/outbound/src/adapter/outbound/app_server/`
+- SQLite authority: `crates/outbound/src/adapter/outbound/db/sqlite_planning_authority_adapter.rs`

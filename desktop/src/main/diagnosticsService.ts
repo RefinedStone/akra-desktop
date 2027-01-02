@@ -6,11 +6,12 @@ import { dirname, join } from "node:path";
 
 import type { ConnectionState } from "../shared/bridge";
 import type { DiagnosticPreview, DiagnosticSaveResult } from "../shared/diagnostics";
+import { t } from "../shared/i18n";
 import type { DiagnosticLogs } from "./diagnosticLogs";
 
 const VERSION = /^(?:codex-cli )?v?(\d{1,6}\.\d{1,6}\.\d{1,6})(-(?:development|alpha|beta|rc)(?:\.\d{1,6})?)?$/;
 const ERROR_CODES = new Set(["ENOENT", "ECONNREFUSED", "ECONNRESET", "EACCES", "EPERM", "ETIMEDOUT", "EPIPE", "ENOTFOUND"]);
-const EXCLUDED = ["대화·프롬프트·응답·RPC 본문", "인증값·쿠키·환경 변수·Vault", "파일 경로·사용자명·호스트명", "로그의 메시지·오류 원문·허용하지 않은 필드"];
+const EXCLUDED = [t("main.diagNoConversation"), t("main.diagNoSecrets"), t("main.diagNoNames"), t("main.diagNoLogText")];
 
 interface DiagnosticConnection {
   phase: ConnectionState["phase"] | "unobserved";
@@ -64,20 +65,20 @@ export class DiagnosticsService {
     const gatewayVersion = version(supplied.gatewayVersion);
     const codexVersion = version(supplied.codexVersion);
     const logs = await this.options.readLogs();
-    if (this.generation !== generation) throw new Error("진단 창이 바뀌었습니다. 다시 미리보기를 여세요.");
+    if (this.generation !== generation) throw new Error(t("main.diagChanged"));
     const id = randomUUID();
     const missing = [
-      ...(!gatewayVersion ? ["Gateway 버전: 이 창에서 관측하지 못함"] : []),
-      ...(!codexVersion ? ["Codex 버전: 이 창에서 관측하지 못함"] : []),
-      ...(connection.phase === "unobserved" ? ["연결 상태: 아직 관측하지 못함"] : []),
-      ...(!connection.errorCode ? ["연결 오류 코드: 없음 또는 관측하지 못함"] : []),
-      ...(connection.errorCode === "detail_omitted" ? ["연결 오류 코드: 허용된 코드가 없어 자유형 원문을 제외함"] : []),
-      ...(!logs.entries.some(entry => entry.correlationId) ? ["Gateway 요청 상관 ID: 관측하지 못함 (아래 ID는 진단 사본의 ID)"] : []),
-      ...(logs.status === "absent" ? ["기존 trace 파일: 없음 또는 기록이 꺼져 있음"] : []),
-      ...(logs.status === "empty" ? ["기존 trace 파일: 수집할 Gateway 메타데이터 없음"] : []),
-      ...(logs.status === "unreadable" ? ["기존 trace 파일: 읽기 불가 또는 안전한 일반 파일이 아님"] : []),
+      ...(!gatewayVersion ? [t("main.diagGatewayVersion")] : []),
+      ...(!codexVersion ? [t("main.diagCodexVersion")] : []),
+      ...(connection.phase === "unobserved" ? [t("main.diagConnection")] : []),
+      ...(!connection.errorCode ? [t("main.diagErrorCode")] : []),
+      ...(connection.errorCode === "detail_omitted" ? [t("main.diagErrorOmitted")] : []),
+      ...(!logs.entries.some(entry => entry.correlationId) ? [t("main.diagRequestId")] : []),
+      ...(logs.status === "absent" ? [t("main.diagTraceAbsent")] : []),
+      ...(logs.status === "empty" ? [t("main.diagTraceEmpty")] : []),
+      ...(logs.status === "unreadable" ? [t("main.diagTraceUnreadable")] : []),
     ];
-    const collected = ["Desktop·Electron·Node 버전과 OS 종류", "로컬 Gateway 연결 상태·오류 코드·재시도 간격", "진단 사본 상관 ID", ...(logs.entries.length ? [`기존 Gateway trace 메타데이터 ${logs.entries.length}건`] : [])];
+    const collected = [t("main.diagVersions"), t("main.diagLocalConnection"), t("main.diagCopyId"), ...(logs.entries.length ? [t("main.diagTraceCount", { count: logs.entries.length })] : [])];
     const payload = {
       schemaVersion: 1, scenario: "local_gateway_connection", generatedAt: (this.options.now?.() ?? new Date()).toISOString(),
       diagnosticId: id, correlationScope: "local_export_only",
@@ -87,7 +88,7 @@ export class DiagnosticsService {
         gateway: gatewayVersion, codex: codexVersion, gatewayVersionSource: "renderer_last_observed",
       },
       connection, logs, collected, excluded: EXCLUDED, missing,
-      scope: "기존 trace의 최근 64 KiB에서 Gateway 메타데이터 최대 40건. 현재 연결과 동일 프로세스라는 보장은 없으며, 원문·회전 파일 전체·다른 시작 폴더는 수집하지 않음.",
+      scope: t("main.diagScope"),
     };
     this.previewValue = { id, content: JSON.stringify(payload, null, 2) + "\n", collected, excluded: [...EXCLUDED], missing,
       logStatus: logs.status, offline: connection.phase !== "connected", truncated: logs.truncated };

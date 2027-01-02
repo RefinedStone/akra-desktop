@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 
 /** 공식 app-server 요청은 접수 시 빈 객체만 돌려준다. 완료는 해당 턴의 항목 생명주기로 확인한다. */
@@ -21,6 +22,8 @@ export interface CompactionContext {
   knownTurnIds: readonly string[];
 }
 interface CompactionRuntime {
+  /** 보기만 하던 대화이면 먼저 연결한다. 연결하지 못하면 던진다. */
+  prepare(): Promise<void>;
   request<T>(method: string, params: unknown): Promise<T>;
   context(): CompactionContext;
   reload(threadId: string, turnId: string, status: string): Promise<boolean>;
@@ -68,15 +71,18 @@ export class ThreadCompactionController {
 
   unavailableReason(threadId: string): string | null {
     const context = this.runtime.context();
-    if (!context.connected) return "Gateway에 연결한 뒤 다시 시도하세요.";
-    if (context.threadId !== threadId || !context.loaded) return "현재 대화의 기록을 먼저 불러오세요.";
-    if (!context.writable) return "읽기 전용이거나 다른 앱이 사용 중인 대화는 압축할 수 없습니다.";
-    if (context.turnInProgress || context.submissionInFlight || this.activeTurns.has(threadId)) return "진행 중이거나 전송 중인 턴이 끝난 뒤 압축할 수 있습니다.";
-    if (this.isBlocking(threadId)) return "이미 요청한 압축의 결과를 먼저 확인하세요.";
-    if (this.snapshot(threadId).phase === "unsupported") return "현재 엔진은 수동 문맥 압축을 지원하지 않습니다.";
-    if (!context.knownTurnIds.length) return "완료된 대화가 생긴 뒤 압축할 수 있습니다.";
+    if (!context.connected) return t("session.compactGateway");
+    if (context.threadId !== threadId || !context.loaded) return t("session.compactHistory");
+    if (!context.writable) return t("session.compactReadOnly");
+    if (context.turnInProgress || context.submissionInFlight || this.activeTurns.has(threadId)) return t("session.compactAfterTurn");
+    if (this.isBlocking(threadId)) return t("session.compactPending");
+    if (this.snapshot(threadId).phase === "unsupported") return t("session.compactUnsupported");
+    if (!context.knownTurnIds.length) return t("session.compactEmpty");
     return null;
   }
+
+  /** 압축을 요청하기 전에 부른다. 여기서 실패하면 요청하지 않은 것이라서 결과를 기다리지 않는다. */
+  prepare(): Promise<void> { return this.runtime.prepare(); }
 
   start(threadId: string): void {
     const reason = this.unavailableReason(threadId);
@@ -85,25 +91,25 @@ export class ThreadCompactionController {
     const operation: Operation = { threadId, epoch: this.epoch, baselineTurnId: context.knownTurnIds.at(-1)!,
       knownTurnIds: new Set(context.knownTurnIds), turnId: null, itemId: null, compactionCompleted: false, reconciling: false, timer: null };
     this.operations.set(threadId, operation);
-    this.update(operation, "requesting", "엔진에 문맥 압축을 요청하는 중입니다.");
-    this.armTimeout(operation, COMPACTION_RESPONSE_TIMEOUT_MS, "요청 응답을 받지 못했습니다. 중복 요청하지 않고 결과를 확인합니다.");
+    this.update(operation, "requesting", t("session.compactAsking"));
+    this.armTimeout(operation, COMPACTION_RESPONSE_TIMEOUT_MS, t("session.compactNoAnswer"));
     const requestEpoch = this.epoch;
     void this.runtime.request<unknown>("thread/compact/start", { threadId }).then(response => {
       if (!this.current(operation, requestEpoch)) return;
       if (!object(response) || Object.keys(response).length !== 0) {
-        this.unknown(operation, "엔진 응답 형식을 확인하지 못했습니다. 압축 결과를 다시 확인하세요."); return;
+        this.unknown(operation, t("session.compactFormat")); return;
       }
-      this.update(operation, "running", "엔진이 요청을 접수했습니다. 압축 완료를 기다립니다.");
-      this.armTimeout(operation, COMPACTION_COMPLETION_TIMEOUT_MS, "압축 완료를 아직 확인하지 못했습니다. 상태를 다시 확인하세요.");
+      this.update(operation, "running", t("session.compactAccepted"));
+      this.armTimeout(operation, COMPACTION_COMPLETION_TIMEOUT_MS, t("session.compactUnfinished"));
     }).catch((error: unknown) => {
       if (!this.current(operation, requestEpoch)) return;
       if (error instanceof JsonRpcError) {
         const unsupported = error.code === -32601;
         this.finish(operation, unsupported ? "unsupported" : "failed", unsupported
-          ? "현재 엔진은 수동 문맥 압축을 지원하지 않습니다."
-          : `엔진이 압축 요청을 거절했습니다: ${error.message.slice(0, 400)}`);
+          ? t("session.compactUnsupported")
+          : t("session.compactRefused", { reason: error.message.slice(0, 400) }));
       } else {
-        this.unknown(operation, "요청 전달 결과를 확인하지 못했습니다. 연결 상태를 확인한 뒤 결과를 다시 확인하세요.");
+        this.unknown(operation, t("session.compactDelivery"));
       }
     });
   }
@@ -112,7 +118,7 @@ export class ThreadCompactionController {
     if (!connected) {
       this.epoch++;
       this.activeTurns.clear();
-      for (const operation of this.operations.values()) this.unknown(operation, "연결이 끊겨 압축 결과를 확인하지 못했습니다. 재연결 뒤 상태를 다시 확인하세요.");
+      for (const operation of this.operations.values()) this.unknown(operation, t("session.compactLost"));
     } else {
       for (const [threadId, state] of this.states) {
         if (state.phase === "unsupported") this.states.delete(threadId);
@@ -154,60 +160,79 @@ export class ThreadCompactionController {
     if (operation.turnId !== turnId) return;
     if (method === "item/started" && compactItem) {
       operation.itemId = text(item!.id);
-      this.update(operation, "running", "엔진이 문맥을 압축하고 있습니다.");
+      this.update(operation, "running", t("session.compactRunning"));
     } else if (method === "item/completed" && compactItem && (!operation.itemId || operation.itemId === item!.id)) {
       operation.compactionCompleted = true;
-      this.update(operation, "running", "압축 항목이 완료되어 턴의 최종 결과를 확인하고 있습니다.");
+      this.update(operation, "running", t("session.compactItemDone"));
     } else if (method === "thread/compacted") {
       // 구형 엔진의 알림은 이미 관측한 같은 턴에만 적용한다.
       operation.compactionCompleted = true;
-      this.update(operation, "running", "압축 알림을 받았습니다. 턴의 최종 결과를 확인하고 있습니다.");
+      this.update(operation, "running", t("session.compactNotice"));
     } else if (method === "error" && params.willRetry === false) {
-      this.finish(operation, "failed", "엔진이 압축 중 오류를 보고했습니다.");
+      this.finish(operation, "failed", t("session.compactError"));
     } else if (method === "turn/completed" && turn) {
       this.applyTurn(operation, turn);
     }
   }
 
-  /** 자동 재요청 없이 공식 read로만 확인한다. 기존 마지막 턴 이후의 compact 턴을 증거로 쓴다. */
+  /**
+   * 자동 재요청 없이 공식 read로만 확인한다. 기존 마지막 턴 이후의 compact 턴을 증거로 쓴다.
+   * 턴은 요약으로, 항목은 그 턴의 것만 읽는다: 그림이 많은 대화의 턴을 모두 읽으면 메시지가 한도를 넘어 접속이 끊긴다.
+   */
   async refresh(threadId: string): Promise<void> {
     const operation = this.operations.get(threadId);
     if (!operation || this.snapshot(threadId).checking) return;
-    if (!this.runtime.context().connected) throw new Error("Gateway에 다시 연결한 뒤 상태를 확인하세요.");
+    if (!this.runtime.context().connected) throw new Error(t("session.compactReconnect"));
     const requestEpoch = this.epoch;
     this.states.set(threadId, { ...this.snapshot(threadId), checking: true }); this.emit();
     try {
       const response = await this.withDeadline(this.runtime.request<unknown>("thread/turns/list", {
-        threadId, limit: 20, sortDirection: "desc", itemsView: "full",
+        threadId, limit: 20, sortDirection: "desc", itemsView: "summary",
       }));
       if (!this.current(operation, requestEpoch)) return;
-      if (!object(response) || !Array.isArray(response.data)) { this.unknown(operation, "대화 기록에서 압축 결과를 확인하지 못했습니다."); return; }
+      if (!object(response) || !Array.isArray(response.data)) { this.unknown(operation, t("session.compactNotInHistory")); return; }
       const turns = response.data.slice(0, 20).filter(object).reverse();
       let candidate = operation.turnId ? turns.find(turn => turn.id === operation.turnId) : undefined;
       if (!candidate && !operation.turnId) {
         const baseline = turns.findIndex(turn => turn.id === operation.baselineTurnId);
-        const after = baseline < 0 ? [] : turns.slice(baseline + 1).filter(turn => this.hasCompaction(turn));
+        const after: Record<string, unknown>[] = [];
+        for (const turn of baseline < 0 ? [] : turns.slice(baseline + 1)) if (await this.readCompaction(threadId, turn)) after.push(turn);
+        if (!this.current(operation, requestEpoch)) return;
         // 명확한 기준 턴과 새 압축 턴 하나가 있을 때만 결과를 회복한다.
-        if (after.length === 1) candidate = after[0];
+        if (after.length === 1) { candidate = after[0]; operation.compactionCompleted = true; }
       }
-      if (!candidate || !text(candidate.id)) { this.unknown(operation, "요청한 압축의 턴을 특정하지 못했습니다. 중복 요청하지 않고 결과 불명으로 유지합니다."); return; }
+      if (!candidate || !text(candidate.id)) { this.unknown(operation, t("session.compactTurnUnknown")); return; }
       operation.turnId = text(candidate.id);
+      if (candidate.status === "completed" && !operation.compactionCompleted) {
+        const compacted = await this.readCompaction(threadId, candidate);
+        if (!this.current(operation, requestEpoch)) return;
+        operation.compactionCompleted = compacted;
+      }
       if (candidate.status === "completed" || candidate.status === "failed" || candidate.status === "interrupted") {
         operation.reconciling = true;
         const confirmed = await this.withDeadline(this.runtime.reload(threadId, operation.turnId!, candidate.status));
         if (!this.current(operation, requestEpoch)) return;
-        if (!confirmed) { this.unknown(operation, "현재 대화에서 압축 결과를 다시 확인하지 못했습니다. 결과 불명으로 유지합니다."); return; }
+        if (!confirmed) { this.unknown(operation, t("session.compactRecheck")); return; }
       }
       operation.epoch = this.epoch;
       this.applyTurn(operation, candidate);
     } catch {
-      if (this.current(operation, requestEpoch)) this.unknown(operation, "대화 기록을 읽지 못했습니다. 결과 불명 상태로 유지합니다.");
+      if (this.current(operation, requestEpoch)) this.unknown(operation, t("session.compactHistoryFailed"));
     } finally {
       operation.reconciling = false;
       if (this.current(operation, requestEpoch) && this.snapshot(threadId).checking) {
         this.states.set(threadId, { ...this.snapshot(threadId), checking: false }); this.emit();
       }
     }
+  }
+
+  /** 턴의 마지막 항목들에 압축이 있는지 읽는다. 직접 청한 압축의 턴은 항목이 몇 개뿐이다. */
+  private async readCompaction(threadId: string, turn: Record<string, unknown>): Promise<boolean> {
+    const response = await this.withDeadline(this.runtime.request<unknown>("thread/items/list", {
+      threadId, turnId: turn.id, limit: 10, sortDirection: "desc",
+    }));
+    return object(response) && Array.isArray(response.data)
+      && this.hasCompaction({ items: response.data.map(entry => object(entry) ? entry.item : null) });
   }
 
   private hasCompaction(turn: Record<string, unknown>): boolean {
@@ -220,13 +245,13 @@ export class ThreadCompactionController {
       this.activeTurns.delete(operation.threadId);
     }
     if (turn.status === "failed" || turn.status === "interrupted") {
-      this.finish(operation, "failed", turn.status === "interrupted" ? "압축 턴이 중단되었습니다." : "압축 턴이 실패했습니다.");
+      this.finish(operation, "failed", turn.status === "interrupted" ? t("session.compactStopped") : t("session.compactFailed"));
     } else if (turn.status === "completed" && (operation.compactionCompleted || this.hasCompaction(turn))) {
-      this.finish(operation, "completed", "대화 기록에서 문맥 압축 완료를 확인했습니다.");
+      this.finish(operation, "completed", t("session.compactDone"));
     } else if (turn.status === "inProgress") {
-      this.update(operation, "running", "엔진의 압축 턴이 아직 진행 중입니다.");
-      this.armTimeout(operation, COMPACTION_COMPLETION_TIMEOUT_MS, "압축 완료를 아직 확인하지 못했습니다. 상태를 다시 확인하세요.");
-    } else this.unknown(operation, "턴은 종료됐지만 압축 완료를 확인할 항목이 없습니다.");
+      this.update(operation, "running", t("session.compactStillRunning"));
+      this.armTimeout(operation, COMPACTION_COMPLETION_TIMEOUT_MS, t("session.compactUnfinished"));
+    } else this.unknown(operation, t("session.compactNoItem"));
   }
 
   private current(operation: Operation, epoch: number): boolean {

@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 import { connect } from "node:net";
 import { constants } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMain } from "../../../../scripts/is-main.mjs";
 
 export const DEFAULT_QUERIES = ["parallel", "planning"];
 const START_TIMEOUT_MS = 60_000;
@@ -176,7 +176,7 @@ async function main(argv) {
   return result.ok ? 0 : 2;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (error) => {
     console.error(`gateway-probe: ${error.message}`);
     process.exitCode = 1;

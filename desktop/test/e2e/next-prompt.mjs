@@ -1,5 +1,6 @@
 // A real Electron composer with synthetic Gateway responses only. No external model is called.
 import assert from "node:assert/strict";
+import { commitComposition } from "./fixtures/imeCommit.mjs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -144,28 +145,35 @@ try {
 
   await input.fill("가");
   for (const key of ["Enter", "Tab"]) {
-    const result = await input.evaluate((element, code) => {
-      const bubble = { bubbles: true, cancelable: true };
-      element.dispatchEvent(new CompositionEvent("compositionstart", bubble));
-      const composingDown = element.dispatchEvent(new KeyboardEvent("keydown", {
-        ...bubble, key: "Process", code, keyCode: 229, isComposing: true,
-      }));
-      element.dispatchEvent(new CompositionEvent("compositionend", { ...bubble, data: "가" }));
-      const trailingDown = element.dispatchEvent(new KeyboardEvent("keydown", { ...bubble, key: code, code }));
-      element.dispatchEvent(new KeyboardEvent("keyup", { ...bubble, key: code, code }));
-      return { composingDown, trailingDown };
-    }, key);
+    const result = await commitComposition(input, key);
     assert.deepEqual(result, { composingDown: true, trailingDown: false }, `${key} should commit only the IME input`);
     assert.equal(await input.inputValue(), "가");
     assert.equal(turns.length, 2);
   }
   console.log("PASS IME commit preserves the draft and suppresses the trailing Enter or Tab");
+  const kept = { composingDown: true, trailingDown: true };
+  assert.deepEqual(await commitComposition(input, "Enter", { shiftKey: true }), kept, "Shift+Enter keeps its new line");
 
-  const active = await start("Active request", 3);
+  // 보내는 키를 Ctrl(⌘)+Enter 로 바꾸면 Enter 는 줄을 바꾼다. 조합을 끝낸 Enter 도 그렇다.
+  await page.getByTestId("settings-open").click();
+  await page.getByTestId("settings-send-key").getByRole("button").last().click();
+  await page.getByTestId("settings-row-send-key").getByText("Enter 는 줄을 바꿉니다.").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("dialog.settings-modal[open]").waitFor({ state: "detached" });
+  await input.fill("Active");
+  await input.press("End");
+  await input.press("Enter");
+  assert.equal(await input.inputValue(), "Active\n");
+  assert.deepEqual(await commitComposition(input), kept, "Enter keeps its new line");
+  assert.equal(turns.length, 2);
+  await input.press("ControlOrMeta+Enter");
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "");
+  const active = await markStarted(3);
   await input.fill("Reserved follow-up");
-  await page.getByTestId("composer-queue").click();
+  await input.press("ControlOrMeta+Shift+Enter");
   await page.getByTestId("queued-inputs").getByText("Reserved follow-up", { exact: true }).waitFor();
-  complete(completedTurn(active, "Active request", "Active answer"));
+  console.log("PASS the other send key sends, reserves, and leaves Enter to new lines");
+  complete(completedTurn(active, "Active", "Active answer"));
   const reserved = await markStarted(4);
   assert.equal(turns.at(-1).user, "Reserved follow-up");
   complete(completedTurn(reserved, "Reserved follow-up", "Reserved answer"));

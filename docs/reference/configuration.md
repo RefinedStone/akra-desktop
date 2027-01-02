@@ -15,6 +15,8 @@ Every linked Git worktree has its own project file. A non-Git directory has no p
 
 When a command explicitly targets a different workspace, Akra resolves that target's project-TOML and legacy Git layers. Its global, environment, and `-c/--config` inputs remain pinned to the process-start snapshot.
 
+The Gateway daemon serves every repository, so it pins only the global file and its environment. It reads the project TOML and the legacy Git values of each repository when that repository needs them. The folder from which the first client started the daemon selects nothing: `subprocess.timeout_secs` and `app_server.response_timeout_secs` of a project file do not apply to the daemon. A change of the global file needs a Gateway restart. If the global file or an environment value is invalid, the daemon still starts, but delivery stops and names the error.
+
 An effective leaf uses this fixed highest-to-lowest order:
 
     -c/--config > environment > project TOML > legacy repository Git config > global TOML > built-in
@@ -27,16 +29,17 @@ The first generated global file contains these canonical built-ins. Project file
 
 | Group | Keys and built-ins | Project |
 | --- | --- | --- |
-| conversation | model = "gpt-5.6-sol"; reasoning_effort = "medium" | yes |
-| tui (legacy compatibility) | show_startup_visual = true; planning_worker_visibility = "normal" | yes |
-| github | auto_discover_pull_request = true; review_poll_interval_secs = 60; push_remote = "origin"; pull_request_mode = "required" | yes |
+| conversation (legacy, no effect) | model = "gpt-5.6-sol"; reasoning_effort = "medium" | yes |
+| tui (legacy, no effect) | show_startup_visual = true; planning_worker_visibility = "normal" | yes |
+| github (legacy, no effect) | auto_discover_pull_request = true; review_poll_interval_secs = 60 | yes |
+| github | push_remote = "origin"; pull_request_mode = "required" | yes |
 | parallel | integration_branch = "prerelease"; evidence_mode = "observe" | yes |
 | app_server | response_timeout_secs = 15; prompt_log = false | timeout only |
 | subprocess | timeout_secs = 30 | yes |
 | diagnostics | trace = "off"; spans = "none"; max_files = 7; max_file_bytes = 16777216; max_total_bytes = 67108864; tokio_console = false | no |
 | admin | graphic_enabled = true; graphic_poll_interval_ms = 10000 | yes |
 
-conversation.model = "default" and conversation.reasoning_effort = "default" explicitly request app-server defaults. They differ from unset, which resumes inheritance. Custom model IDs are accepted as bounded, whitespace-free strings. The picker preserves one temporarily as Configured: <id> rather than silently changing it to a catalog model. Sol recommends medium; Terra and Luna recommend max.
+No product code reads the legacy keys. Their last reader was the retired fullscreen TUI. Akra still accepts them, so an old file stays valid, and `akra config set` prints a notice. Select the model and the reasoning effort of a conversation in Desktop.
 
 The validator rejects malformed TOML, unknown keys, wrong types, invalid values, unsupported schema versions, and project-only violations before normal startup. Enum values are lower-case: worker visibility normal|debug, PR mode required|auto|disabled, trace off|on|planning|full (or a valid tracing filter), and spans none|close|full. Existing trace aliases such as 1 and off remain accepted for environment compatibility.
 
@@ -54,7 +57,9 @@ Without a scope, list and get display effective values with their origin. set an
 
 -c/--config may repeat and is process-only. For example:
 
-    akra -c conversation.model=gpt-5.6-terra -c conversation.reasoning_effort=max
+    akra -c parallel.integration_branch=dev -c github.push_remote=origin parallel-tick
+
+`akra kernel`, `web`, `gateway` and `evidence` refuse `-c/--config`, because they run without the process configuration. For the same reason `subprocess.timeout_secs` of a configuration file does not apply to `akra kernel workspace`; use `AKRA_SUBPROCESS_TIMEOUT_SECS`.
 
 ## Task delivery evidence
 
@@ -84,17 +89,13 @@ Environment values remain above TOML until removed. The resolver records the win
 
 AKRA_GITHUB_PR, RUST_LOG, and AKRA_TRACE_FILE keep their existing specialized contracts and appear as diagnostic shadowing rather than TOML keys. The former `CODEX_EXEC_LOOP_*` names of these variables were removed (#2588). If one is still set, every Akra binary stops at startup and names the `AKRA_*` replacement; it is not ignored silently, so a restricted sandbox setting cannot fall back to the default. Legacy repository Git values remain compatible below project TOML: akra.githubPushRemote, akra.githubPrMode, and akra.parallelIntegrationBranch.
 
-## Persistence, conversation, and safety
+## Persistence and safety
 
 Global files are owner-only and their global directory must be current-user-owned and not group- or world-writable; project files are normal, reviewable worktree files. Both readers and writers reject symlinks, hard links/reparse points, non-regular files, unsafe global ownership/permissions, oversized files, and object changes during open. Writes use a path-hashed, OS-backed interprocess file lock below AKRA_HOME, reread under the lock, preserve comments with toml_edit, and atomically replace the target. The lock file may remain, but the operating system releases its exclusion when a writer exits unexpectedly.
 
-Changing :model, :model default, or :think changes the live selection immediately, queues the next-new-thread global default, and, for an active thread, persists its own model/reasoning row. Core serializes rapid selections in request order; a failed global or thread write never rolls the live selection back and is shown separately. A new thread records the submitted options; reopening a saved Akra thread restores them. A pre-existing or external thread with no row deliberately sends None/None to app-server and keeps app-server defaults—later global changes do not rewrite it or another running Akra process.
-
-Hidden planning and parallel workers retain their explicit model policy and do not inherit the interactive conversation default.
-
 ## Issue policy file
 
-The issue convention and disclosure policy (#2416) live in a separate file, not in config.toml. `IssuePolicyService` reads and validates it and returns a typed `IssuePolicy`. No command or client uses it yet; the validators, masking, and publish path that consume it are proposed work (#2417 to #2419).
+The issue convention and disclosure policy (#2416) live in a separate file, not in config.toml. `IssuePolicyService` reads and validates it and returns a typed `IssuePolicy`. The issue draft, publish, hand-off, feedback, and collection services use this policy.
 
 | Scope | Path |
 | --- | --- |
@@ -131,6 +132,8 @@ Issue automation policy lives in a separate `issue-automation.toml`. It declares
 | 사용자 | `$AKRA_HOME/issue-automation.toml` (기본 `~/.akra/issue-automation.toml`) |
 | 저장소 | `workspace/.akra/issue-automation.toml` |
 
+사용자 파일은 현재 사용자만 읽고 쓸 수 있어야 합니다. 편집기로 새로 만든 파일은 이 조건을 채우지 못해 읽지 않습니다. macOS 와 Linux 에서는 `chmod 600 <파일>`, Windows 의 PowerShell 에서는 `icacls <파일> /inheritance:r /grant:r "${env:USERNAME}:F"` 를 한 번 실행합니다. Desktop 의 이슈 패널은 읽지 못한 사용자 파일 아래에 이 명령을 보입니다.
+
 스키마는 [akra-issue-automation.schema.json](../../schema/akra-issue-automation.schema.json)이며, [사용자 예시](../../schema/akra-issue-automation.user.example.toml)와 [저장소 예시](../../schema/akra-issue-automation.project.example.toml)를 함께 제공합니다. 각 파일은 부분 설정입니다. `schema_version`을 생략하면 1이며, 나머지 값은 아래 병합 규칙을 따릅니다. 비어 있는 목록과 필드 생략은 서로 다른 뜻일 수 있습니다.
 
 ### 병합과 사용자 권한
@@ -149,7 +152,7 @@ Issue automation policy lives in a separate `issue-automation.toml`. It declares
 
 기본 요청 수준은 `observe`, 기본 자율 상한은 `propose`이고 외부 이슈 쓰기 허가는 모두 꺼져 있습니다. 사용자 파일의 상한과 허가는 실제 접수·실행에서 강제하며, 파일만으로 자동 시작에 동의한 것으로 보지 않습니다.
 
-런타임 Gated를 처음 선택할 때는 자동 시작에 동의하는 네이티브 확인이 필요합니다. 선택 없이 파일에만 `gated`나 `auto`를 적으면 유효 수준은 Propose 이하이며 원본 파일은 바꾸지 않습니다. 명시적인 Gated 선택 뒤에도 사용자·저장소 상한(공개 저장소에 설정된 Propose 상한 포함), 작성자 신뢰와 사람 필수 규칙이 우선합니다. 현재 런타임 선택은 Off/Observe/Propose/Gated이며 Auto는 선택 항목으로 제공하지 않습니다.
+런타임 Gated를 처음 선택할 때는 자동 시작에 동의하는 네이티브 확인이 필요합니다. 선택 없이 파일에만 `gated`나 `auto`를 적으면 유효 수준은 Propose 이하이며 원본 파일은 바꾸지 않습니다. 명시적인 Gated 선택 뒤에도 사용자·저장소 상한(공개 저장소에 설정된 Propose 상한 포함), 작성자 신뢰와 사람 필수 규칙이 우선합니다. 런타임 선택은 Off/Observe/Propose/Gated/Auto입니다. Auto도 처음 선택할 때 네이티브 확인이 필요합니다. [이슈 자동 전달](issue-auto-delivery.md)을 참고합니다.
 
 유효 수준이 Gated이고 해당 위험 등급의 `gates.gated.<risk>.start = "auto"`를 만족한 Ready 이슈만 자동으로 등록합니다. 전달·통합에는 사람 리뷰가 필요합니다. Gated 선택은 전역 병렬 pool을 켜지 않으므로, 별도 병렬 실행을 켜기 전에는 등록한 작업이 `ExecutionDisabled`로 대기합니다.
 
@@ -163,7 +166,7 @@ Issue automation policy lives in a separate `issue-automation.toml`. It declares
 | `authority.autonomy_cap` | 같은 5개 수준; 기본 `propose` |
 | `select.mode` | `labels_any / all_open`; 기본 `labels_any` |
 | `select.labels_any` | 정확한 라벨 이름의 OR; 기본 `["akra:auto", "akra:gated", "akra:manual"]`. `[]`은 선택 대상 없음 |
-| `select.trusted_actors` | `{provider, server_id, actor_id}` 배열; 기본 `[]`. provider는 `github / jira` |
+| `select.trusted_actors` | `{provider, server_id, actor_id}` 배열; 기본 `[]`. provider는 `github / jira / linear` |
 | `select.comment_commands` | boolean; 사용자 허가 기본 `false` |
 | `classify.rule` | `class = low / normal / high`와 `labels_any`·`paths_any`의 순서 있는 규칙 배열; 기본 `[]`, 미일치는 `normal` |
 | `gates.<mode>.<risk>.<gate>` | 아래 관문 표 참고. 모든 기본값은 `human` |
@@ -179,7 +182,7 @@ Issue automation policy lives in a separate `issue-automation.toml`. It declares
 | `human_required.rules` | 아래 10개 고정 규칙; 내장값은 10개 전부 |
 | `human_required.additional` | 추가 조건·관문 객체의 배열; 기본 `[]` |
 
-`repository`의 owner는 영숫자로 시작·끝나는 1~39자 ASCII 영숫자·하이픈, name은 1~100자 ASCII 영숫자·밑줄·하이픈·점이며 `.`과 `..`는 허용하지 않습니다. 라벨·server ID·actor ID는 비어 있거나 앞뒤 공백·제어문자가 있으면 거절합니다. 내부 공백과 대소문자는 보존합니다. 신뢰 여부는 삼중항 전체의 정확한 일치로 정하며, GitHub의 `actor_id`에는 검증한 GraphQL Node ID를 넣습니다. `login` 키나 로그인 문자열 목록은 허용하지 않습니다. 예시의 Node ID는 실제 계정이 아닌 설명용 값입니다. Jira 식별자 형식을 담을 수 있다는 것은 Jira 수집·쓰기 어댑터가 구현됐다는 뜻이 아닙니다.
+`repository`의 owner는 영숫자로 시작·끝나는 1~39자 ASCII 영숫자·하이픈, name은 1~100자 ASCII 영숫자·밑줄·하이픈·점이며 `.`과 `..`는 허용하지 않습니다. 라벨·server ID·actor ID는 비어 있거나 앞뒤 공백·제어문자가 있으면 거절합니다. 내부 공백과 대소문자는 보존합니다. 신뢰 여부는 삼중항 전체의 정확한 일치로 정하며, GitHub의 `actor_id`에는 검증한 GraphQL Node ID를 넣습니다. `login` 키나 로그인 문자열 목록은 허용하지 않습니다. 예시의 Node ID는 실제 계정이 아닌 설명용 값입니다.
 
 분류 규칙에는 `labels_any` 또는 `paths_any`의 조건이 최소 하나 있어야 하며, 두 조건과 각 목록의 항목은 OR입니다. 규칙 배열의 순서는 유지합니다. 시간은 정수와 `s / m / h / d`를 붙여 적습니다. 공백·부호·소수·선행 0은 거절하며, 0은 `remind_before`에서 `0s / 0m / 0h / 0d`로만 적을 수 있습니다. 유효 정책은 초 단위로 정규화하므로 `24h`와 `1d`는 같은 값입니다. JSON Schema는 각 부분 파일의 문법과 단위별 상한을 검사하고, 서비스는 병합 후 서로 다른 단위의 `remind_before < start` 관계를 검사합니다.
 

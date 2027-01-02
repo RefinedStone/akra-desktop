@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { dialog, type BrowserWindow } from "electron";
+import { t } from "../shared/i18n";
 import type { VaultBackupExport, VaultRestoreTarget } from "../shared/vaultRestore";
 
 const MAX_ARCHIVE_BYTES = 8 * 1024 * 1024;
@@ -16,7 +17,7 @@ export async function saveVaultBackup(
 ): Promise<VaultBackupExport> {
   try {
     const choice = await dialog.showSaveDialog(request.owner, {
-      title: "선택한 이슈의 Vault 백업 저장",
+      title: t("main.vaultSaveTitle"),
       defaultPath: "akra-vault-v2.json",
       filters: [{ name: "Vault backup", extensions: ["json"] }],
     });

@@ -1,11 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_SETTINGS, loadSettings, normalizeUrl, profilePartition, saveSettings, validateSettings, type BrowserSettingsWriter } from "../src/main/browserSettings";
+import { DEFAULT_SETTINGS, loadSettings, normalizeUrl, profilePartition, saveSettings, validateSettings, withoutProfile, type BrowserSettingsWriter } from "../src/main/browserSettings";
 import { profileIdFromName } from "../src/renderer/browser/profileId";
 
 describe("browser address", () => {
@@ -26,6 +26,14 @@ describe("browser profiles and presets", () => {
     expect(profilePartition("qa-admin")).toBe("persist:akra-browser-qa-admin");
     expect(() => profilePartition("../escape")).toThrow();
     expect(() => profilePartition("Upper")).toThrow();
+  });
+
+  it("removes a profile with its presets, but never the last or an unknown one", () => {
+    const preset = (profileId: string) => ({ name: profileId, url: "https://example.com/", profileId });
+    const settings = { profiles: [{ id: "default", name: "기본" }, { id: "qa", name: "QA" }], presets: [preset("default"), preset("qa")] };
+    const left = withoutProfile(settings, "qa");
+    expect(left).toEqual({ profiles: [{ id: "default", name: "기본" }], presets: [preset("default")] });
+    for (const id of ["default", "none", undefined]) expect(() => withoutProfile(left, id)).toThrow("지울 수 없습니다");
   });
 
   it("makes profile ids from names without collisions", () => {
@@ -122,8 +130,15 @@ describe("browser profiles and presets", () => {
       const saved = await saveSettings(path, { profiles: [{ id: "qa", name: "QA" }], presets: [] });
       expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(saved);
       expect(await loadSettings(path)).toEqual(saved);
-      writeFileSync(path, "{ not json");
+      const edited = '{ "presets": [{ "name": "login", "url": "https://qa.example.com/", "profileId": "default" }], }';
+      writeFileSync(path, edited);
       expect(await loadSettings(path)).toEqual(DEFAULT_SETTINGS);
+      expect(readFileSync(path, "utf8")).toBe(edited);
+      await saveSettings(path, saved);
+      await saveSettings(path, saved);
+      expect(await loadSettings(path)).toEqual(saved);
+      const kept = readdirSync(folder).filter((name) => name.startsWith("browser-settings.json.corrupt-"));
+      expect(kept.map((name) => readFileSync(join(folder, name), "utf8"))).toEqual([edited]);
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }

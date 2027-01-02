@@ -262,7 +262,9 @@ fn build_supervisor_snapshot_projects_bounded_detail_for_every_live_lane() {
     for lease in &leases {
         let detail = snapshot
             .detail
-            .session_for_lane(&lease.slot_id, Some(&lease.agent_id))
+            .lane_sessions
+            .iter()
+            .find(|detail| detail.slot_id == lease.slot_id && detail.agent_id == lease.agent_id)
             .expect("each live lane should expose its exact bounded detail");
         assert_eq!(detail.session_key, lease_session_key(lease));
         assert_eq!(detail.task_id, lease.task_id);

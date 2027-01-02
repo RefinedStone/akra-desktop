@@ -1,17 +1,23 @@
-use std::sync::Arc;
-
-use super::*;
+use crate::adapter::outbound::db::sqlite_planning_authority_adapter::SqlitePlanningAuthorityAdapter;
+use crate::adapter::outbound::db::sqlite_planning_authority_adapter::work_orders_test_support::*;
+use crate::application::port::outbound::planning_task_repository_port::{
+    PlanningTaskAuthorityMutationAudit, PlanningTaskAuthoritySnapshot,
+};
 use crate::application::port::outbound::planning_work_order_repository_port::{
     PlanningWorkControlRepositoryPort, PlanningWorkInstruction,
+    PlanningWorkOrderRegistrationResult, PlanningWorkOrderRepositoryPort,
     PlanningWorkOrderSupplementalAdmission, PlanningWorkOrderSupplementalAdmissionResult,
 };
 use crate::application::service::planning::task_mutation::PlanningTaskCreateInput;
 use crate::application::service::planning::task_mutation::work_order::PlanningSupplementalWorkRequest;
 use crate::application::service::planning::{PlanningWorkOrderRequest, PlanningWorkOrderService};
 use crate::domain::planning::{
-    PriorityQueueService, TASK_AUTHORITY_FORMAT_VERSION, TaskAcceptanceChannel,
-    TaskAcceptanceCriterion,
+    OriginSessionKind, PriorityQueueService, TASK_AUTHORITY_FORMAT_VERSION, TaskAcceptanceChannel,
+    TaskAcceptanceCriterion, TaskAuthorityDocument, TaskDefinition, TaskMutationProvenance,
 };
+use anyhow::Result;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 const ORDER: &str = "version-order";
 const ADMISSION: &str = "version-admission";
@@ -199,7 +205,7 @@ fn version_fixture(kind: WriteKind, version: u32) -> (String, PlanningTaskAuthor
         // mutation boundary must refuse to reinterpret them as supported authority.
         commit_document(&workspace, Some(before.planning_revision), &document);
     }
-    ensure_work_order_tables(&connection(&workspace)).unwrap();
+    ensure_work_order_tables(&connection(&workspace));
     let before = snapshot(&workspace);
     assert_eq!(before.task_authority.version, version);
     (workspace, before)

@@ -137,8 +137,6 @@ pub enum ThreadPromptOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadPromptPreparationFailure {
-    // 준비가 취소되었다.
-    Cancelled,
     // 준비 결과가 보낸 프롬프트와 맞지 않는다.
     TextMismatch,
     // planning 초안을 사람이 검토해야 한다. 원격 클라이언트는 검토할 수 없다.
@@ -151,7 +149,6 @@ impl ThreadPromptPreparationFailure {
     /// 이 실패의 이유 코드이다. 기록과 `prompt_submission` 이벤트가 같은 값을 쓴다.
     pub fn reason(&self) -> ReasonCode {
         match self {
-            Self::Cancelled => ReasonCode::Cancelled,
             Self::TextMismatch => ReasonCode::TextMismatch,
             Self::BootstrapReviewRequired { .. } => ReasonCode::BootstrapReviewRequired,
             Self::PlanningRefused { .. } => ReasonCode::PlanningRefused,

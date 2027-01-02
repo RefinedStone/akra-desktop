@@ -1,6 +1,6 @@
 # 저장 공간 분석기
 
-저장 공간 분석기(`akra.storage-analysis`, API 버전 `1`)는 사용자가 선택한 Windows 로컬 볼륨의 메타데이터를 읽고, 같은 작업 색인으로 폴더 점유율·파일 목록·큰 폴더 요약·worktree 보호 근거를 제공합니다. 확장을 켜거나 패널을 여는 것만으로 파일 시스템 순회를 시작하지 않습니다. 사용자가 분석을 요청해야 새 작업이 생깁니다.
+저장 공간 분석기(`akra.storage-analysis`, API 버전 `1`)는 사용자가 선택한 Windows 또는 macOS 로컬 볼륨의 메타데이터를 읽고, 같은 작업 색인으로 폴더 점유율·파일 목록·큰 폴더 요약·worktree 보호 근거를 제공합니다. 확장을 켜거나 패널을 여는 것만으로 파일 시스템 순회를 시작하지 않습니다. 사용자가 분석을 요청해야 새 작업이 생깁니다.
 
 분석 결과는 관측 시작·종료 시각이 있는 고정 결과입니다. 파일 시스템 전체를 한순간에 동결한 스냅숏은 아닙니다. 실행 중 파일이 바뀌거나 일부 경로를 읽지 못하면 확인한 값과 누락 사유를 함께 제공합니다. 구현 및 검증 범위는 [백엔드 검증 기록](../validation/storage-analysis-backend.md), 전체 설계는 [plan 30](../plan/30-kernel-extensions-and-storage-analysis.md)을 참고하세요.
 
@@ -9,9 +9,11 @@
 | 항목 | 계약 |
 | --- | --- |
 | 실행 범위 | 같은 로컬 호스트의 같은 OS 사용자에 속한 `local_user` 확장입니다. 저장소를 attach하기 전에도 연결할 수 있습니다. |
-| 대상 선택 | `volumes`가 반환한 안정적인 `volume_id`를 선택합니다. 임의 파일 경로를 분석 입력으로 받지 않습니다. 현재 Windows fixed/removable 로컬 볼륨이 대상입니다. |
+| 대상 선택 | `volumes`가 반환한 안정적인 `volume_id`를 선택합니다. 임의 파일 경로를 분석 입력으로 받지 않습니다. Windows에서는 fixed/removable 로컬 볼륨이, macOS에서는 시작 볼륨(`/`)과 Finder에 보이는 쓸 수 있는 로컬 볼륨이 대상입니다. 그 밖의 OS에서는 목록이 빕니다. 볼륨마다 크기(`capacity_bytes`)와 남은 공간(`available_bytes`)을 줍니다. 읽지 못하면 `null`이며 0이 아닙니다. |
 | 명시적 실행 | `scan`이 작업을 접수합니다. 같은 볼륨·정규화된 옵션의 진행 중 요청은 같은 작업을 공유합니다. |
 | 재시도와 재분석 | 같은 `idempotency_key`의 재시도와 진행 중 조건 중복을 구분합니다. 완료 후 새 키로 요청한 재분석은 새로운 작업·스냅숏 ID를 만듭니다. |
+| 패널의 모양 | 맨 위에 디스크의 크기·남은 공간·분석한 때가 있습니다. "비울 만한 것"은 다시 만들 수 있어 보이는 폴더, Git worktree, 그 밖의 큰 폴더를 디스크 전체에서 크기 순으로 모읍니다. 폴더를 누르면 전체 경로, 할 일(탐색기나 Finder에서 보기, 대화에서 묻기), 이 폴더가 든 저장소의 `protection`이 나옵니다. "모든 폴더"는 한 층씩 내려가고, 파일 찾기와 트리맵이 그 안에 있습니다. `protection`은 "지우기 전에 확인할 점", "확인하지 못한 점", "관측한 사실"로 나눕니다. 저장소 안의 폴더에서는 지금 쓰는 중이라는 관측만 앞세웁니다. 분류는 `desktop/src/renderer/storage/storageReasons.ts`에 있습니다. 분석기에 새 이유를 더하면 그 파일에도 적습니다 (`storageReasons.test.ts`). |
+| 비우는 명령 | `target`에는 `cargo clean`, worktree에는 `git worktree remove`를 글로 보이고 복사만 합니다. Akra는 실행하지 않습니다. 경로에 셸이 바꿀 수 있는 글자(`"`, `$`, 백틱 등)가 있거나 공식 명령을 모르는 종류이면 명령을 보이지 않습니다 (`storagePaths.ts`). |
 | 창 닫기 | 패널 또는 클라이언트 연결을 닫아도 살아 있는 호스트의 작업은 계속됩니다. 다시 연결하면 `jobs`/`job`으로 상태를 읽습니다. |
 | 비활성화 | 신규 기능 호출을 막고 진행 중 작업의 취소를 요청합니다. 워커 종료와 색인 정리가 끝날 때까지 `disabling`입니다. |
 | 읽기 전용 범위 | 원본 파일 본문·파일 삭제·이동·worktree 정리를 제공하지 않습니다. 쓰기는 분석기 소유 색인과 호스트 상태에 한정됩니다. Git 근거를 위해 확인된 Git 메타데이터를 제한적으로 읽습니다. |
@@ -19,9 +21,20 @@
 
 호스트는 작업 스레드를 커널 명령 처리 루프 밖에서 실행합니다. 현재 native 스캐너는 별도 프로세스로 격리되지 않습니다. Rust 오류·unwind 처리와 호스트 재시작 복구를 지원하지만, native crash를 별도 프로세스 안에 가둔다고 보장하지 않습니다.
 
-근거: [확장 조립](../../src/composition/storage_extension.rs), [공통 작업 호스트](../../src/application/service/kernel_extensions/mod.rs), [작업 수명](../../src/application/service/kernel_extensions/jobs.rs), [native 어댑터](../../src/adapter/outbound/storage_analysis/mod.rs).
+근거: [확장 조립](../../src/composition/storage_extension.rs), [공통 작업 호스트](../../crates/services/src/application/service/kernel_extensions/mod.rs), [작업 수명](../../crates/services/src/application/service/kernel_extensions/jobs.rs), [native 어댑터](../../crates/outbound/src/adapter/outbound/storage_analysis/mod.rs).
 
 분석을 시작할 때에는 경로를 다시 조회해 얻은 serial만으로 선택을 대신하지 않습니다. 실제로 연 최초 루트 핸들의 볼륨 GUID를 요청한 volume_id와 비교한 뒤에만 루트 identity와 진행 상태를 기록합니다. 선택 후 드라이브 문자가 다른 볼륨으로 바뀌는 경계에서는 열거를 시작하지 않습니다. 이후 하위 항목도 검증된 볼륨 identity와 대조합니다.
+
+macOS에서는 볼륨 UUID가 `volume_id`입니다. 연 루트 폴더에서 UUID를 다시 읽고, 그 폴더의 장치·inode 번호를 분석이 쓰는 루트와 비교한 뒤에만 시작합니다. macOS의 분석은 다음 폴더를 열지 않습니다.
+
+| 폴더 | 까닭과 표시 |
+| --- | --- |
+| `/System/Volumes` | 시작 볼륨이 다시 보이는 자리입니다 (`/System/Volumes/Data/Users`는 `/Users`입니다). 두 번 세지 않으려고 건너뜁니다. |
+| 다른 볼륨이 붙은 폴더 | 이 볼륨의 일부가 아니므로 건너뜁니다. 그 볼륨은 목록에서 따로 고릅니다. |
+| 다른 앱의 데이터(`~/Library/Containers`, `Group Containers`), 사진 보관함, iCloud·클라우드 폴더, 연락처, 캘린더, 미리 알림 | 열면 시스템이 접근 허락을 묻거나 내려받기가 시작될 수 있습니다. 폴더는 보이고 크기는 미확인(`private_folder`)입니다. |
+| 내용이 클라우드에만 있는 폴더 | 목록을 읽으면 내려받으므로 열지 않습니다 (`reparse_or_placeholder`). |
+
+데스크탑·문서·다운로드 폴더는 엽니다. 이때 시스템이 폴더마다 한 번 접근 허락을 물을 수 있습니다. 거절하면 그 폴더는 미확인이고 분석은 계속합니다.
 
 ## 2. 상태, 취소와 결과 보존
 
@@ -40,9 +53,11 @@
 
 성공 결과의 기본 보존 기간은 종료 기록 시점부터 **24시간**입니다. 호스트는 60초 간격과 새 작업 접수 시 만료를 확인합니다. 보존 job 수 상한 128개가 모두 아직 만료되지 않은 결과이면 새 작업을 거부하며, 용량 확보를 위해 유효한 결과를 먼저 삭제하지 않습니다. 만료 또는 명시적 비활성화로 cleanup이 완료된 terminal 메타데이터만 새 job과 같은 영속 저장에서 교체하고, 재시도 receipt tombstone은 유효 기간까지 유지합니다. 확장 비활성화는 결과 정리를 요청하므로 영구 보관용 저장소는 아닙니다.
 
+색인은 사용자 데이터 폴더의 디스크에 있고, 파일 100만 개에 약 0.2 GB입니다. 색인은 그 디스크에 1 GB가 남을 때까지만 자랍니다. 그보다 더 필요하면 분석은 `storage_low_space`로 실패하고, 호스트가 그 색인을 지웁니다. 스캐너는 관측 4,096개나 0.5초마다 한 번 커밋하고, 그때마다 남은 공간으로 한도를 다시 정합니다. 전체 경로는 폴더에만 저장하고, 파일의 경로는 폴더와 이름으로 만듭니다. 경로가 둘 이상일 수 있는 파일과 분석하는 동안 옮겨진 파일만 공유 파일 표에 둡니다.
+
 정리는 원래 job ID에 귀속된 색인에만 적용합니다. 해당 스냅숏의 공유를 먼저 무효화하고 사용 중인 reader/worker와 조정한 후, 소유가 확인된 SQLite 파일만 삭제합니다. 다른 스냅숏의 grant나 원본 폴더를 함께 지우지 않습니다.
 
-근거: [보존 정책](../../src/application/service/kernel_extensions/retention.rs), [terminal 처리](../../src/application/service/kernel_extensions/jobs.rs), [색인 정리](../../src/adapter/outbound/storage_analysis/mod.rs).
+근거: [보존 정책](../../crates/services/src/application/service/kernel_extensions/retention.rs), [terminal 처리](../../crates/services/src/application/service/kernel_extensions/jobs.rs), [색인 정리](../../crates/outbound/src/adapter/outbound/storage_analysis/mod.rs).
 
 ## 3. 공통 데이터 모델
 
@@ -67,7 +82,7 @@
 
 노드 종류는 `directory/file/direct_files/shared_files`입니다. 하드링크의 경로는 파일 목록에 모두 남지만, 볼륨·파일 ID가 같은 파일의 합계는 공통 조상에 한 번만 귀속합니다. 나중에 형제 경로의 링크를 발견하면 이전 귀속을 공통 조상으로 옮깁니다. 직속 파일·공유 파일 묶음과 상세 파일 목록을 동시에 합산하면 중복되므로, 폴더 합계 또는 겹치지 않는 요약을 기준으로 사용합니다.
 
-근거: [공통 DTO](../../src/domain/storage_analysis/mod.rs), [집계·페이지 색인](../../src/adapter/outbound/storage_analysis/index.rs), [임계값 연산](../../src/domain/storage_analysis/hotspots.rs).
+근거: [공통 DTO](../../crates/domain/src/domain/storage_analysis/mod.rs), [집계·페이지 색인](../../crates/outbound/src/adapter/outbound/storage_analysis/index.rs), [임계값 연산](../../crates/domain/src/domain/storage_analysis/hotspots.rs).
 
 ## 4. 일반 조회 API
 
@@ -86,16 +101,19 @@
 | `list_children` | `{snapshot_id, node_id, limit?, cursor?, sort?, name_filter?}` | 직속 폴더 및 합성 묶음의 페이지 |
 | `list_files` | 위 입력에 `extension_filter?, recursive?` | 직속 또는 하위 트리 파일의 페이지 |
 | `find_hotspots` | `{snapshot_id, node_id, thresholds?, limit?, cursor?}` | 최종 폴더·나머지의 페이지 |
+| `cleanup_candidates` | `{snapshot_id, limit?}` | 다시 만들 수 있어 보이는 폴더(`rebuildable`), 연결된 worktree(`worktrees`), 그 밖의 큰 폴더(`large`). 묶음마다 크기 순의 항목, 전체 개수, 합계 |
 | `ancestors` | `{snapshot_id, node_id}` | `{snapshot_id, node_id, ancestors: StorageNode[]}` |
 | `reveal_path` | `{snapshot_id, node_id}` | 현재 파일 ID와 경계를 재확인한 `{path, host_id, snapshot_id, node_id}` |
 
 일반 페이지 크기는 기본 10, 최대 100입니다. `list_children/list_files`의 정렬은 `allocated_desc` 또는 `name`이고 동률은 안정적인 노드 ID로 해소합니다. 이름·확장자 필터와 하위 파일 조회는 같은 SQLite 색인을 읽습니다. 완료 뒤 탐색·정렬·필터·임계값 변경이 원본 디스크 재순회를 시작하지 않습니다. `reveal_path`만 실제 경로가 교체되지 않았는지 다시 확인하며, 탐색기 열기는 Desktop 측 동작입니다.
 
+`cleanup_candidates`는 로컬 화면만 쓰는 조회입니다. 항목마다 전체 경로(`path`)와 가장 가까운 Git 폴더의 관측(`repository`)이 있으므로 AI 공유 조회에는 없습니다. 이름과 옆의 표식 파일로 분류한 폴더만 `rebuildable`에 들고, 그 안에 겹친 폴더는 바깥 폴더 하나로 셉니다. `worktrees`의 합계는 `rebuildable`이 센 크기를 뺀 값입니다. 어느 쪽이 바깥이어도, 한 폴더가 둘 다여도 한 번만 셉니다. `large`는 다른 두 묶음 밖의 폴더이지만, 그 안에 작은 `rebuildable` 폴더가 들어 있을 수 있습니다. 256 MiB보다 작은 폴더는 `large`에 없습니다. `total_count`가 항목 수보다 크면 더 있는 것이고, `provisional`이면 합계는 최소값입니다. 이 목록은 관측이며 지워도 된다는 뜻이 아닙니다. 이전 버전이 만든 색인에는 목록이 없으므로 `storage_cleanup_unavailable`을 돌려줍니다.
+
 `find_hotspots`는 포함 바이트 내림차순 요약입니다. 이 호출에는 이름 필터나 이름 정렬을 사용하지 않습니다. 공통 입력 구조가 존재한다고 해서 모든 조회 옵션이 이 요약에도 적용되는 것은 아닙니다.
 
 스캔 중 일반 고정 결과 조회는 `storage_scan_in_progress`로 거절될 수 있습니다. 파일 기반 SQLite 임시 작업이 동시에 진행하는 스캔에 섞이지 않도록 하는 보수적인 호스트 가드입니다. 실행 중 탐색에는 다음의 독립 live API를 사용합니다.
 
-근거: [등록 스키마](../../src/composition/storage_extension/schemas.rs), [서비스](../../src/application/service/storage_analysis/mod.rs), [색인 조회](../../src/adapter/outbound/storage_analysis/index.rs).
+근거: [등록 스키마](../../src/composition/storage_extension/schemas.rs), [서비스](../../crates/services/src/application/service/storage_analysis/mod.rs), [색인 조회](../../crates/outbound/src/adapter/outbound/storage_analysis/index.rs).
 
 ### 큰 폴더 요약
 
@@ -116,7 +134,7 @@ live 응답은 `revision: 0`이며 루트는 `n1`입니다. 확정 바이트·�
 
 현재 보수적인 자원 정책은 **호스트 전체에서 scan job을 직렬화하고, 한 job 내부의 디렉터리 작업을 1~4개로 제한**하는 것입니다. 기본값은 1입니다. 물리 장치별 SSD/HDD 자동 최적값은 확정하지 않았습니다. 단일 거대 디렉터리의 개별 파일 처리를 별도 병렬 파이프라인으로 나누지는 않으므로 동시 수 4가 모든 데이터 구조에서 빠르다고 보장하지 않습니다.
 
-근거: [live DTO](../../src/domain/storage_analysis/live.rs), [SQLite live 조회·공정 배정](../../src/adapter/outbound/storage_analysis/live.rs), [스캐너](../../src/adapter/outbound/storage_analysis/scanner.rs).
+근거: [live DTO](../../crates/domain/src/domain/storage_analysis/live.rs), [SQLite live 조회·공정 배정](../../crates/outbound/src/adapter/outbound/storage_analysis/live.rs), [스캐너](../../crates/outbound/src/adapter/outbound/storage_analysis/scanner.rs).
 
 ## 6. Git·Akra 보호 근거
 
@@ -142,7 +160,7 @@ Git의 `index.lock`, `HEAD.lock`, `packed-refs.lock`, `shallow.lock`은 내용�
 
 `target + Cargo.toml`, `node_modules + package.json`, `Library + ProjectSettings`는 각각 `candidate_target/candidate_node_modules/candidate_library` 분류 근거입니다. 이 표식은 빌드 결과임을 완전히 증명하거나 삭제를 허가하지 않습니다.
 
-근거: [Git 관측](../../src/adapter/outbound/storage_analysis/worktree.rs), [Git 메타데이터 가드](../../src/adapter/outbound/storage_analysis/worktree/git_metadata.rs), [인덱스 경로 대조](../../src/adapter/outbound/storage_analysis/worktree/tracked.rs), [기존 런타임 읽기](../../src/composition/repository_kernel/storage.rs), [Git subprocess 공통 강화](../../src/git_subprocess.rs).
+근거: [Git 관측](../../crates/outbound/src/adapter/outbound/storage_analysis/worktree.rs), [Git 메타데이터 가드](../../crates/outbound/src/adapter/outbound/storage_analysis/worktree/git_metadata.rs), [인덱스 경로 대조](../../crates/outbound/src/adapter/outbound/storage_analysis/worktree/tracked.rs), [기존 런타임 읽기](../../src/composition/repository_kernel/storage.rs), [Git subprocess 공통 강화](../../src/git_subprocess.rs).
 
 ## 7. 대화에 선택 폴더 공유하기
 
@@ -177,7 +195,7 @@ Git의 `index.lock`, `HEAD.lock`, `packed-refs.lock`, `shallow.lock`은 내용�
 
 Gateway 일반 recorder에서는 확장 요청·응답을 제외합니다. 사용자가 명시적으로 대화에 보낸 내용과 CLI 출력은 해당 대화·터미널에 남을 수 있습니다.
 
-근거: [공유 서비스](../../src/application/service/storage_sharing/mod.rs), [출력 투영](../../src/application/service/storage_sharing/projection.rs), [공유 DTO](../../src/application/service/storage_sharing/model.rs), [Gateway 대화 검증](../../src/adapter/inbound/gateway/storage_context.rs), [Gateway 응답 기록](../../src/adapter/inbound/gateway/kernel.rs).
+근거: [공유 서비스](../../crates/services/src/application/service/storage_sharing/mod.rs), [출력 투영](../../crates/services/src/application/service/storage_sharing/projection.rs), [공유 DTO](../../crates/services/src/application/service/storage_sharing/model.rs), [Gateway 대화 검증](../../src/adapter/inbound/gateway/storage_context.rs), [Gateway 응답 기록](../../src/adapter/inbound/gateway/kernel.rs).
 
 ### CLI에서 이미 발급된 공유 읽기
 
@@ -189,21 +207,24 @@ $grantId = Read-Host 'Desktop에서 발급한 grant ID'
 $nodeId = Read-Host '공유 루트 node ID'
 $inputJson = @{ grant_id = $grantId; node_id = $nodeId } | ConvertTo-Json -Compress
 
-akra extensions call akra.storage-analysis shared_get_node --scope local_user --thread-id $threadId --input $inputJson --json
-akra extensions call akra.storage-analysis shared_list_children --scope local_user --thread-id $threadId --input $inputJson --json
-akra extensions call akra.storage-analysis shared_find_hotspots --scope local_user --thread-id $threadId --input $inputJson --json
+$inputJson | akra extensions call akra.storage-analysis shared_get_node --scope local_user --thread-id $threadId --input - --json
+$inputJson | akra extensions call akra.storage-analysis shared_list_children --scope local_user --thread-id $threadId --input - --json
+$inputJson | akra extensions call akra.storage-analysis shared_find_hotspots --scope local_user --thread-id $threadId --input - --json
 ```
+
+`--input -`는 표준 입력에서 JSON을 읽습니다. Windows PowerShell 5.1은 프로그램 인자 안의 큰따옴표를 지우므로 JSON을 인자로 넘기지 않습니다.
 
 `--thread-id`는 같은 연결에서 서버의 `thread/resume` 응답을 검증하며 `excludeTurns: true`를 사용합니다. 새 모델 턴을 시작하지 않습니다. ID가 다르거나 서버가 확인하지 못하면 공유 조회를 허용하지 않습니다. 임의 경로나 cwd로 grant를 보완하지 않습니다.
 
 preview와 create는 같은 연결에 묶이므로 별도의 단발 CLI 프로세스 두 번으로 발급 단계를 이어가는 용도로 사용하지 않습니다. 일반적인 발급은 Desktop의 지속 연결에서 수행하고, 단발 CLI는 발급된 grant를 읽습니다. 전용 MCP 어댑터를 새로 추가한 것은 아닙니다.
 
-근거: [CLI 입력](../../src/adapter/inbound/cli/extensions.rs), [Gateway CLI 클라이언트](../../src/adapter/outbound/extension_gateway_client.rs), [공유 조회 명령 생성](../../src/application/service/storage_sharing/prompt.rs).
+근거: [CLI 입력](../../src/adapter/inbound/cli/extensions.rs), [Gateway CLI 클라이언트](../../crates/outbound/src/adapter/outbound/extension_gateway_client.rs), [공유 조회 명령 생성](../../crates/services/src/application/service/storage_sharing/prompt.rs).
 
 ## 8. 현재의 실용적 제한
 
-- 스캔 합계는 관측한 파일의 할당량입니다. Windows가 표시하는 전체 볼륨 사용량과의 차이, 예약 공간·파일 시스템 메타데이터를 완전히 조정한 값은 아닙니다.
+- 스캔 합계는 관측한 파일의 할당량입니다. OS가 표시하는 전체 볼륨 사용량과의 차이, 예약 공간·파일 시스템 메타데이터를 완전히 조정한 값은 아닙니다.
 - reparse·offline·recall 대상은 따라가거나 내려받지 않으며 미확인으로 표시합니다. 실제 개인 클라우드 자료를 다운로드해 검증하지 않았습니다.
+- macOS의 APFS 복제 파일은 파일마다 전체 크기로 셉니다. 그래서 합계가 실제 사용량보다 클 수 있고, 폴더를 비워도 합계만큼 비지 않을 수 있습니다. 같은 컨테이너의 다른 볼륨이 쓰는 공간은 남은 공간에서 빠지지만 합계에는 없습니다.
 - live 보기는 발견 디렉터리 탐색이며 실행 중인 바이트 트리의 확정본이 아닙니다.
 - 완료 색인 조회는 새 스캔과 동시에 제한될 수 있습니다.
 - Git 보호 정보는 관측 사실과 미확인을 함께 보여줍니다. cached stat 차이와 검증한 저장소 ignore 규칙의 미추적 관측은 제공하지만, 본문 동일성·사용자 전역 exclude를 포함한 완전한 Git 상태·삭제 가능 여부는 확정하지 않습니다.

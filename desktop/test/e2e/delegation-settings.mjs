@@ -68,8 +68,9 @@ try {
   const second = await opening;
   await second.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
 
-  await first.getByTestId("tunnel-toggle").click();
+  await clickTool(first, "tunnel-toggle");
   await first.getByRole("button", { name: "ChatGPT 위임 설정" }).click();
+  await first.waitForFunction(() => document.querySelector(".settings-nav [aria-current]")?.textContent === "연결");
   await first.getByTestId("settings-search").fill("ChatGPT 위임");
   const setToggle = async (page, value) => {
     const control = page.getByTestId("settings-delegated-chat");

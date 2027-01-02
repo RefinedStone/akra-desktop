@@ -4,7 +4,7 @@ import { writeFixtureFile } from "./ci-plan-fixture.mjs";
 
 export const PRODUCTION_SOURCES = [
   "rust-toolchain.toml",
-  "scripts/agent-plan.mjs", "scripts/ci-impact-plan.mjs", "scripts/ci-plan-inputs.mjs",
+  "scripts/agent-plan.mjs", "scripts/ci-impact-plan.mjs", "scripts/ci-plan-inputs.mjs", "scripts/is-main.mjs",
   "scripts/ci-process-progress.mjs", "scripts/ci-performance.mjs", "scripts/ci-scope.mjs",
   "scripts/check_crate_boundaries.mjs", "scripts/run_native_rust_contracts.mjs",
   "scripts/ci-contract-targets.mjs", "scripts/ci-workflow-plan.mjs",
