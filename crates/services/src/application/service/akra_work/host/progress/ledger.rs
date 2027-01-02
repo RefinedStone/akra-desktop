@@ -12,6 +12,7 @@ use crate::domain::git_graph::is_git_commit_id;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const MAX_ROWS: usize = 6;
+const MAX_CHECKOUTS: usize = 6;
 const MAX_PULLS: usize = 3;
 
 /// The progress route has no authority to borrow another project's text or
@@ -220,11 +221,15 @@ pub(super) fn row(
 pub(super) struct Rows {
     pub rows: Vec<String>,
     pub omitted: usize,
+    pub unverified: bool,
     pub projects: BTreeSet<ProjectKey>,
 }
 
 /// Entries have already passed the selected-project and lock/generation
-/// fence. Only the first six eligible rows may request attempt details.
+/// fence. Only the first six eligible rows may request attempt details,
+/// and no more than six distinct checkouts may be checked. After filling the
+/// detail limit, count only already validated checkouts; never do fresh Git
+/// subprocess probes just to count omitted rows.
 pub(super) fn collect(
     works: &[Work],
     entries: &BTreeMap<ProjectKey, Entry>,
@@ -235,6 +240,7 @@ pub(super) fn collect(
     let mut found = Rows {
         rows: Vec::new(),
         omitted: 0,
+        unverified: false,
         projects: BTreeSet::new(),
     };
     let mut checked = BTreeMap::new();
@@ -248,14 +254,25 @@ pub(super) fn collect(
         {
             continue;
         }
-        if !*checked
-            .entry(key.clone())
-            .or_insert_with(|| same_checkout(projects, key, e))
-        {
-            continue;
-        }
         let (person, technical) = questions(w);
         if query == &Query::Decisions && person == 0 {
+            continue;
+        }
+        let available = if let Some(validated) = checked.get(key) {
+            *validated
+        } else {
+            if found.rows.len() == MAX_ROWS || checked.len() == MAX_CHECKOUTS {
+                // An unprobed checkout is not a verified omitted work. Do
+                // not reveal its ID/count or ask a slower project to finish
+                // before returning rows we've already prepared.
+                found.unverified = true;
+                continue;
+            }
+            let current = same_checkout(projects, key, e);
+            checked.insert(key.clone(), current);
+            current
+        };
+        if !available {
             continue;
         }
         found.projects.insert(key.clone());
@@ -270,21 +287,33 @@ pub(super) fn collect(
     found
 }
 
-pub(super) fn summary(rows: &[String], omitted: usize, now: i64) -> anyhow::Result<String> {
+pub(super) fn summary(
+    rows: &[String],
+    omitted: usize,
+    unverified: bool,
+    now: i64,
+) -> anyhow::Result<String> {
     anyhow::ensure!(rows.len() <= MAX_ROWS, "too many displayed works");
+    let unchecked = if unverified {
+        "\n추가 장부 범위는 확인 한도에 도달하여 세부 상태와 개수를 확인하지 않았습니다."
+    } else {
+        ""
+    };
     if rows.is_empty() {
-        return Ok("현재 확인한 프로젝트에서 해당 작업 기록을 찾지 못했습니다.".into());
+        return Ok(format!(
+            "현재 확인한 프로젝트에서 해당 작업 기록을 찾지 못했습니다.{unchecked}"
+        ));
     }
     let date = chrono::DateTime::from_timestamp_millis(now)
         .ok_or_else(|| anyhow::anyhow!("invalid clock"))?
         .format("%Y-%m-%d %H:%M:%S UTC");
     let more = if omitted > 0 {
-        format!("\n같은 범위의 미표시 장부 작업 {omitted}건 (세부 상태 미확인)")
+        format!("\n이미 확인한 프로젝트의 미표시 장부 작업 {omitted}건 (세부 상태 미확인)")
     } else {
         String::new()
     };
     Ok(format!(
-        "{}{more}\n저장된 작업 장부 기록 · 확인 시각 {date}. 현재 GitHub 저장소 ID와 실행 중인 앱 반영 여부는 재확인하지 않았습니다.",
+        "{}{more}{unchecked}\n저장된 작업 장부 기록 · 확인 시각 {date}. 현재 GitHub 저장소 ID와 실행 중인 앱 반영 여부는 재확인하지 않았습니다.",
         rows.join("\n")
     ))
 }
@@ -586,10 +615,10 @@ mod tests {
     #[test]
     fn limit_and_omitted_count_are_explicit_without_claiming_remote_state() {
         let rows = vec!["row".to_owned(); MAX_ROWS];
-        let text = summary(&rows, 3, 1000).unwrap();
+        let text = summary(&rows, 3, false, 1000).unwrap();
         assert!(text.contains("미표시 장부 작업 3건"));
         assert!(text.contains("1970-01-01 00:00:01 UTC") && text.contains("재확인하지 않았습니다"));
         assert_eq!(text.lines().filter(|line| *line == "row").count(), 6);
-        assert!(summary(&vec!["row".to_owned(); MAX_ROWS + 1], 0, 1000).is_err());
+        assert!(summary(&vec!["row".to_owned(); MAX_ROWS + 1], 0, false, 1000).is_err());
     }
 }
