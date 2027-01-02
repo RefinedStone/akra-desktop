@@ -476,6 +476,14 @@ impl DotThrowService {
         }) {
             return Err(BorrowError::LockedText);
         }
+        // 나누어 맡긴 일에는 다른 프로젝트가 먼저 끝내고 남긴 글도 검색된다.
+        // 실행자는 그중 이 조각이 지키기로 한 결정만 받는다. 기획 때의 출처와 잠금 검사는 그대로 거친다.
+        let in_scope = |piece: &PieceRef| {
+            work.project_id.is_none()
+                || required.contains(piece)
+                || (current_project.as_ref() == Some(&piece.project_id)
+                    && seen_by_writer(&piece.piece_id).next().is_none())
+        };
         let mut pieces = required.clone();
         // 허락을 기다리거나 전송을 재시도하는 사이 원문이 바뀌어도 이미 기록한 조각을 빠뜨리지 않는다.
         let prior = port.lends(&[attempt.to_owned()])?.lends;
@@ -483,6 +491,10 @@ impl DotThrowService {
             return Err(BorrowError::Unavailable);
         }
         let recorded = prior.iter().map(|l| reference(&l.piece));
+        // 이전 버전이 범위 밖의 글을 이미 빌렸다면 같은 시도의 내용을 바꾸거나 다시 보내지 않는다.
+        if !recorded.clone().all(|piece| in_scope(&piece)) {
+            return Err(BorrowError::Unavailable);
+        }
         if resend {
             pieces.extend(recorded);
         } else {
@@ -492,7 +504,12 @@ impl DotThrowService {
                 current_project: current_project.clone(),
                 granted_projects: vec![],
             })?;
-            let found = found.pieces.iter().map(reference).chain(recorded);
+            let found = found
+                .pieces
+                .iter()
+                .map(reference)
+                .filter(in_scope)
+                .chain(recorded);
             pieces.extend(found.filter(|piece| !corrected(work, piece)));
         }
         // 허락은 조각의 프로젝트마다 묻는다. 그 글을 쓴 봇이 본 다른 프로젝트가 잠겼으면 물을 수 없으므로 빼고 보낸다.

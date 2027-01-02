@@ -1,6 +1,10 @@
 //! 열려 있을 때 빌려준 프로젝트를 뒤에 잊거나, 잠그고 맥락을 껐다 (#4732). 만든 변경에 그 글이 있는지 확인할 수 없으므로 검토하는
 //! 봇에게 보내지 않고 사람에게 묻는다.
 use super::*;
+use akra_domain::domain::akra_work::WorkRepository;
+use akra_ports::application::port::outbound::akra_work_project_port::{
+    AkraWorkProjectPort, RepositoryIssue,
+};
 
 const TEXT: &str = "키캡처럼 하루 전에 알린다";
 const OTHER: &str = "p-other";
@@ -9,7 +13,11 @@ const STOPPED: &str = "들어 있는지 확인할 수 없어";
 impl World {
     /// 이 저장소의 조각 하나와, 열려 있는 다른 프로젝트의 조각 하나를 빌려준다.
     fn lends(engine: Engine) -> (Self, Arc<FakeProjectContext>) {
-        let mut world = Self::one();
+        Self::lends_for(engine, None)
+    }
+
+    fn lends_for(engine: Engine, key: Option<ProjectKey>) -> (Self, Arc<FakeProjectContext>) {
+        let mut world = Self::with_project(vec![chunk("c-1", &[])], key);
         world.build_with(engine);
         let (context, _) = world.context(true);
         let mut state = context.state.lock().unwrap();
@@ -634,4 +642,150 @@ fn the_bot_that_reads_the_dot_does_not_get_a_repair_that_quotes_a_closed_text() 
         let reads = json!(world.reads()).to_string();
         assert_eq!(reads.contains(TEXT), closed.is_none(), "{reads}");
     }
+}
+
+struct Repository(WorkRepository);
+
+impl AkraWorkProjectPort for Repository {
+    fn lock_changes(&self) -> u64 {
+        0
+    }
+
+    fn resolve(
+        &self,
+        key: &ProjectKey,
+        expected: Option<&WorkRepository>,
+    ) -> Result<(String, WorkRepository), RepositoryIssue> {
+        assert_eq!(key.id, "p-example");
+        assert_eq!(key.generation, 0);
+        assert_eq!(expected, Some(&self.0));
+        Ok(("acme/widgets".into(), self.0.clone()))
+    }
+}
+
+fn assigned(engine: Engine) -> (World, Arc<FakeProjectContext>) {
+    let (world, context) = World::lends_for(
+        engine,
+        Some(ProjectKey {
+            id: "p-example".into(),
+            generation: 0,
+        }),
+    );
+    let host = test_host(&world, world.connected.clone().unwrap());
+    assert!(host.connect_project_context(context.clone()).is_ok());
+    let repository = Repository(world.work().repository.unwrap());
+    host.connect_many_projects(true, Some(Arc::new(repository)))
+        .unwrap();
+    (world, context)
+}
+
+/// 다른 두 프로젝트가 먼저 끝나면서 결정이 쌓였다. 찾기에 나와도 이 일에 쓴 적이 없다.
+#[test]
+fn a_separate_project_build_omits_unrelated_search_hits() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        let (world, context) = assigned(engine);
+        let own = {
+            let mut state = context.state.lock().unwrap();
+            let mut third = state.listed.projects[1].clone();
+            third.project.id = "p-third".into();
+            state.listed.projects.push(third);
+            let mut piece = state.listed.pieces[1].clone();
+            piece.piece.id = "third-answer".into();
+            piece.piece.project_id = "p-third".into();
+            piece.piece.text = "프로젝트의 개발 안내를 한 줄로 적는다".into();
+            state.found.pieces.insert(0, ReadPiece::from(&piece.piece));
+            state.listed.pieces.push(piece);
+            // 자기 프로젝트에 남은 기록이라도 다른 프로젝트를 읽고 쓴 사본은 자동으로 보내지 않는다.
+            let mut copy = state.listed.pieces[0].clone();
+            copy.piece.id = "copied/saw/p-other".into();
+            copy.piece.text = "다른 프로젝트에서 가져온 기록".into();
+            state.found.pieces.push(ReadPiece::from(&copy.piece));
+            state.listed.pieces.push(copy);
+            state.listed.pieces[0].piece.text.clone()
+        };
+        world.run();
+        let sent = world.sent_by(engine);
+        assert_eq!(sent.len(), 1, "{engine:?}: {:?}", world.questions());
+        assert!(sent[0].contains(&own));
+        for other in [
+            TEXT,
+            OTHER,
+            "p-third",
+            "third-answer",
+            "프로젝트의 개발 안내",
+            "다른 프로젝트에서 가져온 기록",
+        ] {
+            assert!(!sent[0].contains(other), "{engine:?}: {other}");
+        }
+        let state = context.state.lock().unwrap();
+        assert_eq!(state.lends.len(), 1);
+        assert_eq!(state.lends[0].piece.project_id, "p-example");
+    }
+}
+
+fn adopted(engine: Engine) -> (World, Arc<FakeProjectContext>) {
+    let (world, context) = assigned(engine);
+    let id = context.state.lock().unwrap().listed.pieces[1]
+        .piece
+        .id
+        .clone();
+    world.edit(|work| {
+        let decision = &mut work.decisions[0];
+        decision.by = DecidedBy::Past;
+        decision.borrowed = Some(PieceRef {
+            project_id: OTHER.into(),
+            piece_id: id,
+        });
+        decision.answer = Some(TEXT.into());
+    });
+    (world, context)
+}
+
+#[test]
+fn a_separate_project_build_keeps_a_decision_it_adopted() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        let (world, context) = adopted(engine);
+        world.run();
+        let sent = world.sent_by(engine);
+        assert_eq!(sent.len(), 1, "{engine:?}: {:?}", world.questions());
+        assert!(sent[0].contains(TEXT));
+        let state = context.state.lock().unwrap();
+        assert_eq!(state.lends.len(), 2);
+        assert_eq!(
+            state
+                .lends
+                .iter()
+                .filter(|l| l.piece.project_id == OTHER)
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn a_separate_project_build_waits_if_the_decision_was_locked() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        let (world, context) = adopted(engine);
+        set_locked(&context, OTHER, true);
+        assert_eq!(world.run(), Step::AskPerson);
+        assert!(world.sent_by(engine).is_empty());
+        assert!(context.state.lock().unwrap().lends.is_empty());
+    }
+}
+
+#[test]
+fn a_separate_project_build_never_replays_a_foreign_lend_from_an_older_version() {
+    let (world, context) = assigned(Engine::Codex);
+    world.kernel.unknown.store(true, SeqCst);
+    world.step();
+    assert!(world.jobs().is_empty());
+    {
+        let mut state = context.state.lock().unwrap();
+        let mut prior = state.lends[0].clone();
+        prior.piece = ReadPiece::from(&state.listed.pieces[1].piece);
+        state.lends.push(prior);
+    }
+    assert_eq!(world.run(), Step::AskPerson);
+    assert!(world.jobs().is_empty());
+    assert_eq!(context.state.lock().unwrap().lends.len(), 2);
 }
