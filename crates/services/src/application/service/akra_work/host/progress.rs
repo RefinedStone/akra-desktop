@@ -644,7 +644,7 @@ impl AkraWorkHost {
                 },
             );
             sources.extend(found.projects);
-            ledger::summary(&found.rows, found.omitted, now)?
+            ledger::summary(&found.rows, found.omitted, found.unverified, now)?
         };
         let current = context.known_for_display()?;
         ensure!(
@@ -694,5 +694,7 @@ impl AkraWorkHost {
     }
 }
 
+#[cfg(test)]
+mod host_tests;
 #[cfg(test)]
 mod scope_tests;
