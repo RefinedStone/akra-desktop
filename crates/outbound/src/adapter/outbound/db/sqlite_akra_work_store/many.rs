@@ -50,8 +50,20 @@ fn forgotten_watch(row: &WatchRecord, markers: &[ForgottenProject]) -> bool {
             .any(|source| forgotten(&source.project))
 }
 
+fn rewrite_watch_table(tx: &Transaction<'_>) -> Result<()> {
+    // As in the context ledger, remove obsolete cell bytes which can survive
+    // movement between SQLite pages despite secure_delete.
+    tx.execute_batch(
+        "CREATE TEMP TABLE kept_watch AS SELECT * FROM work_watch;
+         DELETE FROM work_watch;
+         INSERT INTO work_watch SELECT * FROM kept_watch;
+         DROP TABLE kept_watch;",
+    )?;
+    Ok(())
+}
+
 impl SqliteAkraWorkStore {
-    pub(super) fn purge_forgotten_watches(&self, tx: &Transaction<'_>) -> Result<()> {
+    pub(super) fn purge_forgotten_watches(&self, tx: &Transaction<'_>, replay: bool) -> Result<()> {
         let Some(context) = &self.1 else {
             return Ok(());
         };
@@ -59,7 +71,7 @@ impl SqliteAkraWorkStore {
             return Ok(());
         }
         let watches = rows::<WatchRecord>(tx, "SELECT payload FROM work_watch", [])?;
-        if watches.is_empty() {
+        if watches.is_empty() && !replay {
             return Ok(());
         }
         // Lock order is work transaction -> committed context read. The context
@@ -69,15 +81,10 @@ impl SqliteAkraWorkStore {
         for row in watches.iter().filter(|row| forgotten_watch(row, &markers)) {
             removed |= tx.execute("DELETE FROM work_watch WHERE work_id=?1", [&row.work_id])? > 0;
         }
-        if removed {
-            // As in the context ledger, remove obsolete cell bytes which can
-            // survive movement between SQLite pages despite secure_delete.
-            tx.execute_batch(
-                "CREATE TEMP TABLE kept_watch AS SELECT * FROM work_watch;
-                DELETE FROM work_watch;
-                INSERT INTO work_watch SELECT * FROM kept_watch;
-                DROP TABLE kept_watch;",
-            )?;
+        // On explicit replay, also handle the case where an earlier poll
+        // already removed the logical row. Routine reads need not rewrite.
+        if removed || (replay && !markers.is_empty()) {
+            rewrite_watch_table(tx)?;
         }
         Ok(())
     }
@@ -86,7 +93,7 @@ impl SqliteAkraWorkStore {
 impl ManyProjectStore for SqliteAkraWorkStore {
     fn watches(&self) -> StoreResult<Vec<WatchRecord>> {
         self.write(|tx| {
-            self.purge_forgotten_watches(tx)?;
+            self.purge_forgotten_watches(tx, false)?;
             if schema_version(tx)? < WITH_WATCH {
                 return Ok(Vec::new());
             }
@@ -126,7 +133,10 @@ impl ManyProjectStore for SqliteAkraWorkStore {
                 ensure!(row.work_id==work.id && Some(row.version)==expected.checked_add(1),AkraWorkStoreError::Stale);
                 tx.execute("INSERT INTO work_watch VALUES(?1,?2) ON CONFLICT(work_id) DO UPDATE SET payload=excluded.payload",params![&work.id,payload(row)?])?;
             }else{
-                tx.execute("DELETE FROM work_watch WHERE work_id=?1",[&work.id])?;
+                if tx.execute("DELETE FROM work_watch WHERE work_id=?1",[&work.id])? > 0 {
+                    // A poll or revoke can win the race with context replay.
+                    rewrite_watch_table(tx)?;
+                }
             }
             Ok(())
         })

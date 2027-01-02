@@ -72,7 +72,7 @@ impl SqliteAkraWorkStore {
         guard.verify_identity()?;
         tx.commit()?;
         let store = Self(Mutex::new(db), context);
-        store.reconcile_forgotten()?;
+        store.reconcile_forgotten(false)?;
         Ok(store)
     }
 
@@ -83,14 +83,14 @@ impl SqliteAkraWorkStore {
         context: Arc<dyn ProjectContextStorePort>,
     ) -> Result<()> {
         if let Some(db) = private_sqlite::open_existing(home, FILES, Synchronous::Full)? {
-            Self(Mutex::new(db), Some(context)).reconcile_forgotten()?;
+            Self(Mutex::new(db), Some(context)).reconcile_forgotten(true)?;
         }
         Ok(())
     }
 
-    fn reconcile_forgotten(&self) -> Result<()> {
+    fn reconcile_forgotten(&self, replay: bool) -> Result<()> {
         if self.1.is_some() {
-            self.write(|tx| self.purge_forgotten_watches(tx))?;
+            self.write(|tx| self.purge_forgotten_watches(tx, replay))?;
         }
         Ok(())
     }
