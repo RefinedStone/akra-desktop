@@ -6,8 +6,8 @@ use crate::application::port::outbound::github_pull_request_port::{
     GithubRepairFileAttestation, GithubRepairFileRequest,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use ring::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY};
 use serde::Deserialize;
+use sha1_checked::{CollisionResult, Digest, Sha1};
 use std::collections::BTreeMap;
 
 const MAX_FILE_BYTES: usize = 64 * 1024;
@@ -42,18 +42,22 @@ fn oid(value: &str) -> Option<[u8; 20]> {
     Some(result)
 }
 
-// SHA-1 is the legacy Git object *identifier*, not a new security primitive.
-// The provider's authenticated immutable commit binds the root tree; verify
-// that the decoded objects actually have the Git identifiers it reported.
-fn object_id(kind: &str, content: &[u8]) -> String {
-    let mut hash = Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
-    hash.update(format!("{kind} {}\0", content.len()).as_bytes());
-    hash.update(content);
-    hash.finish()
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+// Git object IDs are mandated by the existing repository format. Use
+// collision detection compatible with Git rather than ordinary SHA-1.
+// The default library state enables detection; even its mitigated hash
+// must NOT substitute for a verified immutable object identity.
+fn object_id(kind: &str, content: &[u8]) -> Reading<String> {
+    let mut checked = Sha1::new();
+    checked.update(format!("{kind} {}\0", content.len()).as_bytes());
+    checked.update(content);
+    checked_oid(checked.try_finalize())
+}
+
+fn checked_oid(result: CollisionResult) -> Reading<String> {
+    let CollisionResult::Ok(bytes) = result else {
+        return Err(refused());
+    };
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 fn valid_path(path: &str) -> bool {
@@ -175,7 +179,7 @@ fn tree_id(entries: &[Entry]) -> Reading<String> {
         raw.extend_from_slice(&oid(&entry.sha).ok_or_else(refused)?);
         require(raw.len() <= MAX_TREE_BYTES)?;
     }
-    Ok(object_id("tree", &raw))
+    object_id("tree", &raw)
 }
 
 fn tree(
@@ -253,7 +257,7 @@ fn text(adapter: &GithubPullRequestAdapter, prefix: &str, entry: &Entry) -> Read
     require(
         bytes.len() == blob.size
             && STANDARD.encode(&bytes) == encoded
-            && object_id("blob", &bytes) == entry.sha,
+            && object_id("blob", &bytes)? == entry.sha,
     )?;
     let value = String::from_utf8(bytes).map_err(|_| refused())?;
     require(

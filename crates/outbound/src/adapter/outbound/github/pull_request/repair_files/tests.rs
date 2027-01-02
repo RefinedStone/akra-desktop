@@ -76,7 +76,7 @@ fn blob(path: &str, mode: &str, bytes: &[u8]) -> Entry {
         path: path.into(),
         mode: mode.into(),
         kind: "blob".into(),
-        sha: object_id("blob", bytes),
+        sha: object_id("blob", bytes).unwrap(),
         size: Some(bytes.len()),
     }
 }
@@ -229,7 +229,7 @@ fn immutable_complete_tree_and_blob_bytes_are_attested_get_only() {
     );
     // Known independently computed Git blob object hash.
     assert_eq!(
-        object_id("blob", b"test\n"),
+        object_id("blob", b"test\n").unwrap(),
         "9daeafb9864cf43055ae93beb0afd6c7d144bfa4"
     );
 }
@@ -452,4 +452,118 @@ fn root_file_keeps_unchanged_siblings_including_gitlinks() {
     let attestation = f.api.adapter().attest_repair_files(&request).unwrap();
     assert!(attestation.base_text.ends_with('\n') && attestation.head_text.ends_with('\n'));
     assert_eq!(f.api.gets.lock().unwrap().len(), 8);
+}
+
+#[test]
+fn both_detected_collision_results_are_refused_instead_of_accepting_a_digest() {
+    use sha1_checked::digest::Output;
+    // This is an injected library result, not a collision payload. Exercise
+    // both actual error variants, including the altered mitigated digest.
+    let bytes = Output::<Sha1>::default();
+    assert!(checked_oid(CollisionResult::Collision(bytes.clone())).is_err());
+    assert!(checked_oid(CollisionResult::Mitigated(bytes)).is_err());
+    let benign = Sha1::try_digest(b"hello world");
+    assert!(!benign.has_collision());
+    assert_eq!(
+        checked_oid(benign).unwrap(),
+        "2aae6c35c94fcfb415dbe95f408b9ce91ee846ed"
+    );
+}
+
+#[test]
+fn path_depth_limit_rejects_before_any_get() {
+    let valid = format!("{}settings.json", "a/".repeat(11));
+    assert!(valid_path(&valid));
+    let mut f = fixture();
+    f.request.path = format!("{}settings.json", "a/".repeat(12));
+    assert!(!valid_path(&f.request.path));
+    f.rejected();
+    assert!(f.api.gets.lock().unwrap().is_empty());
+}
+
+#[test]
+fn tree_entry_count_and_raw_bytes_are_bounded_exactly() {
+    let short = (0..MAX_TREE_ENTRIES)
+        .map(|i| blob(&format!("entry-{i}"), REGULAR, b"x"))
+        .collect::<Vec<_>>();
+    assert!(tree_id(&short).is_ok());
+    let mut extra = short;
+    extra.push(blob("overflow", REGULAR, b"x"));
+    assert!(tree_id(&extra).is_err());
+
+    // Ordinary file record: six mode bytes, one space, path, NUL, 20-byte OID.
+    let overhead = 28;
+    let width = 1024;
+    let count = MAX_TREE_BYTES / (width + overhead);
+    let remaining = MAX_TREE_BYTES % (width + overhead);
+    let mut raw = Vec::with_capacity(count + 1);
+    let sample = blob("placeholder", REGULAR, b"x");
+    for i in 0..count {
+        let mut entry = sample.clone();
+        entry.path = format!("entry-{i:04}");
+        entry.path.push_str(&"x".repeat(width - entry.path.len()));
+        raw.push(entry);
+    }
+    assert!(remaining > overhead);
+    let mut last = sample;
+    last.path = "z".repeat(remaining - overhead);
+    raw.push(last);
+    assert!(tree_id(&raw).is_ok());
+    raw.last_mut().unwrap().path.push('z');
+    assert!(tree_id(&raw).is_err());
+}
+
+#[test]
+fn maximum_blob_preserves_bytes_and_noncanonical_padding_is_refused() {
+    let before = vec![b'a'; MAX_FILE_BYTES];
+    let mut after = before.clone();
+    after[MAX_FILE_BYTES - 1] = b'b';
+    let f = fixture_with(&before, &after, REGULAR, REGULAR, b"same", b"same");
+    let proof = f.read().unwrap();
+    assert_eq!(proof.base_text.as_bytes(), before.as_slice());
+    assert_eq!(proof.head_text.as_bytes(), after.as_slice());
+    let f = fixture();
+    f.api
+        .change(&format!("{REPO}/git/blobs/{}", f.head_blob), |v| {
+            let mut encoded = v["content"].as_str().unwrap().trim_end().to_owned();
+            assert!(encoded.ends_with('='));
+            encoded.pop();
+            v["content"] = json!(encoded);
+        });
+    f.rejected();
+    let f = fixture();
+    f.api
+        .change(&format!("{REPO}/git/blobs/{}", f.head_blob), |v| {
+            v["content"] = json!("A".repeat(MAX_BASE64_BYTES + 1));
+        });
+    f.rejected();
+}
+
+#[test]
+fn unsupported_provider_cannot_attest_a_repair() {
+    use crate::application::port::outbound::github_pull_request_port::{
+        GithubPullRequestListing, GithubPullRequestMergeOutcome, GithubPullRequestMergeRequest,
+        GithubPullRequestObservation,
+    };
+    use crate::domain::github_review::GithubPullRequestTarget;
+    struct Unsupported;
+    impl GithubPullRequestPort for Unsupported {
+        fn find_opened_since(
+            &self,
+            _: &str,
+            _: chrono::DateTime<chrono::Utc>,
+        ) -> Reading<GithubPullRequestListing> {
+            panic!("unexpected read")
+        }
+        fn read(&self, _: &GithubPullRequestTarget) -> Reading<GithubPullRequestObservation> {
+            panic!("unexpected read")
+        }
+        fn merge(
+            &self,
+            _: &GithubPullRequestMergeRequest,
+        ) -> Reading<GithubPullRequestMergeOutcome> {
+            panic!("unexpected write")
+        }
+    }
+    assert!(Unsupported.attest_repair_files(&fixture().request).is_err());
 }
