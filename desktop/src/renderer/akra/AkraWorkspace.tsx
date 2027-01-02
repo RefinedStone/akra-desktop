@@ -348,8 +348,9 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
           data-testid="akra-progress-toggle" onClick={() => setPanelOverride(!panelOpen)}>{t(panelOpen ? "akra.focus.hideProgress" : "akra.focus.showProgress")}</button>}
         {context && <button type="button" aria-pressed={map} onClick={() => { setStructure(!map); if (!map && many) setPanelOverride(true); }} data-testid="akra-map-toggle">{t(map ? "akra.map.close" : "akra.map.open")}</button>}
       </div>
-      {watches.decisions.length > 0 && <nav className="akra-decision-nav akra-decision-single" data-testid="akra-guard-notice">
-        <button type="button" onClick={() => openWatch(watches.decisions[0]!.workId)}>{t(watches.decisions.some(c => c.kind === "ci") ? "akra.guard.ciNotice" : "akra.guard.notice", { count: watches.decisions.length })}</button>
+      {(watches.decisions.length > 0 || watches.alerts.length > 0) && <nav className="akra-decision-nav akra-decision-single akra-guard-notice" data-testid="akra-guard-notice">
+        {watches.decisions.length > 0 && <button type="button" onClick={() => openWatch(watches.decisions[0]!.workId)}>{t("akra.guard.notice", {count: watches.decisions.length})}</button>}
+        {watches.alerts.length > 0 && <button type="button" onClick={() => openWatch(watches.alerts[0]!.workId)}>{t("akra.guard.ciNotice", {count: watches.alerts.length})}</button>}
       </nav>}
       {many && <DecisionLinks decisions={humanDecisions} />}
       {!many && (chosen || choices.some(view => view !== latest)) &&
