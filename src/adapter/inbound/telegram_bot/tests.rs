@@ -11,7 +11,6 @@ use super::{
     TelegramParsedMessage, parse_message, telegram_max_curl_request_seconds,
     telegram_runner_lease_ttl_seconds,
 };
-use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::application::port::inbound::parallel_mode_control_port::{
     ParallelModeControlPort, ParallelModeControlStatusSnapshot, ParallelModeOrchestratorTickResult,
 };
@@ -728,6 +727,7 @@ fn test_runtime_config(
 }
 
 fn temp_telegram_workspace(prefix: &str) -> String {
+    crate::test_utils::install_test_runtime_roots();
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock should be after unix epoch")
@@ -1538,6 +1538,18 @@ fn apply_environment_file_reads_token_and_allowlist() {
     );
 }
 
+// Notepad and Windows PowerShell can save UTF-8 with a byte order mark.
+#[test]
+fn apply_environment_file_reads_the_first_key_after_a_byte_order_mark() {
+    let mut environment = TelegramBotEnvironment::default();
+    apply_environment_file(
+        &mut environment,
+        "\u{feff}AKRA_TELEGRAM_BOT_TOKEN=stored-token\r\n",
+    )
+    .expect("config file should parse");
+    assert_eq!(environment.token.as_deref(), Some("stored-token"));
+}
+
 #[test]
 fn apply_environment_file_reports_malformed_lines_and_bad_chat_ids() {
     let mut environment = TelegramBotEnvironment::default();
@@ -1990,6 +2002,13 @@ fn telegram_config_windows_keeps_final_file_version_and_acl_checks_strict() {
     }
 }
 
+fn store_cursor(runner: &TelegramBotRunner, next_offset: i64) {
+    runner
+        .update_ledger
+        .advance_cursor("", "", "", Some(next_offset))
+        .expect("fake cursor should be stored");
+}
+
 // Poll-loop tests keep the bot alive across transport and per-message failures.
 #[test]
 fn run_poll_cycle_keeps_loop_alive_after_poll_error() {
@@ -2004,8 +2023,9 @@ fn run_poll_cycle_keeps_loop_alive_after_poll_error() {
         .lock()
         .expect("poll error mutex should lock")
         .push(anyhow!("network unavailable"));
+    store_cursor(&runner, 99);
     let next_offset = runner
-        .run_poll_cycle(Some(99))
+        .run_poll_cycle()
         .expect("transport failures should retain the cursor without failing the runner");
 
     assert_eq!(next_offset, Some(99));
@@ -2059,8 +2079,9 @@ fn run_poll_cycle_advances_after_the_maximum_update_id_without_trusting_order() 
             },
         ]);
 
+    store_cursor(&runner, 10);
     let next_offset = runner
-        .run_poll_cycle(Some(10))
+        .run_poll_cycle()
         .expect("valid update ids should advance the cursor");
 
     assert_eq!(next_offset, Some(13));
@@ -2078,8 +2099,9 @@ fn run_poll_cycle_never_moves_a_cursor_backwards() {
             message: None,
         }]);
 
+    store_cursor(&runner, 99);
     let next_offset = runner
-        .run_poll_cycle(Some(99))
+        .run_poll_cycle()
         .expect("an old batch must not regress the acknowledged cursor");
 
     assert_eq!(next_offset, Some(99));
@@ -2104,7 +2126,7 @@ fn cursor_overflow_stops_before_executing_or_replying_to_the_batch() {
         }]);
 
     let error = runner
-        .run_poll_cycle(None)
+        .run_poll_cycle()
         .expect_err("an unacknowledgeable batch must stop safely");
 
     assert!(error.to_string().contains("cursor overflowed"));
@@ -2155,7 +2177,7 @@ fn post_poll_global_fence_discards_the_batch_before_workspace_side_effects() {
         .expect("initial global and workspace leases should acquire");
 
     let error = runner
-        .run_poll_cycle(None)
+        .run_poll_cycle()
         .expect_err("lost post-poll global ownership must fence the whole batch");
 
     assert!(format!("{error:#}").contains("global Telegram lease expiry"));
@@ -2268,7 +2290,7 @@ fn keep_pending_restart_does_not_repeat_a_completed_reset_before_telegram_ack_po
         .expect("keep-pending bootstrap should load an empty cursor");
     assert_eq!(initial_offset, None);
     let completion_error = first_runner
-        .run_poll_cycle(initial_offset)
+        .run_poll_cycle()
         .expect_err("the fixture should stop after the reset side effect but before completion");
     assert!(completion_error.to_string().contains("durably complete"));
     assert_eq!(reset_calls.load(Ordering::SeqCst), 1);
@@ -2306,7 +2328,7 @@ fn keep_pending_restart_does_not_repeat_a_completed_reset_before_telegram_ack_po
         .expect("restart should recover the durable cursor");
     assert_eq!(recovered_offset, Some(78));
     let next_offset = restarted_runner
-        .run_poll_cycle(recovered_offset)
+        .run_poll_cycle()
         .expect("a redelivered completed update should be ignored");
 
     assert_eq!(next_offset, Some(78));
@@ -2383,7 +2405,7 @@ fn authorized_unauthorized_and_non_message_updates_all_advance_the_durable_curso
         .expect("SQLite Telegram runner lease should acquire");
 
     let next_offset = runner
-        .run_poll_cycle(None)
+        .run_poll_cycle()
         .expect("every valid update kind should complete");
     let durable_offset = ledger
         .load_cursor_and_recover_inflight(&workspace_dir, &stream_key, &runner.lease_owner_token)
@@ -2440,7 +2462,7 @@ fn ledger_claim_failure_stops_before_command_or_reply_side_effects() {
         .expect("rejecting fixture runner lease should acquire");
 
     let error = runner
-        .run_poll_cycle(None)
+        .run_poll_cycle()
         .expect_err("ledger failure must stop the update before execution");
 
     assert!(error.to_string().contains("before execution"));
@@ -2518,73 +2540,22 @@ fn get_me_identity_must_match_before_the_runner_can_bind() {
 }
 
 #[test]
+fn the_largest_poll_answer_stays_inside_the_adapter_limit() {
+    // 메시지와 인용한 메시지가 각각 4,096자이고, JSON 은 한 글자를 `\uXXXX` 로 쓴다. 나머지 필드에 8 KiB 를 둔다.
+    let largest_update = 2 * 4096 * 6 + 8 * 1024;
+    assert!(
+        usize::from(super::DEFAULT_POLL_LIMIT) * largest_update
+            <= crate::adapter::outbound::telegram::MAX_TELEGRAM_RESPONSE_BYTES
+    );
+}
+
+#[test]
 fn runner_lease_deadline_outlives_every_allowed_curl_poll() {
     for timeout in [1, 30, super::MAX_POLL_TIMEOUT_SECONDS] {
         assert!(
             telegram_runner_lease_ttl_seconds(timeout) > telegram_max_curl_request_seconds(timeout)
         );
     }
-}
-
-#[test]
-fn sqlite_telegram_ledger_keeps_cursor_monotonic_and_requires_the_live_owner() {
-    let workspace_dir = temp_telegram_workspace("lease-owner-cas-monotonic-cursor");
-    let stream_key = "bot-id:999001";
-    let first_owner = "runner-owner-first";
-    let second_owner = "runner-owner-second";
-    let ledger: Arc<dyn TelegramUpdateLedgerPort> = Arc::new(SqlitePlanningAuthorityAdapter::new());
-
-    assert_eq!(
-        ledger
-            .try_acquire_runner_lease(&workspace_dir, stream_key, first_owner, 300)
-            .expect("first SQLite Telegram runner lease should acquire"),
-        TelegramRunnerLeaseClaimDecision::Acquired
-    );
-    assert_eq!(
-        ledger
-            .try_acquire_runner_lease(&workspace_dir, stream_key, second_owner, 300)
-            .expect("concurrent SQLite Telegram runner lease should be inspected"),
-        TelegramRunnerLeaseClaimDecision::ActiveRunner
-    );
-    assert_eq!(
-        ledger
-            .advance_cursor(&workspace_dir, stream_key, first_owner, Some(100))
-            .expect("live owner should advance the cursor"),
-        Some(100)
-    );
-    assert_eq!(
-        ledger
-            .advance_cursor(&workspace_dir, stream_key, first_owner, Some(10))
-            .expect("older cursor input should remain monotonic"),
-        Some(100)
-    );
-    assert!(
-        ledger
-            .advance_cursor(&workspace_dir, stream_key, second_owner, Some(101))
-            .expect_err("foreign owner must not mutate the durable cursor")
-            .to_string()
-            .contains("no longer owned")
-    );
-    assert!(
-        !ledger
-            .release_runner_lease(&workspace_dir, stream_key, second_owner)
-            .expect("foreign release should be an owner-CAS no-op")
-    );
-    ledger
-        .renew_runner_lease(&workspace_dir, stream_key, first_owner, 300)
-        .expect("the original owner should retain its lease");
-    assert!(
-        ledger
-            .release_runner_lease(&workspace_dir, stream_key, first_owner)
-            .expect("the original owner should release its lease")
-    );
-    assert!(
-        ledger
-            .advance_cursor(&workspace_dir, stream_key, first_owner, Some(101))
-            .expect_err("released owner must not mutate the durable cursor")
-            .to_string()
-            .contains("no longer owned")
-    );
 }
 
 #[test]
@@ -2916,7 +2887,7 @@ fn runner_delivers_issue_notifications_to_allowed_chats_after_each_poll() {
     let (_gateway, mut runner) = build_runner(&[42, 43]);
     let delivered = Arc::new(Mutex::new(Vec::new()));
     runner.issue_notifications = Some(Arc::new(FakeIssueNotifications(delivered.clone())));
-    runner.run_poll_cycle(None).unwrap();
+    runner.run_poll_cycle().unwrap();
     assert_eq!(
         *delivered.lock().unwrap(),
         vec![("test-stream".to_string(), vec![42, 43])]

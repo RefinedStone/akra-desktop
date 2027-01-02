@@ -21,7 +21,7 @@ export const isToolBundle = (value: unknown): value is ToolBundle => value === "
 /** 묶음 도구의 MCP 서버 이름이다. 모델은 `mcp__akra_desktop__browser_navigate` 처럼 본다. */
 export const AGENT_MCP_SERVER = "akra_desktop";
 
-export type BrowserToolContent =
+type BrowserToolContent =
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "image"; readonly data: string; readonly mimeType: "image/jpeg" };
 

@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../../scripts/is-main.mjs";
 
 import { PLATFORM_CONFIGS } from "../lib/platform.js";
 import { windowsNpmInvocation } from "./publish-package.mjs";
@@ -260,7 +260,7 @@ function main(argv) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   try {
     main(process.argv.slice(2));
   } catch (error) {

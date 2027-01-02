@@ -1,8 +1,3 @@
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use super::{fixture, target};
 use crate::adapter::outbound::filesystem::issue_template::FilesystemIssueTemplateSourceAdapter;
 use crate::application::port::inbound::issue_draft_port::{
@@ -10,6 +5,10 @@ use crate::application::port::inbound::issue_draft_port::{
     IssueDraftPublished, IssueDraftText,
 };
 use crate::application::service::issue_template::IssueTemplateService;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 struct Workspace(PathBuf);
 

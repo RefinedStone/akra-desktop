@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { VaultRestoreSession, type VaultRestoreChannel, type VaultRestoreSessionDeps } from "../src/main/vaultRestoreSession";
+import { vaultRestoreView } from "../src/renderer/vaultRestore/view";
 import { IPC_CHANNELS } from "../src/shared/bridge";
 import {
   isVaultRestoreIssueUrl,
@@ -16,7 +17,6 @@ import {
   type VaultRestoreViewState,
   type VaultRestoreTarget,
   vaultRestoreProfileHold,
-  vaultRestoreView,
 } from "../src/shared/vaultRestore";
 
 const ISSUE = "https://github.com/fixture-owner/fixture-repo/issues/7";

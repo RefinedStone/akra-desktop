@@ -7,8 +7,10 @@ use crate::application::port::outbound::evidence_vault_port::VaultKey;
 use crate::application::port::outbound::vault_key_store_port::{
     VaultKeyStoreError, VaultKeyStorePort,
 };
+use child::ManagedChild;
 use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -17,7 +19,6 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 mod child;
-use child::ManagedChild;
 
 const SERVER_TEST: &str = "application::service::evidence_vault_unlock::process_initialization_tests::credential_server_process";
 const WORKER_TEST: &str = "application::service::evidence_vault_unlock::process_initialization_tests::sealing_worker_process";

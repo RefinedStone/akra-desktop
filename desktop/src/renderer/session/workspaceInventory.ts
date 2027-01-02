@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import type { GatewayRequest } from "../work/notionHub";
 
 interface WorkspaceInventoryEntry {
@@ -21,7 +22,7 @@ export interface WorkspaceInventoryPage {
 }
 
 class WorkspaceInventoryError extends Error {
-  constructor() { super("격리 공간 목록 응답을 검증하지 못했습니다. 공간은 그대로 보존합니다."); }
+  constructor() { super(t("session.spacesUnverified")); }
 }
 
 function isEntry(value: unknown): value is WorkspaceInventoryEntry {
@@ -59,19 +60,19 @@ export async function readWorkspaceInventory(
 
 export function workspaceRecoveryReason(reason: string): string {
   switch (reason) {
-    case "thread_ownership_unconfirmed": return "대화 소유권을 확인하지 못했습니다.";
-    case "remote_retention_unconfirmed": return "원격 보관 상태를 확인하지 못했습니다.";
-    case "preparation_not_confirmed": return "공간 준비가 확정되지 않았습니다.";
-    case "workspace_missing": return "작업 공간 경로가 없습니다. 준비 기록은 보존합니다.";
+    case "thread_ownership_unconfirmed": return t("session.spaceOwner");
+    case "remote_retention_unconfirmed": return t("session.spaceRemote");
+    case "preparation_not_confirmed": return t("session.spacePending");
+    case "workspace_missing": return t("session.spaceNoPath");
     case "workspace_identity_unconfirmed":
-    case "created_workspace_identity_unconfirmed": return "작업 공간의 저장소 신원을 확인하지 못했습니다.";
-    case "branch_changed": return "준비한 브랜치와 현재 브랜치가 다릅니다.";
-    case "head_changed": return "준비한 커밋 이후 HEAD가 바뀌었습니다.";
-    case "tracked_changes": return "커밋되지 않은 파일 변경이 있습니다.";
-    case "git_operation_in_progress": return "Git 작업이 진행 중입니다.";
-    case "untracked_files_unconfirmed": return "추적하지 않는 파일의 보존 상태를 확인하지 못했습니다.";
-    case "workspace_status_unconfirmed": return "작업 공간의 현재 상태를 확인하지 못했습니다.";
-    case "worktree_creation_incomplete": return "작업 공간 생성이 완료되지 않았습니다.";
-    default: return "알 수 없는 보존 사유가 있습니다. 정리를 보류합니다.";
+    case "created_workspace_identity_unconfirmed": return t("session.spaceRepository");
+    case "branch_changed": return t("session.spaceBranch");
+    case "head_changed": return t("session.spaceHead");
+    case "tracked_changes": return t("session.spaceDirty");
+    case "git_operation_in_progress": return t("session.spaceGitRunning");
+    case "untracked_files_unconfirmed": return t("session.spaceUntracked");
+    case "workspace_status_unconfirmed": return t("session.spaceState");
+    case "worktree_creation_incomplete": return t("session.spaceUnfinished");
+    default: return t("session.spaceUnknownReason");
   }
 }

@@ -5,8 +5,7 @@
 // Usage: node .agents/skills/akra-deliver/scripts/pr-review-state.mjs <pr> [--repo <owner/name>] [--since <ISO time>]
 // Exit 0 ok, 1 error.
 import { execFileSync } from "node:child_process";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMain } from "../../../../scripts/is-main.mjs";
 
 export const BODY_LIMIT = 1200;
 // Every page of review threads: `gh api graphql --paginate` follows pageInfo through $endCursor.
@@ -80,7 +79,7 @@ function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   try {
     process.exitCode = main(process.argv.slice(2));
   } catch (error) {

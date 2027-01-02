@@ -8,14 +8,14 @@ use tokio_tungstenite::{
     tungstenite::{Message, protocol::Role},
 };
 
-use crate::adapter::inbound::kernel_protocol::{
-    CommandRequest, CommandResponse, KernelCommand, KernelEvent as ProtocolEvent,
-    KernelQueryAnswer, describe,
-};
 use crate::domain::kernel_event::{
     KernelEvent, OperationReceipt, OperationStatus, RecordedKernelEvent, TurnEndOutcome,
 };
 use crate::domain::kernel_spec::{CommandCompletion, ReasonCode};
+use crate::kernel_protocol::{
+    CommandRequest, CommandResponse, KernelCommand, KernelEvent as ProtocolEvent,
+    KernelQueryAnswer, describe,
+};
 
 async fn receive(socket: &mut WebSocketStream<DuplexStream>) -> Value {
     let Message::Text(text) = socket.next().await.unwrap().unwrap() else {

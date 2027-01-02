@@ -111,7 +111,9 @@ describe("Git hunk actions", () => {
 
     const planned = await planGitHunkAction(repo.root, "discard", "a.txt", diff.hunks[0]?.id);
 
-    expect(planned.ok).toBe(false);
+    expect(planned).toMatchObject({ ok: false, message: expect.stringContaining("이 부분만 버릴 수 없습니다") });
+    // 스테이지는 할 수 있다. 안내도 버리기만 막는다고 한다.
+    expect((await planGitHunkAction(repo.root, "stage", "a.txt", diff.hunks[0]?.id)).ok).toBe(true);
     expect(repo.text()).toBe(content);
     expect(repo.git("show", ":a.txt")).toBe(repo.content);
   });
@@ -277,7 +279,7 @@ describe("Git hunk actions", () => {
     // When the file is deleted, restoring it through a hunk would re-encode the bytes.
     rmSync(path);
     const deleted = await readGitHunks(repo.root, "a.txt");
-    expect(deleted).toEqual({ hunks: [], message: "UTF-8 이 아닌 내용이 있습니다. 파일 전체 동작을 사용하십시오." });
+    expect(deleted).toEqual({ hunks: [], message: "UTF-8 이 아닌 내용이 있습니다. 이 파일은 파일째로만 스테이지하거나 버릴 수 있습니다." });
     expect((await planGitHunkAction(repo.root, "discard", "a.txt", "0".repeat(64))).ok).toBe(false);
     expect(existsSync(path)).toBe(false);
 

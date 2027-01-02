@@ -1,6 +1,6 @@
 use super::super::IssueCreationJournalAdapter;
-use super::*;
 use crate::adapter::outbound::filesystem::evidence_vault_store::FilesystemEvidenceVaultStoreAdapter;
+use crate::adapter::outbound::filesystem::issue_creation_journal::windows_test_support::*;
 use crate::adapter::outbound::filesystem::issue_publish_intent_journal::IssuePublishIntentJournalAdapter;
 use crate::application::port::inbound::issue_draft_port::IssueCreationTarget;
 use crate::application::port::outbound::evidence_vault_port::{
@@ -28,8 +28,7 @@ use crate::application::service::issue_publish_journal::{
 };
 use crate::domain::issue_automation::source::IssueSourceRepository;
 use crate::domain::issue_creation::{
-    IssueCreationApproval, IssueCreationApprovedCopy, IssueCreationIntentState,
-    IssueRepositoryReference,
+    IssueCreationApproval, IssueCreationIntentState, IssueRepositoryReference,
 };
 use crate::domain::issue_publish_intent::IssuePublishVaultField;
 use crate::domain::issue_validation::{IssueRequirements, validate_issue};
@@ -37,239 +36,10 @@ use crate::domain::issue_work::{
     IssueComparisonBasis, IssueFieldHash, IssueProjectScope, IssueProvider, IssueReference,
     IssueSharedCopy,
 };
+use anyhow::{Context, Result, bail};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-
-struct Fixture(PathBuf);
-impl Fixture {
-    fn new() -> Self {
-        let root = crate::test_utils::platform_safe_temp_dir().join(format!(
-            "akra-create-win-{}-{:016x}",
-            std::process::id(),
-            rand::random::<u64>()
-        ));
-        for dir in [
-            &root,
-            &root.join("workspace"),
-            &root.join("runtime"),
-            &root.join("vault"),
-        ] {
-            crate::private_directory::ensure_private_directory(dir).unwrap();
-        }
-        Self(fs::canonicalize(root).unwrap())
-    }
-    fn workspace(&self) -> String {
-        self.0.join("workspace").to_str().unwrap().to_string()
-    }
-    fn runtime(&self) -> PathBuf {
-        self.0.join("runtime")
-    }
-    fn adapter(&self) -> IssueCreationJournalAdapter {
-        let runtime = self.runtime();
-        IssueCreationJournalAdapter::new(move |_| Ok(runtime.clone()))
-    }
-    fn repository(&self) -> IssueRepositoryReference {
-        IssueRepositoryReference {
-            provider: IssueProvider::GitHub,
-            server_id: "github.com".into(),
-            repository_id: "R_WIDGET".into(),
-            project_scope: IssueProjectScope {
-                workspace_dir: self.workspace(),
-            },
-        }
-    }
-    fn source(&self) -> IssueSourceRepository {
-        let r = self.repository();
-        IssueSourceRepository {
-            provider: r.provider,
-            server_id: r.server_id,
-            repository_id: r.repository_id,
-            project_scope: r.project_scope,
-        }
-    }
-    fn sent(&self) -> IssueCreationIntentRecord {
-        let repository = self.repository();
-        let copy = copy();
-        IssueCreationIntentRecord {
-            intent_id: "intent-1".into(),
-            repository: repository.clone(),
-            state: IssueCreationIntentState::Sent,
-            approved: Some(IssueCreationApprovedCopy {
-                approval: IssueCreationApproval {
-                    repository,
-                    intent_id: "intent-1".into(),
-                    shared_copy_hash: IssueFieldHash::of_fields(&copy.title, &copy.body),
-                    policy_version: "policy-1".into(),
-                    template_version: None,
-                },
-                shared_copy: copy,
-            }),
-            pending_vault_fields: Vec::new(),
-            created: None,
-            observed_hash: None,
-            write_response_mismatch: false,
-            restore_link_finalized: false,
-            shared_copy_only: false,
-            predecessor_intent_id: None,
-        }
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-fn copy() -> IssueSharedCopy {
-    IssueSharedCopy {
-        title: "Synthetic issue".into(),
-        body: "Details: [private value removed]".into(),
-    }
-}
-
-#[test]
-fn absent_provenance_is_read_only_and_sent_is_visible_under_reservation() {
-    let fixture = Fixture::new();
-    let adapter = fixture.adapter();
-    assert!(
-        adapter
-            .read_records(&fixture.workspace())
-            .unwrap()
-            .is_empty()
-    );
-    let empty = adapter.load(&fixture.source()).unwrap();
-    assert!(!empty.unresolved && empty.created_issue_ids.is_empty());
-    assert!(!fixture.runtime().join(JOURNAL_NAME).exists());
-    let mut tx = adapter.begin(&fixture.workspace()).unwrap();
-    let sent = fixture.sent();
-    tx.save(&sent).unwrap();
-    assert_eq!(
-        adapter.read_records(&fixture.workspace()).unwrap(),
-        vec![sent.clone()]
-    );
-    assert!(adapter.load(&fixture.source()).unwrap().unresolved);
-    assert!(Transaction::open(fixture.runtime(), fixture.workspace(), Duration::ZERO).is_err());
-    drop(tx);
-    assert_eq!(
-        fixture
-            .adapter()
-            .begin(&fixture.workspace())
-            .unwrap()
-            .records()
-            .unwrap(),
-        vec![sent]
-    );
-}
-
-#[test]
-fn corrupt_payload_schema_legacy_and_hardlink_fail_closed() {
-    for sql in [
-        "UPDATE issue_creation_journal SET payload = X'FF'",
-        "DELETE FROM issue_creation_journal",
-        "UPDATE issue_creation_journal SET payload = zeroblob(8388609)",
-        "PRAGMA user_version = 2",
-        "CREATE TABLE unexpected (v TEXT)",
-    ] {
-        let fixture = Fixture::new();
-        let adapter = fixture.adapter();
-        adapter
-            .begin(&fixture.workspace())
-            .unwrap()
-            .save(&fixture.sent())
-            .unwrap();
-        Connection::open(fixture.runtime().join(JOURNAL_NAME))
-            .unwrap()
-            .execute_batch(sql)
-            .unwrap();
-        assert!(adapter.load(&fixture.source()).is_err(), "{sql}");
-        assert!(adapter.begin(&fixture.workspace()).is_err(), "{sql}");
-    }
-    let fixture = Fixture::new();
-    let path = fixture.runtime().join("issue-create-intents.jsonl");
-    fs::write(&path, b"retain legacy").unwrap();
-    assert!(fixture.adapter().load(&fixture.source()).is_err());
-    assert!(fixture.adapter().begin(&fixture.workspace()).is_err());
-    assert_eq!(fs::read(&path).unwrap(), b"retain legacy");
-    fs::remove_file(path).unwrap();
-    fixture
-        .adapter()
-        .begin(&fixture.workspace())
-        .unwrap()
-        .save(&fixture.sent())
-        .unwrap();
-    let alias = fixture.runtime().join("alias.db");
-    fs::hard_link(fixture.runtime().join(JOURNAL_NAME), &alias).unwrap();
-    assert!(fixture.adapter().load(&fixture.source()).is_err());
-    assert!(fixture.adapter().begin(&fixture.workspace()).is_err());
-}
-
-#[test]
-fn changed_approval_cannot_replace_durable_intent() {
-    let fixture = Fixture::new();
-    let adapter = fixture.adapter();
-    let mut tx = adapter.begin(&fixture.workspace()).unwrap();
-    let sent = fixture.sent();
-    tx.save(&sent).unwrap();
-    let mut changed = sent.clone();
-    let approved = changed.approved.as_mut().unwrap();
-    approved.shared_copy.title = "different".into();
-    approved.approval.shared_copy_hash =
-        IssueFieldHash::of_fields(&approved.shared_copy.title, &approved.shared_copy.body);
-    assert!(tx.save(&changed).is_err());
-    assert_eq!(tx.records().unwrap(), vec![sent]);
-}
-
-const CHILD_ROOT: &str = "AKRA_TEST_CREATE_JOURNAL_CHILD_ROOT";
-#[test]
-#[ignore = "child process fixture"]
-fn child_holds_sent_creation_lease() {
-    let root = std::env::var_os(CHILD_ROOT).expect("fixture root");
-    let fixture = std::mem::ManuallyDrop::new(Fixture(PathBuf::from(root)));
-    let adapter = fixture.adapter();
-    let mut tx = adapter.begin(&fixture.workspace()).unwrap();
-    tx.save(&fixture.sent()).unwrap();
-    fs::write(fixture.0.join("ready"), b"sent").unwrap();
-    loop {
-        std::thread::sleep(Duration::from_secs(1));
-    }
-}
-
-#[test]
-fn forced_process_exit_releases_lease_but_preserves_sent() {
-    let fixture = Fixture::new();
-    let mut child=Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored","--exact","adapter::outbound::filesystem::issue_creation_journal::windows::tests::child_holds_sent_creation_lease"])
-        .env(CHILD_ROOT,&fixture.0).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-    let start = Instant::now();
-    while !fixture.0.join("ready").exists() && start.elapsed() < Duration::from_secs(20) {
-        if child.try_wait().unwrap().is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(30));
-    }
-    let ready = fixture.0.join("ready").exists();
-    let held =
-        ready && Transaction::open(fixture.runtime(), fixture.workspace(), Duration::ZERO).is_err();
-    let _ = child.kill();
-    child.wait().unwrap();
-    assert!(ready && held);
-    assert!(
-        fixture
-            .adapter()
-            .load(&fixture.source())
-            .unwrap()
-            .unresolved
-    );
-    assert_eq!(
-        fixture
-            .adapter()
-            .begin(&fixture.workspace())
-            .unwrap()
-            .records()
-            .unwrap(),
-        vec![fixture.sent()]
-    );
-}
 
 struct Remote {
     journal: IssueCreationJournalAdapter,
@@ -277,6 +47,7 @@ struct Remote {
     snapshot: Mutex<Option<IssueSnapshotResponse>>,
     creates: AtomicUsize,
 }
+
 impl IssueCreatePort for Remote {
     fn resolve_repository(
         &self,
@@ -313,6 +84,7 @@ impl IssueCreatePort for Remote {
         bail!("synthetic response lost after create")
     }
 }
+
 impl IssueSnapshotPort for Remote {
     fn resolve(&self, _: IssueSnapshotResolveRequest) -> Result<IssueSnapshotResponse> {
         self.snapshot
@@ -329,6 +101,7 @@ impl IssueSnapshotPort for Remote {
             .context("not yet created")
     }
 }
+
 impl IssueUpdatePort for Remote {
     fn update_title_and_body(&self, _: IssueUpdateRequest) -> Result<IssueUpdateResponse> {
         panic!("creation recovery must not update remote fields")
@@ -438,7 +211,7 @@ fn lost_response_recovers_by_stable_id_with_real_windows_journal_and_vault() {
         })
         .unwrap();
     assert_eq!(body.expose(), raw);
-    let records = read_validated_records(&fixture.runtime()).unwrap();
+    let records = stored_records(&fixture.runtime());
     assert!(!serde_json::to_string(&records).unwrap().contains(raw));
     assert_eq!(publication.load(&fixture.workspace()).unwrap().len(), 1);
 }

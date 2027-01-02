@@ -1,7 +1,7 @@
 // 화면 시나리오(plan 44)의 가짜 `window.akra` 이다. Gateway 도 main 의 IPC 도 쓰지 않는다. 시나리오 진입점에서만 쓴다.
 import type { ComponentType, ReactNode } from "react";
 
-import type { AkraBridge } from "../../shared/bridge";
+import type { AkraBridge, ConnectionState } from "../../shared/bridge";
 import type { PanelId } from "../extensions/panelDefinitions";
 import type { SlotName } from "../slots";
 import { BRIDGE_KINDS, type CallPath, type MemberAt } from "./bridgeKinds";
@@ -12,8 +12,10 @@ export type GatewayAnswer = { result: unknown } | { error: { code: number; messa
 /** 단계 하나이다. 단계마다 기대 화면을 적는다: 화면이 비어도 통과하는 것을 막는다. */
 export interface ScenarioStage {
   name: string;
-  /** 연결된 뒤에 보낼 Gateway 알림이다. */
-  notifications?: readonly { method: string; params?: unknown }[];
+  /** 연결하지 못한 화면이다. 적으면 앱이 이 까닭으로 끊긴 채 있고 요청과 알림이 오가지 않는다. */
+  blockedBy?: ConnectionState["cause"];
+  /** 연결된 뒤에 보낼 Gateway 알림이다. `id` 가 있으면 답을 기다리는 서버 요청이다 (예: 명령 승인). */
+  notifications?: readonly { id?: string; method: string; params?: unknown }[];
   /** 앱이 뜬 뒤에 차례로 할 일이다: `data-testid` 를 누르거나(예: 목록의 항목) 그것이 그림 범위에 오게 스크롤한다. */
   steps?: readonly ScenarioStep[];
   /** 이 단계에서 보여야 하는 글자와 `data-testid` 이다. 하나 이상 적는다. */
@@ -64,8 +66,11 @@ export interface Scenario {
   label: string;
   /** 단계 목록이다. 첫 단계가 기본이다. */
   stages: readonly [ScenarioStage, ...ScenarioStage[]];
-  /** 요청 하나의 답이다. 답이 없으면 기본 답을 쓰고, 그것도 없으면 JSON-RPC 오류이다. */
-  answer?(method: string, params: unknown, stage: string): GatewayAnswer | undefined;
+  /**
+   * 요청 하나의 답이다. 답이 없으면 기본 답을 쓰고, 그것도 없으면 JSON-RPC 오류이다. `host` 는 `local` 이거나 원격 호스트의
+   * id 이다. 원격 호스트를 보이려면 `akra/gateway/info` 의 답에 `hosts` 를 넣고 `ui.remoteWriteHosts` 를 적는다.
+   */
+  answer?(method: string, params: unknown, stage: string, host: string): GatewayAnswer | undefined;
   bridge?: BridgeFixtures;
   /** 앱을 띄우기 전에 놓을 화면 상태이다. 예: 연 옆 패널, 고른 작업 폴더. */
   ui?: ScenarioUi;
@@ -74,10 +79,11 @@ export interface Scenario {
 }
 
 /** `useUiStore` 의 같은 이름 칸에 놓는다. */
-export interface ScenarioUi {
+interface ScenarioUi {
   panel?: PanelId;
   panelMaximized?: boolean;
   homeCwd?: string;
+  remoteWriteHosts?: string[];
 }
 
 /** 모든 시나리오의 바탕이다: 첫 접속과 앱 시작이 부르는 것의 답이다. */
@@ -86,7 +92,7 @@ export interface ScenarioBase {
   bridge: BridgeFixtures;
 }
 
-export interface ScenarioCall {
+interface ScenarioCall {
   path: string;
   args: unknown[];
 }
@@ -120,12 +126,12 @@ const SCENARIO_ENDPOINT = "scenario";
 type Listener = (...args: unknown[]) => void;
 type KindTree = { readonly [key: string]: string | KindTree };
 
-export function stageOf(scenario: Scenario, name: string | null): ScenarioStage {
+function stageOf(scenario: Scenario, name: string | null): ScenarioStage {
   return scenario.stages.find((stage) => stage.name === name) ?? scenario.stages[0];
 }
 
 /** 이름의 시안이다. 없는 이름이면 첫 시안이다. 시안이 없는 시나리오는 null 이다. */
-export function variantOf(scenario: Scenario, id: string | null): ScenarioVariant | null {
+function variantOf(scenario: Scenario, id: string | null): ScenarioVariant | null {
   return scenario.variants?.find((variant) => variant.id === id) ?? scenario.variants?.[0] ?? null;
 }
 
@@ -199,7 +205,7 @@ export function createScenarioBridge(scenario: Scenario, base: ScenarioBase, sta
   };
   const sendStage = () => {
     for (const notification of stage.notifications ?? []) {
-      emit("onMessage", JSON.stringify({ jsonrpc: "2.0", method: notification.method, params: notification.params ?? {} }));
+      emit("onMessage", JSON.stringify({ jsonrpc: "2.0", id: notification.id, method: notification.method, params: notification.params ?? {} }));
     }
   };
   const reply = (id: unknown, method: string, answer: GatewayAnswer) => {
@@ -214,8 +220,8 @@ export function createScenarioBridge(scenario: Scenario, base: ScenarioBase, sta
       }
     });
   };
-  const answerOf = (method: string, params: unknown): GatewayAnswer => {
-    const found = scenario.answer?.(method, params, stage.name) ?? base.answer(method, params);
+  const answerOf = (method: string, params: unknown, host = "local"): GatewayAnswer => {
+    const found = scenario.answer?.(method, params, stage.name, host) ?? base.answer(method, params);
     if (found) return found;
     // kernel 은 method 하나(`akra/kernel/query`)로 여러 query 를 받는다. 무엇이 빠졌는지 보이게 query 의 종류를 붙인다.
     const kind = (params as { query?: { type?: unknown } } | null)?.query?.type;
@@ -224,18 +230,33 @@ export function createScenarioBridge(scenario: Scenario, base: ScenarioBase, sta
   };
 
   const bridge = build(BRIDGE_KINDS, "") as unknown as AkraBridge;
+  /** 요청만 돌려준다. 알림과 서버 요청의 답은 받기만 한다. */
+  const requestIn = (path: string, text: string) => {
+    const { id, method, params } = JSON.parse(text) as { id?: unknown; method?: unknown; params?: unknown };
+    calls.push({ path, args: [method ?? null] });
+    return id === undefined || id === null || typeof method !== "string" ? null : { id, method, params };
+  };
   bridge.send = (text: string) => {
-    const message = JSON.parse(text) as { id?: unknown; method?: unknown; params?: unknown };
-    calls.push({ path: "send", args: [message.method ?? null] });
-    // 요청에만 답한다. 알림과 서버 요청의 답은 받기만 한다.
-    if (message.id === undefined || message.id === null || typeof message.method !== "string") return;
-    reply(message.id, message.method, answerOf(message.method, message.params));
+    const request = requestIn("send", text);
+    if (request) reply(request.id, request.method, answerOf(request.method, request.params));
+  };
+  bridge.remote.open = (host: string) => {
+    calls.push({ path: "remote.open", args: [host] });
+    later(() => emit("remote.onConnectionState", host, { phase: "connected", endpoint: SCENARIO_ENDPOINT }));
+  };
+  bridge.remote.send = (host: string, text: string) => {
+    const request = requestIn("remote.send", text);
+    if (!request) return;
+    const answer = JSON.stringify({ jsonrpc: "2.0", id: request.id, ...answerOf(request.method, request.params, host) });
+    later(() => emit("remote.onMessage", host, answer));
   };
   bridge.ready = () => {
     calls.push({ path: "ready", args: [] });
     generation += 1;
     stagePending = true;
-    later(() => emit("onConnectionState", { phase: "connected", endpoint: SCENARIO_ENDPOINT }));
+    later(() => emit("onConnectionState", stage.blockedBy
+      ? { phase: "disconnected", endpoint: SCENARIO_ENDPOINT, retryInMs: 8_000, cause: stage.blockedBy }
+      : { phase: "connected", endpoint: SCENARIO_ENDPOINT }));
   };
 
   return {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TaskAuthoringController, type TaskAuthoringContext } from "../src/renderer/kernel/taskAuthoring";
 import { JsonRpcClient } from "../src/renderer/rpc/jsonRpcClient";
+import { watchUnsaved } from "../src/renderer/session/unsavedEdits";
 import type { CommandRequest, TaskFields } from "../src/renderer/kernel/protocol";
 
 interface Request { id: number; method: string; params: Record<string, unknown> }
@@ -31,10 +32,11 @@ describe("task authoring", () => {
     expect(h.sent).toHaveLength(1);
   });
 
-  it("coalesces duplicate confirmation, keeps source fields, and saves new tasks without starting work", async () => {
+  it("coalesces duplicate confirmation, keeps source fields, and holds a new task whose state nobody chose", async () => {
     const h = harness();
-    const first = h.controller.save("/a", null, fields, 7);
-    const duplicate = h.controller.save("/a", null, fields, 7);
+    const { status: _chosen, ...unchosen } = fields;
+    const first = h.controller.save("/a", null, unchosen, 7);
+    const duplicate = h.controller.save("/a", null, unchosen, 7);
     expect(h.sent).toHaveLength(1);
     const request = h.sent[0]?.params as unknown as CommandRequest;
     expect(request.idempotency_key).toBeTruthy();
@@ -42,6 +44,10 @@ describe("task authoring", () => {
     h.answer(0, { processed: true, result: { type: "task_created", task_id: "original-task", planning_revision: 8 } });
     expect(await first).toEqual({ kind: "saved", taskId: "original-task", planningRevision: 8 });
     expect(await duplicate).toEqual(await first);
+    const chosen = h.controller.save("/a", null, fields, 8);
+    expect((h.sent[1]?.params as unknown as CommandRequest).command).toMatchObject({ type: "create_task", task: { status: "ready" } });
+    h.answer(1, { processed: true, result: { type: "task_created", task_id: "chosen-task", planning_revision: 9 } });
+    expect(await chosen).toMatchObject({ kind: "saved", taskId: "chosen-task" });
   });
 
   it("preserves untouched fields and uses the exact read revision for operator updates", async () => {
@@ -53,6 +59,39 @@ describe("task authoring", () => {
     h.answer(0, { processed: true, rejection: { reason: "planning_revision_stale", message: "planning changed", next: [] } });
     expect(await result).toEqual({ kind: "rejected", message: "planning changed" });
     expect(h.sent).toHaveLength(1);
+  });
+
+  it("sends a new request when the same content is saved again after a definite rejection", async () => {
+    const h = harness();
+    const save = () => h.controller.save("/a", null, fields, 7);
+    const first = save();
+    h.answer(0, { processed: true, rejection: { reason: "dependency_not_ready", message: "dependency is not ready", next: [] } });
+    expect((await first).kind).toBe("rejected");
+    const second = save();
+    const [before, after] = h.sent.map((request) => request.params as unknown as CommandRequest);
+    expect(after?.command).toEqual(before?.command);
+    expect(after?.idempotency_key).not.toBe(before?.idempotency_key);
+    h.answer(1, { processed: true, result: { type: "task_created", task_id: "created", planning_revision: 8 } });
+    expect(await second).toEqual({ kind: "saved", taskId: "created", planningRevision: 8 });
+    expect(await save()).toEqual(await second);
+    expect(h.sent).toHaveLength(2);
+  });
+
+  it("tells of a save until its result is known", async () => {
+    let told: readonly string[] = [];
+    const stop = watchUnsaved((texts) => { told = texts; });
+    const refused = harness(), lost = harness();
+    const first = refused.controller.save("/a", null, fields, 7);
+    expect(told).toEqual(["taskSave"]);
+    refused.answer(0, { processed: true, rejection: { reason: "dependency_not_ready", message: "dependency is not ready", next: [] } });
+    await first;
+    expect(told).toEqual([]);
+    const second = lost.controller.save("/a", null, fields, 7);
+    lost.answer(0, { processed: false });
+    expect((await second).kind).toBe("uncertain");
+    lost.controller.beginDraft("/a");
+    expect(told).toEqual(["taskSave"]);
+    stop();
   });
 
   it("recovers a lost create reply by the same key and its own durable operation without another mutation", async () => {
@@ -155,6 +194,35 @@ describe("task authoring", () => {
     h.answer(1, { type: "history", next_after: 10001, records: [] });
     expect((await recovery).kind).toBe("uncertain");
     expect(h.sent.filter((r) => r.method === "akra/kernel/command")).toHaveLength(1);
+  });
+
+  it("releases an unknown save only when the lost connection and the unchanged plan prove that nothing was saved", async () => {
+    const h = harness();
+    const recover = async (planningRevision: number) => {
+      const recovery = h.controller.recover("/a");
+      h.answer(h.sent.length - 1, { type: "history", next_after: 0, records: [] });
+      await settled(); await settled(); await settled();
+      if (h.sent.at(-1)?.params.query && (h.sent.at(-1)!.params.query as { type: string }).type === "list_tasks") {
+        h.answer(h.sent.length - 1, { type: "list_tasks", available: true, planning_revision: planningRevision, tasks: [] });
+      }
+      return recovery;
+    };
+    const commands = () => h.sent.filter((request) => request.method === "akra/kernel/command");
+    const save = h.controller.save("/a", null, fields, 7);
+    h.client.reset("lost reply");
+    expect((await save).kind).toBe("uncertain");
+    // 같은 연결이면 아직 처리 중일 수 있고, 계획이 바뀌었으면 이 저장이 바꿨을 수 있다.
+    expect((await recover(7)).kind).toBe("uncertain");
+    h.move({ epoch: 2 });
+    expect((await recover(8)).kind).toBe("uncertain");
+    expect((await h.controller.save("/a", null, { ...fields, title: "different" }, 8)).kind).toBe("uncertain");
+    expect(commands()).toHaveLength(1);
+    expect((await recover(7)).kind).toBe("rejected");
+    expect(commands()).toHaveLength(1);
+    const again = h.controller.save("/a", null, fields, 7);
+    expect(commands()).toHaveLength(2);
+    h.answer(h.sent.length - 1, { processed: true, result: { type: "task_created", task_id: "created", planning_revision: 8 } });
+    expect((await again).kind).toBe("saved");
   });
 
   it.each([

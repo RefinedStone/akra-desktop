@@ -17,7 +17,9 @@ use crate::adapter::outbound::app_server::thread_transcript::AppServerThreadTran
 use crate::adapter::outbound::app_server::{
     AppServerPlanningWorkerAdapter, CodexAppServerAdapter, SharedAppServer,
 };
+use crate::adapter::outbound::claude_cli::ClaudeCliWorkerAdapter;
 use crate::adapter::outbound::db::sqlite_planning_authority_adapter::PlanningLegacyNamespaceAdapter;
+use crate::adapter::outbound::db::sqlite_project_context_store::SqliteProjectContextStore;
 use crate::adapter::outbound::db::sqlite_work_context_store::SqliteWorkContextStore;
 use crate::adapter::outbound::db::{
     SqlitePlanningAuthorityAdapter, SqliteTelegramGlobalRunnerLeaseAdapter,
@@ -40,6 +42,9 @@ use crate::adapter::outbound::github::{
 };
 use crate::adapter::outbound::mcp_hub::{
     CodexMcpHubBackend, GatewayRoutedMcpHubBackend, NotionResourceVersionAdapter,
+};
+use crate::adapter::outbound::parallel_worker_engine::{
+    ParallelWorkerEngineAdapter, planning_thread_launcher,
 };
 use crate::adapter::outbound::telegram::CurlTelegramBotAdapter;
 use crate::application::port::inbound::admin_debug_port::{
@@ -65,16 +70,15 @@ use crate::application::port::inbound::review_center_query_port::ReviewCenterQue
 use crate::application::port::inbound::stored_command_port::StoredCommandPort;
 use crate::application::port::inbound::work_context_port::WorkContextPort;
 use crate::application::port::outbound::app_server_prompt_log_port::{
-    AppServerPromptLogMaintenanceMode, AppServerPromptLogMaintenancePort, AppServerPromptLogPort,
-    NoopAppServerPromptLogPort,
+    AppServerPromptLogPort, NoopAppServerPromptLogPort,
 };
 use crate::application::port::outbound::chats_port::ChatsPort;
 use crate::application::port::outbound::conversation_thread_turn_options_port::ConversationThreadTurnOptionsPort;
 use crate::application::port::outbound::dots_port::DotsPort;
+use crate::application::port::outbound::external_resource_version_port::ExternalResourceVersionPort;
 use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPort;
 use crate::application::port::outbound::github_automation_port::GithubAutomationPort;
 use crate::application::port::outbound::github_pr_validation_port::GithubPrValidationPort;
-use crate::application::port::outbound::github_review_poller_port::GithubReviewPollerPort;
 use crate::application::port::outbound::issue_automation_restart_registry_port::IssueAutomationRestartEntry;
 use crate::application::port::outbound::kernel_event_log_port::KernelEventLogPort;
 use crate::application::port::outbound::parallel_agent_profile_repository_port::ParallelAgentProfileRepositoryPort;
@@ -85,6 +89,7 @@ use crate::application::port::outbound::planning_work_order_repository_port::Pla
 use crate::application::port::outbound::planning_worker_port::PlanningWorkerPort;
 use crate::application::port::outbound::planning_workspace_port::PlanningWorkspacePort;
 use crate::application::port::outbound::pr_validation_rollout_evidence_store_port::PrValidationRolloutEvidenceStorePort;
+use crate::application::port::outbound::project_context_store_port::ProjectContextStorePort;
 use crate::application::port::outbound::repository_state_port::RepositoryStatePort;
 use crate::application::port::outbound::review_center_repository_port::ReviewCenterRepositoryPort;
 use crate::application::port::outbound::telegram_bot_port::TelegramBotPort;
@@ -94,7 +99,6 @@ use crate::application::service::admin_debug_harness::AdminDebugHarnessService;
 use crate::application::service::app_server_prompt_log_query::AppServerPromptLogQueryService;
 use crate::application::service::conversation_service::ConversationService;
 use crate::application::service::git_graph::GitGraphService;
-use crate::application::service::github_review_poller_service::GithubReviewPollerService;
 use crate::application::service::mcp_hub::McpHubService;
 use crate::application::service::parallel_agent_profile::ParallelAgentProfileService;
 use crate::application::service::parallel_mode::admin::ParallelModeAdminService;
@@ -111,12 +115,11 @@ use crate::application::service::pr_validation_query::PrValidationQueryService;
 use crate::application::service::pr_validation_rollout_evidence_query::PrValidationRolloutEvidenceQueryService;
 use crate::application::service::review_center::ReviewCenterReadService;
 use crate::application::service::session_service::SessionService;
-use crate::application::service::startup_service::StartupService;
 use crate::application::service::stored_command::StoredCommandService;
 use crate::application::service::task_verification::TaskVerificationHandle;
 use crate::application::service::work_context::WorkContextService;
-use crate::composition::native_client_runtime::NativeClientRuntime;
 use crate::domain::github_review::GithubPullRequestTarget;
+use crate::kernel::native_client_runtime::NativeClientRuntime;
 
 mod delivery_evidence;
 pub(crate) use delivery_evidence::task_delivery_evidence_for_workspace;
@@ -187,7 +190,6 @@ struct ProductionSharedPorts {
     planning_worker_port: Arc<dyn PlanningWorkerPort>,
     parallel_agent_worker_port: Arc<dyn ParallelAgentWorkerPort>,
     parallel_agent_profile_repository_port: Arc<dyn ParallelAgentProfileRepositoryPort>,
-    app_server_prompt_log_maintenance_port: Arc<dyn AppServerPromptLogMaintenancePort>,
     app_server_prompt_log_port: Arc<dyn AppServerPromptLogPort>,
     conversation_thread_turn_options_port: Arc<dyn ConversationThreadTurnOptionsPort>,
     telegram_update_ledger_port: Arc<dyn TelegramUpdateLedgerPort>,
@@ -472,6 +474,11 @@ pub(crate) fn build_telegram_application(workspace_dir: String) -> ProductionTel
 /// Gateway 가 쓰는 upstream app-server 와 저장소 커널 목록이다. 커널은 같은 upstream 에 붙는다 (K3-5).
 pub(crate) struct GatewayBackend {
     pub(crate) host_recovered: bool,
+    /// 목표를 실행하는 host 의 id 와 그 목표 호스트이다 (#3927).
+    pub(crate) goals: Option<(
+        String,
+        Arc<dyn crate::application::port::inbound::goal_host_port::GoalHostPort>,
+    )>,
     pub(crate) upstream: Arc<dyn GatewayUpstreamPort>,
     /// `local` 외의 호스트이다. 지금은 `AKRA_DOTS_CLOUD` 이 켜졌을 때의 `cloud`(dots) 하나이다 (D-19).
     pub(crate) other_hosts: Vec<(String, Arc<dyn GatewayUpstreamPort>)>,
@@ -488,6 +495,8 @@ pub(crate) struct GatewayBackend {
     /// Gateway 가 넘기는 턴의 기록이다. git 작업 엔진이 읽는다 (#2850).
     pub(crate) turn_activity:
         Arc<dyn crate::application::port::inbound::turn_activity_port::TurnActivityPort>,
+    /// 프로젝트의 맥락이다 (plan 65-D1). 늘 있고, 켜기 전에는 아무것도 적지 않는다.
+    pub(crate) project_context: Arc<super::project_context::ProjectContext>,
     pub(crate) conversation_workspaces:
         Arc<dyn crate::application::port::inbound::conversation_workspace_port::ConversationWorkspacePort>,
     /// 이슈 인계의 공유본이다 (#2428).
@@ -495,16 +504,34 @@ pub(crate) struct GatewayBackend {
         Arc<dyn crate::application::port::inbound::issue_handoff_port::IssueHandoffPort>,
     /// dot 목록이다. dots 클라우드가 켜졌을 때만 있다 (D-19).
     pub(crate) dots: Option<Arc<dyn DotsPort>>,
+    /// dot 에게 던지기이다 (plan 65). dots 와 같은 조건으로 켜진다.
+    pub(crate) akra_work:
+        Option<Arc<dyn crate::application::port::inbound::akra_work_host_port::AkraWorkHostPort>>,
     /// ChatGPT 개인 대화 조회이다. dots 와 같은 조건으로 켜진다 (D-19, plan 25).
     pub(crate) chats: Option<Arc<dyn ChatsPort>>,
     /// 이슈 초안, 미리보기, 게시이다 (#2426).
     pub(crate) issue_drafts:
         Arc<dyn crate::application::port::inbound::issue_draft_port::IssueDraftPort>,
-    pub(crate) delegations: Arc<crate::adapter::inbound::gateway::Delegations>,
+    pub(crate) delegations: crate::adapter::inbound::gateway::DelegationRoute,
+    pub(crate) engine_settings: Arc<dyn crate::application::port::inbound::akra_work_host_port::EngineSettingsHostPort>,
+}
+
+/// 위임 호스트는 작업을 진행하고, Gateway 는 요청과 Desktop 연결만 맡는다 (#3930).
+pub(crate) fn build_delegations(
+    dots: Option<Arc<dyn DotsPort>>,
+) -> crate::adapter::inbound::gateway::DelegationRoute {
+    delegation_route_of(Arc::new(build_delegation_desktop(dots)))
+}
+
+pub(crate) fn delegation_route_of(
+    desktop: Arc<crate::adapter::inbound::gateway::Delegations>,
+) -> crate::adapter::inbound::gateway::DelegationRoute {
+    let host = build_delegation_host(&desktop);
+    crate::adapter::inbound::gateway::DelegationRoute { desktop, host }
 }
 
 /// `dots` 가 있으면 `dot_room` 위임 백엔드를 붙인다 (plan 43). 켜고 끄는 것은 위임 정책이 정한다.
-pub(crate) fn build_delegations(
+pub(crate) fn build_delegation_desktop(
     dots: Option<Arc<dyn DotsPort>>,
 ) -> crate::adapter::inbound::gateway::Delegations {
     use crate::adapter::outbound::app_server::codex_thread::{
@@ -512,15 +539,7 @@ pub(crate) fn build_delegations(
     };
     use crate::adapter::outbound::app_server::dot_room::DotRoomBackend;
     use crate::application::port::outbound::agent_backend_port::AgentBackendPort;
-    use crate::application::port::outbound::agent_backend_port::TextDispatchProfile;
-    use crate::application::service::delegation::{DelegationCoordinator, InteractiveBackends};
-    use crate::application::service::issue_review::{
-        ISSUE_DRAFT_REVIEW_SKILL_TEXT, IssueReviewOutcome, parse_model_reply,
-    };
 
-    let coordinator = Arc::new(DelegationCoordinator::new(|| {
-        chrono::Utc::now().timestamp_millis()
-    }));
     let dot = dots.map(|dots| {
         Arc::new(DotRoomBackend::new(
             dots,
@@ -531,21 +550,6 @@ pub(crate) fn build_delegations(
         )) as Arc<dyn AgentBackendPort>
     });
     crate::adapter::inbound::gateway::Delegations::new(
-        Arc::new(move |tick| {
-            let coordinator = coordinator.clone();
-            Box::pin(async move {
-                let backends = InteractiveBackends {
-                    chat: tick.chat,
-                    codex: tick.codex,
-                    dot: tick.dot,
-                    workspace: tick.workspace,
-                    issue_review_profile: tick.issue_review_profile,
-                };
-                coordinator
-                    .reconcile(tick.store, tick.job, backends, tick.account)
-                    .await
-            })
-        }),
         Arc::new(CodexThreadDriver::default()),
         dot,
         Arc::new(|| {
@@ -559,13 +563,31 @@ pub(crate) fn build_delegations(
                 chat_account_id(&chats_auth_path().ok()?)
             }
         }),
-        TextDispatchProfile {
+    )
+}
+
+/// 호스트는 상태 조회와 같은 백엔드와 계정을 쓴다.
+pub(crate) fn build_delegation_host(
+    desktop: &Arc<crate::adapter::inbound::gateway::Delegations>,
+) -> Arc<crate::application::service::delegation_host::DelegationHost> {
+    use crate::application::port::outbound::agent_backend_port::TextDispatchProfile;
+    use crate::application::service::delegation_host::{DelegationHost, DelegationHostBackends};
+    use crate::application::service::issue_review::{
+        ISSUE_DRAFT_REVIEW_SKILL_TEXT, IssueReviewOutcome, parse_model_reply,
+    };
+
+    DelegationHost::new(DelegationHostBackends {
+        chat: desktop.clone(),
+        codex: desktop.codex.clone(),
+        dot: desktop.dot.clone(),
+        read_account: desktop.read_account.clone(),
+        issue_review_profile: TextDispatchProfile {
             developer_instructions: ISSUE_DRAFT_REVIEW_SKILL_TEXT,
             accepts_reply: |reply| {
                 !matches!(parse_model_reply(reply), IssueReviewOutcome::Failed { .. })
             },
         },
-    )
+    })
 }
 
 /// Read or explicitly update the Gateway-owned context ledger. Never fall back to a second ledger owner.
@@ -577,9 +599,9 @@ pub(crate) fn work_context_cli_request(
 }
 
 pub(crate) fn goal_cli_request(
-    request: crate::adapter::goal_protocol::Request,
+    request: crate::application::port::goal_protocol::Request,
 ) -> Result<serde_json::Value> {
-    use crate::adapter::goal_protocol::Request;
+    use crate::application::port::goal_protocol::Request;
     prepare_cli_gateway(matches!(
         request,
         Request::Control(_) | Request::CreateThread(_)
@@ -592,9 +614,23 @@ pub(crate) fn web_conversation_cli_request(
     params: serde_json::Value,
     timeout: std::time::Duration,
 ) -> Result<serde_json::Value> {
-    use crate::adapter::web_conversation_protocol::{INTERRUPT, REQUEST_APPROVAL, SUBMIT};
+    use crate::application::port::web_conversation_protocol::{
+        INTERRUPT, REQUEST_APPROVAL, SUBMIT,
+    };
     prepare_cli_gateway(matches!(method, SUBMIT | INTERRUPT | REQUEST_APPROVAL))?;
     crate::adapter::outbound::gateway_kernel_client::request_local_web(method, params, timeout)
+}
+
+/// 던지기는 Gateway 를 켠다. 기록 읽기는 켜져 있는 Gateway 에만 묻는다.
+pub(crate) fn dots_cli_request(
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value> {
+    use crate::application::port::inbound::akra_work_host_port::{
+        DOTS_LOOK_METHOD, DOTS_THROW_METHOD,
+    };
+    prepare_cli_gateway(matches!(method, DOTS_THROW_METHOD | DOTS_LOOK_METHOD))?;
+    crate::adapter::outbound::gateway_kernel_client::request_dots(method, params)
 }
 
 pub(crate) fn build_gateway_backend(
@@ -618,19 +654,24 @@ pub(crate) fn build_gateway_backend(
             .with_write_approvals(write_approvals),
     );
     let upstream: Arc<dyn GatewayUpstreamPort> = Arc::new(upstream);
+    let versions: Vec<Arc<dyn ExternalResourceVersionPort>> = vec![
+        Arc::new(GithubResourceVersionAdapter::new(
+            crate::configuration::akra_home_dir()?,
+        )),
+        providers.work.clone(),
+        Arc::new(
+            crate::application::service::provider_work::LinearResourceVersionProvider(
+                providers.work.clone(),
+            ),
+        ),
+        Arc::new(NotionResourceVersionAdapter::new(hub)),
+    ];
     let work_context: Arc<dyn WorkContextPort> = Arc::new(
         WorkContextService::new(
             Arc::new(AppServerThreadTranscript::new(upstream.clone())),
             Arc::new(SqliteWorkContextStore::from_environment()?),
         )
-        .with_version_providers(vec![
-            Arc::new(GithubResourceVersionAdapter::new(
-                crate::configuration::akra_home_dir()?,
-            )),
-            providers.work.clone(),
-            Arc::new(crate::application::service::provider_work::LinearResourceVersionProvider(providers.work.clone())),
-            Arc::new(NotionResourceVersionAdapter::new(hub)),
-        ])
+        .with_version_providers(versions.clone())
         .with_repository_identity(Arc::new(
             crate::adapter::outbound::db::planning_repository_identity::PlanningRepositoryIdentityAdapter,
         ))
@@ -656,21 +697,62 @@ pub(crate) fn build_gateway_backend(
             crate::composition::pr_creation_offer::ObservedCommandRecorder::new(kernels.clone()),
         )),
     );
+    let claude = crate::composition::claude_host::build_host();
+    let project_context = super::project_context::build(
+        upstream.clone(),
+        claude.as_ref().map(|claude| claude.talks.clone()),
+        turn_activity.clone(),
+        work_context.clone(),
+        versions,
+    )?;
     let dots = build_dots()?;
-    let delegations = Arc::new(build_delegations(dots.clone()));
+    let delegations = build_delegations(dots.clone());
+    // 던지기는 보내기 직전에 같은 설정을 읽는다: 설정에서 dot 을 끄면 다음 말부터 가지 않는다.
+    let home = crate::configuration::akra_home_dir()?;
+    let engine_settings_store = Arc::new(
+        crate::adapter::outbound::db::engine_settings::SqliteEngineSettingsStore::new(
+            super::akra_work::work_directory(&home),
+        ),
+    );
+    let akra_work = super::akra_work::build_host(
+        &home,
+        dots.clone(),
+        engine_settings_store.clone(),
+        project_context.clone(),
+    )?;
+    let listening = akra_work.clone();
+    let engine_settings = Arc::new(crate::application::service::engine_settings::EngineSettingsService::new(
+        engine_settings_store,
+        Arc::new(crate::adapter::outbound::app_server::thread_transcript::AppServerEngineModelCatalog::new(upstream.clone())),
+        dots.clone(),
+    ).on_change(Box::new(move || {
+        if let Some(work) = listening.clone() {
+            work.engines_changed();
+        }
+    })));
     let chats = build_chats()?;
-    let (chatgpt, host_recovered) =
-        crate::composition::chatgpt_shim::build_host(delegations.clone(), chats.clone());
+    let chatgpt =
+        crate::composition::chatgpt_shim::build_host(delegations.desktop.clone(), chats.clone());
     let mut other_hosts = build_other_hosts()?;
-    if let Some(host) = chatgpt.as_ref() {
+    other_hosts.extend(claude.map(|claude| claude.host));
+    if let Some(host) = chatgpt.host.as_ref() {
         other_hosts.push((
             crate::composition::chatgpt_shim::CHATGPT_SHIM_HOST_ID.into(),
             host.clone(),
         ));
     }
-    let web_conversation = chatgpt.map(crate::composition::chatgpt_shim::web_conversation);
+    let goals = chatgpt.goals.map(|goals| {
+        (
+            crate::composition::chatgpt_shim::CHATGPT_SHIM_HOST_ID.into(),
+            goals,
+        )
+    });
+    let web_conversation = chatgpt
+        .host
+        .map(crate::composition::chatgpt_shim::web_conversation);
     Ok(GatewayBackend {
-        host_recovered,
+        host_recovered: chatgpt.recovered,
+        goals,
         upstream,
         other_hosts,
         web_conversation,
@@ -680,7 +762,8 @@ pub(crate) fn build_gateway_backend(
         providers: providers.clone(),
         git_graph: build_git_graph(),
         git_operations: build_git_operations(turn_activity.clone(), git_runtime_dir),
-        turn_activity,
+        turn_activity: project_context.observe_turns(turn_activity),
+        project_context,
         conversation_workspaces: crate::composition::conversation_workspace::build(),
         issue_handoff: Arc::new(
             crate::application::service::issue_handoff::IssueHandoffService::new(
@@ -699,9 +782,11 @@ pub(crate) fn build_gateway_backend(
             }).with_creation_journal(build_issue_creation_journal()),
         ),
         dots,
+        akra_work,
         chats,
         issue_drafts: build_issue_drafts(providers.clone())?,
         delegations,
+        engine_settings,
     })
 }
 
@@ -872,6 +957,10 @@ fn build_other_hosts() -> Result<Vec<(String, Arc<dyn GatewayUpstreamPort>)>> {
 fn build_dots() -> Result<Option<Arc<dyn DotsPort>>> {
     if !dots_cloud_enabled() {
         return Ok(None);
+    }
+    #[cfg(test)]
+    if let Some(dots) = super::akra_work::fixture_dots() {
+        return Ok(Some(dots));
     }
     let dots: Arc<dyn DotsPort> = Arc::new(CloudDotsRestAdapter::new(codex_auth_path()?));
     Ok(Some(dots))
@@ -1097,43 +1186,32 @@ pub(crate) fn issue_automation_restart_target(
     }))
 }
 
-mod gateway_startup;
-pub(crate) use gateway_startup::{prepare_cli_gateway, start_local_gateway, stop_local_gateway};
-pub(crate) mod gateway_threads;
-
-/// 잠금 파일 오류(경합이 아닌 오류)는 이전 개입의 planning fence를 복구한 경우에만 우회한다.
-/// 복구 실패는 runtime 시작을 막고, 복구 성공 시 경고를 남긴 뒤 잠금 없이 시작한다.
-#[cfg(test)]
-fn acquire_native_tui_kernel_lock_for_workspace(
+/// Git 밖의 폴더에 있었던 커널의 자리이다. 붙은 커널은 언제나 runtime 폴더를 남기므로, 그 폴더가 없으면 커널이 있었던 적이 없다.
+/// 아무것도 만들지 않는다.
+pub(crate) fn existing_folder_kernel_target(
     workspace_dir: &str,
-) -> Result<Option<RepositoryKernelLock>> {
-    match acquire_repository_kernel_lock(workspace_dir) {
-        Ok(lock) => {
-            recover_pending_issue_interventions(workspace_dir)?;
-            Ok(Some(lock))
-        }
-        Err(error) if error.downcast_ref::<RepositoryKernelLockHeld>().is_some() => Err(error),
-        // A blocked workspace move must stop startup; the lockless fallback would read a half-moved layout.
-        Err(error)
-            if error
-                .downcast_ref::<crate::adapter::outbound::filesystem::WorkspaceLayoutMigrationError>()
-                .is_some() =>
-        {
-            Err(error)
-        }
-        Err(error) => {
-            // 잠금 없이 시작하는 기존 fallback도 durable 제어 fence를 건너뛰지는 않는다.
-            recover_pending_issue_interventions(workspace_dir)?;
-            tracing::warn!(
-                error = %format!("{error:#}"),
-                "kernel lock unavailable; the TUI starts without it"
-            );
-            Ok(None)
-        }
-    }
+) -> Result<Option<IssueAutomationRestartEntry>> {
+    let Some(location) =
+        SqlitePlanningAuthorityAdapter::resolve_authority_location_for_read(workspace_dir)?
+    else {
+        return Ok(None);
+    };
+    let existed = Path::new(&location.runtime_dir)
+        .try_exists()
+        .context("failed to inspect the runtime directory of the folder")?;
+    Ok(existed.then_some(IssueAutomationRestartEntry {
+        repository_key: location.repository_identity,
+        workspace_root: location.canonical_repo_root,
+    }))
 }
 
-/// 잠금 획득 또는 잠금 파일 오류 fallback에서 runtime을 만들기 전에 호출한다.
+mod gateway_startup;
+pub(crate) use gateway_startup::{
+    GatewayStartupFailure, prepare_cli_gateway, start_local_gateway, stop_local_gateway,
+};
+pub(crate) mod gateway_threads;
+
+/// 저장소 잠금을 얻은 뒤, runtime을 만들기 전에 호출한다.
 /// 수집 Off에서도 이전 제어 intent의 planning fence가 실행보다 먼저 적용되어야 한다.
 /// 조립/복구는 새 worker나 모델 턴을 시작하지 않는다.
 pub(crate) fn recover_pending_issue_interventions(workspace_dir: &str) -> Result<()> {
@@ -1177,29 +1255,6 @@ fn recover_issue_interventions_in_primary_checkout(workspace_dir: &str) -> Resul
         Arc::new(crate::application::port::outbound::issue_work_steering_port::UnavailableIssueWorkSteering),
     ).recover_before_runtime()?;
     Ok(workspace)
-}
-
-/// Only the OS owner of this exact repository may restore an open admission graph.
-#[cfg(test)]
-pub(in crate::composition) fn restore_native_tui_issue_bindings(
-    kernel_lock: Option<&RepositoryKernelLock>,
-    target: &RepositoryKernelTarget,
-    pause: &crate::application::service::issue_binding_pause::IssueBindingPauseService,
-    admission: &crate::application::service::issue_binding_admission::IssueBindingAdmission,
-) -> bool {
-    if kernel_lock.is_none_or(|lock| lock.repository_key() != target.repository_key.as_str()) {
-        admission.close_all();
-        tracing::warn!("TUI does not own this repository kernel; issue automation remains closed");
-        return false;
-    }
-    if pause.recover_before_runtime().is_err() {
-        admission.close_all();
-        tracing::warn!(
-            "TUI issue binding recovery is unavailable; issue automation remains closed"
-        );
-        return false;
-    }
-    true
 }
 
 /// 커널의 판단 사건 기록이다 (plan 19 Q3-1). planning SQLite 의 `kernel_events` 표이다.
@@ -1281,6 +1336,7 @@ fn stored_command_port_with_verification(
             store,
         ))
         .with_task_evidence(super::task_evidence::build(workspace_dir))
+        .with_handed_work(super::handed_work::build())
         .with_parallel_agent_profiles(ParallelAgentProfileService::new(Arc::new(
             FilesystemParallelAgentProfileRepositoryAdapter::new(),
         )))
@@ -1379,9 +1435,15 @@ pub(crate) fn build_headless_kernel_runtime(
         .expect("one binding pause owner per runtime");
     // A failed private-owner initialization leaves verification unavailable. It cannot
     // turn this ordinary runtime into a command-only execution/recovery path.
-    let verification = runtime.attach_owned_task_verification(&verification_handle, |wake| {
-        super::task_verification::build(workspace_dir, wake, admission, issues.automation_store())
-    });
+    let verification =
+        super::task_verification::attach_owned(&mut runtime, &verification_handle, |wake| {
+            super::task_verification::build(
+                workspace_dir,
+                wake,
+                admission,
+                issues.automation_store(),
+            )
+        });
     // 실행 중인 app-server의 제어 권한은 조립 안에서 저장 명령에 주입한다.
     // 클라이언트 facade에는 별도 제어 접근자를 남기지 않는다.
     let pr_creation_offers = super::pr_creation_offer::build(workspace_dir);
@@ -1398,18 +1460,20 @@ pub(crate) fn build_headless_kernel_runtime(
     if let Some(offers) = pr_creation_offers {
         runtime.attach_pr_creation_offers(offers);
     }
-    runtime.attach_task_evidence(super::task_evidence::build(workspace_dir));
+    runtime.attach_feature(Box::new(
+        crate::kernel::task_evidence_outbox::TaskEvidenceFeature::new(super::task_evidence::build(
+            workspace_dir,
+        )),
+    ));
     runtime
 }
 
 // These are the services shared by headless Gateway and the legacy TUI test
 // fixture. Building this graph must never construct a terminal or clipboard adapter.
 struct NativeApplicationAssembly {
-    startup: StartupService,
     session: SessionService,
     conversation: ConversationService,
     parallel: ParallelModeControlPlaneComposition,
-    turn_options: Arc<dyn ConversationThreadTurnOptionsPort>,
     issue_work_steering: Arc<
         dyn crate::application::port::outbound::issue_work_steering_port::IssueWorkSteeringPort,
     >,
@@ -1424,13 +1488,8 @@ impl NativeApplicationAssembly {
             dyn crate::application::port::outbound::issue_work_steering_port::IssueWorkSteeringPort,
         >,
     ) {
-        let runtime = NativeClientRuntime::from_services(
-            self.startup,
-            self.session,
-            self.conversation,
-            self.parallel,
-            self.turn_options,
-        );
+        let runtime =
+            NativeClientRuntime::from_services(self.session, self.conversation, self.parallel);
         (runtime, self.issue_work_steering)
     }
 }
@@ -1444,6 +1503,7 @@ fn build_native_application_for_workspace(
 ) -> NativeApplicationAssembly {
     let workspace_dir = workspace_dir.to_string();
     let capture_enabled = app_server_prompt_logging_enabled();
+    maintain_prompt_logs_best_effort(&workspace_dir, capture_enabled);
     let ports = build_shared_ports_with_app_server(capture_enabled, app_server);
     let steering_authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
     let issue_work_steering = Arc::new(
@@ -1453,12 +1513,6 @@ fn build_native_application_for_workspace(
             ports.app_server_adapter.clone(),
         ),
     );
-    let maintenance_mode = kernel_prompt_log_maintenance_mode(capture_enabled);
-    let startup_service = StartupService::new(ports.app_server_adapter.clone())
-        .with_prompt_log_maintenance(
-            ports.app_server_prompt_log_maintenance_port.clone(),
-            maintenance_mode,
-        );
     let session_service = SessionService::new(ports.app_server_adapter.clone());
     let review_center_read_service = ReviewCenterReadService::new(
         workspace_dir.clone(),
@@ -1491,20 +1545,10 @@ fn build_native_application_for_workspace(
         parallel_mode_service,
     );
     NativeApplicationAssembly {
-        startup: startup_service,
         session: session_service,
         conversation: conversation_service,
         parallel: parallel_mode_control_plane,
-        turn_options: ports.conversation_thread_turn_options_port,
         issue_work_steering,
-    }
-}
-
-fn kernel_prompt_log_maintenance_mode(capture_enabled: bool) -> AppServerPromptLogMaintenanceMode {
-    if capture_enabled {
-        AppServerPromptLogMaintenanceMode::PurgeExpired
-    } else {
-        AppServerPromptLogMaintenanceMode::ClearAll
     }
 }
 
@@ -1523,28 +1567,6 @@ fn maintain_prompt_logs_best_effort(workspace_dir: &str, capture_enabled: bool) 
             "app-server prompt-log privacy cleanup failed"
         );
     }
-}
-
-pub(crate) fn build_github_review_poller_service(
-    repo_root: &Path,
-) -> Result<GithubReviewPollerService> {
-    let adapter = GithubReviewPollerAdapter::from_local_github_credentials(repo_root)?;
-    Ok(compose_pr_review_poller(repo_root, adapter))
-}
-
-pub(crate) fn discover_github_review_poller_service_for_current_branch(
-    repo_root: &Path,
-    base_branch: &str,
-) -> Result<Option<(GithubPullRequestTarget, GithubReviewPollerService)>> {
-    let adapter = match GithubReviewPollerAdapter::from_local_github_credentials(repo_root) {
-        Ok(adapter) => adapter,
-        Err(_) => return Ok(None),
-    };
-    let Some(target) = adapter.find_open_pull_request_for_current_branch(repo_root, base_branch)?
-    else {
-        return Ok(None);
-    };
-    Ok(Some((target, compose_pr_review_poller(repo_root, adapter))))
 }
 
 pub(crate) fn pr_review_settings(repo_root: &Path) -> Result<PrReviewSettings> {
@@ -1585,9 +1607,9 @@ impl PrReviewSettings {
 pub(crate) fn query_pr_review(
     workspace: &str,
     number: Option<u64>,
-) -> Result<crate::adapter::inbound::kernel_protocol::KernelQueryAnswer> {
-    use crate::adapter::inbound::kernel_protocol::KernelQueryAnswer;
+) -> Result<crate::kernel_protocol::KernelQueryAnswer> {
     use crate::application::port::outbound::pr_review_port::PrReviewJournalPort;
+    use crate::kernel_protocol::KernelQueryAnswer;
     let PrReviewSettings {
         repository,
         journal,
@@ -1608,19 +1630,6 @@ pub(crate) fn query_pr_review(
             }
         }
     })
-}
-
-fn compose_pr_review_poller(
-    repo_root: &Path,
-    adapter: GithubReviewPollerAdapter,
-) -> GithubReviewPollerService {
-    let adapter = Arc::new(adapter);
-    let port: Arc<dyn GithubReviewPollerPort> = adapter.clone();
-    let service = GithubReviewPollerService::new(port);
-    match compose_pr_review(repo_root, adapter) {
-        Some(review) => service.with_pr_review(review),
-        None => service,
-    }
 }
 
 fn compose_pr_review(
@@ -1706,8 +1715,6 @@ fn build_shared_ports_with_app_server(
         planning_authority_adapter.clone(),
         prompt_logging_enabled,
     );
-    let app_server_prompt_log_maintenance_port: Arc<dyn AppServerPromptLogMaintenancePort> =
-        planning_authority_adapter.clone();
     let conversation_thread_turn_options_port: Arc<dyn ConversationThreadTurnOptionsPort> =
         planning_authority_adapter.clone();
     let app_server_adapter = app_server_adapter(
@@ -1733,9 +1740,16 @@ fn build_shared_ports_with_app_server(
             planning_authority_adapter.clone(),
         ));
     let planning_worker_port: Arc<dyn PlanningWorkerPort> = Arc::new(
-        AppServerPlanningWorkerAdapter::new(app_server_adapter.clone()),
+        AppServerPlanningWorkerAdapter::new(planning_thread_launcher(&app_server_adapter)),
     );
-    let parallel_agent_worker_port: Arc<dyn ParallelAgentWorkerPort> = app_server_adapter.clone();
+    let parallel_agent_worker_port: Arc<dyn ParallelAgentWorkerPort> =
+        Arc::new(ParallelWorkerEngineAdapter::new(
+            app_server_adapter.clone(),
+            Arc::new(ClaudeCliWorkerAdapter::new(
+                app_server_adapter.worker_execution_policy(),
+                app_server_adapter.worker_stop_signal(),
+            )),
+        ));
     let parallel_agent_profile_repository_port: Arc<dyn ParallelAgentProfileRepositoryPort> =
         Arc::new(FilesystemParallelAgentProfileRepositoryAdapter::new());
     ProductionSharedPorts {
@@ -1748,7 +1762,6 @@ fn build_shared_ports_with_app_server(
         planning_worker_port,
         parallel_agent_worker_port,
         parallel_agent_profile_repository_port,
-        app_server_prompt_log_maintenance_port,
         app_server_prompt_log_port,
         conversation_thread_turn_options_port,
         telegram_update_ledger_port,
@@ -1803,7 +1816,11 @@ fn parallel_mode_service_from_parts(
 ) -> ParallelModeService {
     let delivery_evidence =
         task_delivery_evidence_for_workspace(workspace_dir, planning_authority_port.as_ref());
-    ParallelModeService::new(
+    // 맡긴 일이 시작할 때 Gateway 와 같은 장부에서 잠금만 읽는다.
+    let project_locks = crate::configuration::akra_home_dir().ok().map(|home| {
+        Arc::new(SqliteProjectContextStore::new(&home)) as Arc<dyn ProjectContextStorePort>
+    });
+    let service = ParallelModeService::new(
         planning_authority_port,
         github_automation_port(),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1815,6 +1832,15 @@ fn parallel_mode_service_from_parts(
     )
     .with_delivery_evidence(delivery_evidence)
     .with_parallel_agent_profile_service(parallel_agent_profile_service)
+    .with_project_context(project_locks);
+    match crate::configuration::akra_home_dir() {
+        Ok(home) => service.with_engine_settings(Arc::new(
+            crate::adapter::outbound::db::engine_settings::SqliteEngineSettingsStore::new(
+                super::akra_work::work_directory(&home),
+            ),
+        )),
+        Err(_) => service,
+    }
 }
 
 fn parallel_mode_control_plane_from_service(
@@ -1949,6 +1975,7 @@ mod tests {
 
     impl TempWorkspace {
         fn new(prefix: &str) -> Self {
+            crate::test_utils::install_test_runtime_roots();
             let unique_suffix = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .expect("system clock should be after unix epoch")
@@ -2512,15 +2539,33 @@ mod tests {
     }
 
     #[test]
-    fn kernel_prompt_log_maintenance_mode_preserves_capture_policy() {
-        assert_eq!(
-            kernel_prompt_log_maintenance_mode(true),
-            AppServerPromptLogMaintenanceMode::PurgeExpired
+    fn a_starting_kernel_clears_stored_prompts_when_capture_is_disabled() {
+        let workspace = TempWorkspace::new("prompt-log-disabled-kernel-start");
+        initialize_git_workspace(&workspace);
+        let workspace_dir = workspace.path().display().to_string();
+        let _lock = acquire_repository_kernel_lock(&workspace_dir).expect("fixture kernel lock");
+        SqlitePlanningAuthorityAdapter::append_app_server_prompt_interaction_record(
+            &workspace_dir,
+            sample_prompt_record(&workspace_dir),
+        )
+        .expect("prompt log fixture should append");
+        let admission = Arc::new(
+            crate::application::service::issue_binding_admission::IssueBindingAdmission::new(),
         );
-        assert_eq!(
-            kernel_prompt_log_maintenance_mode(false),
-            AppServerPromptLogMaintenanceMode::ClearAll
+        let issues = crate::composition::issue_collection::build_for_kernel_test_with_admission(
+            &workspace_dir,
+            admission.clone(),
         );
+
+        let _runtime = build_headless_kernel_runtime(&workspace_dir, None, issues, admission, None);
+
+        let snapshot =
+            SqlitePlanningAuthorityAdapter::load_recent_app_server_prompt_interaction_records(
+                &workspace_dir,
+                10,
+            )
+            .expect("prompt records should remain readable");
+        assert!(snapshot.records.is_empty());
     }
 
     fn pending_issue_hold_for_startup(
@@ -2660,7 +2705,7 @@ mod tests {
     }
 
     #[test]
-    fn tui_startup_from_linked_worktree_recovers_the_primary_checkout_pending_hold() {
+    fn startup_from_a_linked_worktree_recovers_the_primary_checkout_pending_hold() {
         let workspace = TempWorkspace::new("tui-issue-recovery-primary");
         initialize_git_workspace(&workspace);
         let linked = TempWorkspace::new("tui-issue-recovery-linked");
@@ -2694,116 +2739,53 @@ mod tests {
             canonical
         );
 
-        // This is the production lock/recovery entry. No runtime or app-server is constructed.
-        let lock = acquire_native_tui_kernel_lock_for_workspace(linked_dir)
-            .expect("linked-worktree startup recovers its repository's control intents")
-            .expect("the fixture kernel lock is free");
+        // No runtime or app-server is constructed.
+        recover_pending_issue_interventions(linked_dir)
+            .expect("linked-worktree startup recovers its repository's control intents");
         assert_startup_hold_recovered(&canonical, &store, &request);
-        drop(lock);
     }
 
     #[test]
-    fn tui_startup_lock_file_failure_requires_pending_hold_recovery_to_succeed() {
-        for broken_planning_control in [false, true] {
-            let workspace = TempWorkspace::new("tui-issue-recovery-lock-error");
-            initialize_git_workspace(&workspace);
-            let (canonical, store, request) = pending_issue_hold_for_startup(&workspace);
-            let location =
-                SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(&canonical)
-                    .unwrap();
-            let lock_path = Path::new(&location.runtime_dir).join("kernel.lock");
-            std::fs::create_dir(&lock_path).expect("a directory must block opening kernel.lock");
-            if broken_planning_control {
-                let connection =
-                    rusqlite::Connection::open(&location.authority_store_path).unwrap();
-                connection.execute(
-                    "INSERT INTO planning_work_order_controls (work_order_id, control_json) VALUES (?1, ?2)",
-                    rusqlite::params![issue_work_order_id(&request.issue), "invalid-control-json"],
-                ).unwrap();
-            }
-            let lock_error = acquire_repository_kernel_lock(&canonical)
-                .expect_err("the fixture must take the non-contention lock error path");
-            assert!(
-                lock_error
-                    .downcast_ref::<RepositoryKernelLockHeld>()
-                    .is_none()
-            );
-            assert!(format!("{lock_error:#}").contains("kernel.lock"));
-
-            let result = acquire_native_tui_kernel_lock_for_workspace(&canonical);
-            if broken_planning_control {
-                let error = result.expect_err("a failed planning fence must block runtime startup");
-                assert!(
-                    format!("{error:#}").contains("invalid work control record"),
-                    "{error:#}"
-                );
-                assert!(
-                    store
-                        .get_issue_intervention(&canonical, &request.command_id)
-                        .unwrap()
-                        .unwrap()
-                        .receipt
-                        .is_none()
-                );
-                assert_eq!(
-                    store.pending_issue_interventions(&canonical).unwrap().len(),
-                    1
-                );
-                assert!(
-                    !store
-                        .get_issue(&canonical, &request.issue)
-                        .unwrap()
-                        .unwrap()
-                        .flags()
-                        .held
-                );
-            } else {
-                assert!(
-                    result
-                        .expect("a recovered hold permits the existing lock fallback")
-                        .is_none()
-                );
-                assert_startup_hold_recovered(&canonical, &store, &request);
-            }
-            std::fs::remove_dir(&lock_path).unwrap();
-        }
-    }
-
-    #[test]
-    fn tui_startup_refuses_a_repository_whose_kernel_runs_in_another_process() {
-        // plan 18 K3-4: the TUI shows the reason and exits before it opens the screen.
-        let workspace = TempWorkspace::new("tui-kernel-lock-held");
+    fn startup_fails_when_the_planning_fence_of_a_pending_hold_cannot_be_read() {
+        let workspace = TempWorkspace::new("issue-recovery-broken-control");
         initialize_git_workspace(&workspace);
-        let workspace_dir = workspace.path().display().to_string();
-        let _kernel = acquire_repository_kernel_lock(&workspace_dir).expect("kernel lock");
+        let (canonical, store, request) = pending_issue_hold_for_startup(&workspace);
+        let location =
+            SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(&canonical).unwrap();
+        rusqlite::Connection::open(&location.authority_store_path)
+            .unwrap()
+            .execute(
+                "INSERT INTO planning_work_order_controls (work_order_id, control_json) VALUES (?1, ?2)",
+                rusqlite::params![issue_work_order_id(&request.issue), "invalid-control-json"],
+            )
+            .unwrap();
 
-        let error = acquire_native_tui_kernel_lock_for_workspace(&workspace_dir)
-            .expect_err("the TUI must not start a second kernel for the repository");
+        let error = recover_pending_issue_interventions(&canonical)
+            .expect_err("a failed planning fence must block runtime startup");
 
-        let message = format!("{error:#}");
         assert!(
-            message.starts_with("another Akra kernel already runs for repository")
-                && message.contains("kernel.lock")
-                && message.contains("Close that process and try again"),
-            "{message}"
+            format!("{error:#}").contains("invalid work control record"),
+            "{error:#}"
         );
-    }
-
-    #[test]
-    fn tui_startup_keeps_running_without_the_lock_when_the_lock_file_cannot_open() {
-        let workspace = TempWorkspace::new("tui-kernel-lock-broken");
-        let workspace_dir = workspace.path().display().to_string();
-        let lock_path =
-            SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(&workspace_dir)
-                .map(|location| Path::new(&location.runtime_dir).join("kernel.lock"))
-                .expect("runtime directory should be prepared");
-        let _ = std::fs::remove_file(&lock_path);
-        std::fs::create_dir_all(&lock_path).expect("a directory blocks the lock file");
-
-        let lock = acquire_native_tui_kernel_lock_for_workspace(&workspace_dir)
-            .expect("a broken lock file does not stop the TUI");
-
-        assert!(lock.is_none());
-        let _ = std::fs::remove_dir(&lock_path);
+        assert!(
+            store
+                .get_issue_intervention(&canonical, &request.command_id)
+                .unwrap()
+                .unwrap()
+                .receipt
+                .is_none()
+        );
+        assert_eq!(
+            store.pending_issue_interventions(&canonical).unwrap().len(),
+            1
+        );
+        assert!(
+            !store
+                .get_issue(&canonical, &request.issue)
+                .unwrap()
+                .unwrap()
+                .flags()
+                .held
+        );
     }
 }

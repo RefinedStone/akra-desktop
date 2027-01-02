@@ -1,4 +1,5 @@
 use super::*;
+use crate::application::port::outbound::planning_work_order_repository_port::PlanningWorkControl;
 
 struct LfNormalizationDriftFixture {
     slot_path: PathBuf,
@@ -1882,26 +1883,28 @@ fn parallel_initial_setup_preserves_active_runtime_when_pool_worktree_is_missing
         },
     )
     .expect("stale distributor queue should persist");
-    SqlitePlanningAuthorityAdapter::enqueue_runtime_dispatch_command(
-        &repo.workspace_dir(),
-        &ParallelModeDispatchCommandSnapshot::dispatch_ready_queue(
-            ParallelModeAutomationTrigger::TaskIntakeAfterEpoch,
-            Some("stale-head".to_string()),
-            Some(1),
-            "2026-05-08T09:10:40.820469463+00:00",
-        ),
-    )
-    .expect("stale dispatch command should persist");
-    SqlitePlanningAuthorityAdapter::upsert_runtime_task_dispatch_block(
-        &repo.workspace_dir(),
-        &ParallelModeTaskDispatchBlockSnapshot::new(
-            lease.task_id.as_str(),
-            "2026-05-09T08:31:40Z",
-            "2026-05-09T20:32:57.657951438+00:00",
-            ParallelModeDispatchBlockReason::StartupFailedUntilTaskChanges,
-        ),
-    )
-    .expect("stale dispatch block should persist");
+    SqlitePlanningAuthorityAdapter::new()
+        .enqueue_runtime_dispatch_command(
+            &repo.workspace_dir(),
+            &ParallelModeDispatchCommandSnapshot::dispatch_ready_queue(
+                ParallelModeAutomationTrigger::TaskIntakeAfterEpoch,
+                Some("stale-head".to_string()),
+                Some(1),
+                "2026-05-08T09:10:40.820469463+00:00",
+            ),
+        )
+        .expect("stale dispatch command should persist");
+    SqlitePlanningAuthorityAdapter::new()
+        .upsert_runtime_task_dispatch_block(
+            &repo.workspace_dir(),
+            &ParallelModeTaskDispatchBlockSnapshot::new(
+                lease.task_id.as_str(),
+                "2026-05-09T08:31:40Z",
+                "2026-05-09T20:32:57.657951438+00:00",
+                ParallelModeDispatchBlockReason::StartupFailedUntilTaskChanges,
+            ),
+        )
+        .expect("stale dispatch block should persist");
     run_git(
         &repo.repo_root,
         &[
@@ -1974,8 +1977,9 @@ fn parallel_entry_from_off_forces_dirty_no_lease_slot_back_to_baseline() {
         .expect("dirty tracked file should write");
 
     let reset_count = service
-        .reset_pool_on_parallel_enable(&repo.workspace_dir())
-        .expect("parallel enable reset should force dirty tracked slots back to baseline");
+        .reset_pool_on_parallel_enable_report(&repo.workspace_dir())
+        .expect("parallel enable reset should force dirty tracked slots back to baseline")
+        .succeeded_reset_slot_count();
 
     assert_eq!(reset_count, DEFAULT_POOL_SIZE - 1);
     assert!(!repo.slot_lease_path(1).exists());
@@ -2362,8 +2366,9 @@ fn parallel_entry_from_off_resets_stale_startup_leases_and_slot_worktrees() {
     fs::write(slot_path.join("scratch.tmp"), "discard me\n").expect("scratch file should write");
 
     let reset_count = service
-        .reset_pool_on_parallel_enable(&repo.workspace_dir())
-        .expect("parallel re-entry from off should reset stale startup lease");
+        .reset_pool_on_parallel_enable_report(&repo.workspace_dir())
+        .expect("parallel re-entry from off should reset stale startup lease")
+        .succeeded_reset_slot_count();
     let snapshot = service.build_supervisor_snapshot(
         &repo.workspace_dir(),
         true,
@@ -2431,9 +2436,10 @@ fn parallel_entry_reset_preserves_existing_planning_tasks() {
         )
         .expect("planning task authority should commit");
 
-    service
-        .reset_pool_on_parallel_enable(&repo.workspace_dir())
+    let report = service
+        .reset_pool_on_parallel_enable_report(&repo.workspace_dir())
         .expect("parallel pool reset should succeed");
+    assert!(!report.has_reset_failures());
 
     let snapshot = adapter
         .load_task_authority_snapshot(&repo.workspace_dir())
@@ -2670,7 +2676,7 @@ fn reconcile_releases_thread_prepared_startup_slot_when_owner_exited() {
         &lease,
     )
     .expect("exited-owner lease should be persisted");
-    crate::application::service::parallel_mode::record_thread_prepared_session_detail(
+    crate::application::service::parallel_mode::session_detail::record_thread_prepared_session_detail(
         &SqlitePlanningAuthorityAdapter::new(),
         &test_parallel_runtime(),
         &repo.workspace_dir(),
@@ -2694,6 +2700,310 @@ fn reconcile_releases_thread_prepared_startup_slot_when_owner_exited() {
             .expect("runtime projection should load after owner-exit recovery");
     assert!(!runtime_projection.slot_leases.contains_key("slot-1"));
     assert_eq!(runtime_projection.task_dispatch_blocks.len(), 1);
+}
+
+fn running_lease_with_unfinished_work(
+    repo: &TempGitRepo,
+    service: &ParallelModeService,
+) -> ParallelModeSlotLeaseSnapshot {
+    let lease = service
+        .acquire_slot_lease(
+            &repo.workspace_dir(),
+            sample_lease_request("task-1", "Task One", "agent-1", "task-one"),
+        )
+        .expect("slot lease should be acquired");
+    let lease = service
+        .mark_workspace_slot_running(&lease.worktree_path)
+        .expect("slot should become running")
+        .expect("slot lease should exist");
+    fs::write(
+        Path::new(&lease.worktree_path).join("unfinished.txt"),
+        "unfinished work",
+    )
+    .expect("worker change should be written");
+    lease
+}
+
+// 소유 프로세스가 멈추면 이 turn 을 끝낼 주체가 없다. 작업은 보관하고 slot 은 돌려준다.
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn reconcile_archives_a_running_slot_when_its_owner_and_children_are_gone() {
+    let repo = TempGitRepo::new("running-owner-exited");
+    let service = test_parallel_mode_service();
+    let mut lease = running_lease_with_unfinished_work(&repo, &service);
+    lease.owner_process = Some(
+        crate::domain::parallel_mode::ParallelModeSlotLeaseOwnerProcess {
+            process_id: std::process::id(),
+            // Linux 는 다른 부팅에서 기록한 소유자만 자식까지 끝난 것으로 본다.
+            start_identity: "linux-proc-starttime:earlier-boot:1".to_string(),
+        },
+    );
+    write_slot_lease(
+        &SqlitePlanningAuthorityAdapter::new(),
+        &test_parallel_runtime(),
+        &repo.workspace_dir(),
+        &repo.pool_root(),
+        &lease,
+    )
+    .expect("exited-owner lease should be persisted");
+
+    reconcile_pool_board(
+        &SqlitePlanningAuthorityAdapter::new(),
+        &test_parallel_runtime(),
+        &repo.workspace_dir(),
+    );
+
+    let projection =
+        SqlitePlanningAuthorityAdapter::load_runtime_projections(&repo.workspace_dir())
+            .expect("runtime projection should load after owner-exit recovery");
+    assert!(!projection.slot_leases.contains_key(&lease.slot_id));
+    let detail = projection
+        .session_details
+        .iter()
+        .find(|detail| detail.session_key == lease.session_key())
+        .expect("the stopped session should stay in the history");
+    assert_eq!(detail.state_label, "failed");
+    let archive = repo.pool_root().join(format!(
+        ".interrupted-{}-{}",
+        lease.slot_id,
+        crate::domain::parallel_mode::stable_short_hash(&lease.session_key())
+    ));
+    assert_eq!(current_branch(&archive), lease.branch_name);
+    assert_eq!(
+        fs::read_to_string(archive.join("unfinished.txt")).expect("archive should keep the change"),
+        "unfinished work"
+    );
+}
+
+// 답을 기다리는 작업을 취소하면 답이 올 수 없다. 작업은 보관하고 slot 은 돌려준다.
+#[test]
+fn reconcile_archives_a_slot_that_waits_for_an_answer_to_cancelled_work() {
+    let repo = TempGitRepo::new("waiting-work-cancelled");
+    let service = test_parallel_mode_service();
+    let adapter = SqlitePlanningAuthorityAdapter::new();
+    let mut lease = running_lease_with_unfinished_work(&repo, &service);
+    // 보내지 못한 답은 시작 시각이 없는 새 세대를 남긴다.
+    lease.running_started_at = None;
+    write_slot_lease(
+        &adapter,
+        &test_parallel_runtime(),
+        &repo.workspace_dir(),
+        &repo.pool_root(),
+        &lease,
+    )
+    .expect("waiting lease should be persisted");
+    let load = || {
+        SqlitePlanningAuthorityAdapter::load_runtime_projections(&repo.workspace_dir())
+            .expect("runtime projection should load")
+    };
+    let mut detail = load()
+        .session_details
+        .into_iter()
+        .find(|detail| detail.session_key == lease.session_key())
+        .expect("the running session should be recorded");
+    detail.state_label = "awaiting_user".to_string();
+    detail.completion_state_label = "awaiting_user".to_string();
+    PlanningAuthorityPort::upsert_runtime_session_detail(&adapter, &repo.workspace_dir(), &detail)
+        .expect("waiting session should be recorded");
+    adapter
+        .work_order_cleanup_allowed_for_task(&repo.workspace_dir(), "task-1")
+        .expect("work order tables should exist");
+    let connection = rusqlite::Connection::open(
+        adapter
+            .resolve_authority_location(&repo.workspace_dir())
+            .expect("authority location should resolve")
+            .authority_store_path,
+    )
+    .expect("authority store should open");
+    connection
+        .execute_batch(
+            "INSERT INTO planning_work_orders(work_order_id,origin,permits_json)
+             VALUES('order-1','fixture','[]');
+             INSERT INTO planning_work_order_tasks(task_id,work_order_id,ordinal)
+             VALUES('task-1','order-1',0);",
+        )
+        .expect("work order should be recorded");
+    let reconcile = || {
+        reconcile_pool_board(
+            &SqlitePlanningAuthorityAdapter::new(),
+            &test_parallel_runtime(),
+            &repo.workspace_dir(),
+        )
+    };
+
+    reconcile();
+    assert!(load().slot_leases.contains_key(&lease.slot_id));
+
+    let control = PlanningWorkControl {
+        cancelled: true,
+        ..PlanningWorkControl::default()
+    };
+    connection
+        .execute(
+            "INSERT INTO planning_work_order_controls(work_order_id,control_json)
+             VALUES('order-1',?1)",
+            [serde_json::to_string(&control).expect("control should serialize")],
+        )
+        .expect("work order should be cancelled");
+    let released = reconcile();
+
+    assert_eq!(released.idle_slots, DEFAULT_POOL_SIZE);
+    let projection = load();
+    assert!(!projection.slot_leases.contains_key(&lease.slot_id));
+    let detail = projection
+        .session_details
+        .iter()
+        .find(|detail| detail.session_key == lease.session_key())
+        .expect("the cancelled session should stay in the history");
+    assert_eq!(
+        detail.authority_refresh_outcome,
+        ParallelModeAgentSessionDetailSnapshot::WORK_CANCELLED_WHILE_WAITING
+    );
+    let archive = repo.pool_root().join(format!(
+        ".interrupted-{}-{}",
+        lease.slot_id,
+        crate::domain::parallel_mode::stable_short_hash(&lease.session_key())
+    ));
+    assert_eq!(
+        fs::read_to_string(archive.join("unfinished.txt")).expect("archive should keep the change"),
+        "unfinished work"
+    );
+}
+
+// Git 은 submodule 이 초기화된 worktree 를 옮기지 않는다. 보드가 알려 준 순서대로 하면 slot 이 풀려야 한다.
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn an_interrupted_slot_with_submodules_shows_how_to_release_it() {
+    let repo = TempGitRepo::new("interrupted-submodule");
+    let service = test_parallel_mode_service();
+    let mut lease = running_lease_with_unfinished_work(&repo, &service);
+    let slot_path = PathBuf::from(&lease.worktree_path);
+    run_git(
+        &slot_path,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            repo.repo_root
+                .to_str()
+                .expect("submodule source should be UTF-8"),
+            "vendor/child",
+        ],
+    );
+    lease.owner_process = Some(
+        crate::domain::parallel_mode::ParallelModeSlotLeaseOwnerProcess {
+            process_id: std::process::id(),
+            start_identity: "linux-proc-starttime:earlier-boot:1".to_string(),
+        },
+    );
+    write_slot_lease(
+        &SqlitePlanningAuthorityAdapter::new(),
+        &test_parallel_runtime(),
+        &repo.workspace_dir(),
+        &repo.pool_root(),
+        &lease,
+    )
+    .expect("exited-owner lease should be persisted");
+    let reconcile = || {
+        reconcile_pool_board(
+            &SqlitePlanningAuthorityAdapter::new(),
+            &test_parallel_runtime(),
+            &repo.workspace_dir(),
+        )
+    };
+
+    let blocked = reconcile();
+    let slot = &blocked.slots[0];
+    assert_eq!(slot.state, ParallelModePoolSlotState::Blocked, "{slot:?}");
+    let modules = run_command(
+        "git",
+        [
+            "-C",
+            lease.worktree_path.as_str(),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "modules",
+        ],
+        None,
+    )
+    .expect("submodule folder should resolve");
+    assert!(
+        slot.worktree_label
+            .contains("their local commits, run `git submodule deinit --all --force`"),
+        "{slot:?}"
+    );
+    assert!(
+        slot.worktree_label
+            .contains(&PathBuf::from(&modules).display().to_string()),
+        "{slot:?}"
+    );
+
+    run_git(
+        &slot_path,
+        &["submodule", "deinit", "-q", "--all", "--force"],
+    );
+    fs::remove_dir_all(&modules).expect("submodule folder should be removed");
+    let released = reconcile();
+
+    assert_eq!(released.idle_slots, DEFAULT_POOL_SIZE);
+    let archive = repo.pool_root().join(format!(
+        ".interrupted-{}-{}",
+        lease.slot_id,
+        crate::domain::parallel_mode::stable_short_hash(&lease.session_key())
+    ));
+    assert_eq!(current_branch(&archive), lease.branch_name);
+    assert!(archive.join("unfinished.txt").is_file());
+}
+
+#[test]
+fn reconcile_preserves_a_running_slot_while_its_owner_process_is_alive() {
+    let repo = TempGitRepo::new("running-owner-alive");
+    let service = test_parallel_mode_service();
+    let lease = running_lease_with_unfinished_work(&repo, &service);
+
+    reconcile_pool_board(
+        &SqlitePlanningAuthorityAdapter::new(),
+        &test_parallel_runtime(),
+        &repo.workspace_dir(),
+    );
+
+    let projection =
+        SqlitePlanningAuthorityAdapter::load_runtime_projections(&repo.workspace_dir())
+            .expect("runtime projection should keep the live owner's lease");
+    assert_eq!(projection.slot_leases.get(&lease.slot_id), Some(&lease));
+    assert!(
+        Path::new(&lease.worktree_path)
+            .join("unfinished.txt")
+            .is_file()
+    );
+}
+
+// 재시작한 Gateway 가 같은 slot 에서 수동 turn 을 시작하면 그 프로세스가 소유자다.
+#[test]
+fn a_new_turn_in_a_running_slot_replaces_the_exited_owner() {
+    let repo = TempGitRepo::new("running-owner-replaced");
+    let service = test_parallel_mode_service();
+    let running = running_lease_with_unfinished_work(&repo, &service);
+    let mut exited = running.clone();
+    mark_lease_owner_exited(&mut exited);
+    write_slot_lease(
+        &SqlitePlanningAuthorityAdapter::new(),
+        &test_parallel_runtime(),
+        &repo.workspace_dir(),
+        &repo.pool_root(),
+        &exited,
+    )
+    .expect("exited-owner lease should be persisted");
+
+    let resumed = service
+        .mark_workspace_slot_running(&running.worktree_path)
+        .expect("a new turn should start in the slot")
+        .expect("slot lease should exist");
+
+    assert_eq!(resumed.owner_process, running.owner_process);
 }
 
 #[test]

@@ -1,9 +1,3 @@
-use std::collections::{BTreeSet, VecDeque};
-use std::sync::Mutex;
-
-use anyhow::Result;
-use chrono::{DateTime, Utc};
-
 use super::{TempGitRepo, run_git, test_parallel_mode_service};
 use crate::application::port::outbound::github_pr_validation_port::{
     GithubPrMergeState, GithubPrValidationObservationRequest, GithubPrValidationPort,
@@ -23,6 +17,10 @@ use crate::domain::parallel_mode::{
     PrValidationObservedRunStatus, PrValidationPhase, PrValidationRecord, PrValidationRecordKey,
     PrValidationTarget, PrValidationTargetShaSnapshot, PrValidationWorkflowSelectionBasis,
 };
+use anyhow::Result;
+use chrono::{DateTime, Utc};
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::Mutex;
 
 const HEAD_A: &str = "1111111111111111111111111111111111111111";
 const HEAD_B: &str = "2222222222222222222222222222222222222222";
@@ -433,41 +431,34 @@ fn paginated_review_history_does_not_admit_before_the_latest_state_is_observed()
 }
 
 #[test]
-fn closed_pr_blocks_but_retryable_provider_error_does_not_persist_terminal_failure() {
+fn closed_pr_and_retryable_provider_error_do_not_end_the_validation() {
     let mut closed = snapshot(HEAD_A, GithubValidationRunStatus::Succeeded);
     closed.merge_state = GithubPrMergeState::Closed;
-    let (blocked_repo, observation, remediation) =
-        setup("validation-blocked-terminal", vec![closed]);
+    let (closed_repo, observation, remediation) = setup("validation-closed-waits", vec![closed]);
     let service = test_parallel_mode_service();
     service
         .persist_pr_validation_record(
-            &blocked_repo.workspace_dir(),
-            &blocked_repo.pool_root(),
+            &closed_repo.workspace_dir(),
+            &closed_repo.pool_root(),
             None,
             &registered_record(),
         )
         .unwrap();
     assert_eq!(
         service
-            .poll_pr_validation(
-                &observation,
-                &remediation,
-                request(&blocked_repo, 1, HEAD_A),
-            )
+            .poll_pr_validation(&observation, &remediation, request(&closed_repo, 1, HEAD_A),)
             .unwrap(),
-        PrValidationPollResult::Blocked
+        PrValidationPollResult::Waiting
     );
-    let blocked = service
+    let closed_record = service
         .recover_pr_validation_record(
-            &blocked_repo.workspace_dir(),
-            &blocked_repo.pool_root(),
+            &closed_repo.workspace_dir(),
+            &closed_repo.pool_root(),
             &PrValidationRecordKey::new("acme/widgets#42").unwrap(),
         )
         .unwrap()
-        .unwrap()
-        .operator_summary();
-    assert_eq!(blocked.phase, PrValidationPhase::Blocked);
-    assert_eq!(blocked.reason, "integration evidence is missing");
+        .unwrap();
+    assert!(closed_record.terminal_reason().is_none());
 
     let failed_repo = TempGitRepo::new("validation-failed-terminal");
     service
@@ -739,51 +730,75 @@ fn stale_delivery_order_is_ignored_before_observation_or_persistence() {
 }
 
 #[test]
-fn failed_or_cancelled_evidence_cannot_settle_after_remediation_completion() {
-    for (name, status) in [
-        ("failed-check", GithubValidationRunStatus::Failed),
-        ("cancelled-check", GithubValidationRunStatus::Cancelled),
-    ] {
-        let mut failed = merged_snapshot();
-        failed.check_runs[0].status = status;
-        let (repo, observation, remediation) = setup(name, vec![failed.clone(), failed]);
-        let service = test_parallel_mode_service();
-        service
-            .persist_pr_validation_record(
-                &repo.workspace_dir(),
-                &repo.pool_root(),
-                None,
-                &registered_record(),
-            )
-            .unwrap();
+fn cancelled_evidence_waits_without_a_remediation_task() {
+    let mut cancelled = merged_snapshot();
+    cancelled.check_runs[0].status = GithubValidationRunStatus::Cancelled;
+    let (repo, observation, remediation) = setup(
+        "cancelled-check",
+        vec![cancelled.clone(), cancelled.clone(), cancelled],
+    );
+    let service = test_parallel_mode_service();
+    service
+        .persist_pr_validation_record(
+            &repo.workspace_dir(),
+            &repo.pool_root(),
+            None,
+            &registered_record(),
+        )
+        .unwrap();
 
-        let first = service
-            .poll_pr_validation(&observation, &remediation, request(&repo, 1, HEAD_A))
-            .unwrap();
-        assert!(matches!(
-            first,
-            PrValidationPollResult::RemediationRequested { .. }
-        ));
-        let delivery = remediation.deliveries.lock().unwrap()[0].clone();
-        let task_id = format!("task-{}", delivery.idempotency_key.as_str());
-        assert!(
-            service
-                .transition_pr_validation_remediation_completed(
-                    &repo.workspace_dir(),
-                    &repo.pool_root(),
-                    &task_id,
-                )
-                .unwrap()
-        );
-
+    for revision in 1..=3 {
         assert_eq!(
             service
-                .poll_pr_validation(&observation, &remediation, request(&repo, 2, HEAD_A))
+                .poll_pr_validation(&observation, &remediation, request(&repo, revision, HEAD_A))
                 .unwrap(),
-            PrValidationPollResult::Waiting,
-            "unsuccessful evidence must not settle: {name}"
+            PrValidationPollResult::Waiting
         );
     }
+    assert!(remediation.deliveries.lock().unwrap().is_empty());
+}
+
+#[test]
+fn failed_evidence_cannot_settle_after_remediation_completion() {
+    let mut failed = merged_snapshot();
+    failed.check_runs[0].status = GithubValidationRunStatus::Failed;
+    let (repo, observation, remediation) = setup("failed-check", vec![failed.clone(), failed]);
+    let service = test_parallel_mode_service();
+    service
+        .persist_pr_validation_record(
+            &repo.workspace_dir(),
+            &repo.pool_root(),
+            None,
+            &registered_record(),
+        )
+        .unwrap();
+
+    let first = service
+        .poll_pr_validation(&observation, &remediation, request(&repo, 1, HEAD_A))
+        .unwrap();
+    assert!(matches!(
+        first,
+        PrValidationPollResult::RemediationRequested { .. }
+    ));
+    let delivery = remediation.deliveries.lock().unwrap()[0].clone();
+    let task_id = format!("task-{}", delivery.idempotency_key.as_str());
+    assert!(
+        service
+            .transition_pr_validation_remediation_completed(
+                &repo.workspace_dir(),
+                &repo.pool_root(),
+                &task_id,
+            )
+            .unwrap()
+    );
+
+    assert_eq!(
+        service
+            .poll_pr_validation(&observation, &remediation, request(&repo, 2, HEAD_A))
+            .unwrap(),
+        PrValidationPollResult::Waiting,
+        "unsuccessful evidence must not settle"
+    );
 }
 
 #[test]
@@ -838,6 +853,93 @@ fn required_missing_or_skipped_check_becomes_a_stable_policy_blocker() {
             PrValidationPollResult::Blocked
         );
         assert!(remediation.deliveries.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn the_integrated_commit_decides_whether_the_gate_is_required() {
+    const CI: &str = "name: CI";
+    const GATE: &str = "name: Post-Merge Gate";
+    use GithubValidationRunStatus::{Failed, InProgress, Skipped, Succeeded};
+    use PrValidationPhase::{Blocked, PostMergeObservation, RemediationQueued, Settled};
+    // name, workflow in the PR head, workflow in the integrated commit, check, workflow run, phase
+    for (name, head_workflow, integrated_workflow, check, run, expected) in [
+        ("no-gate", CI, CI, Succeeded, Succeeded, Settled),
+        ("gate-added", CI, GATE, Succeeded, Succeeded, Blocked),
+        ("gate-removed", GATE, CI, Succeeded, Succeeded, Settled),
+        ("skipped", CI, CI, Skipped, Succeeded, Settled),
+        ("failed", CI, CI, Failed, Failed, RemediationQueued),
+        (
+            "running",
+            CI,
+            CI,
+            InProgress,
+            InProgress,
+            PostMergeObservation,
+        ),
+        (
+            "failed-run",
+            CI,
+            CI,
+            Succeeded,
+            Failed,
+            PostMergeObservation,
+        ),
+    ] {
+        let (repo, mut observation, remediation) = setup(name, Vec::new());
+        let commit = |workflow: &str| {
+            let workflows = repo.repo_root.join(".github").join("workflows");
+            std::fs::create_dir_all(&workflows).unwrap();
+            std::fs::write(workflows.join("ci.yml"), workflow).unwrap();
+            run_git(&repo.repo_root, &["add", ".github"]);
+            run_git(
+                &repo.repo_root,
+                &["commit", "--allow-empty", "-m", "set workflow"],
+            );
+            repo.head_sha()
+        };
+        let head = commit(head_workflow);
+        let integrated = GithubCommitSha::new(commit(integrated_workflow));
+        let mut observed = merged_snapshot();
+        observed.target_sha = GithubCommitSha::new(&head);
+        observed.evidence_sha = integrated.clone();
+        observed.merge_sha = Some(integrated.clone());
+        observed.check_runs[0].name = "CI".to_string();
+        observed.check_runs[0].target_sha = integrated.clone();
+        observed.check_runs[0].status = check;
+        observed.workflow_runs = vec![GithubValidationWorkflowRun::new(
+            GithubOpaqueId::new("workflow:ci"),
+            "CI",
+            integrated,
+            run,
+        )];
+        observation.snapshots = Mutex::new(vec![observed.clone(), observed].into());
+        let service = test_parallel_mode_service();
+        let record = PrValidationRecord::register(
+            PrValidationRecordKey::new("acme/widgets#42").unwrap(),
+            PrValidationTarget::new("acme/widgets", 42).unwrap(),
+            target_shas(&head),
+        );
+        service
+            .persist_pr_validation_record(&repo.workspace_dir(), &repo.pool_root(), None, &record)
+            .unwrap();
+
+        for delivery_revision in 1..=2 {
+            service
+                .poll_pr_validation(
+                    &observation,
+                    &remediation,
+                    request(&repo, delivery_revision, &head),
+                )
+                .unwrap();
+        }
+
+        let phase = service
+            .recover_pr_validation_record(&repo.workspace_dir(), &repo.pool_root(), record.key())
+            .unwrap()
+            .unwrap()
+            .phase();
+        assert_eq!(phase, expected, "{name}");
     }
 }
 

@@ -1,25 +1,47 @@
-.snapshot-toolbar { flex-wrap: wrap; gap: 6px; }
-.snapshot-toolbar label { display: inline-flex; align-items: center; gap: 4px; }
+.snapshot-toolbar { flex-wrap: wrap; gap: var(--space-1-half); }
+.snapshot-toolbar label { display: inline-flex; align-items: center; gap: var(--space-1-half); }
 .snapshot-toolbar input[type="number"] { width: 64px; min-width: 0; }
 .snapshot-toolbar input:not([type]) { min-width: 120px; max-width: 100%; flex: 1 1 160px; }
 .snapshot-diff { min-width: 0; max-width: 100%; }
 .snapshot-diff .diff-lines { min-width: 0; max-width: 100%; }
-.snapshot-context { margin: 8px 0; border: 1px solid var(--line); padding: 8px; min-width: 0; }
-.snapshot-context pre { overflow: auto; max-height: 400px; font: inherit; font-family: var(--font-mono, monospace); }
+/* 줄 바로 밑의 칸이다. diff 안에 있으므로 코드의 글꼴과 줄바꿈을 물려받지 않게 한다. */
+.line-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-half); margin: var(--space-1) var(--space-2); padding: var(--space-1-half) var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--bg-elevated); font-family: var(--font-sans); font-size: var(--text-s); white-space: normal; overflow-wrap: anywhere; cursor: auto; user-select: text; }
+.line-note p { margin: 0; white-space: pre-wrap; }
+.line-note > div { flex: 1; min-width: 0; }
+.line-note .diff-feedback-editor { display: flex; flex-wrap: wrap; gap: var(--space-1-half); min-width: 0; margin: 0; padding: 0; border: 0; }
+.line-note .diff-feedback-editor label { display: grid; flex-basis: 100%; gap: var(--space-1); color: var(--text-2); }
+.line-note .diff-feedback-editor textarea { box-sizing: border-box; width: 100%; min-height: 4.5em; padding: var(--space-1-half) var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--bg); color: var(--text); font: inherit; resize: vertical; }
+.snapshot-context { margin: var(--space-2) 0; border: 1px solid var(--line); padding: var(--space-2); min-width: 0; }
+.snapshot-context pre { overflow: auto; max-height: 400px; font: inherit; font-family: var(--font-mono); }
 .snapshot-context pre > div { display: flex; white-space: pre; min-height: 1.5em; }
 .snapshot-context [data-selected="true"] { background: color-mix(in srgb, currentColor 12%, transparent); }
 .snapshot-line-number { display: inline-block; flex: 0 0 5em; opacity: .65; text-align: right; padding-right: 1em; user-select: none; }
-.working-tree-navigation { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); }
+.snapshot-toolbar[hidden] { display: none; }
+.working-tree .snapshot-toolbar input { scroll-margin-top: 90px; }
 .working-tree-files { grid-template-columns: minmax(0, 1fr); }
-
-.panel-tabs > .review-split, .review-toolbar .review-option-toggle { display: none; }
 .panel-tabs > .review-back { color: var(--accent); font-weight: 600; }
-@media (max-width: 1152px) {
-  .panel-tabs > .review-split, .review-toolbar .review-option-toggle { display: inline-flex; }
-  .working-tree .review-comparison select { max-width: 150px; min-height: 28px; }
-  .working-tree .review-comparison > span, .working-tree .review-totals,
-  .working-tree .snapshot-toolbar[data-range-expanded="false"] { display: none; }
-  .working-tree .review-toolbar { padding-block: 4px; }
-  .working-tree .working-tree-navigation input { min-width: 90px; flex: 1 1 130px; }
-  .working-tree .snapshot-toolbar input:not([type]) { flex-basis: 125px; }
-}
+
+/* 변경 패널이다 (plan 49). 머리 한 줄, 전달 단계 한 줄, 찾기 한 줄이고 그 아래가 파일이다. */
+.review-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-half) var(--space-2); min-height: 40px; padding: var(--space-1) var(--space-2-half); border-bottom: 1px solid var(--line); font-size: var(--text-s); }
+.review-row > * { flex: none; }
+.review-row > input { flex: 1 1 160px; min-width: 0; }
+.review-row > .bar-spacer { flex: 1; }
+.review-row .diff-counts { margin-left: 0; }
+.review-head { position: sticky; top: 0; z-index: 3; background: var(--bg); }
+.review-row > .review-branch { display: inline-flex; flex: 0 1 auto; align-items: center; gap: var(--space-1); min-width: 60px; font-weight: 600; }
+.review-branch > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.working-tree .delivery { padding: var(--space-1-half) var(--space-2-half); }
+.delivery-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1-half); min-height: 28px; font-size: var(--text-s); }
+.working-tree [data-git-path] { scroll-margin-top: 44px; }
+.working-tree [data-git-path] > .diff-file > summary { flex-wrap: nowrap; min-height: 36px; padding: var(--space-1) var(--space-1-half) var(--space-1) var(--space-2); list-style: none; }
+.working-tree [data-git-path] > .diff-file > summary > * { flex: none; }
+.working-tree [data-git-path] > .diff-file > summary > code { overflow: hidden; flex: 0 1 auto; min-width: 40px; text-overflow: ellipsis; white-space: nowrap; }
+.working-tree [data-git-path] > .diff-file[open] > summary { position: sticky; top: 40px; z-index: 2; border-bottom: 1px solid var(--line); border-radius: var(--radius-s) var(--radius-s) 0 0; background: var(--bg-sunken); }
+.working-tree .diff-counts + .file-actions { margin-left: 0; }
+.working-tree .file-actions { align-items: center; gap: var(--space-1); }
+.working-tree .file-actions .icon-button { width: 24px; height: 24px; }
+.diff-stepper { display: inline-flex; align-items: center; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.file-reviewed { border: 1px solid var(--line-strong); background: transparent; }
+.file-reviewed[aria-pressed="true"] { border-color: transparent; color: var(--ok); }
+/* 머리와 파일의 줄을 뺀 나머지를 diff 가 쓴다. 더 긴 파일은 안에서 굴린다: 아래의 원문과 위의 피드백 단추가 멀어지지 않는다. */
+.working-tree .snapshot-diff .diff-lines { max-height: max(320px, calc(100vh - 260px)); border-top: 0; }

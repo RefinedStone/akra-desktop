@@ -34,7 +34,7 @@ pub(super) struct EditorQuery {
 /*
  * browser form DTO는 csrf_token을 body에 포함한다.
  * pages.rs는 typed application request를 만들기 전에 이 token을 cookie와 비교한다.
- * service-layer mutation method는 호출이 HTML form, HTMX fragment submit, JSON API 중 어디에서 왔는지 몰라도 되며,
+ * service-layer mutation method는 호출이 HTML form, JSON API 중 어디에서 왔는지 몰라도 되며,
  * CSRF 방어는 inbound adapter의 transport boundary에 남는다.
  */
 #[derive(Debug, Clone, Deserialize)]

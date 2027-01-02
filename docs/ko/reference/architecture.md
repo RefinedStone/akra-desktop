@@ -9,10 +9,13 @@
 뜻이며 command의 실행 순서를 뜻하지 않습니다.
 
 ```text
-adapter/inbound/{cli,gateway,admin_api,telegram_bot} -> application inbound port + domain/core 계약
+adapter/inbound/{cli,gateway,admin_api,telegram_bot} -> kernel_protocol, application inbound port + domain/core 계약
+kernel_protocol -> core + application port + domain
 application services -> inbound ports + outbound ports + domain
 adapter/outbound -> application ports + domain
-composition -> core + application + adapter/outbound
+kernel -> core + application + kernel_protocol + domain
+adapter/inbound/gateway -> kernel (`src/kernel/mod.rs` 가 다시 내보내는 이름만)
+composition -> kernel + kernel_protocol + core + application + adapter/outbound
 ```
 
 클라이언트의 **런타임 실행 흐름**은 다음과 같습니다.
@@ -37,14 +40,18 @@ Desktop / CLI 요청 -> Gateway 또는 로컬 command port
 | --- | --- | --- |
 | `adapter/inbound` | 입력 mapping, rendering, local focus/editor/selection state | domain 정책, durable task truth, dispatch 정책 |
 | `core` | framework와 독립된 client runtime: command/event/effect/completion 흐름, process-local client state, projection, snapshot | business/domain 권한, TUI/HTTP/Telegram type, application service, 구체 DB/Git/filesystem adapter |
-| `application/service` | inbound use case 구현, orchestration, ordering gate, transaction, control-plane handle | widget, terminal event, transport DTO |
+| `kernel_protocol` | `akra/kernel/*` wire type과 core type 변환. Inbound adapter와 composition이 같이 사용 | transport, application service, composition, adapter |
+| `application/service` (package `akra-services`) | inbound use case 구현, orchestration, ordering gate, transaction, control-plane handle | widget, terminal event, transport DTO |
 | `application/port/inbound` | adapter-facing use-case interface와 request/response 계약 | service 구현, transport별 mapping |
 | `application/port/outbound` | application service가 요구하는 integration capability | service 구현, 구체 integration 상세 |
 | `domain` | 순수 invariant, validation, decision, state transition | async runtime, IO, logging, UI, DB, filesystem, Git 호출 |
-| `adapter/outbound` | app-server, DB, filesystem, Git, GitHub, Telegram integration | business policy |
+| `adapter/outbound` (package `akra-outbound`) | app-server, DB, filesystem, Git, GitHub, Telegram integration | business policy |
+| `kernel` | 실행 중인 저장소 커널: 호스트 스레드, 런타임, effect 실행, 사건 기록, 관찰자, 호스트 주기에 붙은 기능 | 객체 조립, adapter, transport, composition |
 | `composition` | dependency 생성과 concrete wiring | domain decision |
 
-Mapping은 adapter에, policy는 domain 또는 application service에 둡니다. Inbound adapter는 inbound
+Mapping은 adapter와 `kernel_protocol`에 둡니다. Composition에서 inbound adapter를 부르는 파일은 Gateway
+process를 조립하는 둘(`production.rs`, `production/gateway_startup.rs`)뿐이며 architecture test가 세 번째 파일을
+거절합니다. Policy는 domain 또는 application service에 둡니다. Inbound adapter는 inbound
 port capability만 보유하고 composition이 그 trait 뒤에 service/use-case 구현을 주입합니다. 여러
 adapter가 공유하는 stream 계약은 service 구현 안이 아니라 application 경계에 두고, concrete
 integration capability는 outbound port로 유지합니다. CLI와 Telegram은 전체 service graph 대신
@@ -53,8 +60,8 @@ integration capability는 outbound port로 유지합니다. CLI와 Telegram은 �
 `PlanningAdminPort`, `ParallelModeAdminPort`, `AdminDebugPort`, `ParallelAgentProfilePort`,
 `AppServerPromptLogQueryPort`만 보유하며 Axum state에는 concrete application service나 outbound
 repository capability가 없습니다. Review center, parallel agent profile, app-server prompt-log
-값은 domain 계약이며 repository port는 이를 저장하지만 소유하지 않습니다. 화면 없는 런타임은 타입이 정해진 core 입력을 사용합니다. 공용 planning 조회 계약은
-`PlanningProjectionPort`가 소유하며 구현은 application 계층에 남습니다.
+값은 domain 계약이며 repository port는 이를 저장하지만 소유하지 않습니다. 화면 없는 런타임은 타입이 정해진 core 입력을 사용합니다. planning 조회 모델은
+application service(`services/planning/application_projection.rs`)에 있고, Admin은 `PlanningAdminPort`로 읽습니다.
 
 Driving adapter가 application use case에 진입하는 지점에는 inbound port가 필요합니다. 반대로 내부
 단일 목적 helper는 이름이 service라는 이유만으로 구현과 같은 모양의 interface를 추가하지 않습니다.
@@ -81,8 +88,7 @@ adapter에 주입합니다. 파일 읽기와 변경은 configuration 경계에 �
 config를 따로 읽어 resolved setting을 다시 정의하지 않습니다. 명시적으로 지정한 workspace는 project TOML과
 legacy Git 계층만 대상에 맞춰 다시 결합하고, 전역·환경변수·명령행 snapshot은 원래 값을 보존합니다. Thread별 conversation option은 durable
 outbound capability이며 app-server adapter가 제출 option을 기록하고 다른 thread 상태를 바꾸지 않으며
-복원합니다. Interactive preference 저장은 Core의 command/effect/completion을 지나며 single-writer
-coordinator가 빠른 model/effort 선택도 요청 순서대로 보존하고 전역·thread store 실패를 따로 알립니다.
+복원합니다.
 
 ## Core runtime
 
@@ -129,8 +135,7 @@ session만 보는 자리에 남아 이전처럼 취소됩니다. TUI는 turn 실
 `SubmitThreadPrompt`는 thread id로 prompt를 보냅니다. Core가 `PrepareManualPrompt`처럼 준비한 뒤 그
 thread의 session에 turn을 제출하며, 보지 않는 thread이면 background에서 실행합니다. 준비가 planning
 task를 쓰므로 Core는 모르는 thread와 일하는 중인 thread를 준비 전에 거절합니다. 병렬 모드가 켜져 있거나
-host가 병렬 모드 값을 아직 알리지 않았어도 거절합니다. Runtime host는 core 입력을 넣기 전마다 병렬
-제어부 값을 확인하고, 바뀌었으면 host 전용 `SetParallelModeEnabled`로 Core에 알립니다. 준비가 끝나면 Core는
+host가 병렬 모드 값을 아직 알리지 않았어도 거절합니다. Core는 입력마다 병렬 제어부 값을 먼저 읽습니다. 준비가 끝나면 Core는
 병렬 모드를 다시 봅니다. 그 사이 병렬 모드가 켜졌거나 다른 turn이 자리를 잡았으면 turn을 시작하지 않고,
 client가 prompt를 다시 보내지 않도록 큐에 남은 planning task id를 알립니다. 다른 turn이나 끝나지 않은 정지
 때문에 제출이 거절되면 Core는 준비된 prompt를 메모리에 둡니다. 모든 session이 쉬고 준비가 없으면 host의
@@ -175,8 +180,8 @@ Mutable client-runtime state는 `CoreRuntime`만 구동합니다. Adapter는 `Co
 completion을 반환할 수 있지만 runtime state의 소유자도 writer도 아닙니다.
 
 `CoreController`는 feature lease를 직접 쌓아두는 구조가 아니라 exhaustive root router입니다.
-Private state는 `AppState`, startup, session, conversation/turn, read-model load, planning, GitHub
-review, 순서 보존 conversation-preference persistence의 8개 typed slice로 고정됩니다. Generation, active correlation, cancellation flag,
+Private state는 `AppState`, session, conversation/turn, planning의 4개 typed
+slice로 고정됩니다. Generation, active correlation, cancellation flag,
 exact-completion 검증은 각 feature reducer가 private하게 소유하고, root는 cross-feature 순서와
 승인된 결과의 `AppState` projection만 조정합니다. Rust-aware guard는 controller raw field,
 외부로 노출된 reducer authority, 금지 의존성, conversation stream authority의 silent wildcard를
@@ -189,12 +194,12 @@ reduction을 반환하고 snapshot store를 import할 수 없습니다. AST guar
 이는 ClientEvent 흐름에 하나의 직렬화된 reducer 진입점을 둡니다. 내부
 `AppCommand` / `CoreInput` 이름과 동기 UI 입력을 유지하는 것은 별도의 semantic writer를 만들지
 않습니다. Adapter의 bounded `BackgroundMessage` lane은 production에서 presentation 전용이며
-operator alert만 전달합니다. Startup, session, conversation, turn, planning, parallel semantic
+operator alert만 전달합니다. Session, conversation, turn, planning, parallel semantic
 결과를 이 lane에 추가하면 Rust-aware architecture guard가 실패합니다. 같은 guard는 모든
 `NativeClientEvent` variant를 guard 없는 exhaustive dispatch arm 하나와 대조하므로 새 event가
 routing되지 않거나 wildcard 경로로 조용히 빠질 수 없습니다.
 
-시작, session load, conversation 선택, turn 제출, stream reduction, 완료, post-turn 평가가 이 흐름을
+Session load, conversation 선택, turn 제출, stream reduction, 완료, post-turn 평가가 이 흐름을
 사용합니다. Parallel mutation은 application 소유이지만 같은 client-runtime facade로 진입하며
 `ParallelModeControlPlaneHandle`은 composition만 보관합니다. Core는 projection을 복사할 수 있지만
 두 번째 parallel runtime을 소유하면 안 됩니다.
@@ -227,22 +232,12 @@ started/completed projection을 단순 대입할 뿐 display copy를 다음 평�
 application/planning handle을 보관하거나 planning workspace/runtime use case를 직접 호출하지
 않습니다.
 
-Native TUI의 prompt-log privacy maintenance도 이 effect 경로가 소유합니다. Production composition은
-typed maintenance port를 `StartupService`에 주입하지만 app을 build하는 동안 SQLite purge/clear를
-실행하지 않습니다. 같은 startup outbound 계약이 현재 directory, 고정된 Codex executable, 선택적
-trust warning, Git workspace projection을 제공하며, `StartupService`는
-process/filesystem/environment/Git 실행 helper를 import하지 않고 정규화된 값만 조합합니다.
-Startup command는 단조 증가 generation과 요청된 정확한 workspace를 캡처하고, 기존 Core startup
-worker가 같은 workspace에서 maintenance를 먼저 실행한 뒤 startup check를 순서대로 실행합니다.
-Capture가 켜져 있으면 retention purge, 꺼져 있으면 전체 clear를 선택합니다.
-Maintenance error 또는 panic은 원문을 포함하지 않는 고정된 non-fatal startup warning이 됩니다.
-Startup provider panic은 같은 correlation을 가진 redacted failure completion 하나로 돌아옵니다.
+커널, CLI planning, Admin, Telegram composition은 build되는 동안 prompt-log privacy maintenance를
+동기로 실행합니다. Capture가 켜져 있으면 retention purge, 꺼져 있으면 전체 clear를 선택합니다.
+실패하면 오류 원문 없이 경고만 남기고 시작을 계속합니다.
+
 민감한 Core worker 범위는 process 전체에 한 번 설치되는 delegating panic hook을 공유합니다.
 표시된 worker panic은 고정된 redacted 관측만 남기고, 일반 panic은 기존 hook으로 계속 전달합니다.
-Core는 활성 generation/workspace 쌍만 받아들이므로 stale A→B→A 결과와 duplicate completion이 최신
-요청을 완료할 수 없습니다. Maintenance나 startup probe가 막혀 있어도 app construction,
-`prepare_runtime`, 첫 draw는 계속 가능합니다. CLI, Admin, Telegram 등 TUI 밖 composition의 기존
-동기 maintenance semantics는 그대로 유지합니다.
 
 Turn submission admission은 core가 소유하는 single-flight 권한입니다. TUI는 prompt intent 단계에서
 editor를 지우거나 transcript history를 추가하지 않고, core가 accepted admission을 반환한 뒤에만
@@ -289,30 +284,9 @@ turn, workspace, thread, review와 correlation되며, composition이 기존 idem
 TUI thread 밖에서 실행합니다. 지연된 실패는 해당 conversation identity가 여전히 현재일 때만
 표시되므로 이전 write의 오류가 새 conversation에 추가되지 않습니다.
 
-GitHub review setup과 polling도 core-correlated 작업입니다. TUI bootstrap은 환경 값과 process
-설정을 `Pending`으로 파싱하고, 그 결과인 `GithubReviewPollingSettings`를 composition에 넘깁니다.
-TUI는 Git, credential, process, network discovery를 실행하지 않고 setup도 시작하지 않습니다.
-Runtime host(`NativeClientRuntime`)가 startup check 성공 뒤 workspace마다 한 번
-`SetupGithubReviewPolling`을 보냅니다. Workspace는 client가 마지막으로 알린 planning workspace이고,
-알린 값이 없으면 startup workspace입니다. Core는 단조 증가 setup generation, 정확한
-workspace correlation, 동일 요청 coalescing, target 승인, 성공한 poll cursor, stale/duplicate
-completion 규칙을 소유합니다. 새 workspace setup은 A→B→A race를 포함해 이전 service, target,
-cursor, 진행 중 poll을 모두 무효화합니다. Composition은 TUI thread 밖에서 branch discovery와
-service 구성을 실행하고 정확히 승인된 setup correlation 하나의 service만 보관하므로 다른
-generation의 service로 poll할 수 없습니다. Poll 시각은 Core가 host `CoreInput::Tick`으로
-정합니다. TUI에는 `Pending` / `Discovering` / `Active` / `Disabled` / `SetupError` 표현만
-남습니다.
-
-Parallel peek load는 core-correlated read입니다. Core가 요청 thread에 단조 증가 generation을
-부여하고 최신 요청으로 이전 요청을 대체하며, 일치하지 않거나 중복된 completion은 TUI에 도달하기
-전에 버립니다. TUI는 agent 선택과 loading/status/scroll 표현을 소유하고 다른 shell overlay가
-대체하면 preview를 지웁니다. Peek 결과는 interactive conversation을 절대 교체하지 않습니다.
-
-Review Center read도 같은 latest-wins 경계를 따릅니다. Core가 workspace와 선택적 active thread를
-correlation으로 묶고 effect runner에서 authority read를 시작하며 stale 또는 중복 completion을
-버립니다. Section별 실패는 core 소유 snapshot의 data로 남으므로 한 source의 실패가 다른 section을
-숨기지 않습니다. TUI는 overlay lifecycle과 표시용 thread 문맥만 소유하고 현재 workspace 또는
-thread identity가 바뀌면 새 load를 요청합니다.
+PR 방어 리뷰는 사용자가 생성 제안에서 pull request를 등록할 때 한 번 시작합니다. 제안 service가 시작 전에
+journal에 리뷰를 적고, composition이 `PrReviewService`를 worker에서 실행합니다. 그래서 kernel thread는
+credential, Git, network를 읽지 않습니다.
 
 Session rename도 core-correlated single-flight 작업입니다. TUI는 Core가 exact correlation과 함께
 accepted admission을 반환한 뒤에만 pending 상태로 진입합니다. Active rename, catalog load,
@@ -334,6 +308,14 @@ pending feedback, status, selected row의 표시 정산만 제어합니다.
 | task/direction/queue authority, lease, session record, delivery claim | SQLite-backed store |
 | eligibility, capacity, retry, validation, stale-event decision | domain |
 | 전달된 frame, transcript viewport 신뢰, frame receipt, terminal 복구 | terminal transaction/adapter |
+| 제안 (plan 65): 저장소를 넘는 일, 결정, 시도, 영수증, 말 | Gateway 의 사용자 장부 |
+
+마지막 줄은 계약이고 제공 중인 동작이 아닙니다. Gateway는 저장소를 넘어 **무엇을 원하는지**를 정합니다.
+저장소 kernel은 **어떻게 실행하고 무엇을 확인했는지**를 정하고 결과를 사건으로 알립니다. 순환의 규칙은 domain과
+application service에 두므로 Gateway handler는 요청을 받아 inbound port를 부르기만 합니다. 타입은
+`domain::akra_work`, port는 `AkraWorkHostPort`, `AkraWorkStorePort`, `EngineSettingsPort`이고, Rust와 Desktop
+시험이 함께 읽는 본보기는 `tests/fixtures/akra_work_contract_v1.json`입니다.
+[plan 65 §4.1](../../plan/65-borrowed-context.md#41-누가-무엇을-가지는가)을 참고하세요.
 
 Invariant에 영향을 주거나 재시작 후에도 남아야 하는 상태는 TUI에만 둘 수 없습니다. Rendering이나
 focus만을 위한 상태는 domain authority로 올리지 않습니다. Adapter-local presentation state는 Core가
@@ -344,10 +326,10 @@ delivery state는 host terminal이 실제로 수락한 결과이므로 client st
 `NativeTuiApp`은 shell-local presentation, conversation projection/composer, planning
 presentation, runtime capability의 정확히 네 private typed slice만 가진 host aggregate입니다.
 Flat semantic field가 없고 `Deref`, `AsRef`, mutable aggregate escape를 제공하지 않습니다. TUI가
-받는 startup/conversation snapshot은 이미 Core correlation 검증을 통과했으므로 adapter는 이를
-직접 projection하며 startup/conversation pending gate를 중복 보관하지 않습니다.
+받는 conversation snapshot은 이미 Core correlation 검증을 통과했으므로 adapter는 이를
+직접 projection하며 conversation pending gate를 중복 보관하지 않습니다.
 
-Shell-local startup, session catalog, selection, overlay, exit-confirmation field의 writer는
+Shell-local session catalog, selection, overlay, exit-confirmation field의 writer는
 `reduce_shell_chrome` 하나뿐입니다. Core snapshot과 domain에서 계산한 browser selection은 typed
 projection event로 들어오며 controller가 field를 직접 대입할 수 없습니다. Shell reducer module은
 crate-private이고, Rust AST guard는 dispatch seam 밖의 field assignment, mutable borrow,
@@ -386,69 +368,13 @@ correlation만 바꾸고 최초 revision을 보존합니다. Stale, duplicate, A
 drift, 더 최신 UI intent completion은 setup 분기나 status를 바꿀 수 없습니다. Inspection 실패는
 workspace 부재와 구분되고, reset 복구는 reset error와 inspection error를 모두 보존합니다.
 
-TUI reset, simple draft stage/load/promotion, planning/directions editor stage/save/promotion은
-Core 소유 planning-workspace operation coordinator 하나를 공유합니다. Core는 정확한 workspace와
-operation kind, 해당되는 reset target, simple draft/session identity, editor-stage target 또는
-editor-mutation identity를 포함한 단조 증가 correlation을 발급합니다. Editor mutation identity는
-action, planning/directions target, draft, 전체 source editor session, session-local buffer
-revision을 포함합니다. Editor-stage target은 planning manual, 정확한 direction id를 가진 direction
-detail, queue-idle prompt를 구분합니다. 완전히 같은 operation을 반복하면 worker를 추가로 시작하지
-않고 coalesce하며 다른 operation은 busy로 응답합니다. Composition은 TUI input thread
-밖에서 provider 작업을 실행하고 panic도 정확히 같은
-correlated error completion으로 변환합니다. 이 worker들은 공용 panic-redaction 경계를 사용하므로
-provider panic payload를 stderr에 노출하지 않습니다. Coordinator는 정확한 completion만 완료합니다. Core는
-correlation과 다른 reset target, editor-stage target/session 또는 빈 draft, editor load session,
-promotion draft를 거절합니다. Runner는 provider I/O 전에 operation, workspace, action, target,
-draft, source session 또는 buffer revision이 request와 다른 editor mutation을 거절한 뒤 기존 save
-또는 promote use case 중 정확히 하나만 호출합니다. Stale, duplicate, workspace drift, target
-drift, wrong-kind, ABA completion은 결과를 표시할 수 없습니다.
-
-수락된 simple stage는 stage generation에서 session identity를 만들고, 수락된 editor load는
-load-generation identity로 교체합니다. TUI는 review/editor state와 이 identity를 함께 보관하므로
-늦은 load가 더 최신 editor를 바꾸거나 늦은 promotion이 더 최신 overlay를 닫을 수 없습니다. Editor
-file body는 typed request/completion payload로만 전달되고 debug output에서는 가려지며 correlation에는
-들어가지 않습니다. Planning manual staging은 기존 planning `Loading` step을 사용하고, directions
-staging은 summary, selection, pending direction을 보존하는 별도 `EditorLoading` step을 사용합니다.
-현재 presentation과 정확히 일치하는 completion만 editor를 엽니다. 실패하면 planning manual은
-detail selection, direction detail은 confirmation, queue-idle은 directions overview로 돌아갑니다.
-Coalesced retry는 현재 presentation revision에 다시 연결됩니다. Overlay close, workspace drift,
-approval 전환은 background operation을 완료하되 더 최신 UI 뒤에서 editor를 열지 않습니다. Exact reset 또는 promotion completion의 workspace가 현재 workspace라면 A→B→A
-회귀 뒤에도 TUI는 항상 post-turn continuation을 멈추고 Core runtime projection을 다시 읽습니다.
-별도 presentation revision은 status와 overlay 변경만 제한하므로 더 최신 UI intent의 문구는
-유지하면서 authority/runtime reconciliation은 계속 수행합니다. Overlay를 닫거나 바꿔도 파괴 작업을
-취소하지 않습니다. Editor buffer revision은 session마다 0에서 시작하고 실제 body mutation 뒤에만
-증가합니다. Save 중에도 편집할 수 있으며 continuation pause나 runtime authority refresh를 실행하지
-않습니다. 정확한 completion은 validation을 갱신하고 dirty를 해제하지만, 이전 revision completion은
-validation을 갱신할 수 있어도 최신 body와 dirty를 보존합니다. Promote 중에도 편집할 수 있습니다.
-현재 workspace의 정확한 promote completion은 presentation이 바뀌었더라도 항상 continuation을
-멈추고 runtime authority를 다시 읽습니다. 양수 성공이며 현재 target, session, buffer revision과
-정확히 일치할 때만 planning을 닫거나 directions maintenance를 overview로 돌립니다. 0건 성공은
-저장된 draft를 reconcile한 뒤 editor를 열어 두고, 오류나 stale presentation/session/revision
-completion은 editor state를 닫거나 교체하지 않습니다. Planning/directions save/promote 진입점
-4개는 모두 typed Core mutation command를 dispatch합니다. Production TUI는 planning workspace
-use-case handle을 직접 노출하지 않으며 Rust-aware architecture guard는 direct method, UFCS, path,
-function pointer, macro 호출 형태를 모두 거절합니다. 이는 coordinator와 worker path 하나이며
-deferred queue, actor, cancellation abstraction이 아닙니다.
-
-TUI Queue overlay를 열면 먼저 shell chrome을 반영한 뒤 core load command를 dispatch합니다. Core는
-workspace와 active thread identity에 단조 증가 generation을 부여하고 최신 요청으로 이전 요청을
-대체하며 stale 또는 중복 completion을 버립니다. Composition은 coherent application read를 실행하고
-runtime projection, planning revision, task, typed failure를 core 소유 snapshot으로 매핑합니다.
-Presentation은 이 immutable screen model만 읽습니다. Loading과 failed 상태에서는 remove/undo를
-비활성화하고, ready 상태는 visible row, selection, revision, destructive-action token을 한 snapshot에
-묶습니다. Workspace, thread, visible revision이 바뀌면 새 correlated load를 시작하며 redraw와
-resize에서는 authority I/O를 수행하지 않습니다.
-
-TUI queue remove와 undo intent는 core command로 진입합니다. Core는 workspace, active thread identity,
-base planning revision, 정확한 task status/update token에 단조 증가 generation을 부여하고 mutation
-하나만 승인하며 stale, duplicate, ABA completion을 버립니다. Composition은 이 core 소유 intent를
-`PlanningQueueUseCases`로 매핑합니다. Application cancellation transaction은 request 제출과 성공/실패
-뒤 coherent runtime 및 queue-authority readback을 함께 수행합니다. TUI controller는 remove/undo
-presentation만 소유하고 승인된 correlation의 mutation kind와 captured receipt로 settlement를
-projection하며, worker를 예약하거나 operation ID를 만들지 않습니다. 같은 workspace/thread context의
-정확히 승인된 correlation만 반환된 authority를 projection에 반영할 수 있습니다. Queue overlay를
-닫아도 승인된 mutation은 유지되고 Core가 completion을 소비할 때까지 중복 destructive intent를
-차단합니다.
+Planning reset은 Core 소유 coordinator 하나를 사용합니다. Core는 정확한 workspace, reset target,
+확인 여부를 포함한 단조 증가 correlation을 발급합니다. 완전히 같은 reset을 반복하면 worker를 추가로
+시작하지 않고 coalesce하며 다른 reset은 busy로 응답합니다. Composition은 커널 host thread 밖에서
+provider 작업을 실행하고 panic도 정확히 같은 correlated error completion으로 변환합니다. 이 worker들은
+공용 panic-redaction 경계를 사용하므로 provider panic payload를 stderr에 노출하지 않습니다.
+Coordinator는 정확한 completion만 완료합니다. Stale, duplicate, workspace drift, target drift, ABA
+completion은 결과를 표시할 수 없습니다.
 
 `AKRA_HOME`은 신뢰할 수 있는 절대 경로여야 합니다. SQLite DB와 sidecar는 private regular
 single-link file이어야 합니다. Repository incarnation marker는 재사용된 checkout 경로가 예전
@@ -497,14 +423,14 @@ task-intake mutation을 공유합니다. Cancel은 대기 enqueue보다 먼저 �
 끝까지 실행합니다. 현재 workspace의 cancel 실패는 상태에 표시합니다. 모든 cleanup 실패는
 원래 operation/workspace/epoch/command identity와 함께 bounded unsettled-cleanup ledger에
 남습니다. 대응하는 전역 runtime notice는 conversation의 Loading/Failed 상태와 독립적으로
-보존되므로, 나중에 Ready conversation이 생기면 대체 workspace projection을 바꾸지 않고
-표시됩니다. 정확한 correlation 재시도는 control-plane effect runner를 통해 원래 cancellation을
-다시 실행합니다. Production TUI control-plane pulse는 conversation의 Loading/Failed 상태와
+보존됩니다. 전역 notice event에는 내용이 없습니다. Kernel host가 projection을 읽어 가장 오래된
+notice를 병렬 상태로 클라이언트에 보냅니다. 정확한 correlation 재시도는 control-plane effect
+runner를 통해 원래 cancellation을 다시 실행합니다. Kernel host의 control-plane pulse는 conversation의 Loading/Failed 상태와
 무관하게 기존 bounded 주기마다 가장 오래된 미정산 exact correlation을 재시도합니다. 활성
 replacement epoch 작업은 refresh, queued wake, pending poll 우선순위를 유지하고, cleanup은 한 번
 bounded defer한 뒤 다음 idle pulse를 받아 어느 lane도 굶지 않습니다. Cleanup cadence는 pending
 poll cadence와 분리하며 mutation coalescing이 재시도를 single-flight로 유지합니다. 성공하면
-ledger를 정산하고 notice를 지웁니다. 그 밖의 늦거나 ABA인 completion은 진단에만 남습니다.
+ledger를 정산하고, 상태는 다음 미정산 cleanup이나 정리가 끝났음을 보입니다. 그 밖의 늦거나 ABA인 completion은 진단에만 남습니다.
 
 Pool mutation은 repository-scoped OS lock도 획득합니다. 각 allocation은 추측할 수 없는 정확한
 generation을 받고 lease, session, event, delivery, cleanup까지 전달됩니다. 지연 event는 mutation
@@ -550,7 +476,7 @@ drift는 해당 mutation 전에 차단합니다.
 Host 소유 Git 작업은 다음을 지킵니다.
 
 - native executable의 absolute path를 고정하고 Git helper에는 trust를 요구하며, strict opt-in이
-  없으면 Codex trust 실패를 startup warning으로 남긴 뒤 상속된 Git 실행/route 제어를 제거합니다.
+  없으면 Codex trust 실패를 허용하며, 상속된 Git 실행/route 제어를 제거합니다.
 - hook, fsmonitor, signing, replacement object, lazy fetch, prompt, external diff를 끕니다.
 - mutation 전에 effective repository/worktree config key 이름을 검사합니다.
 - 실행 가능한 filter/driver, unsafe worktree redirect, alternate ref, external tool, 특수 경로,
@@ -558,7 +484,7 @@ Host 소유 Git 작업은 다음을 지킵니다.
 - 격리된 credential-free network config와 별도로 검증한 API identity를 사용합니다.
 
 저장소 하나의 결정 고리는 프로세스 하나만 돌립니다. composition 이 사용자 전용 planning runtime 디렉터리를
-준비해서 `RepositoryKernelLockAdapter`(`src/adapter/outbound/filesystem/kernel_lock.rs`)에 넘기고, adapter 는 그
+준비해서 `RepositoryKernelLockAdapter`(`crates/outbound/src/adapter/outbound/filesystem/kernel_lock.rs`)에 넘기고, adapter 는 그
 안의 `kernel.lock`에 OS 파일 잠금을 겁니다. linked worktree도 같은 디렉터리로 갑니다.
 `build_kernel_for_workspace`는 런타임 조립 전에 잠그고 호스트 종료 뒤 풉니다. 구형 버전이 잠금을
 쥐고 있어도 새 프로세스는 두 번째 쓰기 소유자가 될 수 없습니다.
@@ -586,7 +512,7 @@ Gateway 는 끝날 때 upstream app-server 를 멈추기 전에 `RepositoryKerne
 epoch, 진행 중인 제어 효과, 도는 배분 작업 스레드입니다.
 
 Gateway 가 만든 커널은 app-server adapter 를 Gateway upstream 에 붙입니다. `AppServerTransport::GatewayProxy` 가
-`codex app-server proxy --sock …` 을 띄우고, `src/adapter/outbound/app_server/proxy_transport.rs` 가 그 stdio
+`codex app-server proxy --sock …` 을 띄우고, `crates/outbound/src/adapter/outbound/app_server/proxy_transport.rs` 가 그 stdio
 위에서 WebSocket 으로 말합니다. text 메시지 하나를 JSON 한 줄로 바꾸므로 줄 단위 연결 코드는 그대로입니다. proxy
 핸드셰이크는 10초 상한이 있고, stderr 읽기는 핸드셰이크 전에 시작합니다.
 
@@ -604,80 +530,11 @@ Gateway 가 만든 커널은 app-server adapter 를 Gateway upstream 에 붙입�
 
 이미 시작한 slot 턴은 끝까지 돌고, 그 뒤 큐를 바꾸지 않습니다. 저장한 병렬 모드 설정은 바뀌지 않습니다.
 
-Subprocess는 `src/subprocess.rs`를 사용합니다. Linux는 process-group과 제한된 `/proc` descendant
+Subprocess는 `crates/platform/src/subprocess.rs`를 사용합니다. Linux는 process-group과 제한된 `/proc` descendant
 containment, Windows는 kill-on-close Job, 그 밖의 Unix는 process-group containment를 보장합니다.
 같은 OS 사용자 프로세스의 악의적인 race는 filesystem-only threat boundary 밖입니다.
 
-## TUI 소유권
-
-> 과거 설계: 전체 화면 어댑터는 #3553에서 제거했습니다. 아래는 이전 작업의 이력이며 현재 개발 지침이 아닙니다.
-
-TUI 변경은 state/reducer, controller/effect, projection/copy, theme/chrome, rendering/layout,
-terminal-adapter 책임을 분리합니다. 시각 token은 `AkraTheme` 뒤에 두며 대화와 운영 stream은
-앱이 소유하는 fullscreen viewport 하나에 유지합니다.
-
-실제 shell overlay identity 변경은 reducer가 `from`, `to`, exit mode를 담은 typed
-`ShellOverlayTransition` 하나로 발행합니다. Root TUI coordinator는 reduced state를 먼저 적용한 뒤
-그 transition을 유일한 overlay cleanup owner에 전달합니다. Cleanup owner는 wildcard 없이 모든
-`ShellOverlay` variant와 `Suspend`/`Exit` mode를 명시합니다. `Approval`로 진입하는 전환은
-suspension으로 departed overlay의 local state를 보존합니다. 이 중 `DirectionsMaintenance`와
-read-only `WorkCenter`만 approval close 뒤 원래 overlay로 복귀하고, 다른 approval
-interruption은 in-flight local state를 지우지 않은 채 hidden chrome으로 돌아갑니다. 명시적
-close는 `OverlayClosed`만 dispatch하고, exit cleanup은 반환된 transition에서 정확히 한 번
-파생합니다.
-
-같은 terminal transaction은 parallel mode, 진행 중 effect, supervisor inspection, withheld
-reason, event-stream fact도 각각 한 번만 캡처합니다. `ConversationViewModel.messages`는 유일한
-canonical transcript입니다. Assistant streaming은 `item_id` row를 제자리 갱신하고 tool row는
-즉시 추가합니다. Supersession row plan, app-owned stream geometry, prompt lock, animation, draw는 control-plane mutex나 별도 clock을
-다시 읽지 않고 이 immutable projection을 사용합니다. 자주 실행되는 prompt, pulse, scheduler
-검사는 panel 전용 경량 projection을 공유하며 transcript나 event-stream row를 복제하지 않습니다.
-
-`Terminal::draw` 전에 terminal transaction은 conversation projection과 활성 overlay 하나를
-owned `FullscreenShellFrameModel`로 합칩니다. 그 안의 `FullscreenInspectionFrameModel` variant가 view,
-widget-local state, geometry에 따른 scroll 결정, feedback 비교 기준을 소유합니다.
-`ShellRuntime`은 Client Runtime을 `ConversationProjectionFrameInput`으로 한 번만 sample하고,
-UI capture 경계는 네 private app slice를 conversation, startup, session, selection, planning,
-directions 전용 frame input으로 낮춥니다. Production `shell_presentation/**` builder는
-`NativeTuiApp`을 받을 수 없으며 test-only app wrapper는 architecture guard가 production
-contract에서 제외합니다. Capture boundary는 UI-local state만 읽을 수 있고 Core,
-application service, parallel control plane,
-outbound I/O를 다시 조회할 수 없습니다. Production `shell_rendering.rs`와
-`shell_rendering/**`는 이 owned frame model만 소비하고 Ratatui `Frame`만 변경한 뒤
-`FullscreenFrameRenderReceipt`를 반환합니다. `NativeTuiApp`, command dispatch, clock, retained
-adapter state는 renderer 경계를 넘지 않습니다.
-
-Terminal transaction은 draw와 draw 이후 terminal size 및 resize epoch 검증이 성공한 뒤에만
-receipt를 commit합니다.
-Receipt 적용은 capture 당시 baseline과 현재 값을 비교하므로 activity, editor, help, approval,
-session list, queue hit area에 관한 오래된 frame feedback이 더 최신 UI edit를 덮을 수 없습니다.
-
-Session frame capture는 presentation 전에 owned `SessionOverlayScreenModel` 하나를 만듭니다. 이
-model은 Core가 발행한 catalog projection, workspace, committed/edited query, project filter,
-page projection, stable selected thread identity, page-local selected index, rename editor state,
-warning, key availability를 합칩니다. Page projection과 selection repair는 한 번만 수행하며
-list/detail/warning/key builder와 renderer는 `NativeTuiApp`이나 service를 다시 읽지 않습니다.
-Capture가 owned overlay view와 frame-local Ratatui `ListState`를 완성하고, 안정적으로 전달된
-receipt만 그 state를 compare-and-apply합니다. 반복 redraw와 resize는 catalog 작업이나 service
-호출을 일으키지 않습니다.
-
-Core는 session catalog의 유일한 admission/correlation authority입니다. Adapter는 startup 또는
-overlay open에서 ensure-loaded intent, 명시적 reload에서 refresh intent만 보내며 display
-`SessionState`를 보고 요청을 억제하거나 `Loading`을 미리 쓰지 않습니다. Core가 settled-state
-정책과 동일 workspace/limit in-flight coalescing을 적용하고 generation/workspace/limit 전체
-correlation과 함께 accepted `Loading`을 발행합니다. Adapter의 `SessionState`는 이 Core event의
-presentation projection일 뿐입니다. Core가 수락한 rename의 catalog/active-stream semantic
-projection은 항상 적용되고, exact local pending receipt는 editor draft, feedback, selection,
-status settlement만 제어합니다.
-
-Planning worker 진단은 Core가 시작한 post-turn event부터 비동기 completion과 screen model까지
-domain `PlanningWorkerPanelState`를 sealed read-only Core projection 안에 보관합니다. 승인된 Core
-start/completion 또는 conversation `Idle | Loading` lifecycle event만 이 projection을
-교체하거나 reset할 수 있고, draft/session UI intent는 이를 optimistic하게 지울 수 없습니다.
-TUI presentation은 adapter 소유 status DTO나 왕복 mapper 없이 label과 content visibility만
-파생합니다.
-
-상세한 test-guarded 계약은 [TUI 계층 아키텍처](tui-contract.md)를 참고하세요.
+전체 화면 TUI 는 #3553 에서 제거했습니다. 과거 설계는 [TUI 계층 아키텍처](tui-contract.md)에 있습니다.
 
 ## 금지 방향과 gate
 

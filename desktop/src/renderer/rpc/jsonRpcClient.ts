@@ -1,10 +1,15 @@
 // renderer 의 JSON-RPC 클라이언트이다. 요청 ID, 대기 중 요청, 알림 처리기, 서버 요청 처리기를 가진다.
 // 전송은 메시지 버스(문자열)에 맡긴다. 연결이 다시 맺어지면 `reset` 으로 대기 중 요청을 오류로 끝낸다.
+import { t } from "../../shared/i18n";
+import { hostText } from "../session/hostText";
 
 export type JsonRpcId = number | string;
 
 const JSON_RPC_METHOD_NOT_FOUND = -32601;
 const JSON_RPC_INTERNAL_ERROR = -32603;
+
+/** 요청을 보내지 않았다는 뜻이다. 보내기의 결과를 아는 데 쓰므로 모든 곳이 이 값을 쓴다. */
+export const GATEWAY_OFFLINE = t("rpc.offline");
 
 export class JsonRpcError extends Error {
   constructor(
@@ -16,6 +21,15 @@ export class JsonRpcError extends Error {
     this.name = "JsonRpcError";
   }
 }
+
+// Generic server/internal errors do not prove that a non-idempotent request
+// had no side effect. Only protocol-level pre-execution refusals are definitive.
+export function isDefiniteRejection(error: unknown): error is JsonRpcError {
+  return error instanceof JsonRpcError && [-32700, -32600, -32601, -32602].includes(error.code);
+}
+
+/** 이 글은 화면에 그대로 나올 수 있다. 괄호 안은 문제를 찾을 때 쓴다. */
+const NO_ANSWER = t("rpc.noAnswer"), LATE_ANSWER = t("rpc.lateAnswer");
 
 interface PendingRequest {
   method: string;
@@ -74,16 +88,16 @@ export class JsonRpcClient {
       const cancel = (reason: string) => {
         if (!this.pending.delete(id)) return;
         cleanup();
-        reject(new Error(method + ": " + reason));
+        reject(new Error(reason));
       };
-      const abort = () => cancel("cancelled");
+      const abort = () => cancel(method + ": cancelled");
       this.pending.set(id, {
         method,
         resolve: value => { cleanup(); resolve(value as T); },
         reject: error => { cleanup(); reject(error); },
       });
       if (bounded) {
-        timer = setTimeout(() => cancel("timed out"), bounded.timeoutMs);
+        timer = setTimeout(() => cancel(`${LATE_ANSWER} (${method}: timed out)`), bounded.timeoutMs);
         signal?.addEventListener("abort", abort, { once: true });
         if (signal?.aborted) { abort(); return; }
       }
@@ -116,7 +130,7 @@ export class JsonRpcClient {
     const pending = [...this.pending.values()];
     this.pending.clear();
     for (const request of pending) {
-      request.reject(new Error(`${request.method}: ${reason}`));
+      request.reject(new Error(`${NO_ANSWER} (${request.method}: ${reason})`));
     }
   }
 
@@ -150,7 +164,8 @@ export class JsonRpcClient {
     }
     this.pending.delete(id);
     if (message.error) {
-      request.reject(new JsonRpcError(message.error.code, message.error.message, message.error.data));
+      const { code, message: sent, data } = message.error;
+      request.reject(new JsonRpcError(code, hostText(sent, (data as { hostText?: unknown } | null | undefined)?.hostText), data));
     } else {
       request.resolve(message.result);
     }

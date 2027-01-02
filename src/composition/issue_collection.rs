@@ -42,6 +42,10 @@ fn restart_registry_runtime() -> anyhow::Result<PathBuf> {
 
 #[cfg(test)]
 fn restart_registry_runtime() -> anyhow::Result<PathBuf> {
+    // 별도 Gateway 프로세스는 이미 실제 진입점에서 임시 홈을 설치했다.
+    if let Some(directory) = super::akra_work::fixture_directory() {
+        return Ok(directory.join("issue-restart"));
+    }
     static RUNTIME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     Ok(RUNTIME
         .get_or_init(|| {

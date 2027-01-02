@@ -196,6 +196,21 @@ describe("provider Gateway facade", () => {
     expect(h.calls.find(call => call.method.endsWith("/operation"))?.params.operationId).toBe(connect.params.operationId);
   });
 
+  it("reads the current state again after the Gateway refused a connect that it never recorded", async () => {
+    const h = harness(disconnected("jira"));
+    h.respond(method => {
+      if (method.endsWith("/state")) return structuredClone(h.state);
+      if (method.endsWith("/connect")) throw { code: -32602, data: { kind: "invalidRequest" } };
+      if (method.endsWith("/operation")) throw { code: -32000, data: { kind: "notFound" } };
+      throw new Error("unexpected");
+    });
+    await expect(h.facade.jira.connect({ siteUrl: "http://jira.example.test", deployment: "server" })).rejects.toMatchObject({ reason: "invalidRequest" });
+    expect((await h.facade.jira.retry()).status).toBe("disconnected");
+    // The unknown operation is forgotten: the next retry reads only the state.
+    expect((await h.facade.jira.retry()).status).toBe("disconnected");
+    expect(h.calls.filter(call => call.method.endsWith("/operation"))).toHaveLength(1);
+  });
+
   it("counts prompt limits in Unicode scalar values like the Rust Gateway", async () => {
     const h = harness();
     const prompt = "😀".repeat(20_000);

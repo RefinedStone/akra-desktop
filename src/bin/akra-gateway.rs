@@ -5,13 +5,19 @@
  */
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
-    if let Err(error) = akra_ade::configuration::reject_removed_environment_variables() {
+    if let Err(error) = akra_ade::install_runtime_roots()
+        .and_then(|()| akra_ade::configuration::reject_removed_environment_variables())
+    {
         eprintln!("{error:#}");
         return std::process::ExitCode::FAILURE;
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Endpoint discovery must stay read-only, including when a caller adds invalid arguments.
-    if args.iter().any(|arg| arg == "--print-endpoint") {
+    // A stop request also comes from a program that reads one word, so it starts no recording either.
+    if args
+        .iter()
+        .any(|arg| arg == "--print-endpoint" || arg == "--stop")
+    {
         return match akra_ade::adapter::inbound::gateway::run_with_args(args).await {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(error) => {
@@ -26,6 +32,7 @@ async fn main() -> std::process::ExitCode {
         Some(
             "desktop-chat-home-rename"
                 | "desktop-agent-bridge"
+                | "claude-permission-request"
                 | "provider-credential-prompt"
                 | "provider-credential-migration"
                 | "desktop-backup-preview"
@@ -43,7 +50,11 @@ async fn main() -> std::process::ExitCode {
     if let Some(exit) = akra_ade::adapter::inbound::vault_native_confirmation::run_if_requested() {
         return exit;
     }
-    let _diagnostics_guards = akra_ade::diagnostics::init_from_env();
+    let _diagnostics_guards = if args.is_empty() {
+        akra_ade::init_daemon()
+    } else {
+        akra_ade::diagnostics::init_from_env()
+    };
     #[cfg(windows)]
     attach_windowless_console();
     tracing::info!(

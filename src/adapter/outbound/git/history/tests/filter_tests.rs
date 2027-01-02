@@ -1,8 +1,55 @@
-use super::*;
+use crate::adapter::outbound::git::history::*;
 use crate::application::port::inbound::git_graph_port::{GitGraphPageRequest, GitGraphPort};
 use crate::application::service::git_graph::GitGraphService;
 use crate::domain::git_graph::filter::{BranchScope, GraphFilter};
+use crate::test_utils::git_command;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::Arc;
+
+fn git(directory: &Path, args: &[&str]) {
+    let status = git_command()
+        .args(args)
+        .current_dir(directory)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("git should run");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+fn commit(directory: &Path, subject: &str) {
+    git(
+        directory,
+        &["commit", "--quiet", "--allow-empty", "-m", subject],
+    );
+}
+
+fn temp_repository(label: &str) -> PathBuf {
+    let directory = crate::test_utils::platform_safe_temp_dir()
+        .join(format!("akra-git-history-{label}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    directory
+}
+
+fn initialize(directory: &Path) {
+    git(directory, &["init", "--quiet", "--initial-branch", "main"]);
+    git(directory, &["config", "user.name", "Akra Test"]);
+    git(
+        directory,
+        &["config", "user.email", "akra-test@example.com"],
+    );
+}
+
+fn head_sha(directory: &Path) -> String {
+    let output = git_command()
+        .args(["rev-parse", "HEAD"])
+        .current_dir(directory)
+        .output()
+        .expect("git should run");
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
 
 #[test]
 fn literal_path_author_scope_and_cursor_share_one_filtered_walk() {

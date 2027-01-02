@@ -53,5 +53,5 @@ test("arguments: flag values, required values, the self-test binary path and the
 
 test("isMain is true only for the module that node started", () => {
   assert.equal(isMain(pathToFileURL(process.argv[1]).href), true);
-  assert.equal(isMain(pathToFileURL(join(tmpdir(), "not-the-entry.mjs")).href), false);
+  assert.equal(isMain(new URL("./ci-quality-cli.mjs", import.meta.url).href), false);
 });

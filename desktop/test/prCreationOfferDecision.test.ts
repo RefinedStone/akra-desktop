@@ -46,6 +46,24 @@ describe("PR creation offer decision", () => {
     expect(keys()).toEqual([`pr-offer:${item.id}:1:register:0`, `pr-offer:${item.id}:1:register:1`]);
   });
 
+  // 커널은 128자를 넘는 키를 거절한다. GitHub 의 저장소 이름은 100자, 소유자는 39자까지이다.
+  it("keeps the key of a long repository name inside the kernel limit and still separates every decision", async () => {
+    const long = (name: string) => ({ ...item, id: `pull_request:${name}#42:1`, subject: { kind: "pull_request", id: `${name}#42` } }) as unknown as AttentionItem;
+    const offer = long(`acme/${"p".repeat(100)}`);
+    const failed = { processed: true, failure: "GitHub read timed out" } as CommandResponse;
+    const { connection, keys } = harness([failed, decided("registered", true), decided("ignored", true), decided("registered", true)]);
+    await expect(connection.decidePrCreationOffer(offer, "register")).rejects.toThrow("GitHub read timed out");
+    await connection.decidePrCreationOffer(offer, "register");
+    await connection.decidePrCreationOffer(offer, "ignore_once");
+    await connection.decidePrCreationOffer(long(`acme/${"p".repeat(99)}q`), "register");
+    expect(new Set(keys()).size).toBe(4);
+    for (const key of keys()) expect(key!.length).toBeLessThanOrEqual(128);
+    // 다른 창도 같은 결정에 같은 키를 보내야 커널이 한 번만 실행한다.
+    const other = harness([decided("registered", true)]);
+    await other.connection.decidePrCreationOffer(offer, "register");
+    expect(other.keys()).toEqual([keys()[0]]);
+  });
+
   it("turns a replay without a result into the real state and never into registered", async () => {
     const { connection, keys } = harness([replayed, decided("evidence_changed", false)]);
     await expect(connection.decidePrCreationOffer(item, "register")).resolves.toEqual({ state: "evidence_changed" });

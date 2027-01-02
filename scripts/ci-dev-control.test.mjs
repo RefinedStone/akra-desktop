@@ -10,7 +10,7 @@ import {
   digest, latestAttempt, validateLaneReports, validateEvidenceShape, publicationDecision, decideRepair,
   policyDigest, afterRetryProducers, AFTER_PLAN, AFTER_GATE, LANE_JOBS, EVIDENCE_AGE_MS,
 } from './ci-dev-evidence.mjs';
-import { headCheck, parseArguments, readLaneReports, failedUnderOlderPolicy, promotionIdentity, verifyCandidate, selectBaseline } from './ci-dev-control.mjs';
+import { headCheck, parseArguments, readLaneReports, sealEvidence, failedUnderOlderPolicy, promotionIdentity, verifyCandidate, selectBaseline } from './ci-dev-control.mjs';
 import { pushArguments, publishRef, publishVerified, GitHub } from './ci-dev-github.mjs';
 
 const sha = letter => letter.repeat(40);
@@ -263,11 +263,89 @@ test('lane artifacts reject duplicate or misleading identities before reading pr
     const f = fixture(); const report = f.reports[0];
     const artifact = join(root, `ci-dev-result-${report.lane}-100-1`); mkdirSync(artifact);
     writeFileSync(join(artifact, `${report.lane}.json`), JSON.stringify(report));
-    assert.equal(readLaneReports(root, '100', 1).length, 1);
-    assert.throws(() => readLaneReports(root, '101', 1), /name/);
+    assert.equal(readLaneReports(root, '100', () => 1).length, 1);
+    assert.throws(() => readLaneReports(root, '101', () => 1), /name/);
     writeFileSync(join(artifact, 'unexpected.json'), '{}');
-    assert.throws(() => readLaneReports(root, '100', 1), /exactly one/);
+    assert.throws(() => readLaneReports(root, '100', () => 1), /exactly one/);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('single and multiple exact lane downloads preserve the required layout and proof hashes', () => {
+  for (const stage of ['pre', 'after']) {
+    for (const lanes of [['node'], ['rust'], ['node', 'rust']]) {
+      const root = mkdtempSync(join(tmpdir(), 'akra-control-layout-'));
+      try {
+        const files = { node: 'desktop/src/renderer/App.tsx', rust: 'crates/issue-core/src/issue_work.rs' };
+        const input = { ...fixture().input, stage, mode: 'incremental', baseSha: main,
+          changes: lanes.map(lane => ({ status: 'M', path: files[lane] })) };
+        const plan = planDev(input);
+        assert.deepEqual(plan.requiredLanes, lanes);
+        const needs = { plan: { result: 'success' } };
+        for (const [lane, job] of Object.entries(LANE_JOBS)) needs[job.id] = {
+          result: lanes.includes(lane) ? 'success' : 'skipped',
+        };
+        const reports = lanes.map(lane => {
+          const result = { schemaVersion: 1, lane, sourceSha: plan.sourceSha, sourceTreeSha: plan.sourceTreeSha,
+            policyDigest: plan.policyDigest, planHash: plan.planHash, status: 'success', conclusion: 'success',
+            tests: { selected: 1, executed: 1, unit: lane === 'node' ? 'validation-commands' : 'test-cases' },
+            commands: [{ conclusion: 'success' }] };
+          return { ...result, resultHash: digest(result) };
+        });
+        const flat = join(root, reports[0].lane + '.json');
+        writeFileSync(flat, JSON.stringify(reports[0]));
+        assert.throws(() => readLaneReports(root, '100', () => 1), /result artifacts must be directories/);
+        rmSync(flat);
+        for (const report of reports) {
+          const artifact = join(root, `ci-dev-result-${report.lane}-100-1`);
+          mkdirSync(artifact);
+          writeFileSync(join(artifact, report.lane + '.json'), JSON.stringify(report));
+        }
+        const read = readLaneReports(root, '100', () => 1);
+        assert.deepEqual(read, reports);
+        assert.doesNotThrow(() => validateLaneReports(plan, read, needs, stage));
+        const corrupt = { ...reports[0], resultHash: '0'.repeat(64) };
+        writeFileSync(join(root, `ci-dev-result-${corrupt.lane}-100-1`, corrupt.lane + '.json'), JSON.stringify(corrupt));
+        assert.throws(() => readLaneReports(root, '100', () => 1), /lane result hash mismatch/);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    }
+  }
+});
+
+test('a partial PR rerun seals the lane that passed in an earlier attempt', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'akra-control-test-'));
+  const names = ['GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'PLAN_ATTEMPT', 'NEEDS_JSON', 'GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY'];
+  const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  try {
+    const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+    git(['init', '--quiet']);
+    git(['-c', 'user.name=CI fixture', '-c', 'user.email=fixture@localhost.invalid', 'commit', '--quiet', '--allow-empty', '-m', 'source']);
+    const input = { ...fixture().input, stage: 'pre', mode: 'incremental', baseSha: main, bootstrapPolicy: undefined,
+      sourceSha: git(['rev-parse', 'HEAD']), sourceTreeSha: git(['rev-parse', 'HEAD^{tree}']), changes: [{ status: 'M', path: 'Cargo.lock' }] };
+    const plan = planDev(input);
+    assert.deepEqual(plan.requiredLanes, ['node', 'rust']);
+    const attempts = { rust: 1, node: 2 };
+    for (const lane of plan.requiredLanes) {
+      const report = { schemaVersion: 1, lane, sourceSha: plan.sourceSha, sourceTreeSha: plan.sourceTreeSha,
+        policyDigest: plan.policyDigest, planHash: plan.planHash, status: 'success', conclusion: 'success',
+        tests: { selected: 1, executed: 1, unit: lane === 'node' ? 'validation-commands' : 'test-cases' }, commands: [{ conclusion: 'success' }] };
+      const artifact = join(root, 'results', `ci-dev-result-${lane}-100-${attempts[lane]}`); mkdirSync(artifact, { recursive: true });
+      writeFileSync(join(artifact, `${lane}.json`), JSON.stringify({ ...report, resultHash: digest(report) }));
+    }
+    writeFileSync(join(root, 'input.json'), JSON.stringify(input)); writeFileSync(join(root, 'plan.json'), JSON.stringify(plan));
+    const seal = rust => {
+      const lane = attempt => ({ result: 'success', outputs: { attempt: String(attempt) } });
+      delete process.env.GITHUB_OUTPUT; delete process.env.GITHUB_STEP_SUMMARY;
+      Object.assign(process.env, { GITHUB_RUN_ID: '100', GITHUB_RUN_ATTEMPT: '2', PLAN_ATTEMPT: '1',
+        NEEDS_JSON: JSON.stringify({ plan: { result: 'success' }, rust: lane(rust), node: lane(attempts.node) }) });
+      return sealEvidence({ repository }, { stage: 'pre', input: join(root, 'input.json'), plan: join(root, 'plan.json'),
+        results: join(root, 'results'), out: join(root, 'evidence.json'), 'source-path': root });
+    };
+    assert.equal((await seal(1)).reports.length, 2);
+    await assert.rejects(() => seal(2), /artifact name does not match/);
+  } finally {
+    for (const name of names) if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name];
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('publisher proof rejects a newer failed attempt before trusting an old success artifact', async () => {

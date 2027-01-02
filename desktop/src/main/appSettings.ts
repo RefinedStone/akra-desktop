@@ -2,11 +2,13 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
 import { type AppSettings, validateSettings } from "../shared/settings";
+import { keepUnreadable, noteUnreadable } from "./unreadableSettings";
 
 export function loadAppSettings(path: string): AppSettings {
   try {
     return validateSettings(JSON.parse(readFileSync(path, "utf8")));
-  } catch {
+  } catch (error) {
+    noteUnreadable(path, error);
     return validateSettings(null);
   }
 }
@@ -16,6 +18,7 @@ export function saveAppSettings(path: string, settings: AppSettings): void {
   try {
     const temporary = `${path}.tmp`;
     writeFileSync(temporary, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
+    keepUnreadable(path);
     renameSync(temporary, path);
   } catch {
     // 저장하지 못했다.

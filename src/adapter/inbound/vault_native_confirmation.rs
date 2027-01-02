@@ -77,7 +77,6 @@ where
                     Outcome::Confirmed => Decision::Confirmed,
                     Outcome::Cancelled => Decision::Cancelled,
                     Outcome::Unavailable => Decision::Unavailable,
-                    #[cfg(test)]
                     Outcome::Unsupported => Decision::Unavailable,
                 };
             }

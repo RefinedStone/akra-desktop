@@ -3,17 +3,19 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
 
 import type { BrowserPreset, BrowserProfile, BrowserSettings } from "../shared/bridge";
+import { t } from "../shared/i18n";
+import { keepUnreadable, noteUnreadable } from "./unreadableSettings";
 
 const PROFILE_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const MAX_NAME = 60;
 const MAX_ITEMS = 100;
 
-export const DEFAULT_SETTINGS: BrowserSettings = { profiles: [{ id: "default", name: "기본" }], presets: [] };
+export const DEFAULT_SETTINGS: BrowserSettings = { profiles: [{ id: "default", name: t("main.defaultProfile") }], presets: [] };
 
 /** 세션 저장소 이름이다. 프로필마다 쿠키, localStorage, 캐시가 따로 있다. 앱 화면의 세션과도 다르다. */
 export function profilePartition(profileId: string): string {
   if (!PROFILE_ID.test(profileId)) {
-    throw new Error("프로필 id 가 올바르지 않습니다.");
+    throw new Error(t("main.profileIdInvalid"));
   }
   return `persist:akra-browser-${profileId}`;
 }
@@ -72,9 +74,17 @@ export function validateSettings(input: unknown): BrowserSettings {
 export async function loadSettings(path: string): Promise<BrowserSettings> {
   try {
     return validateSettings(JSON.parse(await readFile(path, "utf8")));
-  } catch {
+  } catch (error) {
+    noteUnreadable(path, error);
     return DEFAULT_SETTINGS;
   }
+}
+
+/** 프로필과 그 즐겨찾기를 뺀 설정이다. 마지막 프로필과 모르는 프로필은 거절한다. */
+export function withoutProfile(settings: BrowserSettings, profileId: unknown): BrowserSettings {
+  const profiles = settings.profiles.filter((profile) => profile.id !== profileId);
+  if (profiles.length === 0 || profiles.length === settings.profiles.length) throw new Error(t("main.profileKept"));
+  return { profiles, presets: settings.presets.filter((preset) => preset.profileId !== profileId) };
 }
 
 /**
@@ -105,6 +115,7 @@ export function saveSettings(path: string, input: unknown, writer: BrowserSettin
   const current = previous.catch(() => undefined).then(async () => {
     const temporary = `${path}.tmp`;
     await writer.write(temporary, `${JSON.stringify(settings, null, 2)}\n`);
+    keepUnreadable(path);
     await writer.replace(temporary, path);
     return settings;
   });

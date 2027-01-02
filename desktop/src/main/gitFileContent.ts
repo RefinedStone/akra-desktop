@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import type { GitFileDiff } from "../shared/bridge";
+import { t } from "../shared/i18n";
 export const FILE_DIFF_LIMIT = 1 << 20;
 
 function canonicalFileIsInsideRoot(root: string, target: string): boolean {
@@ -9,7 +10,8 @@ function canonicalFileIsInsideRoot(root: string, target: string): boolean {
   return fromRoot !== "" && fromRoot !== ".." && !fromRoot.startsWith(".." + sep) && !isAbsolute(fromRoot);
 }
 
-export async function readUntrackedFile(root: string, path: string): Promise<GitFileDiff> {
+/** 저장소 안의 보통 파일에서 앞의 `limit` 바이트를 읽는다. */
+export async function readRegularFile(root: string, path: string, limit: number): Promise<Buffer> {
   // A lexical root check is insufficient: a symlink or junction can reach
   // outside the repository, including through an intermediate directory.
   const [canonicalRoot, info, canonicalTarget] = await Promise.all([
@@ -18,10 +20,10 @@ export async function readUntrackedFile(root: string, path: string): Promise<Git
     realpath(path),
   ]);
   if (info.isSymbolicLink() || !info.isFile()) {
-    throw new Error("심볼릭 링크 및 일반 파일이 아닌 경로는 내용을 표시하지 않습니다.");
+    throw new Error(t("main.notRegularFile"));
   }
   if (!canonicalFileIsInsideRoot(canonicalRoot, canonicalTarget)) {
-    throw new Error("저장소 외부 경로의 파일은 읽을 수 없습니다.");
+    throw new Error(t("main.fileOutside"));
   }
 
   // Resolve the canonical path before opening and refuse final symlinks on
@@ -40,16 +42,24 @@ export async function readUntrackedFile(root: string, path: string): Promise<Git
       opened.dev !== info.dev || opened.ino !== info.ino ||
       current.dev !== info.dev || current.ino !== info.ino ||
       currentTarget !== canonicalTarget || !canonicalFileIsInsideRoot(canonicalRoot, currentTarget)) {
-      throw new Error("파일 경로가 읽기 도중 변경되어 내용을 표시하지 않습니다.");
+      throw new Error(t("main.pathChanged"));
     }
-    const buffer = Buffer.alloc(FILE_DIFF_LIMIT + 1);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    const content = buffer.subarray(0, Math.min(bytesRead, FILE_DIFF_LIMIT));
-    if (content.includes(0)) {
-      return { kind: "binary" };
+    const buffer = Buffer.alloc(Math.min(limit, opened.size + 1));
+    let size = 0;
+    for (let read = 1; read > 0 && size < buffer.length; size += read) {
+      read = (await handle.read(buffer, size, buffer.length - size, size)).bytesRead;
     }
-    return { kind: "content", text: content.toString("utf8"), truncated: bytesRead > FILE_DIFF_LIMIT };
+    return buffer.subarray(0, size);
   } finally {
     await handle.close();
   }
+}
+
+export async function readUntrackedFile(root: string, path: string): Promise<GitFileDiff> {
+  const bytes = await readRegularFile(root, path, FILE_DIFF_LIMIT + 1);
+  const content = bytes.subarray(0, FILE_DIFF_LIMIT);
+  if (content.includes(0)) {
+    return { kind: "binary" };
+  }
+  return { kind: "content", text: content.toString("utf8"), truncated: bytes.length > FILE_DIFF_LIMIT };
 }

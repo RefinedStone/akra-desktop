@@ -4,7 +4,7 @@ export function reconcileRemoteSessions<T>(
   hosts: readonly string[],
   writeHosts: readonly string[],
   create: (host: string, writable: boolean) => T,
-  update: (session: T, writable: boolean) => void,
+  update: (session: T, writable: boolean, host: string) => void,
   close: (host: string, session: T) => void,
 ): void {
   const desired = new Set(hosts);
@@ -17,7 +17,7 @@ export function reconcileRemoteSessions<T>(
   for (const host of desired) {
     const writable = writeHosts.includes(host);
     const session = sessions.get(host);
-    if (session) update(session, writable);
+    if (session) update(session, writable, host);
     else sessions.set(host, create(host, writable));
   }
 }

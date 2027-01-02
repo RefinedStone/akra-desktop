@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { t } from "../../shared/i18n";
 import type { AttentionItem } from "../../shared/kernel-protocol/generated";
 import { useDesktopStore } from "../session/desktopStore";
 import { toast } from "../session/uiStore";
@@ -31,7 +32,7 @@ export function useAttentionSignals(): void {
           const current = useDesktopStore.getState().kernel;
           if (!focused || generation !== scope || current.kernel !== kernel.kernel || current.phase !== "attached") return;
           const count = newAttentionCount(before, current.attentionItems);
-          if (count) toast(`새 응답 필요 항목 ${count}개가 있습니다.`);
+          if (count) toast(t("kernel.newItems", { count }));
         });
       }, 250);
     });

@@ -1,10 +1,6 @@
 //! Compose existing task, runtime, evidence and immutable PR lineage reads. No scheduler or write.
 use anyhow::Result;
 
-use crate::adapter::inbound::kernel_protocol::{
-    TaskResultDelivery, TaskResultDispatchBlock, TaskResultPrRelation, TaskResultPullRequest,
-    TaskResultReadStatus, TaskResultSession, TaskResultState, TaskResultWorkOrder,
-};
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::application::port::inbound::task_evidence_query_port::TaskEvidenceSnapshotQuery;
 use crate::application::port::outbound::planning_authority_port::{
@@ -15,6 +11,10 @@ use crate::application::port::outbound::planning_work_order_repository_port::{
 };
 use crate::domain::parallel_mode::{PrValidationRecord, PrValidationRecordKey};
 use crate::domain::planning::evidence::validate_evidence_identifier;
+use crate::kernel_protocol::{
+    TaskResultDelivery, TaskResultDispatchBlock, TaskResultPrRelation, TaskResultPullRequest,
+    TaskResultReadStatus, TaskResultSession, TaskResultState, TaskResultWorkOrder,
+};
 
 pub(crate) fn query(workspace: &str, task_id: &str) -> Result<TaskResultState> {
     validate_evidence_identifier(task_id).map_err(anyhow::Error::msg)?;

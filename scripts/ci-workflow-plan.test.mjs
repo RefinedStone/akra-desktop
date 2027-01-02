@@ -127,6 +127,30 @@ test("artifact directories preserve collisions and reject wrong filenames, extra
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
+test("a sole selected row requires its named directory rather than a flattened proof", () => {
+  const { plan, matrix, results } = evidence(fixture({
+    configuration: { platforms: ["linux"], features: ["default"] },
+    mutate: snapshot => {
+      const library = snapshot.metadata.packages[1].targets[0];
+      library.doctest = false;
+      snapshot.metadata.packages[1].targets = [library];
+    },
+  }));
+  assert.equal(matrix.rows.length, 1);
+  const [result] = results;
+  const directory = mkdtempSync(join(tmpdir(), "akra-ci-single-artifact-"));
+  try {
+    const flat = join(directory, result.rowId + ".json");
+    writeFileSync(flat, JSON.stringify(result));
+    assert.throws(() => readCIResultArtifacts(directory, "2"), /Unexpected result artifact directory/);
+    rmSync(flat);
+    const artifact = join(directory, "ci-plan-result-2-" + result.rowId);
+    mkdirSync(artifact);
+    writeFileSync(join(artifact, result.rowId + ".json"), JSON.stringify(result));
+    assert.equal(validateCIResults(plan, matrix, readCIResultArtifacts(directory, "2")).rows, 1);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
 test("skipped, cancelled, failed, incomplete and nonzero rows never pass", () => {
   const { plan, matrix, results } = evidence();
   for (const status of ["skipped", "cancelled", "failed", "running", undefined]) {
@@ -237,7 +261,15 @@ test("workflow preserves stable gates and exact immutable plan/result artifact w
   assert.match(workflow, /node scripts\/ci-workflow-plan\.mjs run --row/);
   assert.match(workflow, /node scripts\/ci-workflow-plan\.mjs verify/);
   assert.match(workflow, /AKRA_CI_SELECTED_JOB_RESULT:.*needs\.selected_rust\.result/);
-  assert.match(workflow, /merge-multiple: false/);
+  const sole = workflow.split(/(?=^      - )/m).find(step => step.includes('name: Download the sole selected row result'));
+  const multiple = workflow.split(/(?=^      - )/m).find(step => step.includes('name: Download every selected row result'));
+  const matrix = 'fromJSON(needs.scope.outputs.impact-matrix).include';
+  const artifact = `ci-plan-result-\${{ github.run_id }}-\${{ ${matrix}[0].rowId }}`;
+  assert.ok(sole.includes(`if: \${{ ${matrix}[0].rowId && !${matrix}[1] }}`));
+  assert.ok(sole.includes(`name: ${artifact}`));
+  assert.ok(sole.includes(`path: artifacts/ci-plan-results/${artifact}`));
+  assert.ok(multiple.includes(`if: \${{ ${matrix}[1] != null }}`));
+  assert.match(multiple, /merge-multiple: false/);
   assert.match(workflow, /overwrite: true/);
   assert.match(workflow, /name: \$\{\{ needs\.scope\.outputs\.impact-plan-artifact \}\}/);
   assert.match(workflow, /if-no-files-found: error/);

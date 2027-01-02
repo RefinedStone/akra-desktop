@@ -13,6 +13,7 @@ import { _electron as electron } from "playwright-core";
 import {
   APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING, startFakeGateway, uniqueTestEndpoint,
 } from "../fake-gateway/fakeGateway.ts";
+import { compare, pickFile } from "./fixtures/reviewMenu.mjs";
 
 // Run against the native binary for this tree on Windows or macOS.
 assert.ok(["win32", "darwin"].includes(process.platform));
@@ -223,6 +224,7 @@ try {
   assert.equal(await draftTitle.inputValue(), "Private issue draft");
   assert.equal(await page.getByTestId("working-tree").count(), 0);
   await page.getByTestId("issue-create-close").click();
+  await page.getByTestId("confirm").getByRole("button", { name: "닫기", exact: true }).click();
 
   await app.evaluate(({ BrowserWindow }) => {
     const parent = BrowserWindow.getAllWindows()[0];
@@ -273,11 +275,10 @@ try {
     { item_id: loaded.item_id, line: 2, status: "selected" });
   const context = snapshot.getByTestId("snapshot-context");
   await context.getByText("private new content", { exact: true }).waitFor();
-  assert.equal(await snapshot.getByLabel("선택 시작 행").inputValue(), "2");
+  assert.equal(await snapshot.getByLabel("고를 첫 줄").inputValue(), "2");
   assert.deepEqual(await readFile(index), beforeIndex, "CLI review leaves the Git index byte-for-byte intact");
 
-  const hunkSummary = page.getByText("스테이지 전 부분 변경 작업", { exact: true });
-  await hunkSummary.click();
+  await pickFile(page, page.getByTestId("git-file"), "git-parts");
   await page.getByTestId("git-hunks").waitFor();
   await page.getByTestId("git-file").locator(":scope > summary").click();
   await snapshot.waitFor({ state: "detached" });
@@ -287,10 +288,10 @@ try {
   await utimes(unchangedFile, retouched, retouched);
   assert.equal((await navigate(reopenedFrom.item_id, "open")).status, "done");
   await snapshot.waitFor();
-  assert.equal(await hunkSummary.locator("xpath=..").locator(":scope > div").count(), 0, "closed hunk controls stay unloaded on CLI reopen");
+  assert.equal(await page.getByTestId("git-hunks").count(), 0, "closed hunk controls stay unloaded on CLI reopen");
   assert.deepEqual(await readFile(index), beforeReopen, "CLI reopening leaves the Git index intact");
   const reopened = await readReview();
-  await page.getByLabel("비교", { exact: true }).selectOption("head_index");
+  await compare(page, "head_index");
   assert.equal((await navigate(reopened.item_id, "line", { side: "new", line: 2 })).status, "stale");
   assert.ok(!gateway.receivedMethods.slice(methodsBefore).some((method) =>
     /turn\/(start|steer)|github|git\/(push|write)|browser\/navigate/i.test(method)
@@ -376,7 +377,7 @@ try {
   assert.equal((await thread.read()).status, "done");
   const targetThread = { thread_id: "01a1abfb-8f0a-7581-a8e4-c2953347f470" };
   const preparedThread = await prepare(thread, "thread/prepare", targetThread);
-  assert.equal(preparedThread.detail, "현재: 열린 로컬 스레드 없음\n적용: Run node --version");
+  assert.equal(preparedThread.detail, "현재: 열린 로컬 대화 없음\n적용: Run node --version");
   assert.equal(await page.locator('[data-testid="thread-entry"].selected').count(), 0);
   await app.evaluate(() => globalThis.testConfirmation.finish(0));
   await page.locator('[data-testid="thread-entry"].selected').waitFor();

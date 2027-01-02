@@ -71,4 +71,4 @@ jobs:
                  --remount-ro / --chdir /tmp -- /bin/true)
           /usr/bin/setpriv --no-new-privs /usr/bin/env -i /usr/bin/bwrap "${args[@]}"
       - name: Run real isolation and publication gate evidence
-        run: cargo test --locked --lib 'adapter::outbound::issue_code_validator::linux::' -- --ignored --test-threads=1 --nocapture
+        run: cargo test --locked -p akra-outbound -p akra-ade --lib 'adapter::outbound::issue_code_validator::linux::' -- --ignored --test-threads=1 --nocapture

@@ -1,16 +1,18 @@
 // 서버가 준 준비검사 DTO의 표시만 시험한다. 실제 판정은 Rust 회귀가 검증한다.
-export function readinessAnswer({ summary = "서버의 준비 조건을 충족합니다.", readiness = "ready", missingSections = [] } = {}) {
+// 화면은 code 로 글을 고르므로, 앞뒤의 답은 빠진 섹션의 이름(`mark`)으로 가른다.
+export function readinessAnswer({ mark, readiness = "ready", missingSections = mark ? [mark] : [] } = {}) {
   return {
     status: "assessed",
     assessment: {
-      previewOnly: true, readiness, summary, missingSections, errors: [],
-      riskClass: "high", riskSummary: "서버 예상: 높음",
-      effectiveMode: "observe", assumedMode: "propose", modeSummary: "현재 관찰 · 예상 기준 제안",
+      previewOnly: true, readiness, summary: "Sent summary", missingSections, errors: [],
+      riskClass: "high", riskSummary: "Sent risk",
+      effectiveMode: "observe", assumedMode: "propose", modeSummary: "Sent modes",
       expectedGates: [
-        { gate: "merge", action: "human", summary: "먼저 온 통합", actionSummary: "사람 확인" },
-        { gate: "start", action: "human", summary: "나중 온 시작", actionSummary: "사람 확인" },
+        { gate: "merge", action: "human", off: false, summary: "Sent merge", actionSummary: "Sent action" },
+        { gate: "close", action: "human", off: true, summary: "Sent close", actionSummary: "Sent action" },
+        { gate: "start", action: "human", off: false, summary: "Sent start", actionSummary: "Sent action" },
       ],
-      reasons: [{ code: "execution_grant_required", summary: "게시 후 현재 자격을 확인합니다." }],
+      reasons: [{ code: "execution_grant_required", summary: "Sent reason" }],
       policyVersion: "synthetic-automation-v1", disclosurePolicyVersion: "synthetic-disclosure-v1",
       sharedCopyHash: { version: 1, sha256: "synthetic-readiness-copy" },
     },
@@ -20,11 +22,7 @@ export function readinessAnswer({ summary = "서버의 준비 조건을 충족�
 export function readinessBlocked(reason = "policy_blocked") {
   return {
     status: "cannot_assess", reason,
-    summary: reason === "disclosure_confirmation_required"
-      ? "AI 전달 공개 정책에서 확인이 필요합니다."
-      : reason === "frozen_draft" ? "기록된 게시본의 준비검사를 생략합니다."
-        : "자동화 정책을 해석하지 못했습니다.",
-    nextSummary: "게시 승인과 생성 결과 확인은 별도로 유지됩니다.",
+    summary: "Sent summary", nextSummary: "Sent next",
     policyError: reason === "policy_blocked" ? { scope: "project", field: "policy", reason: "invalid_toml" } : null,
   };
 }
@@ -34,7 +32,7 @@ export function readinessBlocked(reason = "policy_blocked") {
 export function readinessFixture() {
   return {
     current: readinessAnswer({
-      readiness: "needs_info", summary: "서버가 완료 기준을 요청합니다.", missingSections: ["완료 기준"],
+      readiness: "needs_info", missingSections: ["완료 기준"],
     }),
     holdNext: false,
     pending: [],
@@ -68,39 +66,41 @@ async function flushReplies(page) {
   }), id);
 }
 
+/** `approval` 은 따로 켜는 승인 칸이다. 없는 화면은 게시 단추가 승인이므로, 검사가 끝난 뒤에도 단추가 켜져 있는지를 본다. */
 export async function exerciseReadiness({ page, panel, fixture, requests, previewMethod, approval, publish, errorId, until, check }) {
   const readiness = panel.getByTestId("issue-draft-readiness");
   const assessed = panel.getByTestId("issue-draft-readiness-assessed");
   const blocked = panel.getByTestId("issue-draft-readiness-blocked");
   const labels = panel.getByTestId("issue-draft-expected-labels");
   const refresh = panel.getByTestId("issue-draft-readiness-refresh");
-  const summaryIs = (summary) => until(async () => (await assessed.count()) === 1 && (await assessed.innerText()).includes(summary));
+  const markIs = (mark) => until(async () => (await assessed.count()) === 1 && (await assessed.innerText()).includes(mark));
   check("두 초안 화면은 서버가 준 누락 항목과 다음 준비 상태를 표시한다",
     await until(async () => (await panel.getByTestId("issue-draft-readiness-missing").count()) === 1 &&
       (await panel.getByTestId("issue-draft-readiness-missing").innerText()).includes("완료 기준")));
-  fixture.current = readinessAnswer({ summary: "현재 서버 준비 결과" });
+  fixture.current = readinessAnswer({ mark: "현재 서버 준비 결과" });
   await refresh.click();
-  check("현재 서버 준비 결과를 별도 표시한다", await summaryIs("현재 서버 준비 결과"));
+  check("현재 서버 준비 결과를 별도 표시한다", await markIs("현재 서버 준비 결과") && (await assessed.innerText()).includes("준비 조건을 충족합니다."));
   const gateText = await panel.getByTestId("issue-draft-readiness-gates").innerText();
-  check("예상 관문은 서버 순서와 설명을 그대로 표시한다",
-    gateText.indexOf("먼저 온 통합") < gateText.indexOf("나중 온 시작") &&
+  check("예상 관문은 서버 순서를 지키고 code 의 글을 표시한다",
+    gateText.indexOf("통합") >= 0 && gateText.indexOf("통합") < gateText.indexOf("시작") && gateText.includes("사람 확인") && /이슈 닫기\s+닫기 꺼짐/.test(gateText) &&
     (await readiness.innerText()).includes("실행 허가가 아닙니다."));
   check("예상 위험도는 renderer에서 판정하지 않는다",
-    (await panel.getByTestId("issue-draft-readiness-risk").innerText()).includes("서버 예상: 높음"));
-  await approval.check();
+    (await panel.getByTestId("issue-draft-readiness-risk").innerText()).includes("높음"));
+  await approval?.check();
+  const stillApproved = () => approval ? approval.isChecked() : until(() => publish.isEnabled());
 
   fixture.current = readinessBlocked();
   await refresh.click();
   check("잘못된 자동화 정책은 준비검사만 막는다",
-    await until(async () => (await blocked.count()) === 1 && (await blocked.getAttribute("data-reason")) === "policy_blocked") &&
-    await approval.isChecked() && await publish.isEnabled());
+    await until(async () => (await blocked.count()) === 1 && (await blocked.getAttribute("data-reason")) === "policy_blocked" && (await blocked.innerText()).includes("자동화 정책을 읽거나 해석하지 못해")) &&
+    await stillApproved() && await publish.isEnabled());
   fixture.current = readinessBlocked("disclosure_confirmation_required");
   await refresh.click();
   check("AI 전달 확인은 게시 승인과 별도 상태로 표시한다",
     await until(async () => (await blocked.count()) === 1 && (await blocked.getAttribute("data-reason")) === "disclosure_confirmation_required") &&
-    await approval.isChecked());
+    await stillApproved());
 
-  fixture.current = readinessAnswer({ summary: "지연된 예전 결과" });
+  fixture.current = readinessAnswer({ mark: "지연된 예전 결과" });
   fixture.holdNext = true;
   const pendingCount = fixture.pending.length;
   await labels.fill("akra:auto");
@@ -108,13 +108,13 @@ export async function exerciseReadiness({ page, panel, fixture, requests, previe
   check("새 준비검사 중에는 이전 상태를 숨긴다",
     (await panel.getByTestId("issue-draft-readiness-pending").count()) === 1 &&
     (await blocked.count()) === 0 && (await assessed.count()) === 0);
-  fixture.current = readinessAnswer({ summary: "라벨 변경 후 현재 결과" });
+  fixture.current = readinessAnswer({ mark: "라벨 변경 후 현재 결과" });
   await labels.fill(" akra:gated, bug ");
-  check("예상 라벨 변경은 최신 결과만 보여 준다", await summaryIs("라벨 변경 후 현재 결과"));
+  check("예상 라벨 변경은 최신 결과만 보여 준다", await markIs("라벨 변경 후 현재 결과"));
   const lastPreview = requests.filter(({ method }) => method === previewMethod).at(-1);
   check("입력한 예상 라벨만 preview에 전달하고 게시 승인은 유지한다",
     JSON.stringify(lastPreview.params.expectedLabels) === JSON.stringify(["akra:gated", "bug"]) &&
-    await approval.isChecked());
+    await stillApproved());
   const delayedSuccess = fixture.pending[pendingCount];
   delayedSuccess.resolve(delayedSuccess.result);
   await flushReplies(page);
@@ -124,14 +124,14 @@ export async function exerciseReadiness({ page, panel, fixture, requests, previe
   fixture.holdNext = true;
   await labels.fill("stale-error");
   if (!await until(() => fixture.pending.length === pendingCount + 2)) throw new Error("지연된 오류 준비검사를 받지 못했습니다.");
-  fixture.current = readinessAnswer({ summary: "오래된 오류 이후 현재 결과" });
+  fixture.current = readinessAnswer({ mark: "오래된 오류 이후 현재 결과" });
   await labels.fill("akra:manual");
-  if (!await summaryIs("오래된 오류 이후 현재 결과")) throw new Error("최신 준비검사가 도착하지 않았습니다.");
+  if (!await markIs("오래된 오류 이후 현재 결과")) throw new Error("최신 준비검사가 도착하지 않았습니다.");
   fixture.pending[pendingCount + 1].reject(new Error("오래된 준비검사 실패"));
   await flushReplies(page);
   check("뒤늦은 오류는 새 결과와 기존 게시 승인을 지우지 않는다",
     (await assessed.innerText()).includes("오래된 오류 이후 현재 결과") &&
-    (await panel.getByTestId(errorId).count()) === 0 && await approval.isChecked());
+    (await panel.getByTestId(errorId).count()) === 0 && await stillApproved());
   check("준비검사는 게시나 생성 요청을 보내지 않는다",
     !requests.some(({ method }) => method.endsWith("/publish")));
 }

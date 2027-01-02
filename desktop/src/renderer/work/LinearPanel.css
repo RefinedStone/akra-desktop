@@ -42,6 +42,7 @@
   flex: 0 1 auto;
   flex-direction: row;
   align-items: center;
+  gap: var(--space-1-half);
   align-self: center;
 }
 

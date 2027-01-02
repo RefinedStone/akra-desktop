@@ -16,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { _electron as electron } from "playwright-core";
 import { cleanupSteps, bounded } from "../fixtures/gate0Cleanup.mjs";
+import { acceptConfirms } from "./fixtures/confirm.mjs";
 
 assert.equal(process.platform, "win32", "The stub codex launcher is the Windows npm cmd shim.");
 // Archival A1 gate: B1 replaces the fixed answer with the real driver.
@@ -26,7 +27,7 @@ const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
 
 const POC_HOST = "chatgpt-poc";
-// A1 의 고정 답이다 (`src/adapter/outbound/chatgpt_shim/host.rs` 의 FAKE_AGENT_TEXT).
+// A1 의 고정 답이다 (`crates/outbound/src/adapter/outbound/chatgpt_shim/host.rs` 의 FAKE_AGENT_TEXT).
 const FAKE_AGENT_TEXT = "ChatGPT PoC 의 가짜 답입니다. 아직 ChatGPT 로 보내지 않습니다 (plan 37 A1).";
 const PROMPT = "게이트 0 의 첫 글";
 
@@ -93,7 +94,7 @@ try {
     AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "user-data") };
   app = await electron.launch({ executablePath: electronPath, args: [desktopDir], env });
   const page = await app.firstWindow();
-  page.on("dialog", (dialog) => void dialog.accept());
+  await acceptConfirms(page);
   const pocSection = page.locator(`[data-testid="remote-host"][data-host="${POC_HOST}"]`);
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
 

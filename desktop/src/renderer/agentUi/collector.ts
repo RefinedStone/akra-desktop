@@ -19,7 +19,7 @@ export const SNAPSHOT_TEXT_BUDGET = 60_000;
 const CUT_NOTE_RESERVE = 128;
 
 /** `local`: 창 안에서 끝난다. `commit`: 요청을 보내거나 설정을 적용하거나 다른 칸의 값을 버린다 (plan §5.5). */
-export type AgentActionClass = "local" | "commit";
+type AgentActionClass = "local" | "commit";
 
 export interface AgentElement {
   /** 고정 이름이다: `surface/field`, 반복 행은 `surface/field[key]`. */

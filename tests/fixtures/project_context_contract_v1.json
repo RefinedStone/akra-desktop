@@ -1,0 +1,749 @@
+{
+  "methods": {
+    "status": {
+      "method": "akra/project/status",
+      "params": {},
+      "result": {
+        "enabled": false,
+        "progress": {
+          "state": "reading",
+          "readTalks": 0,
+          "failedTalks": 0,
+          "totalTalks": 0
+        },
+        "claudeTalks": false
+      }
+    },
+    "configure": {
+      "method": "akra/project/configure",
+      "params": {
+        "enabled": true,
+        "lockedProjects": []
+      },
+      "result": {
+        "enabled": true,
+        "progress": {
+          "state": "reading",
+          "readTalks": 0,
+          "failedTalks": 0,
+          "totalTalks": 0
+        },
+        "claudeTalks": false
+      }
+    },
+    "setReading": {
+      "method": "akra/project/reading",
+      "params": {
+        "reading": false
+      },
+      "result": {
+        "enabled": true,
+        "progress": {
+          "state": "stopped",
+          "readTalks": 0,
+          "failedTalks": 0,
+          "totalTalks": 0
+        },
+        "claudeTalks": false
+      }
+    },
+    "setClaude": {
+      "method": "akra/project/claude",
+      "params": {
+        "read": true
+      },
+      "result": {
+        "enabled": true,
+        "progress": {
+          "state": "stopped",
+          "readTalks": 0,
+          "failedTalks": 0,
+          "totalTalks": 0
+        },
+        "claudeTalks": true
+      }
+    },
+    "list": {
+      "method": "akra/project/list",
+      "params": {},
+      "result": {
+        "projects": [
+          {
+            "project": {
+              "id": "p-example",
+              "name": "샘플 프로젝트",
+              "aliases": [
+                "sample"
+              ],
+              "places": [
+                {
+                  "kind": "repository",
+                  "repositoryId": "repo-example",
+                  "workspace": "C:/fixture/sample"
+                },
+                {
+                  "kind": "folder",
+                  "path": "C:/fixture/notes"
+                }
+              ],
+              "locked": false,
+              "generation": 0
+            },
+            "talks": 3
+          }
+        ],
+        "pieces": [
+          {
+            "piece": {
+              "id": "piece-1",
+              "projectId": "p-example",
+              "kind": "decision",
+              "ask": "샘플 저장 위치는?",
+              "text": "샘플은 로컬에 둔다.",
+              "sourceKind": "talk",
+              "sourceRef": "codex:thread-example:item-1",
+              "sourceVersion": "v1",
+              "seenAt": 1800000000000,
+              "saidAt": 1790000000000,
+              "author": {
+                "kind": "person"
+              },
+              "coveredBy": null,
+              "pinned": false
+            },
+            "status": "current"
+          },
+          {
+            "piece": {
+              "id": "piece-state",
+              "projectId": "p-example",
+              "kind": "state",
+              "ask": null,
+              "text": "샘플 파일의 현재 상태를 확인했다.",
+              "sourceKind": "file",
+              "sourceRef": "fixture:commit-example:sample.txt:1",
+              "sourceVersion": "file-v1",
+              "seenAt": 1800000000000,
+              "author": {
+                "kind": "akra"
+              },
+              "coveredBy": null,
+              "pinned": false
+            },
+            "status": "needsReview"
+          }
+        ],
+        "newFolders": [
+          "C:/fixture/new"
+        ],
+        "forgottenFolders": [
+          "C:/fixture/forgotten"
+        ]
+      }
+    },
+    "find": {
+      "method": "akra/project/find",
+      "params": {
+        "query": "샘플 저장",
+        "terms": [
+          "샘플",
+          "저장"
+        ],
+        "currentProject": "p-example",
+        "grantedProjects": []
+      },
+      "result": {
+        "candidates": [
+          {
+            "projectId": "p-example",
+            "name": "샘플 프로젝트"
+          }
+        ],
+        "cards": [
+          {
+            "projectId": "p-example",
+            "text": "샘플 프로젝트\n- 샘플은 로컬에 둔다."
+          }
+        ],
+        "pieces": [
+          {
+            "pieceId": "piece-state",
+            "projectId": "p-example",
+            "kind": "state",
+            "status": "needsReview",
+            "ask": null,
+            "text": "샘플 파일의 현재 상태를 확인했다.",
+            "sourceKind": "file",
+            "sourceRef": "fixture:commit-example:sample.txt:1",
+            "sourceVersion": "file-v1",
+            "seenAt": 1800000000000
+          }
+        ],
+        "excerpts": [
+          {
+            "projectId": "p-example",
+            "provider": "codex",
+            "sourceId": "thread-example",
+            "itemId": "item-1",
+            "text": "샘플은 로컬에 둔다.",
+            "sourceVersion": "v1",
+            "seenAt": 1800000000000,
+            "saidAt": 1790000000000
+          }
+        ],
+        "omitted": 0,
+        "hasLocked": false
+      }
+    },
+    "lend": {
+      "method": "akra/project/lend",
+      "params": {
+        "workId": "work-example",
+        "attemptId": "attempt-example",
+        "currentProject": "p-example",
+        "recipient": "local",
+        "pieces": [
+          {
+            "pieceId": "piece-1",
+            "projectId": "p-example"
+          }
+        ],
+        "grantedProjects": []
+      },
+      "result": {
+        "lends": [
+          {
+            "workId": "work-example",
+            "attemptId": "attempt-example",
+            "piece": {
+              "pieceId": "piece-1",
+              "projectId": "p-example",
+              "ask": "샘플 저장 위치는?",
+              "text": "샘플은 로컬에 둔다.",
+              "sourceKind": "talk",
+              "sourceRef": "codex:thread-example:item-1",
+              "sourceVersion": "v1",
+              "seenAt": 1800000000000,
+              "kind": "decision",
+              "status": "unchecked"
+            },
+            "at": 1800000000001
+          }
+        ]
+      }
+    },
+    "lends": {
+      "method": "akra/project/lends",
+      "params": {
+        "attemptIds": [
+          "attempt-example"
+        ]
+      },
+      "result": {
+        "lends": [
+          {
+            "workId": "work-example",
+            "attemptId": "attempt-example",
+            "piece": {
+              "pieceId": "piece-1",
+              "projectId": "p-example",
+              "ask": "샘플 저장 위치는?",
+              "text": "샘플은 로컬에 둔다.",
+              "sourceKind": "talk",
+              "sourceRef": "codex:thread-example:item-1",
+              "sourceVersion": "v1",
+              "seenAt": 1800000000000,
+              "kind": "decision",
+              "status": "unchecked"
+            },
+            "at": 1800000000001
+          }
+        ]
+      }
+    },
+    "putPiece": {
+      "method": "akra/project/piece/put",
+      "params": {
+        "piece": {
+          "id": "piece-1",
+          "projectId": "p-example",
+          "kind": "decision",
+          "ask": "샘플 저장 위치는?",
+          "text": "샘플은 로컬에 둔다.",
+          "sourceKind": "talk",
+          "sourceRef": "codex:thread-example:item-1",
+          "sourceVersion": "v1",
+          "seenAt": 1800000000000,
+          "saidAt": 1790000000000,
+          "author": {
+            "kind": "person"
+          },
+          "coveredBy": null,
+          "pinned": false
+        },
+        "covers": "piece-0",
+        "currentProject": "p-example",
+        "expectedGeneration": 0
+      },
+      "result": {
+        "id": "piece-1",
+        "projectId": "p-example",
+        "kind": "decision",
+        "ask": "샘플 저장 위치는?",
+        "text": "샘플은 로컬에 둔다.",
+        "sourceKind": "talk",
+        "sourceRef": "codex:thread-example:item-1",
+        "sourceVersion": "v1",
+        "seenAt": 1800000000000,
+        "saidAt": 1790000000000,
+        "author": {
+          "kind": "person"
+        },
+        "coveredBy": null,
+        "pinned": false
+      }
+    },
+    "editPiece": {
+      "method": "akra/project/piece/edit",
+      "params": {
+        "piece": {
+          "pieceId": "piece-1",
+          "projectId": "p-example"
+        },
+        "ask": "샘플 저장 위치는?",
+        "text": "샘플은 로컬에 둔다.",
+        "expectedGeneration": 0
+      },
+      "result": {
+        "id": "piece-1",
+        "projectId": "p-example",
+        "kind": "decision",
+        "ask": "샘플 저장 위치는?",
+        "text": "샘플은 로컬에 둔다.",
+        "sourceKind": "talk",
+        "sourceRef": "codex:thread-example:item-1",
+        "sourceVersion": "v1",
+        "seenAt": 1800000000000,
+        "author": {
+          "kind": "person"
+        },
+        "coveredBy": null,
+        "pinned": false
+      }
+    },
+    "pinPiece": {
+      "method": "akra/project/piece/pin",
+      "params": {
+        "piece": {
+          "pieceId": "piece-1",
+          "projectId": "p-example"
+        },
+        "pinned": true,
+        "expectedGeneration": 0
+      },
+      "result": {
+        "id": "piece-1",
+        "projectId": "p-example",
+        "kind": "decision",
+        "ask": "샘플 저장 위치는?",
+        "text": "샘플은 로컬에 둔다.",
+        "sourceKind": "talk",
+        "sourceRef": "codex:thread-example:item-1",
+        "sourceVersion": "v1",
+        "seenAt": 1800000000000,
+        "author": {
+          "kind": "person"
+        },
+        "coveredBy": null,
+        "pinned": true
+      }
+    },
+    "deletePiece": {
+      "method": "akra/project/piece/delete",
+      "params": {
+        "piece": {
+          "pieceId": "piece-1",
+          "projectId": "p-example"
+        },
+        "expectedGeneration": 0
+      },
+      "result": {}
+    },
+    "lock": {
+      "method": "akra/project/lock",
+      "params": {
+        "projectId": "p-example",
+        "locked": true,
+        "expectedGeneration": 0
+      },
+      "result": {
+        "id": "p-example",
+        "name": "샘플 프로젝트",
+        "aliases": [
+          "sample"
+        ],
+        "places": [
+          {
+            "kind": "repository",
+            "repositoryId": "repo-example",
+            "workspace": "C:/fixture/sample"
+          },
+          {
+            "kind": "folder",
+            "path": "C:/fixture/notes"
+          }
+        ],
+        "locked": true,
+        "generation": 0
+      }
+    },
+    "forget": {
+      "method": "akra/project/forget",
+      "params": {
+        "projectId": "p-example",
+        "expectedGeneration": 0
+      },
+      "result": {
+        "projectId": "p-example",
+        "generation": 1,
+        "sourceIds": [
+          "codex:thread-example"
+        ]
+      }
+    },
+    "clearIndex": {
+      "method": "akra/project/index/clear",
+      "params": {
+        "projectId": null
+      },
+      "result": {
+        "enabled": true,
+        "progress": {
+          "state": "stopped",
+          "readTalks": 0,
+          "failedTalks": 0,
+          "totalTalks": 0
+        },
+        "claudeTalks": true
+      }
+    },
+    "model": {
+      "method": "akra/project/model",
+      "params": {
+        "use": true
+      },
+      "result": {
+        "state": "making",
+        "made": 120,
+        "total": 480
+      }
+    }
+  },
+  "changed": {
+    "method": "akra/project/changed",
+    "params": {
+      "lockChanges": 1
+    }
+  },
+  "disabled": {
+    "allowedMethods": [
+      "akra/project/status",
+      "akra/project/configure",
+      "akra/project/claude",
+      "akra/project/list",
+      "akra/project/model"
+    ],
+    "error": {
+      "code": -32000,
+      "message": "project_context_disabled"
+    }
+  },
+  "stale": {
+    "error": {
+      "code": -32000,
+      "message": "project_context_stale"
+    }
+  },
+  "listUnavailable": {
+    "error": {
+      "code": -32000,
+      "message": "project_list_unavailable"
+    }
+  },
+  "values": {
+    "pieceKind": [
+      "decision",
+      "fact",
+      "method",
+      "state"
+    ],
+    "sourceKind": [
+      "said",
+      "talk",
+      "commit",
+      "pull_request",
+      "file",
+      "document",
+      "web"
+    ],
+    "recipient": [
+      "local",
+      "dot"
+    ],
+    "provider": [
+      "codex",
+      "claude"
+    ],
+    "speaker": [
+      "user",
+      "agent"
+    ],
+    "pieceStatus": [
+      "unchecked",
+      "current",
+      "needsReview",
+      "checking",
+      "sourceMissing"
+    ],
+    "readState": [
+      "reading",
+      "stopped",
+      "done"
+    ],
+    "modelState": [
+      "absent",
+      "making",
+      "ready",
+      "broken"
+    ]
+  },
+  "indexedTalk": {
+    "projectId": "p-example",
+    "provider": "codex",
+    "sourceId": "thread-example",
+    "itemId": "item-1",
+    "text": "샘플은 로컬에 둔다.",
+    "sourceVersion": "v1",
+    "seenAt": 1800000000000,
+    "saidAt": 1790000000000,
+    "generation": 0,
+    "speaker": "user"
+  },
+  "checkpoint": {
+    "projectId": "p-example",
+    "generation": 0,
+    "provider": "codex",
+    "sourceId": "thread-example",
+    "cursor": "opaque-next",
+    "complete": false
+  },
+  "authors": [
+    {
+      "kind": "person"
+    },
+    {
+      "kind": "akra"
+    },
+    {
+      "kind": "bot",
+      "workId": "work-example"
+    }
+  ],
+  "readPiecesByStatus": [
+    {
+      "pieceId": "piece-state",
+      "projectId": "p-example",
+      "kind": "state",
+      "status": "unchecked",
+      "ask": null,
+      "text": "샘플 파일의 현재 상태를 확인했다.",
+      "sourceKind": "file",
+      "sourceRef": "fixture:commit-example:sample.txt:1",
+      "sourceVersion": "file-v1",
+      "seenAt": 1800000000000
+    },
+    {
+      "pieceId": "piece-state",
+      "projectId": "p-example",
+      "kind": "state",
+      "status": "current",
+      "ask": null,
+      "text": "샘플 파일의 현재 상태를 확인했다.",
+      "sourceKind": "file",
+      "sourceRef": "fixture:commit-example:sample.txt:1",
+      "sourceVersion": "file-v1",
+      "seenAt": 1800000000000
+    },
+    {
+      "pieceId": "piece-state",
+      "projectId": "p-example",
+      "kind": "state",
+      "status": "needsReview",
+      "ask": null,
+      "text": "샘플 파일의 현재 상태를 확인했다.",
+      "sourceKind": "file",
+      "sourceRef": "fixture:commit-example:sample.txt:1",
+      "sourceVersion": "file-v1",
+      "seenAt": 1800000000000
+    },
+    {
+      "pieceId": "piece-state",
+      "projectId": "p-example",
+      "kind": "state",
+      "status": "checking",
+      "ask": null,
+      "text": "샘플 파일의 현재 상태를 확인했다.",
+      "sourceKind": "file",
+      "sourceRef": "fixture:commit-example:sample.txt:1",
+      "sourceVersion": "file-v1",
+      "seenAt": 1800000000000
+    },
+    {
+      "pieceId": "piece-state",
+      "projectId": "p-example",
+      "kind": "state",
+      "status": "sourceMissing",
+      "ask": null,
+      "text": "샘플 파일의 현재 상태를 확인했다.",
+      "sourceKind": "file",
+      "sourceRef": "fixture:commit-example:sample.txt:1",
+      "sourceVersion": "file-v1",
+      "seenAt": 1800000000000
+    }
+  ],
+  "listedPiecesByStatus": [
+    {
+      "piece": {
+        "id": "piece-state",
+        "projectId": "p-example",
+        "kind": "state",
+        "ask": null,
+        "text": "샘플 파일의 현재 상태를 확인했다.",
+        "sourceKind": "file",
+        "sourceRef": "fixture:commit-example:sample.txt:1",
+        "sourceVersion": "file-v1",
+        "seenAt": 1800000000000,
+        "author": {
+          "kind": "akra"
+        },
+        "coveredBy": null,
+        "pinned": false
+      },
+      "status": "unchecked"
+    },
+    {
+      "piece": {
+        "id": "piece-state",
+        "projectId": "p-example",
+        "kind": "state",
+        "ask": null,
+        "text": "샘플 파일의 현재 상태를 확인했다.",
+        "sourceKind": "file",
+        "sourceRef": "fixture:commit-example:sample.txt:1",
+        "sourceVersion": "file-v1",
+        "seenAt": 1800000000000,
+        "author": {
+          "kind": "akra"
+        },
+        "coveredBy": null,
+        "pinned": false
+      },
+      "status": "current"
+    },
+    {
+      "piece": {
+        "id": "piece-state",
+        "projectId": "p-example",
+        "kind": "state",
+        "ask": null,
+        "text": "샘플 파일의 현재 상태를 확인했다.",
+        "sourceKind": "file",
+        "sourceRef": "fixture:commit-example:sample.txt:1",
+        "sourceVersion": "file-v1",
+        "seenAt": 1800000000000,
+        "author": {
+          "kind": "akra"
+        },
+        "coveredBy": null,
+        "pinned": false
+      },
+      "status": "needsReview"
+    },
+    {
+      "piece": {
+        "id": "piece-state",
+        "projectId": "p-example",
+        "kind": "state",
+        "ask": null,
+        "text": "샘플 파일의 현재 상태를 확인했다.",
+        "sourceKind": "file",
+        "sourceRef": "fixture:commit-example:sample.txt:1",
+        "sourceVersion": "file-v1",
+        "seenAt": 1800000000000,
+        "author": {
+          "kind": "akra"
+        },
+        "coveredBy": null,
+        "pinned": false
+      },
+      "status": "checking"
+    },
+    {
+      "piece": {
+        "id": "piece-state",
+        "projectId": "p-example",
+        "kind": "state",
+        "ask": null,
+        "text": "샘플 파일의 현재 상태를 확인했다.",
+        "sourceKind": "file",
+        "sourceRef": "fixture:commit-example:sample.txt:1",
+        "sourceVersion": "file-v1",
+        "seenAt": 1800000000000,
+        "author": {
+          "kind": "akra"
+        },
+        "coveredBy": null,
+        "pinned": false
+      },
+      "status": "sourceMissing"
+    }
+  ],
+  "progressByPhase": {
+    "reading": {
+      "state": "reading",
+      "readTalks": 1,
+      "failedTalks": 0,
+      "totalTalks": 3
+    },
+    "retrying": {
+      "state": "reading",
+      "readTalks": 2,
+      "failedTalks": 1,
+      "totalTalks": 3
+    },
+    "paused": {
+      "state": "stopped",
+      "readTalks": 1,
+      "failedTalks": 0,
+      "totalTalks": 3
+    },
+    "failed": {
+      "state": "done",
+      "readTalks": 2,
+      "failedTalks": 1,
+      "totalTalks": 3
+    },
+    "done": {
+      "state": "done",
+      "readTalks": 3,
+      "failedTalks": 0,
+      "totalTalks": 3
+    },
+    "cleared": {
+      "state": "stopped",
+      "readTalks": 0,
+      "failedTalks": 0,
+      "totalTalks": 3
+    }
+  }
+}

@@ -47,7 +47,7 @@ process.on("SIGTERM", () => process.exit(0));
 test("options default to the repository, its debug Gateway, and two queries", () => {
   const options = parseArgs([], "/repo");
   assert.equal(options.workspace, "/repo");
-  assert.equal(options.gateway, "/repo/target/debug/akra-gateway");
+  assert.equal(options.gateway, join("/repo", "target", "debug", "akra-gateway"));
   assert.deepEqual(options.queries, DEFAULT_QUERIES);
   assert.deepEqual(parseArgs(["--query", "sessions", "--query", "issues"], "/repo").queries, ["sessions", "issues"]);
   assert.throws(() => parseArgs(["--turn"], "/repo"), /unknown option --turn/);

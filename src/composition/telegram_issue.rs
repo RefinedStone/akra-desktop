@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use crate::adapter::inbound::kernel_protocol::{CommandResponse, CommandResult, KernelCommand};
 use crate::adapter::outbound::db::sqlite_issue_automation_store::SqliteIssueAutomationStoreAdapter;
 use crate::adapter::outbound::db::sqlite_planning_authority_adapter::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::filesystem::issue_automation_policy::FilesystemIssueAutomationPolicySourceAdapter;
@@ -20,6 +19,7 @@ use crate::application::service::telegram_issue_notification::TelegramIssueNotif
 use crate::domain::issue_automation::decision::{
     IssueDecisionId, IssueDecisionOutcome, IssueDecisionState,
 };
+use crate::kernel_protocol::{CommandResponse, CommandResult, KernelCommand};
 
 use super::kernel_command_execution::{self, CALLER_TELEGRAM};
 

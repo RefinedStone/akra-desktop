@@ -1,12 +1,5 @@
-//! Shared production Git isolation lives with the native Git verification adapter.
-//! The root libtest facade retains its existing executable fixture policy and timers.
-
+//! 제품은 신뢰 검사를 지난 실행 파일만 쓴다. 루트의 단위 시험은 fixture 실행 파일을 쓰는 규칙을 고른다.
 #[cfg(not(test))]
-pub(crate) use akra_verification_native::git_command::{
-    command, command_for_program, command_with_program, is_git_program,
-};
-
+pub(crate) use akra_platform::git_subprocess::command;
 #[cfg(test)]
-mod test_support;
-#[cfg(test)]
-pub(crate) use test_support::{command, command_for_program, command_with_program, is_git_program};
+pub(crate) use akra_platform::git_subprocess::test_support::command;

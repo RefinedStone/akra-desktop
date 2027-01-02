@@ -35,7 +35,7 @@ const event = ({kind="pull_request", action="synchronize", changes, base="dev", 
 const groupTemplate = workflow.match(/^  group: >-\n([\s\S]*?)\n  cancel-in-progress:/m)[1].trim().replace(/\s+/g," ");
 const metadataOnly = workflow.match(/^          METADATA_ONLY: \$\{\{ (.+) \}\}$/m)[1];
 const concurrencyGroup = input => groupTemplate.replace(/\$\{\{([\s\S]*?)\}\}/g,
-  (_match,expression)=>String(runInNewContext(expression,event(input),{timeout:100})));
+  (_match,expression)=>String(runInNewContext(expression,event(input),{timeout:5_000})));
 
 // GitHub's edited schema: title/body are objects even when their previous text
 // is empty; base is an object containing ref.from and sha.from.
@@ -91,9 +91,9 @@ const fixtures = [
 ];
 for (const [name,input,expected,isMetadata=false] of fixtures) test(name,()=>{
   const context=event(input);
-  assert.equal(runInNewContext(scan,context,{timeout:100}),expected);
-  assert.equal(runInNewContext(skipped,context,{timeout:100}),!expected);
-  assert.equal(runInNewContext(metadataOnly,context,{timeout:100}),isMetadata?"true":"false");
+  assert.equal(runInNewContext(scan,context,{timeout:5_000}),expected);
+  assert.equal(runInNewContext(skipped,context,{timeout:5_000}),!expected);
+  assert.equal(runInNewContext(metadataOnly,context,{timeout:5_000}),isMetadata?"true":"false");
 });
 
 test("metadata edits cannot replace a running or pending source analysis",()=>{
@@ -207,7 +207,7 @@ for (const [name,input,expected] of [
   ["private push",{kind:"push",privateRepo:true},false],
   ["multi dev PR",{},false],
   ["manual dev",{kind:"workflow_dispatch"},false],
-]) test("clippy "+name,()=>assert.equal(runInNewContext(clippy,event(input),{timeout:100}),expected));
+]) test("clippy "+name,()=>assert.equal(runInNewContext(clippy,event(input),{timeout:5_000}),expected));
 test("Sonar scanner disables automatic Clippy execution",()=>{
   assert.equal(props["sonar.rust.clippy.enabled"],"false");
   assert.ok(!Object.hasOwn(props,"sonar.rust.clippy.enable"));

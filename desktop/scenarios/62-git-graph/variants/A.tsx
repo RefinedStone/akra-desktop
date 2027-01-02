@@ -1,0 +1,6 @@
+// 시안 A · 내 브랜치 먼저: 제품이 이 모양이다 (`git/GitGraphPanel.tsx`). 그래서 제품의 패널을 그대로 보인다.
+import type { VariantProps } from "../../../src/renderer/scenario/scenarioBridge";
+
+export function GitGraphA({ children }: VariantProps) {
+  return <>{children}</>;
+}

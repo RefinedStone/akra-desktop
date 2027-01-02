@@ -7,13 +7,13 @@ const PREFIX = "AKRA_STORAGE_FIXTURE ";
 const CLI_PREFIX = "AKRA_STORAGE_CLI_RESULT ";
 const options = name => ["--ignored", "--exact", name, "--nocapture", "--test-threads=1"];
 
-function executable() {
-  const value = process.env.AKRA_STORAGE_FIXTURE_BIN;
-  if (!value) throw new Error("AKRA_STORAGE_FIXTURE_BIN must point to the compiled Rust library test executable; no native process is built automatically");
+function executable(name) {
+  const value = process.env[name];
+  if (!value) throw new Error(name + " must point to the compiled Rust library test executable; no native process is built automatically");
   return value;
 }
 export async function startStorageServiceBridge() {
-  const child = spawn(executable(), options(BRIDGE), {
+  const child = spawn(executable("AKRA_STORAGE_FIXTURE_BIN"), options(BRIDGE), {
     env: { ...process.env, AKRA_STORAGE_FIXTURE_SERVER: "1" }, stdio: ["pipe", "pipe", "pipe"],
   });
   let stderr = "", nextId = 0, stopped = false, readyResolve, readyReject;
@@ -72,7 +72,7 @@ export async function startStorageServiceBridge() {
   };
 }
 export async function storageCliQuery(endpoint, threadId, action, input) {
-  const child = spawn(executable(), options(CLI), {
+  const child = spawn(executable("AKRA_STORAGE_CLI_FIXTURE_BIN"), options(CLI), {
     env: { ...process.env, AKRA_STORAGE_FIXTURE_ENDPOINT: endpoint,
       AKRA_STORAGE_FIXTURE_CALL: JSON.stringify({ thread_id: threadId, action, input }) },
     stdio: ["ignore", "pipe", "pipe"],

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { IssueConfirmationQueue, IssueConfirmationService, type ConfirmationDisplay } from "../src/confirmation/service";
+import { IssueConfirmationQueue, IssueConfirmationService } from "../src/confirmation/service";
 import type { ConfirmationMethod } from "../src/confirmation/connection";
+import type { ConfirmationDisplay } from "../src/shared/issueConfirmationProcess";
 
 const REQUEST = { workspace: "/work/repo", decisionId: "decision-1", option: "approve", note: "공유 메모", key: "receipt-1" };
 const DISPLAY = { message: "서버의 확인 질문", detail: "서버가 정한 이슈·선택·공유 메모", confirm_label: "서버의 승인 문구" };
@@ -94,6 +95,29 @@ describe("utility issue confirmation", () => {
     expect(h.rpc.request.mock.calls.find(([method]) => method === "akra/kernel/confirmation/prepare")?.[1])
       .toEqual({ request: { command: { type: "answer_issue_decision", decision_id: REQUEST.decisionId,
         option: REQUEST.option, note: REQUEST.note }, idempotency_key: REQUEST.key } });
+  });
+
+  it("passes the values of the text to main and approves the unchanged intent", async () => {
+    const h = harness();
+    const display = { ...DISPLAY, text: { kind: "mode", from: null, to: "observe" } };
+    const original = h.rpc.request.getMockImplementation()!;
+    h.rpc.request.mockImplementation(async (method, params) => method === "akra/kernel/confirmation/prepare"
+      ? { intent: INTENT, display } : original(method, params));
+    h.confirm.mockImplementation(async (shown) => { expect(shown).toEqual(display); return true; });
+    await h.service.confirmDecision(REQUEST);
+    expect(h.helper.approve).toHaveBeenCalledWith(REGISTRATION.registration_id, INTENT);
+    expect(h.submitted()[0]?.[1]).toMatchObject({ confirmation: { proof_id: PROOF.proof_id, intent: INTENT } });
+  });
+
+  it("rejects a private registration inside the values of the text", async () => {
+    const h = harness();
+    const original = h.rpc.request.getMockImplementation()!;
+    h.rpc.request.mockImplementation(async (method, params) => method === "akra/kernel/confirmation/prepare"
+      ? { intent: INTENT, display: { ...DISPLAY, text: { kind: "binding_resume", binding_id: REGISTRATION.session_file, level: "auto" } } }
+      : original(method, params));
+    await expect(h.service.confirmDecision(REQUEST)).rejects.toThrow(/^확인 요청을 완료하지 못했습니다/);
+    expect(h.confirm).not.toHaveBeenCalled();
+    expect(h.submitted()).toHaveLength(0);
   });
 
   it("rejects a server prompt that echoes a private registration before contacting native UI", async () => {

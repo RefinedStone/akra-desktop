@@ -78,7 +78,8 @@ function validate(plan,raw,expected,basePath) {
   const capture=(file,args,cwd,env)=>{
     const owner=byFile.get(file);
     if(owner) assert.equal(cwd,owner.cwd,'wrong manifest directory for '+owner.package);
-    const output=run(file,args,cwd,env);
+    // The synthetic workspace has no repository scripts.
+    const output=file===process.execPath?'':run(file,args,cwd,env);
     if(file==='cargo' && cwd===headPath && args.includes('--no-run')) {
       for(const [exe,pkg] of executables(raw,output)) byFile.set(exe,pkg);
     }

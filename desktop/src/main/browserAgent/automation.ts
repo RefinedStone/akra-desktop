@@ -40,7 +40,8 @@ export class BrowserAutomation {
   private refs = new Map<string, Ref>();
   private refKeys = new Map<string, string>();
   private frames = new Map<string, Frame>();
-  private previousSnapshot = "";
+  /** 전체와 조작 요소를 따로 둔다: 조작 요소만 읽은 결과를 전체 글과 비교하면 남아 있는 글이 지워진 것으로 나온다. */
+  private previousSnapshots = { all: "", controls: "" };
   private previousImage?: Uint8Array;
   private previousImageKey = "";
   private consoleEntries: Args[] = [];
@@ -287,7 +288,7 @@ export class BrowserAutomation {
     this.refKeys.clear();
     this.frames.clear();
     this.requests.clear();
-    this.previousSnapshot = "";
+    this.previousSnapshots = { all: "", controls: "" };
     this.previousImage = undefined;
     this.previousImageKey = "";
     this.events.emit("documentChanged");
@@ -331,18 +332,18 @@ export class BrowserAutomation {
     try { return new URL(frame.url).origin === new URL(root.url).origin; } catch { return false; }
   }
 
-  private async snapshot(signal: AbortSignal, diff: boolean, maxChars: number, interactive = false): Promise<Snapshot> {
+  private async snapshot(signal: AbortSignal, diff: boolean, maxChars: number, interactive = false, textOmitted = false): Promise<Snapshot> {
     const frames = await this.readFrames(signal);
     const root = frames[0];
     if (!root) throw Error("Browser has no document");
-    const lines: string[] = [];
+    const lines: string[] = [], controls: string[] = [];
     let length = 0, truncated = false, omittedListItems = 0;
     const epoch = this.generation;
     for (const frame of frames) {
       if (!this.sameOrigin(frame, root)) {
         const line = `[cross-origin frame ${this.safeUrl(frame.url)}: actions rejected]`;
         if (length + line.length > maxChars) { truncated = true; break; }
-        lines.push(line); length += line.length + 1;
+        lines.push(line); controls.push(line); length += line.length + 1;
         continue;
       }
       const { nodes } = await this.command<{ nodes: AXNode[] }>("Accessibility.getFullAXTree", { frameId: frame.id, depth: 30 }, signal);
@@ -400,23 +401,26 @@ export class BrowserAutomation {
           `${password ? " value=[redacted]" : node.value ? ` value=${JSON.stringify(text(node.value.value, 500))}` : ""}${properties ? ` ${properties}` : ""}`;
         if (length + line.length > maxChars) { truncated = true; break; }
         lines.push(line); length += line.length + 1;
+        if (actionable) controls.push(line);
       }
       if (truncated) break;
     }
     if (epoch !== this.generation) throw Error("Document changed during snapshot");
-    if (truncated && !interactive) return this.snapshot(signal, diff, maxChars, true);
+    if (truncated && !interactive) return this.snapshot(signal, diff, maxChars, true, true);
     const full = lines.join("\n").slice(0, maxChars);
-    const changed = full !== this.previousSnapshot;
+    const before = interactive ? this.previousSnapshots.controls : this.previousSnapshots.all;
+    const changed = full !== before;
     let output = full;
-    if (diff && this.previousSnapshot) {
-      const previous = new Set(this.previousSnapshot.split("\n")), current = new Set(lines);
-      output = [...this.previousSnapshot.split("\n").filter(line => !current.has(line)).map(line => `- ${line}`),
+    if (diff && before) {
+      const previous = new Set(before.split("\n")), current = new Set(lines);
+      // 한도에서 잘린 목록에 없는 줄은 지워졌는지 알 수 없다.
+      output = [...before.split("\n").filter(line => !truncated && !current.has(line)).map(line => `- ${line}`),
         ...lines.filter(line => !previous.has(line)).map(line => `+ ${line}`)].join("\n");
       truncated ||= output.length > maxChars;
       output = output.slice(0, maxChars);
     }
-    this.previousSnapshot = full;
-    return { url: this.safeUrl(this.contents.getURL()), contentKind: "untrusted_page_data", text: output, changed, truncated, omittedListItems };
+    this.previousSnapshots = { all: interactive ? this.previousSnapshots.all : full, controls: controls.join("\n") };
+    return { url: this.safeUrl(this.contents.getURL()), contentKind: "untrusted_page_data", text: output, changed, truncated: truncated || textOmitted, omittedListItems };
   }
 
   private async resolve(refName: string, signal: AbortSignal): Promise<string> {

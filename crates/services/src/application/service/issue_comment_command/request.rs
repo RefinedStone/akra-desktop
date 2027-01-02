@@ -1,0 +1,202 @@
+use std::sync::Arc;
+
+use anyhow::{Result, anyhow, bail};
+
+use super::{IssueCommentCommandService, is_open_tracked_github_issue};
+use crate::application::port::inbound::stored_command_port::StoredCommandContext;
+use crate::application::port::inbound::stored_command_port::issue_confirmation::{
+    IssueConfirmationError, IssueConfirmationPreview, IssueConfirmationTarget,
+};
+use crate::application::port::outbound::issue_work_execution_port::IssueWorkExecutionPort;
+use crate::domain::issue_automation::collection::IssueCollectionItem;
+use crate::domain::issue_automation::comment_command::{
+    IssueCommentCommandKind, IssueCommentCommandRecord, IssueCommentRequestAcceptance,
+    IssueCommentRequestBasis, IssueCommentRequestKey, IssueCommentRequestStatus,
+    StoredIssueCommentRequest,
+};
+use crate::domain::issue_automation::confirmation::IssueConfirmationText;
+use crate::domain::issue_automation::coordinator::issue_work_order_id;
+use crate::domain::issue_automation::intervention::{
+    IssueInterventionAction, IssueInterventionReceipt,
+};
+use crate::domain::issue_automation::work_control::IssueWorkControlAction;
+
+mod projection;
+mod reconciliation;
+
+impl IssueCommentCommandService {
+    pub fn with_request_execution(mut self, execution: Arc<dyn IssueWorkExecutionPort>) -> Self {
+        self.execution = Some(execution);
+        self
+    }
+
+    pub fn prepare_confirmation(
+        &self,
+        key: &IssueCommentRequestKey,
+    ) -> Result<IssueConfirmationPreview> {
+        let (request, record) = self.pending_request(key)?;
+        Ok(IssueConfirmationPreview {
+            target: self.target(&request)?,
+            display: IssueConfirmationText::CommentRequest {
+                issue_id: key.issue.issue_id.clone(),
+                comment_id: key.comment_id.clone(),
+                author_id: record.author_id.clone(),
+                request: record.kind,
+            }
+            .into(),
+        })
+    }
+
+    pub fn confirm_request(
+        &self,
+        key: &IssueCommentRequestKey,
+        context: &StoredCommandContext,
+    ) -> Result<IssueInterventionReceipt> {
+        let _guard = self
+            .request_gate
+            .lock()
+            .map_err(|_| anyhow!("comment request gate is unavailable"))?;
+        let confirmation = context
+            .human_confirmation
+            .as_ref()
+            .ok_or(IssueConfirmationError::Required)?;
+        let (request, record) = self.pending_request(key)?;
+        confirmation.require_target(&self.target(&request)?)?;
+        if !self.records.claim_request(&request)? {
+            bail!("the comment request has already been accepted");
+        }
+        self.execute_accepted(&request, &record)?
+            .ok_or_else(|| anyhow!("the comment request expired or became stale"))
+    }
+
+    pub fn recover_requests(&self) -> Result<()> {
+        let _guard = self
+            .request_gate
+            .lock()
+            .map_err(|_| anyhow!("comment request gate is unavailable"))?;
+        for (request, acceptance) in self.records.recoverable_requests(&self.workspace)? {
+            let record = self.record(&request.key)?;
+            if acceptance == IssueCommentRequestAcceptance::Uncertain {
+                // An ambiguous operation can only be resolved by a durable authority result.
+                if let Ok(Some(receipt)) = self.authority_receipt(&request, &record) {
+                    self.reconcile_receipt(&record, receipt)?;
+                }
+                continue;
+            }
+            if let Err(error) = self.execute_accepted(&request, &record) {
+                if self
+                    .records
+                    .request_state(&request.key)?
+                    .is_some_and(|(_, state)| state == IssueCommentRequestAcceptance::Uncertain)
+                {
+                    continue;
+                }
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    fn pending_request(
+        &self,
+        key: &IssueCommentRequestKey,
+    ) -> Result<(StoredIssueCommentRequest, IssueCommentCommandRecord)> {
+        let record = self.record(key)?;
+        let Some((basis, IssueCommentRequestAcceptance::Pending)) =
+            self.records.request_state(key)?
+        else {
+            bail!("the comment request is not pending");
+        };
+        if self.current_status(&basis, key, &record)? != IssueCommentRequestStatus::Pending
+            || self
+                .execution()?
+                .control(&self.workspace, &issue_work_order_id(&key.issue))?
+                .authorization_epoch
+                != basis.authorization_epoch
+        {
+            bail!("the comment request expired or became stale");
+        }
+        Ok((
+            StoredIssueCommentRequest {
+                key: key.clone(),
+                basis,
+            },
+            record,
+        ))
+    }
+
+    fn record(&self, key: &IssueCommentRequestKey) -> Result<IssueCommentCommandRecord> {
+        if key.issue.project_scope.workspace_dir != self.workspace {
+            bail!("the comment request belongs to another workspace");
+        }
+        self.records
+            .issue_comment_command(&self.workspace, &key.issue, &key.comment_id)?
+            .ok_or_else(|| anyhow!("the comment request was not found"))
+    }
+
+    fn target(&self, request: &StoredIssueCommentRequest) -> Result<IssueConfirmationTarget> {
+        Ok(IssueConfirmationTarget::CommentRequest {
+            workspace: self.workspace.clone(),
+            command_id: request.key.command_id()?,
+            basis: request.basis.clone(),
+        })
+    }
+
+    fn execution(&self) -> Result<&dyn IssueWorkExecutionPort> {
+        self.execution
+            .as_deref()
+            .ok_or_else(|| anyhow!("comment request execution is unavailable"))
+    }
+
+    fn current_status(
+        &self,
+        basis: &IssueCommentRequestBasis,
+        key: &IssueCommentRequestKey,
+        record: &IssueCommentCommandRecord,
+    ) -> Result<IssueCommentRequestStatus> {
+        match self.records.current_request_issue(key)? {
+            Some(item) => self.issue_status(basis, &item, record),
+            None => Ok(IssueCommentRequestStatus::Stale),
+        }
+    }
+
+    fn issue_status(
+        &self,
+        basis: &IssueCommentRequestBasis,
+        item: &IssueCollectionItem,
+        record: &IssueCommentCommandRecord,
+    ) -> Result<IssueCommentRequestStatus> {
+        if action(record.kind).is_none() {
+            return Ok(IssueCommentRequestStatus::DisplayOnly);
+        }
+        let stale = !is_open_tracked_github_issue(item)
+            || item.binding_run_blocked
+            || item.observation_revision != Some(basis.observation_revision)
+            || item.tracked_revision != Some(basis.tracked_revision)
+            || item.binding_run_revision != basis.binding_run_revision
+            || !self.trusted_actor_ids().contains(&record.author_id);
+        if u64::try_from(chrono::Utc::now().timestamp_millis())? >= basis.expires_at_unix_ms {
+            return Ok(IssueCommentRequestStatus::Expired);
+        }
+        if stale {
+            return Ok(IssueCommentRequestStatus::Stale);
+        }
+        Ok(IssueCommentRequestStatus::Pending)
+    }
+}
+
+fn action(
+    kind: IssueCommentCommandKind,
+) -> Option<(IssueWorkControlAction, IssueInterventionAction)> {
+    match kind {
+        IssueCommentCommandKind::Release => Some((
+            IssueWorkControlAction::Release,
+            IssueInterventionAction::Release,
+        )),
+        IssueCommentCommandKind::Retriage => Some((
+            IssueWorkControlAction::Retriage,
+            IssueInterventionAction::Retriage,
+        )),
+        IssueCommentCommandKind::Hold | IssueCommentCommandKind::Approve => None,
+    }
+}

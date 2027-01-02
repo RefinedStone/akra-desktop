@@ -61,7 +61,7 @@ async function run(): Promise<void> {
       const installed = await bundle?.installed().catch(() => undefined);
       if (!receipt || installed?.desktopManagedOwnershipVersion !== 1 || quitting) return undefined;
       const opened = await openTunnelUserService({
-        location: "managed", home: delegatedChatHome(), receipt: resolve(receipt), runtimeStore,
+        home: delegatedChatHome(), receipt: resolve(receipt), runtimeStore,
       }, powerMonitor);
       if (opened.watching) tunnel = opened;
       return opened;

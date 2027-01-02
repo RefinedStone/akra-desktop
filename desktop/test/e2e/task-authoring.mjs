@@ -1,11 +1,15 @@
 // 합성 Gateway + 실제 Electron. 모델 호출 없이 대화 선택, 확정, 원 task 복구와 CAS 편집을 검증한다.
+import { addCriterion, chosenTask, discardEdits, openTask, taskListReady } from "./fixtures/taskEditor.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron as electron } from "playwright-core";
+
+import { exitAsk } from "./fixtures/exitAsk.mjs";
+import { clickTool } from "./fixtures/toolMenu.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
@@ -17,6 +21,10 @@ let revision = 7;
 let createdCount = 0;
 let dropNextCreate = true;
 let rejectNextUpdate = true;
+let lockNextUpdate = false;
+let heldByWorker = false;
+const workerSession = { session_key: "run-1", agent_id: "agent-1", thread_id: null, branch: "akra-agent/slot-1", state: "awaiting_user", completion_state: "awaiting_user",
+  worker_validation_summary: "", delivery_outcome: null, updated_at: "2026-11-25T00:00:00Z" };
 const fields = {
   direction_id: "dir-1", title: "Existing completed task", description: "Preserve description",
   acceptance: [{ id: "existing-criterion", scenario: "Old observable result", channel: "screen", essential: true }],
@@ -43,7 +51,7 @@ const kernel = {
       const task = tasks.find(candidate => candidate.task_id === params.query.task_id);
       if (!task) return;
       return {result: {type:"task_result", task_id:task.task_id, task, status:"available", planning_revision:revision,
-        runtime_available:true, lineage_available:true, pr_lineage_complete:true, deliveries:[], dispatch_blocks:[], pull_requests:[], sessions:[],
+        runtime_available:true, lineage_available:true, pr_lineage_complete:true, deliveries:[], dispatch_blocks:[], pull_requests:[], sessions:heldByWorker ? [workerSession] : [],
         evidence:{planning_revision:revision, evidence_revision:1, truncated:false, tasks:[{
           scope:{task_id:task.task_id, acceptance_revision:task.acceptance_revision, criteria_sha256:"a".repeat(64), scope_id:"b".repeat(64)},
           criteria:task.fields.acceptance.map(criterion => ({criterion,state:"pending"})),
@@ -70,6 +78,10 @@ const kernel = {
       return { result: { processed: true, rejection: { reason: "planning_revision_stale", message: "다른 곳에서 작업을 수정했습니다. 최신 작업을 다시 읽으세요.", next: [] } } };
     }
     if (command.type === "update_task") assert.equal(command.expected_planning_revision, revision);
+    if (command.type === "update_task" && lockNextUpdate) {
+      lockNextUpdate = false;
+      return { result: { processed: true, rejection: { reason: "planning_locked", message: "planning task cannot be edited while slot `slot-1` is running", next: [] } } };
+    }
     revision++;
     const id = command.type === "create_task" ? "created-task-" + (++createdCount) : command.task_id;
     const task = { task_id: id, fields: structuredClone(command.task), acceptance_revision: 4, updated_at: "2026-11-25T00:01:00Z" };
@@ -91,7 +103,10 @@ const kernel = {
   },
 };
 const endpoint = fake.uniqueTestEndpoint();
+const recordedList = JSON.parse(JSON.parse((await readFile(fake.APPROVAL_THREAD_LIST_RECORDING, "utf8")).trim().split("\n").at(-1)).text).result;
+const otherThread = { ...recordedList.data[0], id: "other-repository-thread", name: "Other repository", cwd: "/work/other-app", updatedAt: 1 };
 gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer: (method) => method === "thread/list" ? { result: { ...recordedList, data: [...recordedList.data, otherThread] } } : undefined,
   kernel, onRequest: (method, params) => requests.push({ method, params: structuredClone(params) }),
 });
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
@@ -100,7 +115,8 @@ const app = await electron.launch({ executablePath: electronPath, args: [desktop
 try {
   const page = await app.firstWindow();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
-  await page.getByTestId("thread-entry").first().click();
+  await page.getByTestId("thread-entry").filter({ hasText: "Other repository" }).click();
+  await page.getByTestId("thread-entry").filter({ hasText: "Run node --version" }).click();
   const selectionButton = page.getByTestId("draft-task-from-selection");
   const conversation = page.getByTestId("conversation");
   await conversation.waitFor();
@@ -149,46 +165,85 @@ try {
   assert.ok((await page.locator(".task-editor-source .muted").textContent()).includes(selected.turnId), "source turn is preserved");
   assert.equal(requests.filter((r) => r.params.command?.type === "create_task").length, 0, "opening a draft does not mutate");
   await page.locator("#task-editor-task-title").fill("User reviewed title");
-  await page.getByLabel("완료 기준 추가", { exact: true }).selectOption("screen");
-  await page.getByTestId("task-criterion").locator("textarea").fill("The user can see the saved task.");
-  await page.getByLabel("완료 기준 추가", { exact: true }).selectOption("command");
-  const commandCriterion = page.getByTestId("task-criterion").last();
-  await commandCriterion.locator("textarea").fill("README contains the release marker.");
-  await commandCriterion.getByLabel("호스트 검증").selectOption("repo_git_grep_v1");
-  await page.getByLabel("완료 기준 추가", { exact: true }).selectOption("command");
-  const snapshotCriterion = page.getByTestId("task-criterion").last();
-  await snapshotCriterion.locator("textarea").fill("Saved output matches the expected file.");
+  await addCriterion(page, "screen", "The user can see the saved task.");
+  const commandCriterion = await addCriterion(page, "command", "README contains the release marker.");
+  await page.getByTestId("task-criterion").nth(1).getByLabel("호스트 검증").selectOption("repo_git_grep_v1");
+  const snapshotCriterion = await addCriterion(page, "command", "Saved output matches the expected file.");
   await snapshotCriterion.getByLabel("호스트 검증").selectOption("repo_snapshot_test_v1");
   await page.getByTestId("task-editor-save").click();
   await page.getByTestId("task-editor-recover").waitFor({ timeout: 30_000 });
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  assert.match(await exitAsk(app, "close"), /결과를 확인하지 못한 작업 저장/, "the request to check lives only in this window");
   // The recovery button is explicit; reconnect itself must not replay a mutation.
   assert.equal(requests.filter((r) => r.params.command?.type === "create_task").length, 1);
   await page.getByTestId("task-editor-recover").click();
-  await page.getByTestId("task-editor-notice").filter({ hasText: "created-task-1" }).waitFor();
+  await page.getByTestId("task-editor-notice").filter({ hasText: "저장했습니다." }).waitFor();
   assert.equal(createdCount, 1, "lost reply recovery does not duplicate a task");
   assert.equal(tasks.at(-1).fields.status, "awaiting_user");
   assert.equal(tasks.at(-1).fields.acceptance[0].channel, "screen");
   assert.ok(tasks.at(-1).fields.acceptance.some(({ verification_recipe }) => verification_recipe === "repo_git_grep_v1"));
   assert.ok(tasks.at(-1).fields.acceptance.some(({ verification_recipe }) => verification_recipe === "repo_snapshot_test_v1"));
-  assert.equal(await page.getByTestId("task-editor-select").inputValue(), "created-task-1");
+  await chosenTask(page, "created-task-1").waitFor();
 
-  await page.getByTestId("task-editor-select").selectOption("task-existing");
+  await openTask(page, "task-existing");
   await page.locator("#task-editor-task-title").fill("Edited existing task");
   await page.getByTestId("task-editor-save").click();
   await page.getByTestId("task-editor-error").filter({ hasText: "최신 작업" }).waitFor();
-  await page.getByRole("button", { name: "최신 작업 다시 읽기" }).click();
+  await page.getByRole("button", { name: "새로 고침", exact: true }).last().click();
+  await discardEdits(page);
+  await taskListReady(page);
   await page.locator("#task-editor-task-title").fill("Edited existing task");
   await page.getByTestId("task-editor-save").click();
-  await page.getByTestId("task-editor-notice").filter({ hasText: "task-existing" }).waitFor();
+  await page.getByTestId("task-editor-notice").filter({ hasText: "저장했습니다." }).waitFor();
   assert.deepEqual(tasks.find((t) => t.task_id === "task-existing").fields, { ...fields, title: "Edited existing task" });
-  await page.getByTestId("task-editor-select").selectOption("task-active");
+  assert.equal(await page.locator("#task-editor-state").isDisabled(), true, "a finished task cannot be opened again");
+  // 만든 작업을 실행 대기로 넘긴다. 끝내는 상태는 저장하기 전에 다시 열 수 없다고 말한다.
+  const state = page.locator("#task-editor-state"), note = page.getByTestId("task-editor-state-note");
+  await openTask(page, "created-task-1");
+  assert.equal(await state.inputValue(), "awaiting_user");
+  await state.selectOption({ label: "실행 대기" });
+  await note.filter({ hasText: "차례가 될 때 시작합니다" }).waitFor();
+  await page.getByTestId("task-editor-save").click();
+  await page.getByTestId("task-editor-notice").filter({ hasText: "저장했습니다." }).waitFor();
+  assert.equal(tasks.find((t) => t.task_id === "created-task-1").fields.status, "ready");
+  await state.selectOption({ label: "취소" });
+  await note.filter({ hasText: "다시 열 수 없습니다" }).waitFor();
+  await state.selectOption({ label: "실행 대기" });
+  assert.equal(await page.getByTestId("task-editor-save").isDisabled(), true, "the saved state again leaves nothing to save");
+  // 고치던 내용은 묻지 않고 사라지지 않는다. Escape 를 거듭 눌러도 같다.
+  await openTask(page, "task-existing");
+  const editorDialog = page.getByTestId("task-editor");
+  await page.locator("#task-editor-task-title").fill("Unsaved title");
+  for (let press = 0; press < 3; press++) {
+    await page.locator("#task-editor-task-title").focus();
+    await page.keyboard.press("Escape");
+    await page.getByTestId("confirm").getByRole("button", { name: "취소", exact: true }).click();
+    await page.getByTestId("confirm").waitFor({ state: "detached" });
+  }
+  assert.equal(await editorDialog.isVisible(), true);
+  assert.equal(await page.locator("#task-editor-task-title").inputValue(), "Unsaved title");
+  assert.match(await exitAsk(app, "close"), /쓰던 작업 내용/);
+  assert.match(await exitAsk(app, "reload"), /쓰던 작업 내용/);
+  assert.equal(await page.locator("#task-editor-task-title").inputValue(), "Unsaved title", "a cancelled exit keeps the text");
+  // 창 뒤에서 다른 저장소의 대화가 열려도 쓰던 글과 저장할 저장소가 남는다.
+  const attached = () => requests.filter((r) => r.method === "akra/kernel/attach").at(-1).params.workspace;
+  const editedWorkspace = attached();
+  const mouseNavigation = (button) => page.evaluate((button) => window.dispatchEvent(new MouseEvent("mouseup", { button, cancelable: true })), button);
+  await mouseNavigation(3);
+  await page.locator(".thread.selected").filter({ hasText: "Other repository" }).waitFor();
+  assert.equal(await editorDialog.isVisible(), true);
+  assert.equal(await page.locator("#task-editor-task-title").inputValue(), "Unsaved title");
+  assert.equal(attached(), editedWorkspace);
+  await mouseNavigation(4);
+  await page.locator(".thread.selected").filter({ hasText: "Run node --version" }).waitFor();
+  await openTask(page, "task-active");
+  await discardEdits(page);
   assert.equal(await page.getByTestId("task-editor-save").isDisabled(), true);
   assert.equal(await page.locator("#task-editor-task-title").isDisabled(), true);
   assert.equal(requests.some((r) => ["turn/start", "turn/steer"].includes(r.method)), false);
 
   if (process.env.AKRA_TASK_AUTHORING_SCREENSHOT) {
-    await page.getByTestId("task-editor-select").selectOption("task-existing");
+    await openTask(page, "task-existing");
     const png = await app.evaluate(async ({ BrowserWindow }) =>
       (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true })).toPNG().toString("base64"));
     await writeFile(process.env.AKRA_TASK_AUTHORING_SCREENSHOT, Buffer.from(png, "base64"));
@@ -199,12 +254,61 @@ try {
   const composer = page.getByTestId("composer-input");
   await composer.fill("Existing verification draft");
   await page.getByRole("button",{name:"검증 맡기기"}).click();
-  await page.getByText("검증 기준을 스레드 초안에 추가했습니다.",{exact:true}).waitFor();
+  await page.getByText("검증 기준을 대화 초안에 추가했습니다.",{exact:true}).waitFor();
   assert.match(await composer.inputValue(),/^Existing verification draft\n\n> 작업 created-task-1 /);
   assert.match(await composer.inputValue(),/The user can see the saved task\./);
   assert.doesNotMatch(await composer.inputValue(),/README contains the release marker/);
   assert.equal(requests.some(r => ["turn/start","turn/steer"].includes(r.method)),false);
   console.log("PASS persisted thread link and first current missing criterion are handed to the right draft");
+
+  // 새 대화 화면에 쓰던 글이 있다.
+  await page.getByTestId("new-folder-thread").click();
+  await composer.fill("Earlier words");
+  await page.getByTestId("thread-entry").filter({ hasText: "Run node --version" }).click();
+  await clickTool(page, "kernel-toggle");
+  await page.getByRole("button", { name: "작업 편집", exact: true }).click();
+  await taskListReady(page);
+  // 작업자가 가진 작업의 저장은 커널이 거절한다. 고른 상태는 남고, 이유를 사람의 말로 보인다.
+  await page.getByTestId("task-editor-new").click();
+  await page.locator("#task-editor-task-title").fill("Dropped task");
+  assert.deepEqual(await state.locator("option").allInnerTexts(), ["답 필요", "실행 대기"]);
+  await page.getByTestId("task-editor-save").click();
+  await page.getByTestId("task-editor-notice").filter({ hasText: "저장했습니다." }).waitFor();
+  await state.selectOption({ label: "취소" });
+  lockNextUpdate = true;
+  await page.getByTestId("task-editor-save").click();
+  await page.getByTestId("task-editor-error").filter({ hasText: "작업자가 이 작업을 가지고" }).waitFor();
+  assert.equal(await state.inputValue(), "cancelled");
+  await page.getByTestId("task-editor-save").click();
+  await page.waitForFunction(() => document.querySelector("#task-editor-state")?.disabled === true);
+  assert.equal(tasks.find((t) => t.fields.title === "Dropped task").fields.status, "cancelled");
+  await page.getByTestId("task-editor-closed").filter({ hasText: "끝난 작업 2" }).waitFor();
+  console.log("PASS a task is cancelled, and a task that a worker holds says why it was not saved");
+
+  // 답이 필요한 작업은 새 대화의 입력창에 넣는다. 쓰던 글은 남고, 보내지 않는다.
+  const start = page.getByTestId("task-editor-start");
+  assert.equal(await start.count(), 0, "a finished task cannot start again");
+  await page.getByTestId("task-editor-new").click();
+  await page.locator("#task-editor-task-title").fill("Task for a person");
+  await page.locator("#task-editor-description").fill("Explain the release steps.");
+  await addCriterion(page, "command", "The steps are in the document.");
+  assert.equal(await start.count(), 0, "a new task is saved first");
+  await page.getByTestId("task-editor-save").click();
+  await page.getByTestId("task-editor-notice").filter({ hasText: "저장했습니다." }).waitFor();
+  await page.locator("#task-editor-description").fill("Explain the release steps again.");
+  assert.equal(await start.isDisabled(), true, "unsaved text is saved first");
+  await page.getByTestId("task-editor-save").click();
+  await page.waitForFunction(() => document.querySelector("[data-testid=task-editor-start]")?.disabled === false);
+  heldByWorker = true;
+  await start.click();
+  await page.getByTestId("task-editor-error").filter({ hasText: "작업자가 이 작업을 가지고 있습니다" }).waitFor();
+  heldByWorker = false;
+  await start.click();
+  await page.getByTestId("task-editor").waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelector("[data-testid=composer-input]")?.value === "Earlier words\n\nTask for a person\n\nExplain the release steps again.\n\n완료 기준:\n- The steps are in the document.");
+  await page.locator(".home-pickers").filter({ hasText: attached().split(/[\\/]/).at(-1) }).waitFor();
+  assert.equal(requests.some((r) => ["thread/start", "turn/start", "turn/steer"].includes(r.method)), false);
+  console.log("PASS a task that waits for a person fills the draft of a new conversation in its folder");
   console.log("PASS task authoring: selection, explicit confirmation, reply-loss recovery, CAS, preservation, active lock, no model turns");
 } finally {
   await app.close();

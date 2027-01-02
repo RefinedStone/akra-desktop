@@ -6,13 +6,15 @@ import { useMemo, type ReactNode } from "react";
 
 import { useUiStore } from "../session/uiStore";
 import { bundledLanguage } from "./diffLanguages";
-import { useDiffStyle } from "./diffStyle";
-import type { DiffInteraction } from "./DiffView";
+import { useDiffStyle, useDiffWrap } from "./diffStyle";
+import type { DiffInteraction, DiffLineNote } from "./DiffView";
+import "./diffWords";
 
 /** `patch` 를 읽지 못하면 `fallback` (줄을 그대로 그린 것)을 보인다. */
-export default function PatchDiffView({ patch, fallback, interaction }: { patch: string; fallback: ReactNode; interaction?: DiffInteraction }) {
+export default function PatchDiffView({ patch, fallback, interaction, notes }: { patch: string; fallback: ReactNode; interaction?: DiffInteraction; notes: readonly DiffLineNote[] }) {
   const theme = useUiStore((state) => state.theme);
   const diffStyle = useDiffStyle();
+  const wrap = useDiffWrap();
   const fileDiff = useMemo(() => {
     try {
       const parsed = getSingularPatch(patch);
@@ -25,15 +27,19 @@ export default function PatchDiffView({ patch, fallback, interaction }: { patch:
     // 파일 이름과 줄 수는 접는 줄(`summary`)이 이미 보인다. 그래서 라이브러리의 파일 머리는 끈다.
     // 덩어리 사이의 줄은 글 없는 선이다. patch 는 파일의 일부라서 "바뀌지 않은 줄 N개"를 펼칠 수 없다.
     () => ({ diffStyle, themeType: theme, disableFileHeader: true,
-      overflow: interaction?.wrap ? "wrap" as const : "scroll" as const, hunkSeparators: "simple" as const,
+      overflow: wrap ? "wrap" as const : "scroll" as const, hunkSeparators: "simple" as const,
       enableLineSelection: interaction !== undefined, controlledSelection: interaction !== undefined,
       onLineSelected: interaction?.onLineSelected }),
-    [diffStyle, theme, interaction],
+    [diffStyle, theme, wrap, interaction],
   );
+  // 자리가 같으면 같은 배열을 준다. 배열이 바뀌면 엔진이 diff 를 다시 그린다.
+  const places = JSON.stringify(notes.map(({ side, line }) => [side === "old" ? "deletions" : "additions", line]));
+  const lineAnnotations = useMemo(() => (JSON.parse(places) as ["deletions" | "additions", number][]).map(([side, lineNumber]) => ({ side, lineNumber })), [places]);
   if (!fileDiff) return fallback;
   return (
     <div className="diff-lines diff-patch" data-testid="diff-lines" data-diff-style={diffStyle}>
-      <FileDiff fileDiff={fileDiff} options={options} selectedLines={interaction?.selectedLines} disableWorkerPool />
+      <FileDiff fileDiff={fileDiff} options={options} selectedLines={interaction?.selectedLines} disableWorkerPool lineAnnotations={lineAnnotations}
+        renderAnnotation={({ side, lineNumber }) => notes.find((note) => note.line === lineNumber && (note.side === "old") === (side === "deletions"))?.node} />
     </div>
   );
 }

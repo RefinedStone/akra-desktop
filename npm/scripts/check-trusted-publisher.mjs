@@ -1,4 +1,4 @@
-import { pathToFileURL } from "node:url";
+import { isMain } from "../../scripts/is-main.mjs";
 
 // Probe the package-specific exchange before any registry mutation. npm obtains
 // its own credentials for each write. Neither response is printed or persisted.
@@ -26,7 +26,7 @@ export async function checkTrustedPublisher(env, request) {
     "POST", identity, "token");
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   try {
     await checkTrustedPublisher(process.env, fetch);
   } catch {

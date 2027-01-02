@@ -149,6 +149,9 @@ except (OSError, toml.TOMLDecodeError) as error:
     raise SystemExit(f"validate_native_release_version: failed to parse Cargo manifest: {error}")
 package = manifest.get("package")
 version = package.get("version") if isinstance(package, dict) else None
+# The root package inherits the release version that every layer crate shares.
+if version == {"workspace": True}:
+    version = manifest.get("workspace", {}).get("package", {}).get("version")
 if not isinstance(version, str):
     raise SystemExit("validate_native_release_version: [package].version must be a string")
 if re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version) is None:

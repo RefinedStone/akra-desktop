@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
  * 그래서 CLI, admin API, automation tool이 같은 planning/parallel-mode 계약을 공유한다.
  */
 mod context;
+mod dots;
 mod evidence_maintenance;
 mod extensions;
 pub(crate) mod git_protect;
@@ -55,14 +56,6 @@ use self::usage::{
     TELEGRAM_BOT_ALIAS_USAGE, TELEGRAM_BOT_USAGE,
 };
 
-/// Preserve the public wrapper's return shape. Successful dispatch always
-/// returns an exit code; there is no longer an interactive fallback.
-pub fn run_with_env_args(stdout: &mut impl Write) -> Result<Option<i32>> {
-    let mut invocation = ParsedInvocation::parse(std::env::args_os().skip(1))?;
-    let format = output::Format::parse(&mut invocation.command_args)?;
-    format.dispatch(invocation, stdout).map(Some)
-}
-
 pub(crate) fn run_with_args_with_config_overrides<I, T>(
     args: I,
     overrides: &[ConfigOverride],
@@ -84,6 +77,7 @@ where
             inspect::run(rest, stdout)
         }
         [command, rest @ ..] if command == OsStr::new("context") => context::run(rest, stdout),
+        [command, rest @ ..] if command == OsStr::new("project") => project::run(rest, stdout),
         [command, rest @ ..] if command == OsStr::new("web-runtime") => {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -93,6 +87,7 @@ where
             Ok(if result["status"] == "ok" { 0 } else { 1 })
         }
         [command, rest @ ..] if command == OsStr::new("web") => web_conversation::run(rest, stdout),
+        [command, rest @ ..] if command == OsStr::new("dots") => dots::run(rest, stdout),
         [command, rest @ ..] if command == OsStr::new("gateway") => run_gateway(rest, stdout),
         [command, rest @ ..] if command == OsStr::new("extensions") => {
             extensions::run(rest, stdout)
@@ -143,10 +138,12 @@ where
             writeln!(stdout, "Usage: akra describe --json")?;
             writeln!(stdout, "{}", extensions::USAGE)?;
             writeln!(stdout, "{}", context::USAGE)?;
+            writeln!(stdout, "{}", project::USAGE)?;
             writeln!(stdout, "{}", inspect::USAGE)?;
             writeln!(stdout, "{}", super::desktop_runtime_bridge::USAGE)?;
             writeln!(stdout, "{GATEWAY_USAGE}")?;
             writeln!(stdout, "{}", web_conversation::USAGE)?;
+            writeln!(stdout, "{}", dots::USAGE)?;
             writeln!(
                 stdout,
                 "Usage: akra kernel goal <models|tool_hosts|list_threads|list>"
@@ -406,6 +403,9 @@ fn run_config_with_paths(
             let path = ConfigurationService::set_with_paths(paths.clone(), scope, key, value)?;
             writeln!(stdout, "updated: {}", path.display())?;
             writeln!(stdout, "{} = {} ({})", key, value, scope.label())?;
+            if key.is_retired() {
+                writeln!(stdout, "notice: {key} has no effect in this version")?;
+            }
             Ok(0)
         }
         "unset" if positional.len() == 2 => {
@@ -921,6 +921,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn unique_temp_path(label: &str) -> PathBuf {
+        crate::test_utils::install_test_runtime_roots();
         std::env::temp_dir().join(format!(
             "{}-{}",
             label,
@@ -1009,6 +1010,13 @@ mod tests {
             .expect("global config set should succeed");
         assert_eq!(set_exit, 0);
         assert!(config_path.exists());
+        let rendered_set = String::from_utf8(set_output).expect("set output should be UTF-8");
+        assert!(rendered_set.contains("notice: conversation.model has no effect"));
+        let mut live_output = Vec::new();
+        let live_args = ["set", "github.push_remote", "origin"].map(std::ffi::OsString::from);
+        run_config_with_paths(&live_args, &[], &mut live_output, paths.clone())
+            .expect("live config set should succeed");
+        assert!(!String::from_utf8(live_output).unwrap().contains("notice"));
 
         let mut get_output = Vec::new();
         let get_args = ["get", "conversation.model"].map(std::ffi::OsString::from);
@@ -1751,3 +1759,5 @@ mod tests {
         );
     }
 }
+
+mod project;

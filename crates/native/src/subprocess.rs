@@ -264,6 +264,10 @@ impl ManagedChild {
 
         #[cfg(all(unix, not(target_os = "linux")))]
         if let Some(process_group_id) = self.process_group_id.take() {
+            // One group signal ends members one after another. A shell whose foreground command
+            // dies first can start its next command before its own SIGKILL arrives. Freeze the
+            // group first; SIGKILL alone decides the result.
+            let _ = unsafe { libc::kill(-process_group_id, libc::SIGSTOP) };
             let result =
                 signal_unix_process_group(process_group_id, libc::SIGKILL, self.child_reaped);
             #[cfg(target_os = "macos")]
@@ -1985,6 +1989,34 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn termination_does_not_let_a_descendant_shell_start_its_next_command() {
+        let folder = std::env::temp_dir().join(format!("akra-next-command-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for round in 0..2 {
+            // Many shells in one group make the race likely without loading the neighbor tests.
+            let mut command = Command::new("sh");
+            command
+                .args([
+                    "-c",
+                    "for i in 1 2 3 4 5 6 7 8; do (sleep 5; : > \"$0-$i\") & done; wait",
+                ])
+                .arg(folder.join(round.to_string()))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            let mut child = spawn(&mut command).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            child.terminate_and_wait().unwrap();
+        }
+
+        std::thread::sleep(Duration::from_millis(200));
+        let started = std::fs::read_dir(&folder).unwrap().count();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(started, 0, "{started} shells started another command");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn timeout_terminates_long_lived_descendants_in_the_child_process_group() {
         let pid_file = std::env::temp_dir().join(format!(
             "akra-subprocess-descendant-{}-{}",
@@ -2010,7 +2042,7 @@ mod tests {
         let error = wait_with_output_timeout(
             child,
             "parent with a long-lived descendant",
-            Duration::from_millis(250),
+            Duration::from_secs(1),
         )
         .expect_err("the process tree fixture should time out");
         assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);

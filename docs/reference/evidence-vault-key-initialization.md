@@ -107,7 +107,7 @@ Pending을 지우거나 다른 후보를 만드는 근거가 아닙니다.
 | Native 열람 | 기존 키만 조회하고, 실패하면 공유본 상태에서 다시 열기 |
 
 새 이슈 생성의 Held 의도에서 이미 폐기한 원문을 자동으로 되살리거나 staging을 재개하지
-않습니다. 백업 서비스는 아직 Desktop/Gateway의 사용자 화면에 연결되지 않았습니다.
+않습니다. 백업은 Desktop에서 실행합니다. [Evidence Vault 백업](evidence-vault-backup.md)을 참고합니다.
 
 ## 보장 범위와 검증
 

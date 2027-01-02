@@ -151,14 +151,17 @@ try {
   check("the opened mark goes away when the user changes the panel", await page.getByTestId("agent-ui-opened").count() === 0);
 
   // 사용자가 새 이슈 초안을 쓰는 중이면 모델의 패널 열기는 사람에게 넘긴다. 초안은 그대로 남는다 (plan 36 §4.2).
-  await clickTool(page, "work-toggle");
-  await page.getByTestId("github-toggle").click();
-  const createEntry = page.getByTestId("github-create-issue");
-  await createEntry.waitFor({ timeout: 10_000 });
-  for (let tries = 0; tries < 50 && !await createEntry.isEnabled(); tries += 1) await page.waitForTimeout(100);
-  await createEntry.click();
   const draftTitle = page.getByTestId("issue-create-panel").getByTestId("issue-draft-title");
-  await draftTitle.fill("저장하지 않은 제목");
+  const writeDraft = async () => {
+    await clickTool(page, "work-toggle");
+    await page.getByTestId("github-toggle").click();
+    const createEntry = page.getByTestId("github-create-issue");
+    await createEntry.waitFor({ timeout: 10_000 });
+    for (let tries = 0; tries < 50 && !await createEntry.isEnabled(); tries += 1) await page.waitForTimeout(100);
+    await createEntry.click();
+    await draftTitle.fill("저장하지 않은 제목");
+  };
+  await writeDraft();
   const guarded = await helper.tool("ui_open", { target: "akra:panel/review" }, "new-2");
   await page.getByTestId("agent-ui-pointer").waitFor({ timeout: 5_000 });
   check("ui_open answers needs_user while an issue draft is open, and the draft survives", guarded.status === "needs_user"
@@ -174,6 +177,12 @@ try {
   await pointerChip.getByRole("button", { name: "취소" }).click();
   check("cancel keeps the draft and the chip", await page.getByTestId("agent-ui-pointer-confirm").count() === 0
     && await draftTitle.inputValue() === "저장하지 않은 제목" && await pointerChip.isVisible());
+  await pointerChip.getByRole("button", { name: /^AI 가 가리킴/ }).click();
+  await pointerChip.getByRole("button", { name: "그래도 열기" }).click();
+  await draftTitle.waitFor({ state: "detached", timeout: 5_000 });
+  check("confirming on the chip opens the panel and does not ask twice", await page.getByTestId("confirm").count() === 0
+    && await page.getByTestId("right-panel").getAttribute("data-panel") === "review");
+  await writeDraft();
   // 다음 단계의 칩은 스레드를 가리킨다.
   await helper.tool("ui_open", { target: `akra:thread/${listed.id}` }, "new-2");
 

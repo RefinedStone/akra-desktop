@@ -76,11 +76,14 @@ fn goal_gateway_owner_probe() {
 
 // admin 의 planning 변경이 Gateway 가 쥔 저장소 커널로 가는가이다 (plan 18 K4-9d).
 mod admin_planning;
+mod akra_work_conversation;
+mod akra_work_routes;
 mod auxiliary;
 mod chat_routes;
 mod conversation_workspace;
 mod daemon_idle;
 mod describe_only_client;
+mod handed_work;
 // 이슈 게시, 복원, 외부 변경 흐름의 검증이다 (#2429). Vault 파일 저장소는 unix 에서만 동작한다.
 mod human_confirmation;
 mod issue_decision;
@@ -89,9 +92,9 @@ mod issue_flow;
 mod issue_intervention;
 #[cfg(any(unix, windows))]
 mod issue_shared_copy_flow;
+mod project_context;
 mod provider_credentials;
 mod repository_extensions;
-mod resource_versions;
 mod shared_repository_recovery;
 
 struct EchoUpstream {
@@ -193,6 +196,22 @@ async fn connect_client(upstream: Arc<EchoUpstream>) -> WebSocketStream<DuplexSt
     .await
     .expect("client handshake through the gateway session should succeed");
     websocket
+}
+
+/// 원격 host 하나와 그 목표 호스트를 가진 실제 세션이다. host 의 시험이 `gateway_side` 의 반대쪽에 붙는다 (#3927).
+pub(crate) fn spawn_goal_session(
+    gateway_side: DuplexStream,
+    (host_id, goals): super::goals::GoalRoute,
+    upstream: Arc<dyn GatewayUpstreamPort>,
+) {
+    let hosts = GatewayHosts::new(EchoUpstream::new(true), vec![(host_id.clone(), upstream)]);
+    let services = super::session::GatewayServices {
+        goals: Some((host_id, goals)),
+        ..Default::default()
+    };
+    tokio::spawn(async move {
+        let _ = run_session(gateway_side, hosts, Arc::default(), services, None).await;
+    });
 }
 
 async fn next_text(websocket: &mut WebSocketStream<DuplexStream>) -> String {
@@ -322,12 +341,17 @@ fn arguments_accept_help_and_desktop_browser_bridge() {
         GatewayCommand::PrintEndpoint
     );
     assert!(parse_args(&["--print-endpoint".to_string(), "extra".to_string()]).is_err());
+    assert_eq!(
+        parse_args(&["--stop".to_string()]).unwrap(),
+        GatewayCommand::Stop
+    );
+    assert!(parse_args(&["--stop".to_string(), "extra".to_string()]).is_err());
     assert!(parse_args(&["desktop-browser-bridge".to_string(), "extra".to_string()]).is_err());
     let error = parse_args(&["--port".to_string()]).unwrap_err().to_string();
     assert!(error.contains("unsupported argument: --port"), "{error}");
 }
 
-/// 실제 저장소 커널(자기 app-server, 시작 점검 없음)에 붙는 접속이다.
+/// 실제 저장소 커널(자기 app-server)에 붙는 접속이다.
 async fn connect_kernel_client(
     kernels: Arc<crate::composition::repository_kernel::RepositoryKernelRegistry>,
 ) -> WebSocketStream<DuplexStream> {
@@ -378,7 +402,7 @@ async fn delegation_selected_chat_crosses_gateway_with_account_and_bounded_recov
         crate::adapter::outbound::app_server::cloud_upstream::chat_account_id(&auth_path)
     });
     let services = super::session::GatewayServices {
-        delegations: Arc::new(delegation),
+        delegations: crate::composition::production::delegation_route_of(Arc::new(delegation)),
         ..Default::default()
     };
     let mut client = connect_kernel_client_with_services(kernels.clone(), services.clone()).await;
@@ -595,7 +619,7 @@ async fn delegation_selected_chat_crosses_gateway_with_account_and_bounded_recov
     assert_eq!(persisted.view.session.selected_url(), Some(URL));
     assert_eq!(
         persisted.account_digest.as_deref(),
-        Some(super::delegation::account_fingerprint(ACCOUNT).as_slice())
+        Some(crate::domain::delegation::account_fingerprint(ACCOUNT).as_slice())
     );
     driver.abort();
 }
@@ -772,7 +796,7 @@ async fn a_client_attaches_commands_and_receives_kernel_events() {
     .await;
     assert_eq!(
         attached["result"]["protocol_version"],
-        json!(crate::adapter::inbound::kernel_protocol::PROTOCOL_VERSION),
+        json!(crate::kernel_protocol::PROTOCOL_VERSION),
         "{attached}"
     );
     assert!(
@@ -1298,7 +1322,19 @@ fn empty_mcp_hub() -> Arc<super::GatewayMcpHub> {
 }
 
 fn empty_hub() -> super::GatewayMcpHub {
-    struct EmptyHub;
+    hub_with_write_tool(None)
+}
+
+/// `broker` 가 있으면 도구 호출이 그 승인을 먼저 받는다.
+fn hub_with_write_tool(
+    broker: Option<Arc<crate::application::service::mcp_write_approval::McpWriteApprovalBroker>>,
+) -> super::GatewayMcpHub {
+    use crate::application::port::outbound::mcp_write_approval_port::{
+        McpWriteApproval, McpWriteApprovalPort, McpWriteApprovalRequest,
+    };
+    struct EmptyHub(
+        Option<Arc<crate::application::service::mcp_write_approval::McpWriteApprovalBroker>>,
+    );
     impl crate::application::port::outbound::mcp_hub_backend_port::McpHubBackendPort for EmptyHub {
         fn registered_servers(
             &self,
@@ -1328,11 +1364,74 @@ fn empty_hub() -> super::GatewayMcpHub {
         ) -> anyhow::Result<serde_json::Value> {
             anyhow::bail!("no MCP hub in this test")
         }
+        fn call_tool_for(
+            &self,
+            server: &str,
+            tool: &str,
+            arguments: serde_json::Value,
+            caller_left: &dyn Fn() -> bool,
+        ) -> anyhow::Result<serde_json::Value> {
+            let Some(broker) = &self.0 else {
+                return self.call_tool(server, tool, arguments);
+            };
+            let request = McpWriteApprovalRequest {
+                server: server.into(),
+                tool: tool.into(),
+                arguments,
+            };
+            let approval = broker.request_approval(&request, caller_left);
+            anyhow::ensure!(approval == McpWriteApproval::Approved, "{approval:?}");
+            Ok(json!("ran"))
+        }
         fn login(&self, _server: &str, _on_url: &mut dyn FnMut(&str)) -> anyhow::Result<()> {
             Ok(())
         }
     }
-    super::GatewayMcpHub::new(String::new(), Arc::new(EmptyHub))
+    super::GatewayMcpHub::new(String::new(), Arc::new(EmptyHub(broker)))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_connection_takes_its_write_approval_away_before_the_flush_ends() {
+    let broker = Arc::new(
+        crate::application::service::mcp_write_approval::McpWriteApprovalBroker::new(
+            Duration::from_secs(60),
+        ),
+    );
+    let hub = hub_with_write_tool(Some(broker.clone())).with_write_approvals(broker);
+    let services = super::session::GatewayServices {
+        mcp_hub: Some(Arc::new(hub)),
+        ..Default::default()
+    };
+    let mut desktop = connect_with_services("/", services.clone()).await;
+    let subscribe = "akra/mcp/writeApproval/subscribe";
+    kernel_request(&mut desktop, "d", subscribe, json!({})).await;
+    let mut caller = connect_with_services("/", services).await;
+    let call =
+        json!({"id":"c","method":"akra/mcp/call","params":{"server":"notion","tool":"update"}});
+    caller.send(Message::text(call.to_string())).await.unwrap();
+    let requested = next_json_matching(&mut desktop, |value| {
+        value["method"] == json!("akra/mcp/writeApproval/requested")
+    })
+    .await;
+
+    // The pending call keeps the outbox open, so the flush alone would keep the card this long.
+    drop(caller);
+    tokio::time::timeout(
+        super::session::CLIENT_CLOSE_FLUSH_TIMEOUT,
+        next_json_matching(&mut desktop, |value| {
+            value["method"] == json!("akra/mcp/writeApproval/resolved")
+        }),
+    )
+    .await
+    .expect("the card goes away with the connection");
+    let late = kernel_request(
+        &mut desktop,
+        "a",
+        "akra/mcp/writeApproval/answer",
+        json!({ "id": requested["params"]["id"], "approve": true }),
+    )
+    .await;
+    assert_eq!(late["result"]["accepted"], json!(false));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1353,11 +1452,14 @@ async fn only_a_connection_that_declares_itself_receives_mcp_write_approvals() {
     let ask =
         |broker: Arc<crate::application::service::mcp_write_approval::McpWriteApprovalBroker>| {
             tokio::task::spawn_blocking(move || {
-                broker.request_approval(&McpWriteApprovalRequest {
-                    server: "notion".into(),
-                    tool: "update".into(),
-                    arguments: json!({}),
-                })
+                broker.request_approval(
+                    &McpWriteApprovalRequest {
+                        server: "notion".into(),
+                        tool: "update".into(),
+                        arguments: json!({}),
+                    },
+                    &|| false,
+                )
             })
         };
 
@@ -1602,6 +1704,15 @@ async fn connect_to_hosts(
     services: super::session::GatewayServices,
     hosts: GatewayHosts,
 ) -> WebSocketStream<DuplexStream> {
+    connect_with_recorder(path, services, hosts, None).await
+}
+
+async fn connect_with_recorder(
+    path: &str,
+    services: super::session::GatewayServices,
+    hosts: GatewayHosts,
+    recorder: Option<Arc<super::recorder::GatewayRecorder>>,
+) -> WebSocketStream<DuplexStream> {
     let (client_side, gateway_side) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
     tokio::spawn(async move {
         let _ = run_session(
@@ -1609,7 +1720,7 @@ async fn connect_to_hosts(
             hosts,
             Arc::new(crate::composition::repository_kernel::RepositoryKernelRegistry::default()),
             services,
-            None,
+            recorder,
         )
         .await;
     });
@@ -1631,7 +1742,7 @@ async fn local_control_registers_replaces_and_fences_drivers_without_codex() {
         vec![("chatgpt-poc".to_string(), EchoUpstream::new(true) as _)],
     );
     let services = super::session::GatewayServices::default();
-    let delegations = services.delegations.clone();
+    let delegations = services.delegations.desktop.clone();
     let connect = |path| connect_to_hosts(path, services.clone(), hosts.clone());
     let mut first = connect("/host/akra-control").await;
     let mut next = connect("/host/akra-control").await;
@@ -1749,7 +1860,7 @@ async fn local_control_registers_replaces_and_fences_drivers_without_codex() {
         registered["result"]["generation"]
     );
     let mut observer = connect("/host/akra-control").await;
-    let pending = reverse(services.delegations.clone());
+    let pending = reverse(services.delegations.desktop.clone());
     let _ = next_text(&mut next).await;
     next.close(None).await.unwrap();
     assert!(pending.await.unwrap().is_err());

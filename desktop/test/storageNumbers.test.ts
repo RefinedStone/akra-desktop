@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bytes, compareBytes, formatBytes, formatRatio, ratioWidth, treemapTiles } from "../src/renderer/storage/storageNumbers";
+import { bytes, formatBytes, formatRatio, ratioWidth, treemapTiles } from "../src/renderer/storage/storageNumbers";
 import type { StorageNode } from "../src/renderer/storage/storageTypes";
 const node = (id: string, amount: string): StorageNode => ({
   id, snapshot_id: "snapshot", revision: 1, parent_id: null, name: id, kind: "directory",
@@ -8,10 +8,8 @@ const node = (id: string, amount: string): StorageNode => ({
   state: "complete", issues: [], protection: [], classification: [],
 });
 describe("storage byte contract", () => {
-  it("preserves integers beyond Number precision through sort, display and JSON", () => {
-    const first = "9007199254740993", second = "9007199254740992";
-    expect(compareBytes(first, second)).toBe(1);
-    expect(compareBytes("9", "100")).toBe(-1);
+  it("preserves integers beyond Number precision through display and JSON", () => {
+    const first = "9007199254740993";
     expect(JSON.parse(JSON.stringify({ amount: bytes(first).toString() })).amount).toBe(first);
     expect(formatBytes("9663676416")).toBe("9.0 GiB");
     expect(() => bytes("1e9")).toThrow();

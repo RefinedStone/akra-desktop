@@ -2,7 +2,7 @@
 //! `akra mcp` 클라이언트의 조회와 호출을 그 엔진으로 처리한다. 엔진 호출은 블로킹이므로 요청마다 블로킹 작업으로
 //! 돌린다. 접속의 읽기 고리는 기다리지 않는다. 엔진은 요청을 하나씩 처리한다.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -138,15 +138,18 @@ pub(super) fn spawn_request(
     method: String,
     text: String,
     outbox: mpsc::Sender<Message>,
+    connection: Weak<()>,
     recording: Option<Arc<SessionRecording>>,
 ) {
     super::lifecycle::spawn(async move {
         let fallback_id = id.clone();
-        let response = super::lifecycle::spawn_blocking(move || respond(&hub, id, &method, &text))
-            .await
-            .unwrap_or_else(|_| {
-                error_response(fallback_id, MCP_HUB_ERROR, "the MCP hub request stopped")
-            });
+        let response = super::lifecycle::spawn_blocking(move || {
+            respond(&hub, id, &method, &text, &|| connection.strong_count() == 0)
+        })
+        .await
+        .unwrap_or_else(|_| {
+            error_response(fallback_id, MCP_HUB_ERROR, "the MCP hub request stopped")
+        });
         if let Some(recording) = &recording {
             recording.record(RecordDirection::Gateway, &response);
         }
@@ -154,7 +157,13 @@ pub(super) fn spawn_request(
     });
 }
 
-fn respond(hub: &GatewayMcpHub, id: Value, method: &str, text: &str) -> String {
+fn respond(
+    hub: &GatewayMcpHub,
+    id: Value,
+    method: &str,
+    text: &str,
+    caller_left: &dyn Fn() -> bool,
+) -> String {
     let params = match serde_json::from_str::<RequestEnvelope>(text)
         .ok()
         .and_then(|envelope| serde_json::from_value::<HubParams>(envelope.params).ok())
@@ -191,7 +200,8 @@ fn respond(hub: &GatewayMcpHub, id: Value, method: &str, text: &str) -> String {
                 );
             };
             let arguments = params.arguments.unwrap_or_else(|| json!({}));
-            hub.backend.call_tool(&server, &tool, arguments)
+            hub.backend
+                .call_tool_for(&server, &tool, arguments, caller_left)
         }
         MCP_HUB_GATEWAY_WRITE_APPROVAL_ANSWER => {
             let (Some(request), Some(approve), Some(approvals)) =
@@ -303,7 +313,8 @@ mod tests {
     }
 
     fn answer(hub: &GatewayMcpHub, method: &str, params: Value) -> Value {
-        serde_json::from_str(&respond(hub, json!(7), method, &request(method, params))).unwrap()
+        let text = request(method, params);
+        serde_json::from_str(&respond(hub, json!(7), method, &text, &|| false)).unwrap()
     }
 
     #[test]

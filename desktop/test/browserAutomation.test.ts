@@ -146,6 +146,42 @@ describe("BrowserAutomation boundary and refs", () => {
     expect(value.text).not.toContain("private-password");
     expect(value.text).toContain("[redacted]");
   });
+  const paragraphs = (count: number) => Array.from({ length: count }, (_, i) =>
+    ({ nodeId: `p${i}`, backendDOMNodeId: 1000 + i, role: { value: "paragraph" }, name: { value: `Paragraph ${i} ${"text ".repeat(16)}` } }));
+  const menuOnClick = (contents: FakeContents) => {
+    contents.debugger.handler = (method, params) => {
+      if (method === "Input.dispatchMouseEvent" && params.type === "mouseReleased")
+        contents.debugger.nodes.push({ nodeId: "menu", backendDOMNodeId: 12, role: { value: "menuitem" }, name: { value: "Delete" } });
+      return undefined;
+    };
+  };
+  it("shows what a click changed on a page whose text does not fit after an action", async () => {
+    const { engine, contents } = fixture();
+    contents.debugger.nodes.push(...paragraphs(150));
+    menuOnClick(contents);
+    const ref = await snapshotRef(engine);
+    const { snapshot } = payload(await execute(engine, "browser_click", { ref })) as { snapshot: Params };
+    expect(snapshot.text).toMatch(/^\+ \[r\d+\] menuitem "Delete"$/);
+    expect(snapshot).toMatchObject({ changed: true, truncated: true });
+    // 전체 글은 마지막으로 본 전체 글과 비교한다.
+    expect(payload(await execute(engine, "browser_snapshot")).text).toBe(snapshot.text);
+  });
+  it("does not report controls beyond the limit as removed", async () => {
+    const { engine, contents } = fixture();
+    contents.debugger.nodes.push(...Array.from({ length: 200 }, (_, i) =>
+      ({ nodeId: `b${i}`, backendDOMNodeId: 1000 + i, role: { value: "button" }, name: { value: `Button ${i} ${"name ".repeat(12)}` } })));
+    const ref = await snapshotRef(engine);
+    const { snapshot } = payload(await execute(engine, "browser_click", { ref })) as { snapshot: Params };
+    expect(snapshot).toMatchObject({ text: "", truncated: true });
+  });
+  it("says that text is missing when only the controls of a long page fit", async () => {
+    const { engine, contents } = fixture();
+    contents.debugger.nodes.push(...paragraphs(300));
+    const value = payload(await execute(engine, "browser_snapshot"));
+    expect(value.text).toMatch(/^\[r\d+\] button "Save"$/);
+    expect(value.truncated).toBe(true);
+    expect(payload(await execute(engine, "browser_snapshot", { interactive: true })).truncated).toBe(false);
+  });
   it("includes same-origin frames and marks cross-origin frames without touching them", async () => {
     const { engine, contents } = fixture();
     contents.debugger.frames.childFrames.push(

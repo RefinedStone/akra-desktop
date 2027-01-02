@@ -1,26 +1,37 @@
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use super::*;
 use crate::adapter::outbound::db::SqliteIssueAutomationStoreAdapter;
+use crate::application::port::inbound::issue_automation_policy_query_port::IssueAutomationPolicyInspection;
 use crate::application::port::outbound::issue_automation_policy_source_port::IssueAutomationPolicySourcePort;
+use crate::application::port::outbound::issue_automation_store_port::IssueAutomationStorePort;
 use crate::application::port::outbound::issue_policy_source_port::IssuePolicySourcePort;
 use crate::application::port::outbound::issue_source_port::{
     IssueDiscoveryPage, IssueDiscoveryRequest, IssueDiscoveryTarget,
 };
+use crate::application::service::issue_automation_policy::IssueAutomationPolicyService;
+use crate::application::service::issue_collection::IssueCollectionCancellation;
+use crate::application::service::issue_policy::{IssuePolicyService, issue_policy_version};
+use crate::domain::issue_automation::collection::{IssueCollectionPage, IssueCollectionQuery};
 use crate::domain::issue_automation::source::{
     IssueContentWithheldReason, IssueDiscoverySelection, IssueMetadataCompleteness,
     IssueMetadataList, IssuePrPresence, IssueRemoteState, IssueSourceActor, IssueSourceContent,
-    IssueSourceDisclosure, IssueSourceFailure, IssueSourceObservation, IssueSourceRepository,
+    IssueSourceDisclosure, IssueSourceFailure, IssueSourceObservation, IssueSourceRead,
+    IssueSourceRepository,
 };
 use crate::domain::issue_automation::triage::IssueTriageSourceState;
 use crate::domain::issue_automation::{
-    IssueAutomationAutonomy, IssueAutomationBinding, IssueAutomationSnapshot, TrackedIssue,
+    IssueAutomationAutonomy, IssueAutomationBinding, IssueAutomationBindingId,
+    IssueAutomationSnapshot, TrackedIssue,
 };
 use crate::domain::issue_policy::{IssueDisclosurePolicy, IssuePolicy};
-use crate::domain::issue_work::{IssueComparisonBasis, IssueProjectScope, IssueSharedCopy};
+use crate::domain::issue_work::{
+    IssueComparisonBasis, IssueFieldHash, IssueProjectScope, IssueProvider, IssueReference,
+    IssueSharedCopy,
+};
+use anyhow::{Result, bail};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 const AUTO_POLICY: &str = r#"
 [binding.github]

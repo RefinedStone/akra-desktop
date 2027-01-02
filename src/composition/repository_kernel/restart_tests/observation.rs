@@ -1,7 +1,7 @@
 //! Bounded waits identify readiness, durable storage and host reply failures separately.
 use super::progress::Pause;
 use super::*;
-use crate::composition::kernel_host::KernelHostView;
+use crate::kernel::kernel_host::KernelHostView;
 
 impl Fixture {
     pub(super) fn diagnostic(&self, stage: &str, started: Instant, detail: &str) -> String {

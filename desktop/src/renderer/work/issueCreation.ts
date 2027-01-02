@@ -29,7 +29,7 @@ export interface IssueCreationApproval extends IssueDraftApproval {
   intentId: string;
 }
 
-export type IssueCreationIntentState = "prepared" | "held" | "recorded" | "sent" | "needs_confirmation" | "confirmed" | "abandoned";
+type IssueCreationIntentState = "prepared" | "held" | "recorded" | "sent" | "needs_confirmation" | "confirmed" | "abandoned";
 
 export interface IssueCreationIntent {
   intentId: string;

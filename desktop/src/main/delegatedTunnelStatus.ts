@@ -47,11 +47,6 @@ function isInside(root: string, path: string): boolean {
   return Boolean(child) && !child.startsWith("..") && !isAbsolute(child);
 }
 
-/** The launcher uses these two read-only tunnel-client commands for its status. */
-export async function tunnelConnection(home: string, run = clientJson, stateRoot?: string): Promise<TunnelConnection> {
-  return (await tunnelConnectionEvidence(home, run, stateRoot)).connection;
-}
-
 type ConfigAlias = { alias: string } | { reason: "config_missing" | "config_invalid" | "failed" };
 
 async function configAlias(home: string): Promise<ConfigAlias> {

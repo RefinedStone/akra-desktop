@@ -312,15 +312,7 @@ fn render_login_page(
     let body = AdminLoginTemplate { error_message }
         .render()
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let mut response = (status, Html(body)).into_response();
-    // Chromium serializes form POST origins as `null` under `no-referrer`.
-    // Keep the relaxed policy scoped to this token exchange page so the
-    // loopback Origin/Referer guard can authenticate a real browser submit.
-    response.headers_mut().insert(
-        "referrer-policy",
-        axum::http::HeaderValue::from_static("same-origin"),
-    );
-    Ok(response)
+    Ok((status, Html(body)).into_response())
 }
 
 pub(super) fn verify_local_admin_request(

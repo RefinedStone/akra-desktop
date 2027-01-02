@@ -2,10 +2,11 @@
 // ref 는 항상 커밋으로 해소하고, 파일은 그 커밋의 트리에 있는 것만 받는다.
 import { createHash } from "node:crypto";
 
+import { t } from "../shared/i18n";
 import type { SkillCheckFailureKind, SkillSource, SkillSourceInput, SkillTrackingPolicy } from "../shared/skills";
 import { assertBundle, relativePathProblem, SKILL_LIMITS, SkillBundleError, type SkillFile } from "./skillManifest";
 
-export interface SkillFetchResponse {
+interface SkillFetchResponse {
   status: number;
   headers: { get(name: string): string | null };
   arrayBuffer(): Promise<ArrayBuffer>;
@@ -37,13 +38,13 @@ function policyOf(raw: unknown): SkillTrackingPolicy {
   const refOf = (value: unknown, label: string): string => {
     const ref = typeof value === "string" ? value.trim() : "";
     // git 이 ref 이름에 받지 않는 글자와 주소를 바꿀 수 있는 글자를 거절한다.
-    if (!ref || ref.length > 200 || /[\s~^:?*[\\\0-\x1f]|\.\.|^\/|\/$|\/\/|@\{/.test(ref)) invalid(`${label} 이름이 올바르지 않습니다.`);
+    if (!ref || ref.length > 200 || /[\s~^:?*[\\\0-\x1f]|\.\.|^\/|\/$|\/\/|@\{/.test(ref)) invalid(t("main.refInvalid", { label }));
     return ref;
   };
   if (policy.kind === "release") return { kind: "release" };
-  if (policy.kind === "branch") return { kind: "branch", branch: refOf(policy.branch, "브랜치") };
-  if (policy.kind === "pinned") return { kind: "pinned", ref: refOf(policy.ref, "고정 ref") };
-  return invalid("추적 정책을 고르세요.");
+  if (policy.kind === "branch") return { kind: "branch", branch: refOf(policy.branch, t("main.refBranch")) };
+  if (policy.kind === "pinned") return { kind: "pinned", ref: refOf(policy.ref, t("main.refPinned")) };
+  return invalid(t("main.policyChoose"));
 }
 
 /** 사용자가 쓴 출처를 정규화한다. `owner/name` 또는 github.com 주소를 받는다. */
@@ -55,11 +56,11 @@ export function normalizeSource(raw: unknown): SkillSource {
     .replace(/\.git$/i, "")
     .replace(/\/+$/, "")
     .toLowerCase();
-  if (!REPOSITORY.test(repository)) invalid("저장소는 공개 GitHub 의 owner/name 또는 https://github.com/owner/name 이어야 합니다.");
+  if (!REPOSITORY.test(repository)) invalid(t("main.repositoryFormat"));
   const subPath = (typeof input.subPath === "string" ? input.subPath.trim() : "").replace(/^\/+|\/+$/g, "");
   if (subPath !== "") {
     const problem = relativePathProblem(subPath);
-    if (problem) invalid(`스킬 하위 경로가 올바르지 않습니다 (${problem}).`);
+    if (problem) invalid(t("main.subPathInvalid", { problem }));
   }
   return { repository, subPath, policy: policyOf(input.policy) };
 }
@@ -68,7 +69,7 @@ function encodePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
-async function request(fetcher: SkillFetch, url: string, accept: string): Promise<SkillFetchResponse> {
+async function request(fetcher: SkillFetch, url: string, accept: string): Promise<Buffer> {
   let response: SkillFetchResponse;
   try {
     response = await fetcher(url, {
@@ -76,23 +77,24 @@ async function request(fetcher: SkillFetch, url: string, accept: string): Promis
       signal: AbortSignal.timeout(TIMEOUT_MS),
       redirect: "manual",
     });
+    // 본문을 받는 동안 끊기거나 시간이 지나도 닿지 못한 것이다.
+    if (response.status === 200) return Buffer.from(await response.arrayBuffer());
   } catch (error) {
-    throw new SkillSourceError("offline", `GitHub 에 닿지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
+    throw new SkillSourceError("offline", t("main.gitHubUnreachable", { reason: error instanceof Error ? error.message : String(error) }));
   }
-  if (response.status === 200) return response;
   // 이름을 바꾸거나 옮긴 저장소는 다른 주소로 보낸다. 따라가지 않는다: 사용자가 새 출처를 직접 연결한다.
-  if (response.status === 0 || (response.status >= 300 && response.status < 400)) throw new SkillSourceError("moved", "원본 저장소가 다른 주소로 옮겨졌습니다.");
-  if (response.status === 403 || response.status === 429) throw new SkillSourceError("rateLimited", "GitHub 요청 한도를 넘었습니다. 나중에 다시 확인하세요.");
-  if (response.status === 404 || response.status === 409 || response.status === 422) throw new SkillSourceError("missing", "원본에서 찾지 못했습니다 (저장소, ref 또는 경로가 없습니다).");
-  throw new SkillSourceError("invalid", `GitHub 가 HTTP ${response.status} 로 답했습니다.`);
+  if (response.status === 0 || (response.status >= 300 && response.status < 400)) throw new SkillSourceError("moved", t("main.repositoryMoved"));
+  if (response.status === 403 || response.status === 429) throw new SkillSourceError("rateLimited", t("main.gitHubLimit"));
+  if (response.status === 404 || response.status === 409 || response.status === 422) throw new SkillSourceError("missing", t("main.sourceMissing"));
+  throw new SkillSourceError("invalid", t("main.gitHubStatus", { status: response.status }));
 }
 
 async function requestJson(fetcher: SkillFetch, url: string): Promise<unknown> {
-  const response = await request(fetcher, url, "application/vnd.github+json");
+  const bytes = await request(fetcher, url, "application/vnd.github+json");
   try {
-    return JSON.parse(Buffer.from(await response.arrayBuffer()).toString("utf8"));
+    return JSON.parse(bytes.toString("utf8"));
   } catch {
-    throw new SkillSourceError("invalid", "GitHub 의 답을 읽지 못했습니다.");
+    throw new SkillSourceError("invalid", t("main.gitHubUnreadable"));
   }
 }
 
@@ -100,13 +102,13 @@ async function requestJson(fetcher: SkillFetch, url: string): Promise<unknown> {
 async function latestReleaseTag(fetcher: SkillFetch, repository: string): Promise<string> {
   try {
     const release = (await requestJson(fetcher, `${API}/repos/${repository}/releases/latest`)) as { tag_name?: unknown };
-    if (typeof release.tag_name !== "string" || release.tag_name === "") throw new SkillSourceError("invalid", "릴리스에 태그가 없습니다.");
+    if (typeof release.tag_name !== "string" || release.tag_name === "") throw new SkillSourceError("invalid", t("main.releaseNoTag"));
     return release.tag_name;
   } catch (error) {
     if (!(error instanceof SkillSourceError) || error.kind !== "missing") throw error;
     // 404 는 저장소가 없을 때도 온다. 저장소가 있으면 안정 릴리스가 없는 것이다. 브랜치로 바꾸지 않는다.
     await requestJson(fetcher, `${API}/repos/${repository}`);
-    throw new SkillSourceError("noRelease", "안정 릴리스가 없습니다. 브랜치를 추적하려면 추적 정책을 직접 바꾸세요.");
+    throw new SkillSourceError("noRelease", t("main.noStableRelease"));
   }
 }
 
@@ -119,9 +121,9 @@ export async function resolveCommit(fetcher: SkillFetch, source: SkillSource): P
       : policy.kind === "branch"
         ? ([policy.branch, `heads/${policy.branch}`] as const)
         : ([policy.ref, policy.ref] as const);
-  const response = await request(fetcher, `${API}/repos/${source.repository}/commits/${encodePath(lookup)}`, "application/vnd.github.sha");
-  const commit = Buffer.from(await response.arrayBuffer()).toString("utf8").trim();
-  if (!COMMIT.test(commit)) throw new SkillSourceError("invalid", "GitHub 가 커밋을 돌려주지 않았습니다.");
+  const bytes = await request(fetcher, `${API}/repos/${source.repository}/commits/${encodePath(lookup)}`, "application/vnd.github.sha");
+  const commit = bytes.toString("utf8").trim();
+  if (!COMMIT.test(commit)) throw new SkillSourceError("invalid", t("main.gitHubNoCommit"));
   return { ref, commit };
 }
 
@@ -133,8 +135,55 @@ interface TreeEntry {
   size?: unknown;
 }
 
-function gitBlobSha(bytes: Buffer): string {
+export function gitBlobSha(bytes: Buffer): string {
   return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+}
+
+async function commitTree(fetcher: SkillFetch, repository: string, commit: string): Promise<TreeEntry[]> {
+  const tree = (await requestJson(fetcher, `${API}/repos/${repository}/git/trees/${commit}?recursive=1`)) as { tree?: unknown; truncated?: unknown };
+  // shortcut: 잘린 트리는 읽지 않는다. 파일이 아주 많은 저장소가 필요해지면 하위 트리를 따로 읽는다.
+  if (tree.truncated === true || !Array.isArray(tree.tree)) throw new SkillSourceError("invalid", t("main.repositoryTooLarge"));
+  return tree.tree as TreeEntry[];
+}
+
+const isFinderFile = (path: string) => path === ".DS_Store" || path.endsWith("/.DS_Store");
+
+/** 저장소 안의 스킬 폴더이다. */
+export interface RepositorySkill {
+  subPath: string;
+  /** 파일의 경로와 git blob 해시이다. */
+  files: Map<string, string>;
+}
+
+/** 저장소의 기본 브랜치에 있는 스킬 폴더를 모두 찾는다. 파일은 받지 않는다. 링크나 서브모듈이 있는 폴더는 연결할 수 없으므로 뺀다. */
+export async function repositorySkills(fetcher: SkillFetch, rawRepository: unknown): Promise<{ repository: string; branch: string; skills: RepositorySkill[] }> {
+  const { repository } = normalizeSource({ repository: rawRepository, subPath: "", policy: { kind: "release" } });
+  const about = (await requestJson(fetcher, `${API}/repos/${repository}`)) as { default_branch?: unknown };
+  const source = normalizeSource({ repository, subPath: "", policy: { kind: "branch", branch: about.default_branch } });
+  const { ref, commit } = await resolveCommit(fetcher, source);
+  const entries = (await commitTree(fetcher, repository, commit)).flatMap((entry) => typeof entry.path === "string" && entry.type !== "tree" && !isFinderFile(entry.path) ? [{ ...entry, path: entry.path }] : []);
+  const skills: RepositorySkill[] = [];
+  for (const { path } of entries) {
+    if (path !== "SKILL.md" && !path.endsWith("/SKILL.md")) continue;
+    const prefix = path.slice(0, -"SKILL.md".length);
+    const own = entries.filter((entry) => entry.path.startsWith(prefix));
+    if (own.some((entry) => typeof entry.sha !== "string" || (entry.mode !== "100644" && entry.mode !== "100755"))) continue;
+    skills.push({ subPath: prefix.slice(0, -1), files: new Map(own.map((entry) => [entry.path.slice(prefix.length), String(entry.sha)])) });
+  }
+  return { repository, branch: ref, skills };
+}
+
+/** 같은 주소를 한 번만 받는다. 여러 스킬을 한꺼번에 다루는 동안에만 쓴다: 다음 확인은 새로 받는다. */
+export function sharedFetch(fetcher: SkillFetch): SkillFetch {
+  const seen = new Map<string, ReturnType<SkillFetch>>();
+  return (url, init) => {
+    const known = seen.get(url) ?? fetcher(url, init).then((response) => {
+      let body: Promise<ArrayBuffer> | undefined;
+      return { status: response.status, headers: response.headers, arrayBuffer: () => (body ??= response.arrayBuffer()) };
+    });
+    seen.set(url, known);
+    return known;
+  };
 }
 
 /**
@@ -142,34 +191,31 @@ function gitBlobSha(bytes: Buffer): string {
  * 링크(120000)와 서브모듈은 묶음 전체를 거절한다. 받은 파일은 트리의 blob 해시와 같아야 한다.
  */
 export async function fetchBundle(fetcher: SkillFetch, repository: string, subPath: string, commit: string): Promise<SkillFile[]> {
-  if (!COMMIT.test(commit)) throw new SkillSourceError("invalid", "커밋이 올바르지 않습니다.");
-  const tree = (await requestJson(fetcher, `${API}/repos/${repository}/git/trees/${commit}?recursive=1`)) as { tree?: unknown; truncated?: unknown };
-  // shortcut: 잘린 트리는 읽지 않는다. 파일이 아주 많은 저장소가 필요해지면 하위 트리를 따로 읽는다.
-  if (tree.truncated === true || !Array.isArray(tree.tree)) throw new SkillSourceError("invalid", "저장소가 너무 커서 파일 목록을 읽지 못했습니다.");
+  if (!COMMIT.test(commit)) throw new SkillSourceError("invalid", t("main.commitInvalid"));
+  const entries = await commitTree(fetcher, repository, commit);
   const prefix = subPath === "" ? "" : `${subPath}/`;
   const wanted: { path: string; sha: string; size: number; executable: boolean }[] = [];
-  for (const entry of tree.tree as TreeEntry[]) {
+  for (const entry of entries) {
     if (typeof entry.path !== "string" || !entry.path.startsWith(prefix) || entry.type === "tree") continue;
     const path = entry.path.slice(prefix.length);
-    if (path === ".DS_Store" || path.endsWith("/.DS_Store")) continue;
+    if (isFinderFile(path)) continue;
     if (entry.type !== "blob" || (entry.mode !== "100644" && entry.mode !== "100755")) {
-      throw new SkillSourceError("invalid", `원본에 링크나 서브모듈이 있어 받지 않습니다: ${path}`);
+      throw new SkillSourceError("invalid", t("main.sourceLink", { path }));
     }
-    if (typeof entry.sha !== "string" || typeof entry.size !== "number") throw new SkillSourceError("invalid", "GitHub 의 파일 목록을 읽지 못했습니다.");
+    if (typeof entry.sha !== "string" || typeof entry.size !== "number") throw new SkillSourceError("invalid", t("main.fileListUnreadable"));
     const problem = relativePathProblem(path);
-    if (problem) throw new SkillSourceError("invalid", `원본에 받을 수 없는 경로가 있습니다 (${problem}): ${JSON.stringify(path)}`);
-    if (entry.size > SKILL_LIMITS.fileBytes) throw new SkillSourceError("invalid", `원본 파일이 너무 큽니다: ${path}`);
+    if (problem) throw new SkillSourceError("invalid", t("main.sourcePath", { problem, path: JSON.stringify(path) }));
+    if (entry.size > SKILL_LIMITS.fileBytes) throw new SkillSourceError("invalid", t("main.sourceFileSize", { path }));
     wanted.push({ path, sha: entry.sha, size: entry.size, executable: entry.mode === "100755" });
   }
-  if (!wanted.some((file) => file.path === "SKILL.md")) throw new SkillSourceError("missing", "원본의 그 경로에 SKILL.md 가 없습니다 (스킬이 옮겨졌거나 지워졌습니다).");
+  if (!wanted.some((file) => file.path === "SKILL.md")) throw new SkillSourceError("missing", t("main.sourceNoSkill"));
   if (wanted.length > SKILL_LIMITS.files || wanted.reduce((sum, file) => sum + file.size, 0) > SKILL_LIMITS.totalBytes) {
-    throw new SkillSourceError("invalid", "원본 파일 묶음이 한도보다 큽니다.");
+    throw new SkillSourceError("invalid", t("main.sourceSize"));
   }
   const files: SkillFile[] = [];
   for (const file of wanted) {
-    const response = await request(fetcher, `${RAW}/${repository}/${commit}/${encodePath(prefix + file.path)}`, "*/*");
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length !== file.size || gitBlobSha(bytes) !== file.sha) throw new SkillSourceError("invalid", `받은 파일이 커밋의 내용과 다릅니다: ${file.path}`);
+    const bytes = await request(fetcher, `${RAW}/${repository}/${commit}/${encodePath(prefix + file.path)}`, "*/*");
+    if (bytes.length !== file.size || gitBlobSha(bytes) !== file.sha) throw new SkillSourceError("invalid", t("main.contentDiffers", { path: file.path }));
     files.push({ path: file.path, bytes, executable: file.executable });
   }
   try {

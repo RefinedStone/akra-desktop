@@ -1,5 +1,7 @@
 // GitHub Project 패널(R11)의 화면 밖 규칙이다: 저장소 필터, Status 묶음, 저장소에 맞는 작업 폴더 찾기.
-import type { GitHubProjectItem } from "../../shared/bridge";
+import type { GitHubProjectItem, GitHubPullRequest, PullRequestHandoff } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
+import { isIsolatedSpace } from "../sidebar/threadStatus";
 import type { GatewayRequest } from "./notionHub";
 
 /** Gateway 가 이슈를 읽고 AI 전달 정책으로 가린 공유본을 준다 (#2428). 원격의 원시 값은 이 화면에 오지 않는다. */
@@ -25,6 +27,13 @@ export function repositoriesOf(items: GitHubProjectItem[]): string[] {
     if (item.repository && !names.has(item.repository.toLowerCase())) names.set(item.repository.toLowerCase(), item.repository);
   }
   return [...names.values()].sort((left, right) => left.localeCompare(right));
+}
+
+/** 저장소별로 묶는다. 지금 저장소(`current`)가 맨 위이고, 나머지는 최근에 바뀐 PR 이 있는 차례이다. */
+export function groupByRepository(pulls: readonly GitHubPullRequest[], current: string | null): [repository: string, pulls: GitHubPullRequest[]][] {
+  const groups = new Map<string, GitHubPullRequest[]>();
+  for (const pull of pulls) groups.set(pull.repository, [...(groups.get(pull.repository) ?? []), pull]);
+  return [...groups].sort(([left], [right]) => Number(sameRepository(current, right)) - Number(sameRepository(current, left)));
 }
 
 export interface StatusGroup {
@@ -54,7 +63,8 @@ export async function findFolderForRepository(
   folders: string[],
   readRepository: (cwd: string) => Promise<string | null>,
 ): Promise<string | null> {
-  const candidates = [...new Set(folders)].slice(0, MAX_FOLDER_LOOKUPS);
+  // 다른 대화의 격리 공간에서는 새 스레드를 시작하지 않는다.
+  const candidates = [...new Set(folders)].filter((cwd) => !isIsolatedSpace(cwd)).slice(0, MAX_FOLDER_LOOKUPS);
   for (const cwd of candidates) {
     const found = await readRepository(cwd).catch(() => null);
     if (sameRepository(found, repository)) return cwd;
@@ -62,8 +72,24 @@ export async function findFolderForRepository(
   return null;
 }
 
+/**
+ * PR 을 넘겨받는 새 스레드의 폴더와 첫 글이다. PR 의 브랜치를 꺼내 둔 폴더에서 시작한다. `repositoryFolder` 에서 시작하면 거기에 그 브랜치가
+ * 없다고 말한다. 다른 대화의 격리 공간에서는 시작하지 않는다. git 은 한 브랜치를 두 곳에 꺼내지 않으므로 그때는 새 이름으로 꺼내야 한다.
+ */
+export function pullRequestStart({ text, folder }: PullRequestHandoff, repositoryFolder: string | null): { cwd: string | null; text: string } {
+  if (folder && !isIsolatedSpace(folder)) return { cwd: folder, text };
+  if (!repositoryFolder) return { cwd: null, text };
+  const note = folder
+    ? t("work.draftIsolated", { folder })
+    : t("work.draftOtherBranch");
+  // main 이 같은 key 로 적은 줄을 찾는다 (`reviewPrompt`).
+  const lines = text.split("\n"), at = lines.findIndex((line) => line.startsWith(t("shared.branchLine", { branch: "" })));
+  if (at >= 0) lines.splice(at + 1, 0, note);
+  return { cwd: repositoryFolder, text: lines.join("\n") };
+}
+
 function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}…(생략)` : text;
+  return text.length > max ? t("work.clipped", { text: text.slice(0, max) }) : text;
 }
 
 /**
@@ -79,11 +105,11 @@ export async function readIssueHandoffPrompt(request: GatewayRequest, url: strin
     ...(cwd ? { cwd } : {}),
   });
   const lines = [
-    "다음 GitHub 이슈를 처리해 주세요. PR 을 만들면 본문에 `Closes " + `${repository}#${number}` + "` 를 적어 이슈와 연결해 주세요.",
-    `이슈: ${url} (${sharedCopy.title})`,
+    t("work.draftGithubIssue", { repository, number }),
+    t("work.draftIssue", { url, title: sharedCopy.title }),
     "",
-    "## 본문",
-    clip(sharedCopy.body.trim() || "(본문 없음)", MAX_PROMPT_CHARS),
+    t("work.draftBody"),
+    clip(sharedCopy.body.trim() || t("work.draftNoBody"), MAX_PROMPT_CHARS),
   ];
   return clip(lines.join("\n").trim(), MAX_PROMPT_CHARS);
 }

@@ -41,7 +41,7 @@ Admin Validation Rail/board snapshot. Its fields must agree with the intended mo
 | `observe` | `shadow` | `true` | `false` |
 | `remediate` | `remediation` | `true` | `true` |
 
-These [Admin fields](../../src/application/port/inbound/pr_validation_query_port.rs) project the
+These [Admin fields](../../crates/ports/src/application/port/inbound/pr_validation_query_port.rs) project the
 mode captured by the query service; they alone do not prove that a separate scheduler restarted
 or that provider polling is healthy. Confirm the scheduler restart as well. Existing Queue work
 and durable history remain; changing this setting does not change GitHub branch protection.
@@ -59,6 +59,9 @@ A `Dev Gate` success does not claim complete platform or E2E coverage. Promotion
 validation. `Fast Gate` is not the required context in any of the four current Rulesets.
 The [branch strategy](ci-branch-strategy.md) defines cumulative baselines, latest-attempt handling,
 exact-SHA publication, and promotion. Default branch and tag-release basis remain `prerelease`.
+
+PR validation requires `Post-Merge Gate` only when a workflow file of the merged commit names it. In a
+repository without that gate, the observed checks and workflow runs decide the result.
 
 ## Current Rulesets and Decision Record
 

@@ -6,11 +6,11 @@ use anyhow::{Context, Result, anyhow, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::adapter::inbound::kernel_protocol::{FleetAttention, METHOD_FLEET_ATTENTION};
 use crate::adapter::outbound::gateway_kernel_client::request_inspection;
 use crate::adapter::outbound::github::GithubReviewPollerAdapter;
 use crate::application::port::inbound::issue_draft_port::{IssueDraftPreview, IssueDraftText};
 use crate::domain::issue_work::IssueSharedCopy;
+use crate::kernel_protocol::{FleetAttention, METHOD_FLEET_ATTENTION};
 
 const HANDOFF: &str = "akra/issue/handoffCopy";
 
@@ -164,8 +164,11 @@ fn fleet(workspace: &str) -> Result<Value> {
     let mut snapshot: FleetAttention =
         serde_json::from_value(result).map_err(|_| anyhow!("invalid fleet response"))?;
     ensure!(
-        !snapshot.kernel.trim().is_empty(),
-        "missing fleet repository identity"
+        snapshot
+            .kernel
+            .as_deref()
+            .is_some_and(|kernel| !kernel.trim().is_empty()),
+        "missing fleet repository identity: no kernel ran for this folder"
     );
     // Approval command lines, task titles and PR failure text are not machine routing data.
     for item in &mut snapshot.items {

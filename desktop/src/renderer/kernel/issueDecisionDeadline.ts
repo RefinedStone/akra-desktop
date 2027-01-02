@@ -1,3 +1,5 @@
+import { locale, t } from "../../shared/i18n";
+import { decisionText } from "./kernelText";
 import type { IssueDecisionRequestState } from "./protocol";
 
 export interface IssueDecisionDeadlineDisplay {
@@ -14,35 +16,35 @@ export function issueDecisionDeadline(request: IssueDecisionRequestState, asOfUn
   if (!Number.isFinite(due)) return null;
   const asOf = typeof asOfUnixMs === "number" && Number.isSafeInteger(asOfUnixMs)
     && asOfUnixMs >= 0 && asOfUnixMs <= 8_640_000_000_000_000 ? asOfUnixMs : null;
-  const recommended = request.options.find((option) => option.id === request.recommended)?.label;
+  const recommended = request.options.find((option) => option.id === request.recommended);
   const afterDeadline = request.on_timeout === "default" && recommended
-    ? `기한까지 답변이 없으면 권고한 ‘${recommended}’ 선택을 적용합니다.`
+    ? t("kernel.deadlineDefault", { choice: decisionText(recommended.label, recommended.label_code) })
     : request.on_timeout === "wait"
-      ? "기한 후에도 사람의 답변을 기다립니다."
+      ? t("kernel.deadlineWaits")
       : request.on_timeout === "arbiter"
         ? request.arbiter_wait
-          ? "이 요청은 사람의 답변을 기다립니다."
-          : "기한까지 답변이 없으면 중재자가 검토합니다. 확정할 수 없으면 사람의 답변을 기다립니다."
-        : "기한 후 처리 방식은 다시 확인해 주세요.";
+          ? t("kernel.deadlinePerson")
+          : t("kernel.deadlineArbiter")
+        : t("kernel.deadlineUnknown");
   return {
     dueAt: new Date(due).toISOString(),
     asOf: asOf === null ? null : new Date(asOf).toISOString(),
-    remaining: asOf === null ? "조회 시각 미확인" : remainingTime(due - asOf),
+    remaining: asOf === null ? t("kernel.readTimeUnknown") : remainingTime(due - asOf),
     afterDeadline,
   };
 }
 
 function remainingTime(milliseconds: number): string {
-  if (milliseconds <= 0) return "기한 지남";
-  if (milliseconds < 60_000) return "1분 미만 남음";
+  if (milliseconds <= 0) return t("kernel.overdue");
+  if (milliseconds < 60_000) return t("kernel.underMinute");
   const minutes = Math.ceil(milliseconds / 60_000);
   const days = Math.floor(minutes / (24 * 60));
   const hours = Math.floor((minutes % (24 * 60)) / 60);
   const remainder = minutes % 60;
-  return [days && `${days}일`, hours && `${hours}시간`, remainder && `${remainder}분`]
-    .filter(Boolean).join(" ") + " 남음";
+  const time = [days && t("common.ageDays", { days }), hours && t("common.ageHours", { hours }), remainder && t("common.ageMinutes", { minutes: remainder })].filter(Boolean).join(" ");
+  return t("kernel.timeLeft", { time });
 }
 
 export function issueDeadlineDateLabel(iso: string): string {
-  return new Date(iso).toLocaleString("ko-KR", { dateStyle: "medium", timeStyle: "short" });
+  return new Date(iso).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
 }

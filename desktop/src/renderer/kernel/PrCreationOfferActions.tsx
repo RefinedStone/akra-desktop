@@ -1,27 +1,28 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../../shared/i18n";
 import type { AttentionItem } from "../../shared/kernel-protocol/generated";
 import type { PrCreationOfferDecision, PrCreationOfferOutcome } from "./kernelConnection";
 
 /** 커널이 답한 지금 상태의 이름이다. 다른 창이 먼저 정했어도 같은 이름이다. */
 const STATE_LABEL: Record<PrCreationOfferOutcome["state"], string> = {
-  registered: "등록됨",
-  ignored: "무시함",
-  expired: "만료됨",
-  evidence_changed: "변경됨",
-  revalidated: "다시 확인 필요",
-  superseded: "바뀜",
+  registered: t("kernel.registered"),
+  ignored: t("kernel.ignored"),
+  expired: t("kernel.expired"),
+  evidence_changed: t("kernel.offerChanged"),
+  revalidated: t("kernel.offerRevalidated"),
+  superseded: t("kernel.offerSuperseded"),
 };
 
 const STATE_DETAIL: Partial<Record<PrCreationOfferOutcome["state"], string>> = {
-  evidence_changed: "PR 이나 작업 트리가 바뀌어 등록하지 않았습니다.",
-  revalidated: "브랜치에 새 커밋이 있어 제안을 새로 열었습니다. 새 항목에서 다시 정해 주세요.",
-  superseded: "제안이 바뀌었습니다. 목록을 다시 읽습니다.",
+  evidence_changed: t("kernel.offerChangedWhy"),
+  revalidated: t("kernel.offerRevalidatedWhy"),
+  superseded: t("kernel.offerSupersededWhy"),
 };
 
 const REVIEW_DETAIL: Record<NonNullable<PrCreationOfferOutcome["review"]>, string> = {
-  started: "방어 리뷰를 한 번 시작했습니다.",
-  review_off: "PR 리뷰가 꺼져 있어 리뷰하지 않았습니다.",
-  unavailable: "방어 리뷰를 시작하지 못했습니다. 등록은 남습니다.",
+  started: t("kernel.reviewStarted"),
+  review_off: t("kernel.reviewOff"),
+  unavailable: t("kernel.reviewFailed"),
 };
 
 function expired(item: AttentionItem, now: number): boolean {
@@ -52,10 +53,10 @@ export function PrCreationOfferActions({ item, onDecide }: { item: AttentionItem
   }, [item.expires_at]);
   const outcome = answer?.revision === String(item.revision) ? answer.outcome : null;
   if (outcome === null && expired(item, now)) {
-    return <div className="fleet-card-meta" data-testid="pr-offer-actions"><span className="muted">만료됨</span></div>;
+    return <div className="offer-actions" data-testid="pr-offer-actions"><span className="muted">{t("kernel.expired")}</span></div>;
   }
   if (outcome !== null) {
-    return <div className="fleet-card-meta" data-testid="pr-offer-actions"><span role="status">{describe(outcome)}</span></div>;
+    return <div className="offer-actions" data-testid="pr-offer-actions"><span role="status">{describe(outcome)}</span></div>;
   }
   const decide = (decision: PrCreationOfferDecision) => {
     // 렌더 전에 온 두 번째 누름도 막는다.
@@ -66,12 +67,12 @@ export function PrCreationOfferActions({ item, onDecide }: { item: AttentionItem
     setError(null);
     onDecide(item, decision)
       .then((result) => setAnswer({ revision, outcome: result }),
-        (reason: unknown) => setError("결정을 보내지 못했습니다: " + (reason instanceof Error ? reason.message : String(reason))))
+        (reason: unknown) => setError(t("kernel.decisionNotSent", { reason: reason instanceof Error ? reason.message : String(reason) })))
       .finally(() => { sending.current = false; setPending(null); });
   };
-  return <div className="fleet-card-meta" data-testid="pr-offer-actions">
-    <button type="button" className="button" disabled={pending !== null} onClick={() => decide("register")}>등록</button>
-    <button type="button" className="button" disabled={pending !== null} onClick={() => decide("ignore_once")}>이번만 무시</button>
+  return <div className="offer-actions" data-testid="pr-offer-actions">
+    <button type="button" className="button" disabled={pending !== null} onClick={() => decide("register")}>{t("kernel.register")}</button>
+    <button type="button" className="button" disabled={pending !== null} onClick={() => decide("ignore_once")}>{t("kernel.ignoreOnce")}</button>
     {error && <span role="alert">{error}</span>}
   </div>;
 }

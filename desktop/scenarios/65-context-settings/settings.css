@@ -1,0 +1,102 @@
+/* 설정 창에서 목록만 스크롤한다. 높이가 모자라면 설정 전체를 내려서 끝 단추까지 갈 수 있다. */
+.cs-root {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  container-type: inline-size;
+  font-size: var(--text-l);
+  overflow-wrap: anywhere;
+}
+.cs-page, .cs-list { display: flex; flex-direction: column; min-width: 0; }
+.cs-page {
+  gap: var(--space-3);
+  max-width: 768px;
+  height: 100%;
+  min-height: min-content;
+  margin: auto;
+  padding: var(--space-5);
+}
+.cs-content:not([hidden]) { display: contents; }
+.cs-page h2 { margin: 0; font-size: var(--text-xl); letter-spacing: -0.02em; }
+.cs-page h3 { font-size: var(--text-reading); }
+.cs-page p { color: var(--text-2); line-height: 1.55; }
+.cs-page :is(button, input) { font-size: var(--text-m); }
+.cs-page button, .cs-line, .cs-note, .cs-hint, .cs-notice, .cs-bar, .cs-heading, .cs-row, .cs-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.cs-page button {
+  justify-content: center;
+  min-height: 32px;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-s);
+  font-weight: 500;
+  gap: var(--space-1);
+}
+.cs-page button:disabled { opacity: 0.5; }
+.cs-page button:is(.cs-quiet, .cs-link):enabled:hover { background: var(--bg-hover); }
+.cs-page .cs-quiet { color: var(--text-2); }
+.cs-page .cs-forget:hover:enabled { color: var(--bad); background: var(--bad-bg); }
+.cs-page .cs-link { color: var(--accent); }
+.cs-page .cs-primary, .cs-page .cs-danger { background: var(--accent); color: var(--accent-text); font-weight: 600; padding: var(--space-2) var(--space-4); }
+.cs-page .cs-danger { background: var(--bad); }
+.cs-page :is(.cs-primary, .cs-danger):hover { filter: brightness(0.91); }
+.cs-grow { flex: 1; min-width: 0; }
+.cs-heading, .cs-bar { flex-wrap: wrap; justify-content: space-between; }
+.cs-heading { padding-bottom: var(--space-4); border-bottom: 1px solid var(--line); margin-bottom: var(--space-1); }
+.cs-heading span, .cs-name small { color: var(--text-3); font-size: var(--text-m); font-weight: 400; }
+.cs-bottom { padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.cs-intro { display: flex; flex-direction: column; gap: var(--space-4); }
+.cs-intro { align-items: flex-start; margin: auto; padding-block: var(--space-5); max-width: 520px; }
+.cs-intro p + p { margin-top: calc(-1 * var(--space-2)); }
+.cs-mark { display: grid; place-items: center; width: 52px; height: 52px; color: var(--accent); background: var(--accent-bg); border-radius: var(--radius-l); }
+.cs-confirm .cs-mark { color: var(--text-2); background: var(--bg-sunken); }
+.cs-note, .cs-hint, .cs-page .cs-notice { align-items: flex-start; color: var(--text-2); font-size: var(--text-m); }
+.cs-note { padding: var(--space-3); border-radius: var(--radius-m); background: var(--bg-sunken); }
+.cs-page .cs-notice { color: var(--ok); }
+.cs-note svg, .cs-hint svg, .cs-notice svg { margin-top: var(--space-half); }
+.cs-progress { display: grid; gap: var(--space-2); color: var(--accent); font-variant-numeric: tabular-nums; }
+.cs-progress :is(h3, button) { color: var(--text); }
+.cs-progress p, .cs-status { font-size: var(--text-m); }
+.cs-progress[data-phase="done"] { color: var(--ok); }
+.cs-progress[data-phase="failed"] { color: var(--warn); }
+.cs-progress:is([data-phase="paused"], [data-phase="cleared"]) { color: var(--text-3); }
+.cs-progress progress { width: 100%; height: var(--space-1-half); border: none; appearance: none; overflow: hidden; border-radius: var(--radius-s); }
+.cs-progress progress::-webkit-progress-bar { background: var(--bg-active); }
+.cs-progress progress::-webkit-progress-value { background: currentColor; }
+.cs-toolbar { margin-top: var(--space-1); }
+.cs-search { flex: 1 1 180px; position: relative; }
+.cs-search svg { position: absolute; left: var(--space-3); color: var(--text-3); }
+.cs-search input { width: 100%; min-width: 0; padding: var(--space-2) var(--space-3) var(--space-2) 36px; }
+.cs-filter { display: flex; background: var(--bg-sunken); padding: var(--space-half); border-radius: var(--radius-s); }
+.cs-filter button { flex: 1 0 auto; border: none; color: var(--text-2); background: transparent; }
+.cs-filter button[aria-pressed="true"] { background: var(--bg-segment); box-shadow: 0 1px 3px var(--line-strong); color: var(--text); font-weight: 600; }
+.cs-list { flex: 1; min-height: 180px; }
+.cs-caption { padding: var(--space-1-half) 0; min-height: 44px; border-bottom: 1px solid var(--line); font-size: var(--text-m); color: var(--text-2); }
+.cs-scroll { flex: 1; overflow-y: auto; min-height: 0; }
+.cs-empty { padding: var(--space-5) var(--space-2); color: var(--text-3); text-align: center; }
+.cs-row { border-bottom: 1px solid var(--line); padding: var(--space-1-half) var(--space-2); }
+.cs-row:hover { background: var(--bg-hover); }
+.cs-row > label { flex: 1; min-height: 32px; cursor: pointer; gap: var(--space-3); }
+.cs-row input { width: 16px; height: 16px; }
+.cs-row[data-locked="true"] { background: var(--accent-bg); }
+.cs-row[data-locked="true"] :is(strong, svg) { color: var(--accent); font-size: var(--text-m); }
+.cs-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); font-weight: 500; }
+.cs-name small { white-space: nowrap; }
+@container (max-width: 760px) {
+  .cs-page { padding: var(--space-3); gap: var(--space-2); }
+  .cs-heading { padding-bottom: var(--space-2); }
+}
+@container (max-width: 520px) {
+  .cs-row { padding-inline: var(--space-1-half); gap: var(--space-1); }
+  .cs-page button { padding-inline: var(--space-2); }
+  .cs-name { flex-direction: column; }
+  .cs-name small, .cs-caption { font-size: var(--text-s); }
+  .cs-list .cs-filter { width: 100%; }
+  .cs-page .cs-bottom { font-size: var(--text-m); }
+}
+/* 좁은 창에서 시나리오 띠가 설정의 닫기 단추와 겹치지 않게 한다. */
+@media (max-width: 480px) {
+  .settings-modal:has(.cs-root) .settings > header { margin-top: 36px; }
+}

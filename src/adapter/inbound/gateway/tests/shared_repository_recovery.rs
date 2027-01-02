@@ -3,15 +3,15 @@
 //! this fixture supplies their wire payloads, not their user interfaces.
 
 use super::*;
-use crate::adapter::inbound::kernel_protocol::ERROR_IDEMPOTENCY_KEY_REUSED;
 use crate::adapter::outbound::filesystem::{
     KernelLockHolder, RepositoryKernelLockHeld, RepositoryKernelOwner,
 };
 use crate::adapter::outbound::gateway_kernel_client::request_over_socket;
 use crate::application::port::outbound::kernel_gateway_port::KernelGatewayReply;
-use crate::composition::native_client_runtime::tests::recording_runtime_for_test;
 use crate::composition::{production, repository_kernel::RepositoryKernelRegistry};
 use crate::domain::kernel_event::{KernelEvent, MAX_KERNEL_EVENT_PAGE};
+use crate::kernel::native_client_runtime::tests::recording_runtime_for_test;
+use crate::kernel_protocol::ERROR_IDEMPOTENCY_KEY_REUSED;
 
 const KEY: &str = "shared-repository-recovery-key";
 const COMMAND: &str = "akra/kernel/command";

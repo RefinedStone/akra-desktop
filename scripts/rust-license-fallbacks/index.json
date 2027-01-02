@@ -35,6 +35,42 @@
     "file": "ratatui-LICENSE",
     "source": "https://github.com/ratatui/ratatui/blob/0a2a7c0363a4806b0cf05c1915bf7cdd438f756c/LICENSE"
   },
+  "rten 0.28.0": {
+    "file": "rten-LICENSE",
+    "source": "https://github.com/robertknight/rten/blob/96147920a58fd84057826dfd358a227c06d4447b/LICENSE-MIT.txt"
+  },
+  "rten-base 0.28.0": {
+    "file": "rten-LICENSE",
+    "source": "https://github.com/robertknight/rten/blob/96147920a58fd84057826dfd358a227c06d4447b/LICENSE-MIT.txt"
+  },
+  "rten-gemm 0.28.0": {
+    "file": "rten-LICENSE",
+    "source": "https://github.com/robertknight/rten/blob/96147920a58fd84057826dfd358a227c06d4447b/LICENSE-MIT.txt"
+  },
+  "rten-onnx 0.28.0": {
+    "file": "rten-LICENSE",
+    "source": "https://github.com/robertknight/rten/blob/96147920a58fd84057826dfd358a227c06d4447b/LICENSE-MIT.txt"
+  },
+  "rten-parallel 0.28.0": {
+    "file": "rten-LICENSE",
+    "source": "https://github.com/robertknight/rten/blob/96147920a58fd84057826dfd358a227c06d4447b/LICENSE-MIT.txt"
+  },
+  "rten-shape-inference 0.28.0": {
+    "file": "rten-LICENSE",
+    "source": "https://github.com/robertknight/rten/blob/96147920a58fd84057826dfd358a227c06d4447b/LICENSE-MIT.txt"
+  },
+  "rten-simd 0.28.0": {
+    "file": "rten-LICENSE",
+    "source": "https://github.com/robertknight/rten/blob/96147920a58fd84057826dfd358a227c06d4447b/LICENSE-MIT.txt"
+  },
+  "rten-tensor 0.28.0": {
+    "file": "rten-LICENSE",
+    "source": "https://github.com/robertknight/rten/blob/96147920a58fd84057826dfd358a227c06d4447b/LICENSE-MIT.txt"
+  },
+  "rten-vecmath 0.28.0": {
+    "file": "rten-LICENSE",
+    "source": "https://github.com/robertknight/rten/blob/96147920a58fd84057826dfd358a227c06d4447b/LICENSE-MIT.txt"
+  },
   "uuid-simd 0.8.0": {
     "file": "nugine-simd-LICENSE",
     "source": "https://github.com/Nugine/simd/blob/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE"

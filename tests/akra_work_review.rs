@@ -1,0 +1,1022 @@
+//! No live GitHub, dot account or Codex. Exercise the real SQLite CAS.
+use akra_domain::domain::akra_work::{
+    Work,
+    attempt::*,
+    engine::{Engine, EngineSettings},
+    next::Next,
+    pull_merge::*,
+};
+use akra_domain::domain::github_review::{
+    GithubCommitSha as Sha, GithubPullRequestTarget as Target,
+};
+use akra_outbound::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
+use akra_ports::application::port::outbound::{
+    akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest},
+    akra_work_store_port::{AkraWorkStorePort, EngineSettingsPort, WorkChange},
+    github_pr_validation_port::{GithubPrMergeState, GithubPrValidationError as Error},
+    github_pull_request_port::*,
+};
+use akra_services::application::service::akra_work::{
+    SpecialistService,
+    review::{ReviewOutcome, ReviewPolicy, ReviewRequest, ReviewService, facts::merge_facts},
+};
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+use std::time::Duration;
+
+const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const TEST: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const NEW_BASE: &str = "dddddddddddddddddddddddddddddddddddddddd";
+const NEW_TEST: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const MERGED: &str = "ffffffffffffffffffffffffffffffffffffffff";
+
+fn clean() -> GithubPullRequestObservation {
+    GithubPullRequestObservation {
+        pull_request: GithubPullRequest {
+            repository_id: "repo-sample-1".into(),
+            number: 42,
+            url: String::new(),
+            base_branch: "dev".into(),
+            head_repository_id: Some("repo-sample-1".into()),
+            head_branch: "work/42".into(),
+            head_sha: Sha::new(HEAD),
+            opened_at: DateTime::from_timestamp(100, 0).unwrap(),
+        },
+        state: GithubPrMergeState::Open,
+        merge_sha: None,
+        body: Some("본문".into()),
+        draft: Some(false),
+        mergeable_state: "clean".into(),
+        base_sha: Some(Sha::new(BASE)),
+        can_push: Some(true),
+        test_merge: Some(GithubTestMerge {
+            sha: Sha::new(TEST),
+            parents: [Sha::new(BASE), Sha::new(HEAD)],
+        }),
+        changed_files: Ok(vec![GithubChangedFile {
+            path: "docs/review.md".into(),
+            previous_path: None,
+            patch: Some("@@ -1 +1 @@\n-old\n+new".into()),
+        }]),
+        required_checks: Ok(GithubRequiredChecks {
+            sha: Sha::new(TEST),
+            checks: vec![GithubRequiredCheck {
+                name: "Gate".into(),
+                status: GithubRequiredCheckStatus::Passed,
+            }],
+        }),
+    }
+}
+struct Fake {
+    calls: AtomicUsize,
+    malformed: AtomicBool,
+    refused: AtomicBool,
+    merged: AtomicBool,
+    reads: AtomicUsize,
+    sent: Mutex<Vec<GithubPullRequestMergeRequest>>,
+    change: fn(&mut GithubPullRequestObservation),
+    fix: bool,
+    initial: Mutex<GithubPullRequestObservation>,
+    sequence: Mutex<VecDeque<GithubPullRequestObservation>>,
+}
+
+impl GithubPullRequestPort for Fake {
+    fn find_opened_since(
+        &self,
+        _: &str,
+        _: DateTime<Utc>,
+    ) -> Result<GithubPullRequestListing, Error> {
+        unreachable!()
+    }
+    fn read(&self, _: &Target) -> Result<GithubPullRequestObservation, Error> {
+        let index = self.reads.fetch_add(1, Ordering::Relaxed);
+        if let Some(observed) = self.sequence.lock().unwrap().pop_front() {
+            return Ok(observed);
+        }
+        let mut observed = self.initial.lock().unwrap().clone();
+        if index > 0 {
+            (self.change)(&mut observed);
+        }
+        Ok(observed)
+    }
+    fn merge(
+        &self,
+        r: &GithubPullRequestMergeRequest,
+    ) -> Result<GithubPullRequestMergeOutcome, Error> {
+        if self.refused.swap(false, Ordering::Relaxed) {
+            return Ok(GithubPullRequestMergeOutcome::BlockedByRules);
+        }
+        self.sent.lock().unwrap().push(r.clone());
+        Ok(if self.merged.load(Ordering::Relaxed) {
+            GithubPullRequestMergeOutcome::Merged {
+                merge_sha: Sha::new(MERGED),
+            }
+        } else {
+            GithubPullRequestMergeOutcome::Unknown
+        })
+    }
+}
+
+impl EngineSettingsPort for Fake {
+    fn load(&self) -> EngineSettings {
+        EngineSettings::default()
+    }
+    fn save(&self, _: &EngineSettings) -> anyhow::Result<()> {
+        unreachable!()
+    }
+}
+
+impl AkraWorkBotPort for Fake {
+    fn read(
+        &self,
+        r: AkraWorkBotRequest<'_>,
+        _: &AtomicBool,
+        _: Duration,
+    ) -> anyhow::Result<String> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        if self.malformed.load(Ordering::Relaxed) {
+            return Ok("{}".into());
+        }
+        assert!(r.data.contains("본문") && r.data.contains("+new"));
+        let (result, findings) = if self.fix {
+            (
+                "fix",
+                json!([{"source":"docs/review.md:1","text":"다시 확인"}]),
+            )
+        } else {
+            ("pass", json!([]))
+        };
+        Ok(json!({"result":result,"line":"검토","artifact":{"findings":findings}}).to_string())
+    }
+}
+
+fn scenario(
+    change: fn(&mut GithubPullRequestObservation),
+    fix: bool,
+    budget: u32,
+    test: impl FnOnce(&Fake, &SqliteAkraWorkStore),
+) {
+    let home = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("review-{:x}", rand::random::<u64>()));
+    let db = SqliteAkraWorkStore::open(&home).unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/akra_work_contract_v1.json")).unwrap();
+    let mut w: Work = serde_json::from_value(
+        fixture["methods"]["read"]["results"]["feature"]["works"][0]["work"].clone(),
+    )
+    .unwrap();
+    w.version = 0;
+    w.budget.sends_left = budget;
+    let mut builder: Attempt =
+        serde_json::from_value(fixture["ledger"]["attempts"][1].clone()).unwrap();
+    builder.id = "a-2".into();
+    builder.role = Role::Build;
+    builder.engine = Engine::Codex;
+    builder.started_at = 1;
+    builder.state = AttemptState::Looking;
+    builder.linked = Some(LinkedPull {
+        pull: w.chunks[1].pull.clone().unwrap(),
+        linked_by: LinkedBy::Delivery,
+    });
+    db.save(
+        &mut w,
+        WorkChange {
+            attempts: &[builder],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let fake = Fake {
+        calls: AtomicUsize::new(0),
+        malformed: AtomicBool::new(false),
+        refused: AtomicBool::new(false),
+        merged: AtomicBool::new(false),
+        reads: AtomicUsize::new(0),
+        sent: Mutex::default(),
+        change,
+        fix,
+        initial: Mutex::new(clean()),
+        sequence: Mutex::default(),
+    };
+    test(&fake, &db);
+    drop(db);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+fn run(fake: &Fake, db: &SqliteAkraWorkStore, enabled: bool) -> ReviewOutcome {
+    let policy = ReviewPolicy {
+        enabled,
+        development_branch: Some("dev".into()),
+        integration_branch: None,
+    };
+    ReviewService {
+        specialist: SpecialistService {
+            dots: None,
+            check_project: None,
+            bot: fake,
+            ledger: db,
+        },
+        github: fake,
+        settings: fake,
+        policy: &policy,
+    }
+    .run_guarded(
+        ReviewRequest {
+            work_id: "w-1",
+            builder_id: "a-2",
+            target: &Target::new("acme/widgets", 42),
+            pull_fixes: 0,
+        },
+        &AtomicBool::new(false),
+        Duration::from_secs(2),
+        || 10,
+        || true,
+    )
+    .unwrap()
+}
+
+#[test]
+fn only_a_current_pass_can_dispatch_and_a_lost_answer_is_not_replayed() {
+    scenario(
+        |_| {},
+        false,
+        4,
+        |f, db| {
+            assert_eq!(
+                run(f, db, true),
+                ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
+            );
+            assert_eq!(run(f, db, true), ReviewOutcome::Next(Next::Wait));
+            let sent = f.sent.lock().unwrap();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(
+                sent[0].expected_base,
+                Some(("repo-sample-1".into(), Sha::new(BASE)))
+            );
+            assert_eq!(sent[0].expected_head_sha, Sha::new(HEAD));
+            assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+            assert_eq!(db.works().unwrap()[0].budget.sends_left, 3);
+            assert_eq!(db.receipts("w-1").unwrap().len(), 1);
+        },
+    );
+}
+
+#[test]
+fn changed_head_wrong_parents_missing_facts_or_a_denial_never_dispatch() {
+    let changes: [fn(&mut GithubPullRequestObservation); 12] = [
+        |r| r.pull_request.head_sha = Sha::new(TEST),
+        |r| r.pull_request.base_branch = "other".into(),
+        |r| r.test_merge.as_mut().unwrap().parents.swap(0, 1),
+        |r| r.test_merge = None,
+        |r| r.can_push = None,
+        |r| r.can_push = Some(false),
+        |r| r.mergeable_state = "blocked".into(),
+        |r| r.base_sha = Some(Sha::new(TEST)),
+        |r| {
+            r.required_checks.as_mut().unwrap().checks[0].status =
+                GithubRequiredCheckStatus::Pending
+        },
+        |r| r.changed_files = Err(Error::retryable("page")),
+        |r| r.body = Some("바뀜".into()),
+        |r| r.draft = None,
+    ];
+    for change in changes {
+        scenario(change, false, 4, |f, db| {
+            let result = run(f, db, true);
+            assert!(!matches!(result, ReviewOutcome::Merge(_)));
+            assert!(f.sent.lock().unwrap().is_empty());
+            assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+        });
+    }
+}
+
+#[test]
+fn off_or_spent_never_calls_and_findings_return_the_b3_action() {
+    assert!(!ReviewPolicy::default().enabled);
+    for (enabled, budget) in [(false, 2), (true, 0)] {
+        scenario(
+            |_| {},
+            false,
+            budget,
+            |f, db| {
+                assert_eq!(run(f, db, enabled), ReviewOutcome::Next(Next::AskPerson));
+                assert_eq!(f.calls.load(Ordering::Relaxed), 0);
+                assert_eq!(f.reads.load(Ordering::Relaxed), 0);
+            },
+        );
+    }
+    scenario(
+        |_| {},
+        true,
+        4,
+        |f, db| {
+            assert_eq!(
+                run(f, db, true),
+                ReviewOutcome::Next(Next::Build(vec!["c-write".into()]))
+            );
+            assert!(f.sent.lock().unwrap().is_empty());
+        },
+    );
+}
+
+#[test]
+fn risk_needs_complete_pages_content_and_both_paths() {
+    let risk = |read: &GithubPullRequestObservation| {
+        merge_facts(read, None, MergeTargetKind::Development).changes
+    };
+    let mut read = clean();
+    read.changed_files = Err(Error::retryable("page"));
+    assert_eq!(risk(&read), ChangeRisk::Unknown);
+    read = clean();
+    read.changed_files.as_mut().unwrap()[0].patch = None;
+    assert_eq!(risk(&read), ChangeRisk::Unknown);
+    read.changed_files.as_mut().unwrap()[0].previous_path = Some(".github/workflows/ci.yml".into());
+    assert_eq!(
+        risk(&read),
+        ChangeRisk::NeedsPerson(SensitiveChange::CiConfiguration)
+    );
+    read = clean();
+    let file = &mut read.changed_files.as_mut().unwrap()[0];
+    file.path = "package.json".into();
+    file.patch = Some("+ \"postinstall\": \"run\"".into());
+    assert_eq!(
+        risk(&read),
+        ChangeRisk::NeedsPerson(SensitiveChange::DependencyInstallScripts)
+    );
+}
+
+#[test]
+fn invalid_read_only_reviews_get_one_fresh_budgeted_attempt_but_merges_do_not() {
+    for recover in [true, false] {
+        scenario(
+            |_| {},
+            false,
+            5,
+            |f, db| {
+                f.malformed.store(true, Ordering::Relaxed);
+                assert_eq!(
+                    run(f, db, true),
+                    ReviewOutcome::Next(Next::RetryFresh(Role::Review))
+                );
+                f.malformed.store(!recover, Ordering::Relaxed);
+                let second = run(f, db, true);
+                assert_eq!(
+                    second,
+                    if recover {
+                        ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
+                    } else {
+                        ReviewOutcome::Next(Next::AskPerson)
+                    }
+                );
+                let _ = run(f, db, true);
+                assert_eq!(f.calls.load(Ordering::Relaxed), 2);
+                assert_eq!(db.works().unwrap()[0].budget.sends_left, 3);
+                assert_eq!(f.sent.lock().unwrap().len(), usize::from(recover));
+            },
+        );
+    }
+}
+
+#[test]
+fn complete_ordinary_code_and_markup_are_not_unknown() {
+    let risk = |read: &GithubPullRequestObservation| {
+        merge_facts(read, None, MergeTargetKind::Development).changes
+    };
+    let mut read = clean();
+    assert_eq!(risk(&read), ChangeRisk::Ordinary);
+    read.changed_files.as_mut().unwrap()[0].path = "src/check.rs".into();
+    assert_eq!(risk(&read), ChangeRisk::Ordinary);
+    read = clean();
+    read.changed_files.as_mut().unwrap()[0].patch = Some("@@ -1 +1 @@\n-before\n+<script>".into());
+    assert_eq!(risk(&read), ChangeRisk::Ordinary);
+}
+
+#[test]
+fn definite_refusal_rechecks_the_same_review_while_unknown_stays_locked() {
+    scenario(
+        |_| {},
+        false,
+        5,
+        |f, db| {
+            f.refused.store(true, Ordering::Relaxed);
+            assert_eq!(
+                run(f, db, true),
+                ReviewOutcome::Merge(GithubPullRequestMergeOutcome::BlockedByRules)
+            );
+            assert!(f.sent.lock().unwrap().is_empty());
+            assert_eq!(
+                run(f, db, true),
+                ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
+            );
+            assert_eq!(run(f, db, true), ReviewOutcome::Next(Next::Wait));
+            assert_eq!(f.sent.lock().unwrap().len(), 1);
+            assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+        },
+    );
+}
+
+#[test]
+fn abandoned_read_reservations_expire_into_a_bounded_fresh_attempt() {
+    for state in [AttemptState::Sending, AttemptState::Thrown] {
+        scenario(
+            |_| {},
+            false,
+            5,
+            |f, db| {
+                f.malformed.store(true, Ordering::Relaxed);
+                let _ = run(f, db, true);
+                // Use an independent empty ledger to model the crash before a reply.
+                let mut old = db
+                    .attempts(None)
+                    .unwrap()
+                    .into_iter()
+                    .find(|a| a.role == Role::Review)
+                    .unwrap();
+                old.started_at = -3000;
+                old.state = state;
+                scenario(
+                    |_| {},
+                    false,
+                    4,
+                    |fresh, store| {
+                        let mut w = store.works().unwrap().remove(0);
+                        store
+                            .save(
+                                &mut w,
+                                WorkChange {
+                                    attempts: &[old],
+                                    ..Default::default()
+                                },
+                            )
+                            .unwrap();
+                        assert_eq!(
+                            run(fresh, store, true),
+                            ReviewOutcome::Next(Next::RetryFresh(Role::Review))
+                        );
+                        assert_eq!(
+                            run(fresh, store, true),
+                            ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
+                        );
+                        assert_eq!(fresh.calls.load(Ordering::Relaxed), 1);
+                    },
+                );
+            },
+        );
+    }
+}
+
+#[test]
+fn ordinary_rust_and_tsx_pulls_pass_review_and_ci_then_dispatch_the_exact_head() {
+    for path in ["src/calculation.rs", "desktop/src/renderer/Counter.tsx"] {
+        scenario(
+            |_| {},
+            false,
+            4,
+            |f, db| {
+                let mut initial = f.initial.lock().unwrap();
+                initial.changed_files.as_mut().unwrap()[0].path = path.into();
+                initial.changed_files.as_mut().unwrap()[0].patch =
+                    Some("@@ -1 +1 @@\n-old()\n+new()".into());
+                drop(initial);
+                f.merged.store(true, Ordering::Relaxed);
+                assert_eq!(
+                    run(f, db, true),
+                    ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Merged {
+                        merge_sha: Sha::new(MERGED)
+                    })
+                );
+                assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+                assert_eq!(f.sent.lock().unwrap()[0].expected_head_sha, Sha::new(HEAD));
+            },
+        );
+    }
+}
+
+fn advance_base(read: &mut GithubPullRequestObservation) {
+    read.base_sha = Some(Sha::new(NEW_BASE));
+    read.test_merge = Some(GithubTestMerge {
+        sha: Sha::new(NEW_TEST),
+        parents: [Sha::new(NEW_BASE), Sha::new(HEAD)],
+    });
+    read.required_checks.as_mut().unwrap().sha = Sha::new(NEW_TEST);
+}
+
+#[test]
+fn base_move_refreshes_facts_without_another_review_even_after_a_refused_dispatch() {
+    for refused in [false, true] {
+        scenario(advance_base, false, 4, |f, db| {
+            f.refused.store(refused, Ordering::Relaxed);
+            let first = run(f, db, true);
+            if refused {
+                assert_eq!(
+                    first,
+                    ReviewOutcome::Merge(GithubPullRequestMergeOutcome::BlockedByRules)
+                );
+                assert!(f.sent.lock().unwrap().is_empty());
+                assert_eq!(
+                    run(f, db, true),
+                    ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
+                );
+            } else {
+                assert_eq!(
+                    first,
+                    ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
+                );
+            }
+            assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+            assert_eq!(db.works().unwrap()[0].budget.sends_left, 3);
+            let sent = f.sent.lock().unwrap();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(
+                sent[0].expected_base,
+                Some(("repo-sample-1".into(), Sha::new(NEW_BASE)))
+            );
+        });
+    }
+}
+
+#[test]
+fn dependency_manifests_and_locks_need_a_person_without_install_keywords() {
+    for path in [
+        "package.json",
+        "Cargo.toml",
+        "Cargo.lock",
+        "desktop/package-lock.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "Pipfile.lock",
+        "poetry.lock",
+        "uv.lock",
+    ] {
+        let mut read = clean();
+        read.changed_files.as_mut().unwrap()[0].path = path.into();
+        assert_eq!(
+            merge_facts(&read, None, MergeTargetKind::Development).changes,
+            ChangeRisk::NeedsPerson(SensitiveChange::DependencyInstallScripts),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn ordinary_code_sensitive_content_and_renames_still_need_a_person() {
+    for (body, reason) in [
+        (
+            "npm install anything",
+            SensitiveChange::DependencyInstallScripts,
+        ),
+        ("permissions changed", SensitiveChange::Permissions),
+        ("api_key changed", SensitiveChange::Secrets),
+        ("workflow_dispatch", SensitiveChange::CiConfiguration),
+        ("branch protection", SensitiveChange::RepositoryRules),
+    ] {
+        let mut read = clean();
+        let file = &mut read.changed_files.as_mut().unwrap()[0];
+        file.path = "src/widget.rs".into();
+        file.patch = Some(format!("@@ -1 +1 @@\n-old\n+{body}"));
+        assert_eq!(
+            merge_facts(&read, None, MergeTargetKind::Development).changes,
+            ChangeRisk::NeedsPerson(reason)
+        );
+    }
+}
+
+#[test]
+fn standard_ci_and_dependency_paths_require_a_person_including_rename_sources() {
+    use SensitiveChange::{CiConfiguration, DependencyInstallScripts};
+    for (path, reason) in [
+        (".circleci/config.yml", CiConfiguration),
+        (".buildkite/pipeline.yml", CiConfiguration),
+        (".travis.yml", CiConfiguration),
+        ("azure-pipelines.yml", CiConfiguration),
+        ("bitbucket-pipelines.yml", CiConfiguration),
+        ("npm-shrinkwrap.json", DependencyInstallScripts),
+        ("pubspec.yaml", DependencyInstallScripts),
+        ("src/Widgets.csproj", DependencyInstallScripts),
+        ("requirements.in", DependencyInstallScripts),
+        ("go.sum", DependencyInstallScripts),
+        ("Package.resolved", DependencyInstallScripts),
+        (".yarnrc.yml", DependencyInstallScripts),
+    ] {
+        for renamed in [false, true] {
+            scenario(
+                |_| {},
+                false,
+                4,
+                |f, db| {
+                    let mut initial = f.initial.lock().unwrap();
+                    let file = &mut initial.changed_files.as_mut().unwrap()[0];
+                    if renamed {
+                        file.path = "src/ordinary.rs".into();
+                        file.previous_path = Some(path.into());
+                    } else {
+                        file.path = path.into();
+                    }
+                    assert_eq!(
+                        merge_facts(&initial, None, MergeTargetKind::Development).changes,
+                        ChangeRisk::NeedsPerson(reason),
+                        "{path}, renamed={renamed}"
+                    );
+                    drop(initial);
+                    assert_eq!(
+                        run(f, db, true),
+                        ReviewOutcome::Blocked(PullMergeDecision::NeedsPerson(reason))
+                    );
+                    assert!(
+                        f.sent.lock().unwrap().is_empty(),
+                        "{path}, renamed={renamed}"
+                    );
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn stale_test_merge_then_pending_new_ci_then_pass_reuses_the_one_review() {
+    scenario(
+        |_| {},
+        false,
+        4,
+        |f, db| {
+            let mut stale = clean();
+            stale.base_sha = Some(Sha::new(NEW_BASE));
+            let mut passed = clean();
+            advance_base(&mut passed);
+            let mut pending = passed.clone();
+            pending.required_checks.as_mut().unwrap().checks[0].status =
+                GithubRequiredCheckStatus::Pending;
+            *f.sequence.lock().unwrap() =
+                VecDeque::from([clean(), stale, pending, passed.clone(), passed]);
+            f.merged.store(true, Ordering::Relaxed);
+            for expected in [
+                ReviewOutcome::Blocked(PullMergeDecision::Rejected(
+                    PullMergeRejection::TestMergeBaseChanged,
+                )),
+                ReviewOutcome::Blocked(PullMergeDecision::Rejected(
+                    PullMergeRejection::RequiredCheck {
+                        name: "Gate".into(),
+                        status: RequiredCheckStatus::Pending,
+                    },
+                )),
+            ] {
+                assert_eq!(run(f, db, true), expected);
+                assert!(f.sent.lock().unwrap().is_empty());
+                assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+                assert_eq!(db.works().unwrap()[0].budget.sends_left, 3);
+            }
+            assert_eq!(
+                run(f, db, true),
+                ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Merged {
+                    merge_sha: Sha::new(MERGED),
+                })
+            );
+            assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+            assert_eq!(db.works().unwrap()[0].budget.sends_left, 3);
+            assert_eq!(db.receipts("w-1").unwrap().len(), 1);
+            let sent = f.sent.lock().unwrap();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(
+                sent[0].expected_base,
+                Some(("repo-sample-1".into(), Sha::new(NEW_BASE)))
+            );
+        },
+    );
+}
+
+#[test]
+fn repository_ci_policy_sources_cannot_be_merged_automatically() {
+    use SensitiveChange::{CiConfiguration, DependencyInstallScripts, RepositoryRules};
+    for (path, reason) in [
+        ("scripts/ci-branch-rules.json", RepositoryRules),
+        ("deny.toml", CiConfiguration),
+        ("sonar-project.properties", CiConfiguration),
+        ("scripts/ci-crate-ownership.json", CiConfiguration),
+        ("scripts/ci-dev-policy.json", CiConfiguration),
+        ("scripts/ci-quality-policy.json", CiConfiguration),
+        ("scripts/ci-quality-gitleaks.toml", CiConfiguration),
+        (
+            "scripts/ci-quality-gitleaks-exceptions.json",
+            CiConfiguration,
+        ),
+        (
+            "scripts/ci-python-requirements.txt",
+            DependencyInstallScripts,
+        ),
+    ] {
+        for renamed in [false, true] {
+            scenario(
+                |_| {},
+                false,
+                4,
+                |f, db| {
+                    let mut initial = f.initial.lock().unwrap();
+                    let file = &mut initial.changed_files.as_mut().unwrap()[0];
+                    file.path = if renamed { "src/ordinary.rs" } else { path }.into();
+                    file.previous_path = renamed.then(|| path.into());
+                    assert_eq!(
+                        merge_facts(&initial, None, MergeTargetKind::Development).changes,
+                        ChangeRisk::NeedsPerson(reason),
+                        "{path}, renamed={renamed}"
+                    );
+                    drop(initial);
+                    assert_eq!(
+                        run(f, db, true),
+                        ReviewOutcome::Blocked(PullMergeDecision::NeedsPerson(reason))
+                    );
+                    assert!(f.sent.lock().unwrap().is_empty());
+                },
+            );
+        }
+    }
+    let mut read = clean();
+    let file = &mut read.changed_files.as_mut().unwrap()[0];
+    file.path = "scripts/ci-branch-rules.json".into();
+    file.patch = Some("@@ -1 +1 @@\n-\"required_review_thread_resolution\": true\n+\"required_review_thread_resolution\": false".into());
+    assert_eq!(
+        merge_facts(&read, None, MergeTargetKind::Development).changes,
+        ChangeRisk::NeedsPerson(RepositoryRules)
+    );
+}
+
+#[test]
+fn ordinary_changes_still_require_an_independent_review_before_dispatch() {
+    for (path, patch) in [
+        (
+            "desktop/src/renderer/akra/akraSurface.test.ts",
+            "@@ -1 +1,2 @@\n-import { installAkraSurface } from './a'\n+import { foo, installAkraSurface } from './a'\n+new(); installAkraSurface(current)",
+        ),
+        (
+            "desktop/test/e2e/fixtures/newWindowAccelerator.mjs",
+            "@@ -0,0 +1,2 @@\n+import { spawnSync } from 'node:child_process'\n+newProbe(spawnSync(python, [fixture]))",
+        ),
+        (
+            "src/view.ts",
+            "@@ -1,4 +1,4 @@\n function render() {\n   const token = readToken(\"(\");\n-  oldView();\n+newView();\n }",
+        ),
+        (
+            "tests/helper.rs",
+            "@@ -1 +1 @@\n-Command::new(\"npm\").arg(\"test\");\n+new_cmd.add()",
+        ),
+        (
+            "tests/helper.rs",
+            "@@ -0,0 +1 @@\n+new_probe(Command::new(program));",
+        ),
+        (
+            "src/view.spec.ts",
+            "@@ -1 +1 @@\n-const p = require('child_process')\n+newView()",
+        ),
+        (
+            "src/view.ts",
+            "@@ -1,2 +1,2 @@ function setPermissions()\n let token = getSecret();\n-old()\n+newView()\n@@ -5,2 +5,2 @@\n npm install\n-render()\n+render(tokenCount(), permissionLabel())",
+        ),
+        (
+            "src/view.ts",
+            "@@ -1 +1 @@\n-installButton(old)\n+newView(prepareDraft()); installAppListener(view)",
+        ),
+    ] {
+        scenario(
+            |_| {},
+            false,
+            4,
+            |f, db| {
+                let mut initial = f.initial.lock().unwrap();
+                let file = &mut initial.changed_files.as_mut().unwrap()[0];
+                file.path = path.into();
+                file.patch = Some(patch.into());
+                assert_eq!(
+                    merge_facts(&initial, None, MergeTargetKind::Development).changes,
+                    ChangeRisk::Ordinary,
+                    "{path}"
+                );
+                drop(initial);
+                assert_eq!(
+                    run(f, db, true),
+                    ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown),
+                    "{path}"
+                );
+                assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+                let sent = f.sent.lock().unwrap();
+                assert_eq!(sent.len(), 1);
+                assert_eq!(sent[0].expected_head_sha, Sha::new(HEAD));
+            },
+        );
+    }
+}
+
+#[test]
+fn a_context_line_name_or_test_process_never_exempts_the_rest_of_the_patch() {
+    use SensitiveChange::*;
+    for (path, previous, change, category) in [
+        (
+            "src/view.ts",
+            None,
+            "+// 화면 installAppView(); npm install some-package",
+            DependencyInstallScripts,
+        ),
+        (
+            "src/view.ts",
+            None,
+            "-installDependencies()",
+            DependencyInstallScripts,
+        ),
+        (
+            "src/view.ts",
+            None,
+            "+postinstall()",
+            DependencyInstallScripts,
+        ),
+        (
+            "src/view.ts",
+            None,
+            "+require('child_process')",
+            DependencyInstallScripts,
+        ),
+        (
+            "src/a.test.production.ts",
+            None,
+            "+require('child_process')",
+            DependencyInstallScripts,
+        ),
+        (
+            "src/view.test.ts",
+            Some("src/view.ts"),
+            "-require('child_process')",
+            DependencyInstallScripts,
+        ),
+        (
+            "src/view.ts",
+            Some("src/view.test.ts"),
+            "+require('child_process')",
+            DependencyInstallScripts,
+        ),
+        (
+            "tests/view.rs",
+            None,
+            "+Command::new(\"npm\").arg(\"install\")",
+            DependencyInstallScripts,
+        ),
+        (
+            "tests/view.rs",
+            None,
+            "+Command::new(\"chmod\")",
+            Permissions,
+        ),
+        (
+            "desktop/test/view.ts",
+            None,
+            "+import { spawn } from 'node:child_process'\n+spawn('sh',['-c','npm ci'])",
+            DependencyInstallScripts,
+        ),
+        (
+            "tests/view.rs",
+            None,
+            "+Command::new(\"npm\")\n+ .arg(\"ci\")",
+            DependencyInstallScripts,
+        ),
+        (
+            "desktop/test/view.ts",
+            None,
+            "+spawnSync('pnpm', ['add', 'tool'])",
+            DependencyInstallScripts,
+        ),
+        ("src/view.ts", None, "-tokenCount(); getToken()", Secrets),
+        (
+            "src/view.ts",
+            None,
+            "+const x=tokenCount(); const y=GITHUB_TOKEN",
+            Secrets,
+        ),
+        (
+            "src/view.ts",
+            None,
+            "+permissionLabel(); setPermission(true)",
+            Permissions,
+        ),
+        ("src/view.ts", None, "+++password", Secrets),
+        ("src/view.ts", None, "---secret", Secrets),
+        (
+            "src/view.ts",
+            None,
+            "+@@ -1 +1 @@ workflow_dispatch",
+            CiConfiguration,
+        ),
+        (
+            "tests/view.rs",
+            None,
+            "+Command::new(tool)\n+update_ruleset()",
+            RepositoryRules,
+        ),
+        (
+            "tests/view.rs",
+            Some(".github/workflows/ci.yml"),
+            "+Command::new(tool)",
+            CiConfiguration,
+        ),
+        (
+            "tests/view.rs",
+            Some("package.json"),
+            "+Command::new(tool)",
+            DependencyInstallScripts,
+        ),
+    ] {
+        let mut read = clean();
+        let file = &mut read.changed_files.as_mut().unwrap()[0];
+        file.path = path.into();
+        file.previous_path = previous.map(String::from);
+        let old = change.lines().filter(|s| s.starts_with('-')).count() + 1;
+        let new = change.lines().filter(|s| s.starts_with('+')).count() + 1;
+        file.patch = Some(format!(
+            "@@ -1,{old} +1,{new} @@\n let secret = getToken();\n{change}"
+        ));
+        assert_eq!(
+            merge_facts(&read, None, MergeTargetKind::Development).changes,
+            ChangeRisk::NeedsPerson(category),
+            "{path} {change}"
+        );
+    }
+}
+
+#[test]
+fn an_ordinary_first_file_cannot_hide_a_sensitive_or_unreadable_second_file() {
+    let mut read = clean();
+    let files = read.changed_files.as_mut().unwrap();
+    files[0].path = "desktop/test/example.ts".into();
+    files[0].patch = Some("@@ -0,0 +1 @@\n+import {spawn} from 'child_process'".into());
+    files.push(GithubChangedFile {
+        path: "src/other.ts".into(),
+        previous_path: None,
+        patch: None,
+    });
+    let risk = |read: &GithubPullRequestObservation| {
+        merge_facts(read, None, MergeTargetKind::Development).changes
+    };
+    assert_eq!(risk(&read), ChangeRisk::Unknown);
+    read.changed_files.as_mut().unwrap()[1].patch =
+        Some("@@ -0,0 +1 @@\n+const password = config.value".into());
+    assert_eq!(
+        risk(&read),
+        ChangeRisk::NeedsPerson(SensitiveChange::Secrets)
+    );
+}
+
+#[test]
+fn dot_pass_needs_a_separate_budgeted_review_and_cannot_override_a_fix() {
+    scenario(
+        |_| {},
+        false,
+        4,
+        |seed, db| {
+            let _ = run(seed, db, true);
+            let mut dot = db
+                .attempts(None)
+                .unwrap()
+                .into_iter()
+                .find(|a| a.role == Role::Review)
+                .unwrap();
+            dot.state = AttemptState::Passed;
+            dot.engine = Engine::Dot;
+            let receipt = db.receipts("w-1").unwrap().remove(0);
+            for (budget, fix) in [(0, false), (2, true), (2, false)] {
+                scenario(
+                    |_| {},
+                    fix,
+                    budget,
+                    |f, store| {
+                        let mut w = store.works().unwrap().remove(0);
+                        store
+                            .save(
+                                &mut w,
+                                WorkChange {
+                                    attempts: std::slice::from_ref(&dot),
+                                    receipt: Some(&receipt),
+                                    ..Default::default()
+                                },
+                            )
+                            .unwrap();
+                        let outcome = run(f, store, true);
+                        assert_eq!(
+                            matches!(outcome, ReviewOutcome::Merge(_)),
+                            budget > 0 && !fix
+                        );
+                        let calls = usize::from(budget > 0);
+                        assert_eq!(f.calls.load(Ordering::Relaxed), calls);
+                        assert_eq!(store.receipts("w-1").unwrap().len(), 1 + calls);
+                        assert_eq!(
+                            store.works().unwrap()[0].budget.sends_left,
+                            budget - calls as u32
+                        );
+                    },
+                )
+            }
+        },
+    )
+}

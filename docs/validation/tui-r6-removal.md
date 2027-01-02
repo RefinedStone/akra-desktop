@@ -17,7 +17,7 @@
 cargo test --locked --test cli_terminal_entry --test kernel_headless_boundaries --test binary_entrypoints --test kernel_cli
 cargo test --locked --all-features --test cli_terminal_entry --test kernel_headless_boundaries --test binary_entrypoints --test kernel_cli
 cargo test --locked --test architecture_boundaries
-cargo test --locked --lib -- composition::kernel_host::simulation:: composition::gateway_kernel_client_runtime:: adapter::outbound::gateway_kernel_client:: describe_only_client_follows_rejection_event_resend_and_operation_end command_only_execution_flushes_logs_replays_and_preserves_open_work command_and_legacy_tui_owners_both_block_direct_reset
+cargo test --locked --lib -- kernel::kernel_host::simulation:: composition::gateway_kernel_client_runtime:: adapter::outbound::gateway_kernel_client:: describe_only_client_follows_rejection_event_resend_and_operation_end command_only_execution_flushes_logs_replays_and_preserves_open_work command_and_legacy_tui_owners_both_block_direct_reset
 cargo tree --locked --all-features --invert unicode-width
 node scripts/third-party-notices.mjs --check
 ```

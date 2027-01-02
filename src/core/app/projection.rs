@@ -1,19 +1,6 @@
 use crate::domain::parallel_mode::{ParallelModeReadinessSnapshot, ParallelModeSupervisorSnapshot};
 use crate::domain::planning::RuntimeProjection;
 
-/*
- * High-frequency inbound projections often need the planning/parallel facts and
- * the Core revision, but not startup diagnostics, the session catalog, or the
- * full conversation transcript. Keeping that coherent slice as one owned value
- * avoids rebuilding a full AppSnapshot while preserving single-sample
- * semantics for consumers.
- */
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RevisionedPlanningParallelProjection {
-    pub revision: u64,
-    pub planning_parallel: PlanningParallelProjection,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanningParallelProjection {
     pub planning_runtime_workspace_directory: Option<String>,
@@ -53,28 +40,6 @@ impl PlanningParallelProjection {
         }
         self.planning_runtime_workspace_directory = None;
         *self.planning_runtime = RuntimeProjection::uninitialized();
-        true
-    }
-
-    pub fn apply_parallel_readiness_snapshot(
-        &mut self,
-        snapshot: Option<Box<ParallelModeReadinessSnapshot>>,
-    ) -> bool {
-        if self.parallel_mode.readiness == snapshot {
-            return false;
-        }
-        self.parallel_mode.readiness = snapshot;
-        true
-    }
-
-    pub fn apply_parallel_supervisor_snapshot(
-        &mut self,
-        snapshot: Option<Box<ParallelModeSupervisorSnapshot>>,
-    ) -> bool {
-        if self.parallel_mode.supervisor == snapshot {
-            return false;
-        }
-        self.parallel_mode.supervisor = snapshot;
         true
     }
 }
@@ -133,13 +98,5 @@ mod tests {
         assert!(projection.clear_planning_runtime_projection());
         assert!(!projection.clear_planning_runtime_projection());
         assert_eq!(projection, PlanningParallelProjection::initial());
-    }
-
-    #[test]
-    fn applying_same_empty_parallel_supervisor_snapshot_is_idempotent() {
-        let mut projection = PlanningParallelProjection::default();
-
-        assert!(!projection.apply_parallel_supervisor_snapshot(None));
-        assert!(projection.parallel_mode.supervisor.is_none());
     }
 }

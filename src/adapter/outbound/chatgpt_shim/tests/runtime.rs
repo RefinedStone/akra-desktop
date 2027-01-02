@@ -1,4 +1,6 @@
-use super::*;
+use crate::adapter::outbound::chatgpt_shim::test_support::*;
+use crate::application::port::outbound::chat_page_driver_port::ApprovalDecision;
+use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPort;
 use crate::application::port::outbound::interactive_turn_runtime_port::{
     WebConversationAction, WebConversationApprovalChoice, WebConversationApprovalHandoff,
     WebConversationApprovalRequest, WebConversationDelivery, WebConversationImage,
@@ -6,6 +8,11 @@ use crate::application::port::outbound::interactive_turn_runtime_port::{
     WebConversationTurnState,
 };
 use crate::application::service::conversation_service::ConversationService;
+use futures_util::SinkExt;
+use serde_json::json;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio_tungstenite::tungstenite::Message;
 
 fn new_target(workspace: &std::path::Path, host: Option<&str>) -> WebConversationTarget {
     WebConversationTarget::New {

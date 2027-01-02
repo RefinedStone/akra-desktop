@@ -1,4 +1,5 @@
 // Exercise the local composer against synthetic responses without calling a model.
+import { openPop } from "./fixtures/composerBar.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -51,8 +52,8 @@ try {
   const approve = page.getByRole("button", { name: "자료와 함께 보내기" });
   const review = page.getByRole("button", { name: "자료 확인" });
   await input.fill("Review the implementation");
-  const contextReview = page.locator("details").filter({ has: page.getByText("다음 턴에 관련 문서 보내기", { exact: true }) });
-  await contextReview.locator("summary").click();
+  const contextReview = await openPop(page, "composer-add");
+  await contextReview.getByTestId("add-documents").click();
   await contextReview.getByLabel("작업 ID").fill("T01");
   await contextReview.getByLabel("저장소 상대 경로").fill("src/lib.rs");
   await review.click();
@@ -75,6 +76,9 @@ try {
   await approve.click();
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "");
   assert.equal(sent[1].akraContextProposal, "3".repeat(32));
+  // 턴이 시작되면 문서 칸은 할 일이 끝나서 닫힌다.
+  gateway.sendAppServerNotification("turn/started", { threadId: thread.id, turn: { id: "submitted-2", status: "inProgress", error: null, items: [] } });
+  await contextReview.waitFor({ state: "detached" });
   gateway.sendAppServerNotification("turn/completed", {
     threadId: thread.id, turn: { id: "submitted-2", status: "completed", error: null, items: [] },
   });

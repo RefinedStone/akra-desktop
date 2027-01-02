@@ -1,11 +1,34 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { TaskEvidenceView } from "./TaskEvidenceView";
+import { t } from "../../shared/i18n";
+import { T } from "../design/T";
+import { TaskCriteriaList } from "./TaskEvidenceView";
+import { Icon } from "../design/icons";
 import type { PlanningEvidenceFreshness } from "./kernelConnection";
+import type { TaskDeliveryCriterionObservation, TaskDeliveryEvidenceReason, TaskEvidenceDeliveryMode, TaskEvidenceDeliveryStage } from "../../shared/kernel-protocol/generated";
 import type { TaskAuthoringController, TaskResultAnswer } from "./taskAuthoring";
+import { agoLabel, criterionOutcome, TASK_STATUS_LABEL, taskStatus } from "./taskList";
+import { MERGE_STEP, PR_VALIDATION_PHASE, PR_VALIDATION_STATE, WORKER_STEP } from "./workerStatus";
 import "./taskResult.css";
 
-const STATUS = { ready: "대기", proposed: "제안", awaiting_user: "사용자 응답 대기", in_progress: "진행 중", blocked: "막힘", done: "완료", cancelled: "취소" };
+const RUN_STEP: Record<string, string> = { ...WORKER_STEP, completed: t("kernel.finished"), finished: t("kernel.finished") };
+const PR_STATE: Record<string, string> = PR_VALIDATION_STATE;
+const PR_PHASE: Record<string, string> = PR_VALIDATION_PHASE;
+const DELIVERY_STEP: Record<string, string> = MERGE_STEP;
+/** 전달하기 전에 완료 기준의 증거를 본 기록이다. */
+const EVIDENCE_STAGE: Record<TaskEvidenceDeliveryStage, string> = { push: t("kernel.beforePush"), pull_request: t("kernel.beforePr"), integrate: t("kernel.beforeIntegrate") };
+const EVIDENCE_MODE: Record<TaskEvidenceDeliveryMode, string> = { observe: t("kernel.evidenceObserve"), enforce: t("kernel.evidenceEnforce") };
+const EVIDENCE_STATE: Record<TaskDeliveryCriterionObservation["state"], string> = { host_passed: t("kernel.akraPassed"), human_passed: t("kernel.personPassed"), waived: t("kernel.waivedByPerson"), blocked: t("kernel.criterionNotMet") };
+const EVIDENCE_REASON: Record<TaskDeliveryEvidenceReason, string> = {
+  criteria_missing: t("kernel.whyNoCriteria"), criteria_not_met: t("kernel.whyNotMet"), evidence_missing: t("kernel.whyNoEvidence"), evidence_stale: t("kernel.whyStale"),
+  evidence_unavailable: t("kernel.whyUnreadable"), integration_source_mismatch: t("kernel.whySource"),
+  auto_requires_enforce: t("kernel.whyEnforce"), auto_requires_machine_criterion: t("kernel.whyMachine"),
+};
+const BLOCK_REASON: Record<string, string> = {
+  runtime_already_owns_task: t("kernel.alreadyRunning"),
+  startup_failed_until_task_changes: t("kernel.startupFailed"),
+};
 
+/** 먼저 "끝났는가" 를 답한다: 완료 기준, PR, 실행의 순서이다. 실행 ID 와 SHA 는 펼쳐야 보인다. 모르는 상태 값은 그대로 적는다. */
 export function TaskResultView({ workspace, taskId, revision, controller, onOpenTask }: {
   workspace: string;
   taskId: string;
@@ -13,7 +36,6 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
   controller: TaskAuthoringController;
   onOpenTask?: (taskId: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [reload, setReload] = useState(0);
   const [snapshot, setSnapshot] = useState<{ scope: string; answer: TaskResultAnswer } | null>(null);
   const scope = controller.resultScope(workspace);
@@ -23,10 +45,9 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
   const reviewScope = useRef(0);
   useLayoutEffect(() => {
     return () => { reviewScope.current++; };
-  }, [controller, workspace, scope, taskId, open]);
+  }, [controller, workspace, scope, taskId]);
   useEffect(() => {
     const current = ++sequence.current;
-    if (!open) return;
     if (!scope) { setFreshness("stale"); return; }
     setFreshness("refreshing");
     setError(null);
@@ -40,7 +61,7 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
       setError(failure instanceof Error ? failure.message : String(failure));
     });
     return () => { sequence.current++; };
-  }, [controller, workspace, taskId, revision, open, reload, scope]);
+  }, [controller, workspace, taskId, revision, reload, scope]);
   const result = scope && snapshot?.scope === scope && snapshot.answer.task_id === taskId ? snapshot.answer : null;
   const task = result?.task;
   const evidenceTask = result?.evidence.unavailable ? undefined
@@ -49,46 +70,28 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
   const criteria = evidenceTask?.criteria ?? [];
   const hostPass = criteria.filter((entry) => entry.host_verification?.state === "passed" && !entry.host_verification.unavailable).length;
   const hostFail = criteria.filter((entry) => entry.host_verification?.state === "failed" && !entry.host_verification.unavailable).length;
-  const remainingHostChecks = criteria.filter(entry => entry.criterion.verification_recipe && entry.state !== "waived" &&
-    (entry.host_verification?.state !== "passed" || entry.host_verification.unavailable));
   const workerPass = criteria.filter((entry) => entry.state === "pass").length;
   const waived = criteria.filter((entry) => entry.state === "waived").length;
+  const confirmed = criteria.filter((entry) => criterionOutcome(entry).tone === "confirmed").length;
   const ownPrs = result?.pull_requests.filter((pr) => pr.relation === "source") ?? [];
 
-  return <details className="task-result" open={open} onToggle={(event) => setOpen(event.currentTarget.open)} data-testid="task-result" data-task-id={taskId}>
-    <summary>실행 · 검증 · PR 결과</summary>
-    {open && <>
-      <div className="task-result-heading">
-        <code>{taskId}</code>
-        <button type="button" onClick={() => setReload((value) => value + 1)} disabled={!scope || freshness === "refreshing"} data-testid="task-result-refresh">결과 다시 읽기</button>
-      </div>
-      <p className={freshness === "current" ? "muted" : "warning"}>
-        {!scope ? "이 저장소 커널에 연결한 뒤 결과를 다시 읽으세요."
-          : freshness === "current" ? "저장소에서 마지막으로 읽은 사실입니다. 각 상태는 별도로 표시합니다."
-          : freshness === "refreshing" ? "결과를 읽는 중입니다. 이전 조회 내용은 현재 판정으로 사용하지 않습니다."
-            : "현재 상태를 확인하지 못했습니다. 남아 있는 내용은 마지막 조회입니다."}
+  return <div className="task-result" data-testid="task-result" data-task-id={taskId}>
+    <div className="task-result-heading">
+      <p className={freshness === "current" || (freshness === "refreshing" && !result) ? "muted" : "warning"}>
+        {!scope ? t("kernel.attachFirst")
+          : freshness === "current" ? t("kernel.lastFacts")
+          : freshness === "refreshing" ? result ? t("kernel.resultRefreshing") : t("kernel.readingResult")
+            : t("kernel.resultStale")}
       </p>
-      {error && <p role="alert" className="error">{error}</p>}
-      {result?.status === "missing" && <p className="warning">현재 작업 원본에서 이 ID를 찾지 못했습니다.</p>}
-      {result?.status === "unavailable" && <p className="warning">작업 원본을 읽을 수 없습니다.</p>}
-      {task && result?.status === "available" && <>
-        {evidenceKnown && remainingHostChecks.length > 0 && <details className="task-evidence-record">
-          <summary>확인이 필요한 호스트 검증 {remainingHostChecks.length}건</summary>
-          <ul>{remainingHostChecks.map(entry => <li key={entry.criterion.id}>
-            {entry.criterion.scenario} · {entry.host_verification?.state === "failed" && !entry.host_verification.unavailable ? "검증 실패" : "통과 미확인"}
-          </li>)}</ul>
-        </details>}
-        <dl className="task-result-facts" data-testid="task-result-facts" data-current={freshness === "current"}>
-          <dt>작업 상태</dt><dd>{STATUS[task.fields.status ?? "awaiting_user"]}</dd>
-          <dt>호스트 검증</dt><dd>{evidenceKnown ? "통과 " + hostPass + "개 · 실패 " + hostFail + "개 / 전체 기준 " + criteria.length + "개" : "현재 상태 미확인"}</dd>
-          <dt>작업자 보고</dt><dd>{evidenceKnown ? "통과 보고 " + workerPass + "개" : "현재 상태 미확인"}</dd>
-          <dt>사람 면제</dt><dd>{evidenceKnown ? waived + "개" : "현재 상태 미확인"}</dd>
-          <dt>이 작업의 PR 머지</dt><dd>{result.pr_lineage_complete
-            ? new Set(ownPrs.filter((pr) => pr.merge_sha).map((pr) => pr.url)).size + "개에 머지 SHA가 기록됨"
-            : "PR 연결을 모두 확인하지 못함"}</dd>
-          <dt>외부 이슈 종료</dt><dd>확인되지 않음</dd>
-        </dl>
-        <TaskEvidenceView taskId={taskId} snapshot={result.evidence} freshness={freshness} runReview={async (confirm) => {
+      <button type="button" className="button" onClick={() => setReload((value) => value + 1)} disabled={!scope || freshness === "refreshing"} data-testid="task-result-refresh">{t("kernel.refreshResult")}</button>
+    </div>
+    {error && <p role="alert" className="error">{error}</p>}
+    {result?.status === "missing" && <p className="warning">{t("kernel.idNotFound")}</p>}
+    {result?.status === "unavailable" && <p className="warning">{t("kernel.sourceUnreadable")}</p>}
+    {task && result?.status === "available" && <>
+      <section>
+        <h3><T k="kernel.criteriaTitle" values={{ count: criteria.length > 0 && <span className="muted">{evidenceKnown ? t("kernel.confirmedOf", { total: criteria.length, confirmed }) : t("kernel.currentUnknown")}</span> }} /></h3>
+        <TaskCriteriaList taskId={taskId} snapshot={result.evidence} freshness={freshness} runReview={async (confirm) => {
           const current = reviewScope.current;
           await confirm();
           if (current !== reviewScope.current || controller.resultScope(workspace) !== scope) return;
@@ -96,73 +99,89 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
           setFreshness("refreshing");
           setReload((value) => value + 1);
         }} />
-        {!result.lineage_available && <p className="warning">작업 계보를 읽지 못했습니다.</p>}
-        {result.work_order && <section>
-          <h3>연결된 작업</h3>
-          <p>Work order: <code>{result.work_order.work_order_id}</code></p>
-          {result.work_order.external_reference_url && <p className="task-result-url">외부 참조: {result.work_order.external_reference_url}</p>}
-          <p className="muted">외부 이슈의 실제 종료 여부는 이 조회에 포함되지 않습니다.</p>
-          {result.work_order.related_task_ids.length > 0 && <ul>{result.work_order.related_task_ids.map((id) =>
-            <li key={id}><button type="button" disabled={!onOpenTask} onClick={() => onOpenTask?.(id)}>{id} 열기</button></li>)}</ul>}
-        </section>}
-        <section>
-          <h3>실행과 전달</h3>
-          {!result.runtime_available ? <p className="warning">실행·전달 기록을 읽지 못했습니다.</p> : <>
-            {!result.sessions.length && <p className="muted">보존된 실행 기록이 없습니다.</p>}
-            {result.dispatch_blocks.map((block, index) => <p className="warning" key={index}>실행 차단: {block.reason} · {block.blocked_at}</p>)}
-            {result.sessions.map((session) => <details key={session.session_key}>
-              <summary>{session.agent_id} · {session.state} · {session.completion_state}</summary>
-              <dl className="task-result-facts">
-                <dt>실행 ID</dt><dd><code>{session.session_key}</code></dd>
-                <dt>브랜치</dt><dd>{session.branch}</dd>
-                <dt>스레드</dt><dd>{session.thread_id ?? "기록 없음"}</dd>
-                <dt>작업자 검증 보고</dt><dd>{session.worker_validation_summary || "보고 없음"}</dd>
-                <dt>전달 결과</dt><dd>{session.delivery_outcome ?? "기록 없음"}</dd>
-                <dt>갱신</dt><dd>{session.updated_at}</dd>
-              </dl>
-            </details>)}
-            {!result.deliveries.length && <p className="muted">현재 보존된 전달 대기 기록이 없습니다. 완료된 PR 기록은 아래에서 별도로 확인합니다.</p>}
-            {result.deliveries.map((delivery) => <details key={delivery.queue_item_id} data-testid="task-result-delivery">
-              <summary>전달 {delivery.state} · {delivery.integration_state || "통합 상태 미제공"}</summary>
-              <dl className="task-result-facts">
-                <dt>전달 ID</dt><dd><code>{delivery.queue_item_id}</code></dd>
-                <dt>브랜치</dt><dd>{delivery.branch}</dd>
-                <dt>원본 커밋</dt><dd><code>{delivery.source_commit_sha || "미제공"}</code></dd>
-                <dt>통합 커밋</dt><dd><code>{delivery.integration_commit_sha ?? "미제공"}</code></dd>
-                <dt>대기 단계</dt><dd>{delivery.evidence_wait ?? "기록 없음"}</dd>
-              </dl>
-              {delivery.note && <p>{delivery.note}</p>}
-              {delivery.pull_request_url && <button type="button" onClick={() => window.akra.github.openExternal(delivery.pull_request_url!)}>전달 PR #{delivery.pull_request_number ?? "?"} 열기</button>}
-              {!delivery.evidence_available && <p className="warning">전달 증거의 작업 ID가 일치하지 않아 표시하지 않았습니다.</p>}
-              {delivery.evidence_observations.map((observation) => <div key={observation.stage}>
-                <p>증거 관찰: {observation.stage} · {observation.mode} · {observation.observed_at}</p>
-                {observation.reasons.length > 0 && <p className="warning">차단 이유: {observation.reasons.join(", ")}</p>}
-                <ul>{observation.criteria.map((criterion) => <li key={criterion.criterion_id}>{criterion.criterion_id}: {criterion.state}{criterion.reason ? " · " + criterion.reason : ""}</li>)}</ul>
-              </div>)}
-            </details>)}
-          </>}
-        </section>
-        <section>
-          <h3>PR 기록</h3>
-          {!result.pr_lineage_complete && <p className="warning" data-testid="task-result-lineage-unknown">일부 PR의 작업 계보를 확인하지 못했습니다. PR이 없다고 판정할 수 없습니다.</p>}
-          {!result.pull_requests.length && result.pr_lineage_complete && <p className="muted" data-testid="task-result-no-pr">이 작업 ID에 연결된 PR 기록이 없습니다.</p>}
-          {result.pull_requests.map((pr) => <article key={pr.record_id} data-testid="task-result-pr" className="task-result-pr">
-            <h4><button type="button" onClick={() => window.akra.github.openExternal(pr.url)}>PR #{pr.number} 열기</button></h4>
-            <p>{pr.relation === "source" ? "이 작업에서 전달한 PR" : "이 작업이 보완하는 PR"} · 원 작업 <code>{pr.source_task_id}</code></p>
-            <p>{pr.current === false ? "후속 기록이 있는 이전 관찰" : pr.current == null ? "현재 관찰 여부 미확인" : freshness === "current" ? "현재 관찰" : "마지막 조회의 관찰"} · {pr.state} · {pr.phase}</p>
-            <p>{pr.reason}</p>
-            {pr.blocker && <p className="warning">차단 이유: {pr.blocker}</p>}
-            <p>다음 확인: {pr.next_action}</p>
+      </section>
+      <section>
+        <h3>PR</h3>
+        {!result.lineage_available && <p className="warning">{t("kernel.lineageUnreadable")}</p>}
+        {!result.pr_lineage_complete && <p className="warning" data-testid="task-result-lineage-unknown">{t("kernel.lineagePartly")}</p>}
+        {!result.pull_requests.length && result.pr_lineage_complete && <p className="muted" data-testid="task-result-no-pr">{t("kernel.noPr")}</p>}
+        {result.pull_requests.map((pr) => <article key={pr.record_id} data-testid="task-result-pr" className="task-result-pr">
+          <p className="task-result-line">
+            <Icon name="pullRequest" size={14} /><strong>PR #{pr.number}</strong>
+            <span className="task-status" data-status={pr.merge_sha ? "done" : pr.state === "blocked" || pr.state === "failed" ? "blocked" : "ready"}>{pr.merge_sha ? t("kernel.merged") : PR_STATE[pr.state] ?? pr.state}</span>
+            <span className="muted">{pr.relation === "source" ? t("kernel.prDelivered") : t("kernel.prRemediated")}</span>
+            <button type="button" className="button" aria-label={t("kernel.openPrNumber", { number: pr.number })} onClick={() => window.akra.github.openExternal(pr.url)}>{t("kernel.openOnGithub")}</button>
+          </p>
+          <p className="muted">{pr.current === false ? t("kernel.observedEarlier") : pr.current == null ? t("kernel.observedUnknown") : freshness === "current" ? t("kernel.observedNow") : t("kernel.observedLast")} · {PR_PHASE[pr.phase] ?? pr.phase} · {pr.reason}</p>
+          {pr.blocker && <p className="warning">{t("kernel.blockedBy", { reason: pr.blocker })}</p>}
+          <details><summary>{t("kernel.moreDetails")}</summary><dl className="task-result-facts">
+            <dt>{t("kernel.originalTask")}</dt><dd><code>{pr.source_task_id}</code></dd>
+            <dt>{t("kernel.nextCheck")}</dt><dd>{pr.next_action}</dd>
+            <dt>{t("kernel.mergeCommit")}</dt><dd>{pr.merge_sha ? <code>{pr.merge_sha}</code> : t("kernel.mergeShaUnknown")}</dd>
+            <dt>{t("kernel.integrationMethod")}</dt><dd>{pr.integration_method ?? t("kernel.noRecord")}</dd>
+            <dt>{t("kernel.integrationEvidence")}</dt><dd><code>{pr.integration_evidence_sha ?? t("kernel.noRecord")}</code></dd>
+            <dt>{t("kernel.validationRecord")}</dt><dd><code>{pr.record_id}</code></dd>
+            {pr.successor_record_id && <><dt>{t("kernel.laterRecord")}</dt><dd><code>{pr.successor_record_id}</code></dd></>}
+          </dl></details>
+        </article>)}
+      </section>
+      <section>
+        <h3>{t("kernel.run")}</h3>
+        {!result.runtime_available ? <p className="warning">{t("kernel.runsUnreadable")}</p> : <>
+          {result.dispatch_blocks.map((block, index) => <p className="warning" key={index}>{t("kernel.dispatchBlocked", { reason: BLOCK_REASON[block.reason] ?? block.reason, time: agoLabel(block.blocked_at) })}</p>)}
+          {!result.sessions.length && <p className="muted">{t("kernel.noRunRecords")}</p>}
+          {result.sessions.map((session) => <div key={session.session_key} className="task-result-run">
+            <p>{RUN_STEP[session.state] ?? session.state} · {agoLabel(session.updated_at)}</p>
+            <p className="muted">{t("kernel.workerSaid", { report: session.worker_validation_summary || t("kernel.noReport") })}</p>
+            <details><summary>{t("kernel.moreDetails")}</summary><dl className="task-result-facts">
+              <dt>{t("kernel.worker")}</dt><dd>{session.agent_id} · {session.completion_state}</dd>
+              <dt>{t("kernel.runId")}</dt><dd><code>{session.session_key}</code></dd>
+              <dt>{t("kernel.branch")}</dt><dd>{session.branch}</dd>
+              <dt>{t("kernel.thread")}</dt><dd>{session.thread_id ?? t("kernel.noRecord")}</dd>
+              <dt>{t("kernel.deliveryResult")}</dt><dd>{session.delivery_outcome ?? t("kernel.noRecord")}</dd>
+              <dt>{t("kernel.updated")}</dt><dd>{session.updated_at}</dd>
+            </dl></details>
+          </div>)}
+          {result.deliveries.map((delivery) => <details key={delivery.queue_item_id} data-testid="task-result-delivery">
+            <summary>{t("kernel.deliveryIs", { state: DELIVERY_STEP[delivery.state.replaceAll(" ", "_")] ?? delivery.state, note: delivery.note ? ` · ${delivery.note}` : "" })}</summary>
             <dl className="task-result-facts">
-              <dt>PR 머지 사실</dt><dd>{pr.merge_sha ? <code>{pr.merge_sha}</code> : "머지 SHA 미확인"}</dd>
-              <dt>통합 방식</dt><dd>{pr.integration_method ?? "기록 없음"}</dd>
-              <dt>통합 증거 커밋</dt><dd><code>{pr.integration_evidence_sha ?? "기록 없음"}</code></dd>
-              <dt>검증 기록</dt><dd><code>{pr.record_id}</code></dd>
-              {pr.successor_record_id && <><dt>후속 기록</dt><dd><code>{pr.successor_record_id}</code></dd></>}
+              <dt>{t("kernel.integrationState")}</dt><dd>{delivery.integration_state || t("kernel.notProvided")}</dd>
+              <dt>{t("kernel.deliveryId")}</dt><dd><code>{delivery.queue_item_id}</code></dd>
+              <dt>{t("kernel.branch")}</dt><dd>{delivery.branch}</dd>
+              <dt>{t("kernel.sourceCommit")}</dt><dd><code>{delivery.source_commit_sha || t("kernel.notProvided")}</code></dd>
+              <dt>{t("kernel.integrationCommit")}</dt><dd><code>{delivery.integration_commit_sha ?? t("kernel.notProvided")}</code></dd>
+              <dt>{t("kernel.waitStage")}</dt><dd>{delivery.evidence_wait ? EVIDENCE_STAGE[delivery.evidence_wait] ?? delivery.evidence_wait : t("kernel.noRecord")}</dd>
             </dl>
-          </article>)}
-        </section>
-      </>}
+            {delivery.pull_request_url && <button type="button" className="button" onClick={() => window.akra.github.openExternal(delivery.pull_request_url!)}>{t("kernel.openDeliveryPr", { number: delivery.pull_request_number ?? "?" })}</button>}
+            {!delivery.evidence_available && <p className="warning">{t("kernel.deliveryMismatch")}</p>}
+            {delivery.evidence_observations.map((observation) => <div key={observation.stage}>
+              <p><T k="kernel.evidenceChecked" values={{ stage: EVIDENCE_STAGE[observation.stage] ?? observation.stage, mode: EVIDENCE_MODE[observation.mode] ?? observation.mode, time: <time dateTime={observation.observed_at} title={observation.observed_at}>{agoLabel(observation.observed_at)}</time> }} /></p>
+              {observation.reasons.length > 0 && <p className="warning">{observation.mode === "enforce" ? t("kernel.whyBlocked") : t("kernel.whatIsMissing")}: {observation.reasons.map((reason) => EVIDENCE_REASON[reason] ?? reason).join(", ")}</p>}
+              <ul>{observation.criteria.map((criterion) => <li key={criterion.criterion_id}>
+                {criteria.find((entry) => entry.criterion.id === criterion.criterion_id)?.criterion.scenario ?? <code>{criterion.criterion_id}</code>}: {EVIDENCE_STATE[criterion.state] ?? criterion.state}{criterion.reason ? " · " + (EVIDENCE_REASON[criterion.reason] ?? criterion.reason) : ""}
+              </li>)}</ul>
+            </div>)}
+          </details>)}
+        </>}
+      </section>
+      {result.work_order && <section>
+        <h3>{t("kernel.sameGroup")}</h3>
+        {result.work_order.external_reference_url && <p className="task-result-url">{t("kernel.externalReference", { url: result.work_order.external_reference_url })}</p>}
+        {result.work_order.related_task_ids.length > 0 && <ul>{result.work_order.related_task_ids.map((id) =>
+          <li key={id}><button type="button" className="button" disabled={!onOpenTask} onClick={() => onOpenTask?.(id)}>{t("kernel.openNamed", { name: id })}</button></li>)}</ul>}
+      </section>}
+      <details><summary>{t("kernel.moreDetails")}</summary><dl className="task-result-facts" data-testid="task-result-facts" data-current={freshness === "current"}>
+        <dt>{t("kernel.taskId")}</dt><dd><code>{taskId}</code></dd>
+        {result.work_order && <><dt>Work order</dt><dd><code>{result.work_order.work_order_id}</code></dd></>}
+        <dt>{t("kernel.taskStatus")}</dt><dd>{TASK_STATUS_LABEL[taskStatus(task)]}</dd>
+        <dt>{t("kernel.akraCheck")}</dt><dd>{evidenceKnown ? t("kernel.akraCounts", { passed: hostPass, failed: hostFail, total: criteria.length }) : t("kernel.currentUnknown")}</dd>
+        <dt>{t("kernel.workerReport")}</dt><dd>{evidenceKnown ? t("kernel.reportedPassed", { count: workerPass }) : t("kernel.currentUnknown")}</dd>
+        <dt>{t("kernel.humanWaiver")}</dt><dd>{evidenceKnown ? t("kernel.count", { count: waived }) : t("kernel.currentUnknown")}</dd>
+        <dt>{t("kernel.prMergeOfTask")}</dt><dd>{result.pr_lineage_complete
+          ? t("kernel.mergeShaCount", { count: new Set(ownPrs.filter((pr) => pr.merge_sha).map((pr) => pr.url)).size })
+          : t("kernel.prLinksUnknown")}</dd>
+        <dt>{t("kernel.externalClose")}</dt><dd>{t("kernel.externalNotRead")}</dd>
+      </dl></details>
     </>}
-  </details>;
+  </div>;
 }

@@ -76,7 +76,7 @@ PowerShell Full의 해당 selector는 **12 passed / 0 failed / 0 ignored**, 1.80
 ## 실행 명령
 
 ```powershell
-cargo test --locked --all-features --lib --target x86_64-pc-windows-msvc adapter::outbound::issue_code_validator::windows:: -- --nocapture --test-threads=2
+cargo test --locked -p akra-outbound -p akra-ade --all-features --lib --target x86_64-pc-windows-msvc adapter::outbound::issue_code_validator::windows:: -- --nocapture --test-threads=2
 powershell -NoProfile -File scripts/check_native_pr.ps1 -Mode Full
 ```
 

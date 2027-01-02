@@ -228,6 +228,7 @@ fn untrusted_goal_input_fails_before_launch() {
     let home = std::env::temp_dir().join(format!("ag-bad-{:x}", rand::random::<u64>()));
     for (action, error) in [
         ("answer", "interactive terminal"),
+        ("confirm", "interactive terminal"),
         ("advise", "unsupported goal control"),
     ] {
         let mut cli = Command::new(env!("CARGO_BIN_EXE_akra"))
@@ -238,7 +239,12 @@ fn untrusted_goal_input_fails_before_launch() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let request = json!({"action":action,"requestKey":"not-human-input-1","id":"g","revision":7,"confirmed":true,"answer":"sensitive"});
+        let mut request = json!({"action":action,"requestKey":"not-human-input-1","id":"g","revision":7,"confirmed":true});
+        if action == "confirm" {
+            request["unavailableConfirmed"] = json!(true);
+        } else {
+            request["answer"] = json!("sensitive");
+        }
         cli.stdin
             .take()
             .unwrap()

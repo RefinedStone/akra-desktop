@@ -427,7 +427,7 @@ npm 변경의 전체 그래프 npm audit는 차단급 점검 0건을 보고했�
   | 복제 (exact) | 471 (Rust 459, TSX 5, TypeScript 4, JavaScript 3) |
   | 중복 줄 | 8,468 / 599,700 (1.41%) |
   | 시간 | jscpd 2.4초 (base 검사 포함), wrapper 전체 약 5초 |
-  - 복제가 많은 곳: `src/application/service`, `src/adapter/outbound`, `src/adapter/inbound`.
+  - 복제가 많은 곳: `crates/services/src/application/service`, `crates/outbound/src/adapter/outbound`, `src/adapter/inbound`.
   - 이 PR 의 wrapper 자체가 새 복제 1개(16줄)를 만든다: `ci-quality-zizmor.mjs` 와 같은 CLI 골격(`loadPolicy`, `main`).
     공용 CLI helper 로 합치는 것은 별도 작업으로 제안한다 (proposed). 주간 실행(head = base)에서는 기존 복제로만 기록되고 finding 이 아니다.
   - 기존 복제는 정리 대상이 아니다. 이 도구가 찾은 기존 복제만을 이유로 대량 refactoring 을 하지 않는다.
@@ -859,10 +859,15 @@ Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../v
     트리에 `.cargo/config(.toml)` 가 있으면 실행하지 않는다. 기존 CI cache 와 target 은 읽거나 바꾸지 않는다.
   - 예약 실행은 package 마다 이번 주의 shard 1개(round-robin, 4개 중 1개, 0부터 셈)만 실행한다. 4주에
     모든 mutant 를 한 번씩 실행한다. 수동 실행은 package 와 shard(`k/n` 또는 `all`)를 고를 수 있다.
-  - 예산: 정책 `timeoutSeconds` 1800초를 package 수로 똑같이 나눈다. job 상한은 40분이다. workflow 는 시작
-    시각 + 37분을 deadline(`AKRA_CI_MUTANTS_DEADLINE`)으로 넘기고, 각 package 예산은 deadline 까지 남은 시간
+  - 예산: 정책 `timeoutSeconds` 1800초를 package 수로 똑같이 나눈다. job 상한은 30분이다. workflow 는 시작
+    시각 + 27분을 deadline(`AKRA_CI_MUTANTS_DEADLINE`)으로 넘기고, 각 package 예산은 deadline 까지 남은 시간
     (2분 예비)을 남은 package 수로 나눈 값보다 크지 않다. 자체 시험은 fixture 마다 최대 3분이다. 그래서 요약과
     artifact 는 job 종료 전에 남는다. 60초보다 적게 남으면 그 package 는 "not run" 기록만 남긴다.
+  - 메모리: 끝나지 않는 loop 가 buffer 를 키우는 mutant 가 있다. 프로세스마다 가상 메모리를 8 GiB 로 제한하고
+    mutant 의 시험은 20초 뒤 멈춘다. 2026-12-16 과 2026-12-22 예약 실행은 검사 중에
+    runner 가 멈춰 artifact 를 남기지 못했다. 메모리 고갈로 추정하지만 확인하지는 못했다. 제한을 넣은 뒤
+    shard 4개는 따로 실행하면 모두 끝난다(2026-12-25). 같은 날의 수동 `all` 실행은 8분 뒤 runner 가 다시
+    멈췄고 원인을 찾지 못했다. 모든 mutant 가 필요하면 `all` 대신 shard 를 하나씩 실행한다.
   - mutated code 는 cargo-mutants 의 temp 복사본에만 있다. `mutants.out` 원본(log, diff)은 실행 뒤 항상
     지우고, 기록에는 정제한 결과만 남긴다.
 - 결과 판정:
@@ -951,6 +956,7 @@ Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../v
   - `assets/admin/game`: 비공개 build 도구이다. 필요하면 나중에 추가한다 (제안).
 - GitHub Actions 업데이트는 commit SHA 고정과 같은 줄의 tag 주석을 유지한다. 리뷰할 때 새 SHA 가 해당 release 의 commit 인지, 새 권한이 생겼는지 확인한다.
 - Dependabot security updates 는 켜지 않는다. 보안 PR 은 default branch(`prerelease`)를 대상으로 열리는데, 이것은 승격 정책과 맞지 않는다. 취약점 수정은 dev 의 일반 PR → main 확인 → 승격 경로로 한다. Dependabot alerts 는 켜져 있다.
+- 상위 패키지가 수정 버전을 아직 허용하지 않으면 npm `overrides` 로 취약한 범위만 올린다. `desktop/packaging` 은 `electron-builder` 26.18 이 쓰는 `tar` 7, `minimatch` 9와 10, `semver` 7.7 을 이렇게 올린다. `electron-builder` 가 수정 버전을 직접 요구하면 해당 항목을 지운다. 바꾸면 `npm run package:tunnel` 로 설치 파일을 만들어 확인한다. 이 경로는 PR CI 에 없다. `node-gyp` 12.4 의 내려받기는 `tar` 8 에서 실패한다(스트림 추출). 지금은 `npmRebuild: false` 라서 쓰지 않는다. native 모듈을 다시 빌드하도록 바꾸면 이 항목을 먼저 해결한다.
 - bot PR 과 gate:
   - `Dev PR Checks` 는 secret 을 쓰지 않고 `contents: read` 이다. 그래서 Dependabot PR 에서도 그대로 실행되고, `Dev Gate` 는 필수 체크로 남는다.
   - Sonar PR 분석과 CodeQL 업로드는 Dependabot PR 에서 건너뛴다 (기존 동작).

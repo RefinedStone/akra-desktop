@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import type { CdpPort, PagePort } from "akra-tunnel-core/chat";
 import { CHAT_CONVERSATION } from "../shared/delegatedChat";
 import { uploadAllowed } from "./chatUploads";
@@ -33,7 +35,7 @@ async function preflight<T>(fallback: string, action: () => Promise<T>): Promise
  * remote-debugging port. The only debugger is `webContents.debugger` on this view, limited to
  * the `CDP_COMMAND` domains; the window detaches it on manual handoff and close (plan 37 §7.1).
  */
-export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
+export function createDelegatedChatPage(window: DelegatedChatWindow, stopAccountId?: string): PagePort {
   if (window.isManual) throw new Error("chat_manual_action");
   const contents = window.getContents();
   const generation = window.automationGeneration;
@@ -62,7 +64,19 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
     if (terminal) console.warn("[akra] delegated chat diagnostic", line);
     else console.debug("[akra] delegated chat observation", line);
   }
-  const cdp = delegatedChatCdp(contents, assertActive, assertChatPage);
+  // A hidden view that never had OS focus reports no focus to the page (plan 29-ref H2) and drops the press of a
+  // click (#3535). A new document or a debugger detach can clear both settings, and a new Web Host starts without them.
+  const prepareView = async () => {
+    // Electron can terminate the process when it emulates a view that never loaded a page. `load` prepares that view.
+    if (!contents.getURL()) return;
+    // This command goes first: it refuses a replaced port and a person's view before and after its own wait.
+    await cdp.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+    window.enableAutomationEmulation(contents, {
+      screenPosition: "desktop", screenSize: VIEW_SIZE, viewPosition: { x: 0, y: 0 }, viewSize: VIEW_SIZE,
+      deviceScaleFactor: 0, scale: 1,
+    });
+  };
+  const cdp = delegatedChatCdp(contents, assertActive, assertChatPage, prepareView);
   return {
     assertActive,
     evaluate: (fn, args) => preflight("chat_page_read_failed", async () => {
@@ -76,6 +90,26 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
       assertChatPage();
       return value;
     }),
+    ...(stopAccountId && {
+      async evaluateBoundStop(fn, args, permit) {
+        assertChatPage();
+        if (permit.signal.aborted || Date.now() >= permit.expiresAtMs) throw new Error("chat_stop_revoked");
+        const key = randomUUID();
+        // The page script waits for the account, so this mark reaches the page before a late click.
+        const revoke = () => {
+          if (!contents.isDestroyed()) void isolated(`globalThis.akraRevokedStop=${JSON.stringify(key)}`).catch(() => {});
+        };
+        permit.signal.addEventListener("abort", revoke, { once: true });
+        try {
+          const input = JSON.stringify({ args, key, accountId: stopAccountId, expiresAtMs: permit.expiresAtMs });
+          const value = await isolated(`(${stopWithAccount.toString()})(${fn.toString()},${input})`);
+          assertChatPage();
+          return value;
+        } finally {
+          permit.signal.removeEventListener("abort", revoke);
+        }
+      },
+    } satisfies Pick<PagePort, "evaluateBoundStop">),
     insertText(text) {
       assertChatPage();
       return contents.insertText(text);
@@ -83,14 +117,9 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
     focus: () => preflight("chat_view_focus_failed", async () => {
       assertActive();
       // The core focuses the composer inside the page. Do not bring the host window forward.
-      // Emulation is set again each time: a new document or a debugger detach can drop it.
-      window.enableAutomationEmulation(contents, {
-        screenPosition: "desktop", screenSize: VIEW_SIZE, viewPosition: { x: 0, y: 0 }, viewSize: VIEW_SIZE,
-        deviceScaleFactor: 0, scale: 1,
-      });
-      cdp.attach("1.3");
-      // A view that never had OS focus otherwise reports no focus to the page (plan 29-ref H2).
-      await cdp.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+      // `attach` also refuses a port that a newer page replaced. It prepares only a view it attached now.
+      await cdp.attach("1.3");
+      await prepareView();
       const [width, height] = await isolated("[innerWidth, innerHeight]");
       assertActive();
       if (!(width >= MIN_VIEW_SIZE.width && height >= MIN_VIEW_SIZE.height)) {
@@ -103,7 +132,8 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
       if (url !== `${CHAT_ORIGIN}/` && url !== `${CHAT_ORIGIN}/?temporary-chat=true` && !CHAT_CONVERSATION.test(url)) {
         throw new Error("chat_navigation_denied");
       }
-      return loadUntilDomReady(contents, url, { signal });
+      await loadUntilDomReady(contents, url, { signal });
+      if (cdp.isAttached()) await prepareView();
     }),
     url() {
       assertActive();
@@ -111,6 +141,23 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
     },
     cdp,
   };
+}
+
+/**
+ * Runs in the page. The page reads its own account and then clicks in the same task: after the last `await`
+ * nothing can change the account, the document, the turn or the deadline before the click (#3787).
+ * A navigation ends this script with its document.
+ */
+export async function stopWithAccount<A>(
+  stop: (args: A) => unknown, { args, key, accountId, expiresAtMs }: { args: A; key: string; accountId: string; expiresAtMs: number },
+): Promise<unknown> {
+  const response = await fetch("/api/auth/session", {
+    credentials: "include", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(1_500),
+  });
+  const session = response.ok ? await response.json() as { account?: { id?: unknown } } | null : null;
+  if (session?.account?.id !== accountId || (globalThis as { akraRevokedStop?: string }).akraRevokedStop === key
+    || Date.now() >= expiresAtMs) return { clicked: false };
+  return stop(args);
 }
 
 interface PageElement {
@@ -130,6 +177,7 @@ declare function getComputedStyle(node: PageElement): { visibility: string; disp
 export function delegatedChatDiagnostic() {
   const selectors = {
     composer: '#prompt-textarea,[data-lexical-editor][contenteditable="true"],div.ProseMirror[contenteditable="true"]',
+    // 번역 안 함: ChatGPT 화면의 단추를 찾는 선택자이다
     send: 'button[data-testid="send-button"],button#composer-submit-button,button[aria-label="Send prompt"],button[aria-label="메시지 보내기"]',
     stop: '[data-testid="stop-button"]',
     user: '[data-message-author-role="user"],[data-chatgpt-search-unit-key$=":user"],[data-user-message-bubble]',
@@ -163,10 +211,11 @@ const cdpOwners = new WeakMap<object, () => void>();
  * prepares the view itself. Only the newest page of the current automation generation owns the
  * debugger listeners.
  */
-export function delegatedChatCdp(
+function delegatedChatCdp(
   contents: Pick<Electron.WebContents, "debugger" | "isDestroyed">,
   assertActive: () => void,
   assertChatPage: () => void,
+  prepareView: () => Promise<void>,
 ): CdpPort {
   const debug = contents.debugger;
   const listeners: Array<[string, (...args: unknown[]) => void, (...args: unknown[]) => void]> = [];
@@ -181,9 +230,12 @@ export function delegatedChatCdp(
     if (cdpOwners.get(contents) !== dispose) throw new Error("chat_manual_action");
   };
   return {
+    /** The core awaits this before it reads a click target. */
     attach(version) {
       assertOwner();
-      if (!debug.isAttached()) debug.attach(version);
+      if (debug.isAttached()) return;
+      debug.attach(version);
+      return prepareView();
     },
     isAttached: () => !contents.isDestroyed() && debug.isAttached(),
     async sendCommand(method, params) {

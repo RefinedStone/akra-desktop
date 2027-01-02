@@ -249,7 +249,7 @@ start = "auto"
     assert_eq!(shown.assumed_mode, IssueAutomationAutonomy::Auto);
     assert_eq!(
         shown.mode_summary,
-        "관문 기준: 관찰 · 관찰 보고의 가정 수준: 자동"
+        "Gates use: Observe · The observation report assumes: Auto"
     );
     assert!(
         shown
@@ -268,7 +268,16 @@ start = "auto"
         .iter()
         .find(|gate| gate.gate == IssueAutomationGate::Start)
         .unwrap();
-    assert_eq!(start.action_summary, "사람 확인");
+    assert_eq!(start.action_summary, "Confirmation by a person");
+    assert!(!start.off);
+    // The default policy never closes the issue. Desktop translates it from `off`.
+    let close = shown
+        .expected_gates
+        .iter()
+        .find(|gate| gate.gate == IssueAutomationGate::Close)
+        .unwrap();
+    assert_eq!(serde_json::to_value(close).unwrap()["off"], true);
+    assert_eq!(close.action_summary, "Close is off");
     assert_eq!(*fixture.remote.writes.lock().unwrap(), 0);
 }
 
@@ -529,22 +538,6 @@ fn invalid_spans_and_invalid_expected_labels_never_become_ready() {
             .unwrap()
             .contains("private-label")
     );
-}
-
-#[test]
-fn older_preview_requests_default_to_no_assumed_labels() {
-    let request: IssueDraftPreviewRequest = serde_json::from_value(serde_json::json!({
-        "target": {"cwd": CWD, "owner": "sample", "repository": "widgets", "number": 7},
-        "text": {"title": "title", "body": "body"}
-    }))
-    .unwrap();
-    assert!(request.expected_labels.is_empty());
-    let creation: IssueCreationPreviewRequest = serde_json::from_value(serde_json::json!({
-        "target": {"cwd": CWD, "owner": "sample", "repository": "widgets"},
-        "intentId": "intent", "text": {"title": "title", "body": "body"}
-    }))
-    .unwrap();
-    assert!(creation.expected_labels.is_empty());
 }
 
 #[test]

@@ -1,49 +1,8 @@
-use super::distributor::load_distributor_queue_records;
-#[cfg(unix)]
-use super::transition_slot_lease;
 use super::{
-    DEFAULT_PARALLEL_MODE_INTEGRATION_BRANCH, DEFAULT_POOL_SIZE, DEFAULT_PUSH_REMOTE_NAME,
-    MAX_AGENT_BRANCH_SLUG_LEN, ParallelModeCapabilityKey, ParallelModeCapabilitySnapshot,
-    ParallelModeCapabilityState, ParallelModeReadinessSnapshot, ParallelModeReadinessState,
-    ParallelModeService, PoolSlotCleanupIdentity, acquire_pool_mutation_lock,
-    agent_session_detail_record_path, allocate_agent_branch_name, build_pool_board,
-    cleanup_slot_to_ref_with_hooks, command_succeeds, delete_cleaned_slot_branch_if_unchanged,
-    derive_default_pool_root, derive_integration_worktree_path, detect_canonical_repo_root,
-    inspect_akra_branch, inspect_authority_store, inspect_gh_auth, inspect_gh_binary,
-    inspect_git_worktree, inspect_planning_projection, inspect_push_remote,
-    inspect_slot_git_status, install_after_distributor_enqueue_pool_busy_hook,
-    install_after_distributor_enqueue_preflight_hook,
-    install_after_normalization_quarantine_move_hook, install_before_distributor_cleanup_lock_hook,
-    install_before_normalization_quarantine_hook, lease_session_key, local_branch_ref,
-    normalization_quarantine_path, normalize_parallel_mode_integration_branch,
-    parallel_mode_integration_branch_for_repo, parse_https_remote,
-    read_agent_session_detail_record, reconcile_pool_board, record_assigned_session_detail,
-    record_running_session_detail, remote_branch_name, remote_tracking_branch_ref,
-    reset_slot_worktree_to_ref, resolve_parallel_mode_integration_branch,
-    resolve_parallel_mode_integration_branch_strict, resolve_parent_high_risk_opt_in,
-    resolve_workspace_slot_lease, run_command, sanitize_task_slug, short_branch_slug_hash, slot_id,
-    slot_lease_file_path, write_slot_lease,
+    DEFAULT_POOL_SIZE, DEFAULT_PUSH_REMOTE_NAME, MAX_AGENT_BRANCH_SLUG_LEN, ParallelModeService,
+    local_branch_ref, remote_branch_name, remote_tracking_branch_ref,
+    try_parallel_mode_integration_branch_for_repo_with_runtime,
 };
-#[cfg(unix)]
-use super::{
-    install_before_normalization_atomic_rename_hook,
-    install_before_normalization_staging_provision_hook,
-};
-
-#[test]
-fn high_risk_delivery_opt_ins_accept_only_exact_parent_environment_values() {
-    for variable in [
-        "AKRA_PARALLEL_AUTONOMOUS_DELIVERY",
-        "AKRA_PARALLEL_ALLOW_PUBLIC_REPOSITORY",
-    ] {
-        assert!(!resolve_parent_high_risk_opt_in(variable, None).unwrap());
-        assert!(resolve_parent_high_risk_opt_in(variable, Some("1")).unwrap());
-        assert!(!resolve_parent_high_risk_opt_in(variable, Some("0")).unwrap());
-        for invalid in ["", "true", " 1 ", "01"] {
-            assert!(resolve_parent_high_risk_opt_in(variable, Some(invalid)).is_err());
-        }
-    }
-}
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
 use crate::application::port::outbound::github_automation_port::{
@@ -58,24 +17,67 @@ use crate::application::port::outbound::planning_authority_port::{
 use crate::application::port::outbound::planning_task_repository_port::{
     PlanningTaskAuthorityCommit, PlanningTaskRepositoryPort,
 };
+use crate::application::service::parallel_mode::branch_names::{
+    allocate_agent_branch_name, sanitize_task_slug, short_branch_slug_hash,
+};
+use crate::application::service::parallel_mode::distributor::delivery::install_before_distributor_cleanup_lock_hook;
+use crate::application::service::parallel_mode::distributor::store::load_distributor_queue_records;
+use crate::application::service::parallel_mode::distributor::{
+    install_after_distributor_enqueue_pool_busy_hook,
+    install_after_distributor_enqueue_preflight_hook,
+};
+use crate::application::service::parallel_mode::pool::allocation_lock::acquire_pool_mutation_lock;
+use crate::application::service::parallel_mode::pool::cleanup::{
+    PoolSlotCleanupIdentity, cleanup_slot_to_ref_with_hooks,
+    delete_cleaned_slot_branch_if_unchanged, reset_slot_worktree_to_ref,
+};
+#[cfg(unix)]
+use crate::application::service::parallel_mode::pool::lease_store::transition_slot_lease;
+use crate::application::service::parallel_mode::pool::lease_store::{
+    slot_lease_file_path, write_slot_lease,
+};
+#[cfg(unix)]
+use crate::application::service::parallel_mode::pool::normalization_recovery::install_before_normalization_atomic_rename_hook;
+#[cfg(unix)]
+use crate::application::service::parallel_mode::pool::normalization_recovery::install_before_normalization_staging_provision_hook;
+use crate::application::service::parallel_mode::pool::normalization_recovery::{
+    install_after_normalization_quarantine_move_hook, install_before_normalization_quarantine_hook,
+    normalization_quarantine_path,
+};
+use crate::application::service::parallel_mode::pool::paths::{
+    derive_default_pool_root, derive_integration_worktree_path, inspect_slot_git_status,
+};
+use crate::application::service::parallel_mode::pool::{
+    build_pool_board, detect_canonical_repo_root, reconcile_pool_board,
+    resolve_workspace_slot_lease, slot_id,
+};
+use crate::application::service::parallel_mode::readiness::{
+    command_succeeds, inspect_authority_store, inspect_git_worktree, inspect_planning_projection,
+    run_command,
+};
+use crate::application::service::parallel_mode::session_detail::store::{
+    agent_session_detail_record_path, read_agent_session_detail_record,
+};
+use crate::application::service::parallel_mode::session_detail::{
+    lease_session_key, record_assigned_session_detail, record_running_session_detail,
+};
 use crate::application::service::planning::{
     PlanningApplicationProjection, PlanningRuntimeProjection,
 };
 use crate::domain::parallel_mode::{
     ParallelModeAgentSessionDetailSnapshot, ParallelModeAutomationTrigger,
+    ParallelModeCapabilityKey, ParallelModeCapabilitySnapshot, ParallelModeCapabilityState,
     ParallelModeDispatchBlockReason, ParallelModeDispatchCommandSnapshot,
     ParallelModePoolResetPolicy, ParallelModePoolResetSlotAction, ParallelModePoolResetSlotOutcome,
-    ParallelModePoolSlotState, ParallelModeQueueItemState, ParallelModeSlotLeaseRequest,
-    ParallelModeSlotLeaseSnapshot, ParallelModeSlotLeaseState, ParallelModeSupervisorState,
-    ParallelModeTaskDispatchBlockSnapshot,
+    ParallelModePoolSlotState, ParallelModeQueueItemState, ParallelModeReadinessSnapshot,
+    ParallelModeReadinessState, ParallelModeSlotLeaseRequest, ParallelModeSlotLeaseSnapshot,
+    ParallelModeSlotLeaseState, ParallelModeSupervisorState, ParallelModeTaskDispatchBlockSnapshot,
 };
-use crate::domain::planning::RESULT_OUTPUT_FILE_PATH;
 use crate::domain::planning::{
-    PostTurnContinuationGate, PriorityQueueProjection, PriorityQueueTask, TaskActor,
-    TaskAuthorityDocument, TaskDefinition, TaskStatus,
+    PostTurnContinuationGate, PriorityQueueProjection, PriorityQueueTask, RESULT_OUTPUT_FILE_PATH,
+    TaskActor, TaskAuthorityDocument, TaskDefinition, TaskStatus,
 };
 use std::collections::BTreeMap;
-use std::fs;
 #[cfg(windows)]
 use std::fs::OpenOptions;
 #[cfg(windows)]
@@ -84,8 +86,8 @@ use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{fs, thread};
 
 const POOL_BASELINE_BRANCH: &str = "prerelease";
 const TEST_BRANCH_INSTANCE_ID: &str = "0000000000000001";
@@ -514,75 +516,23 @@ fn sample_lease_request(
     ParallelModeSlotLeaseRequest::new(task_id, task_title, agent_id, task_slug)
 }
 
-// readiness 검사는 trusted `gh` binary와 auth 상태만 통제한다. repository script는 실행
-// capability가 아니며 production embedded helper 검증은 GithubAutomationAdapter가 담당한다.
+/// 모든 Git 명령이 실패하는 runtime 이다.
 #[derive(Debug, Default)]
-struct FakeReadinessRuntime {
-    gh_path: Option<PathBuf>,
-    gh_auth_ok: bool,
-    git_worktree_list_available: bool,
-    standard_ref_present: bool,
-    push_remote_ok: bool,
-    head_present: bool,
-    push_url: Option<String>,
-    credential_fill: Option<String>,
-    current_branch: Option<String>,
-    push_dry_run_ok: bool,
-}
+struct FakeReadinessRuntime;
 impl ParallelModeRuntimePort for FakeReadinessRuntime {
     fn detect_git_repo_root(&self, _workspace_dir: &str) -> Option<String> {
         None
     }
     fn command_succeeds(&self, _program: &str, _args: &[&str]) -> bool {
-        if _program != "git" {
-            return false;
-        }
-        if _args.contains(&"show-ref") || _args.contains(&"ls-remote") {
-            return self.standard_ref_present;
-        }
-        if _args.starts_with(&["-C"]) && _args.contains(&"remote") && _args.contains(&"get-url") {
-            return self.push_remote_ok || self.push_url.is_some();
-        }
-        if _args.contains(&"rev-parse") && _args.contains(&"HEAD") {
-            return self.head_present;
-        }
-        if _args.contains(&"push") && _args.contains(&"--dry-run") {
-            return self.push_dry_run_ok;
-        }
         false
     }
     fn run_command(
         &self,
-        program: &str,
-        args: &[&str],
-        _current_dir: Option<&str>,
-    ) -> Option<String> {
-        if program == "git" && args.contains(&"worktree") && args.contains(&"list") {
-            return self
-                .git_worktree_list_available
-                .then(|| "worktree /tmp/repo".to_string());
-        }
-        if program == "git" && args.contains(&"remote") && args.contains(&"get-url") {
-            return self.push_url.clone();
-        }
-        if program == "git" && args.contains(&"branch") && args.contains(&"--show-current") {
-            return self.current_branch.clone();
-        }
-        None
-    }
-    fn run_command_with_stdin(
-        &self,
         _program: &str,
         _args: &[&str],
-        _stdin_body: &str,
+        _current_dir: Option<&str>,
     ) -> Option<String> {
-        self.credential_fill.clone()
-    }
-    fn find_executable(&self, program: &str) -> Option<PathBuf> {
-        (program == "gh").then(|| self.gh_path.clone()).flatten()
-    }
-    fn gh_auth_status(&self, _repo_root: Option<&str>) -> bool {
-        self.gh_auth_ok
+        None
     }
     fn current_timestamp(&self) -> String {
         "2026-05-01T00:00:00Z".to_string()
@@ -628,16 +578,6 @@ impl ParallelModeRuntimePort for FakeReadinessRuntime {
     }
 }
 
-#[test]
-fn readiness_never_treats_a_repository_script_as_a_github_executable() {
-    let runtime = FakeReadinessRuntime::default();
-    let gh_binary = inspect_gh_binary(&runtime);
-    assert_eq!(gh_binary.state, ParallelModeCapabilityState::Degraded);
-    assert!(gh_binary.detail.contains("trusted gh"));
-    let gh_auth = inspect_gh_auth(&runtime, &gh_binary, Some("/tmp/repo"));
-    assert_eq!(gh_auth.state, ParallelModeCapabilityState::Degraded);
-}
-
 fn capability(
     key: ParallelModeCapabilityKey,
     state: ParallelModeCapabilityState,
@@ -646,143 +586,14 @@ fn capability(
 }
 
 #[test]
-fn readiness_inspectors_cover_git_branch_and_push_remote_edges() {
-    let missing_worktree = inspect_git_worktree(&FakeReadinessRuntime::default(), "/tmp/repo");
+fn readiness_blocks_when_the_worktree_list_is_unavailable() {
+    let missing_worktree = inspect_git_worktree(&FakeReadinessRuntime, "/tmp/repo");
     assert_eq!(missing_worktree.state, ParallelModeCapabilityState::Blocked);
     assert!(missing_worktree.detail.contains("unavailable"));
-
-    let agent_repo = TempGitRepo::new("readiness-agent-branch");
-    run_git(
-        &agent_repo.repo_root,
-        &["checkout", "-qb", "akra-agent/slot-1"],
-    );
-    let agent_branch = inspect_akra_branch(
-        &FakeReadinessRuntime::default(),
-        &agent_repo.workspace_dir(),
-    );
-    assert_eq!(agent_branch.state, ParallelModeCapabilityState::Blocked);
-    assert!(
-        agent_branch
-            .next_action
-            .as_deref()
-            .unwrap_or_default()
-            .contains("create `prerelease`")
-    );
-
-    let no_head_runtime = FakeReadinessRuntime {
-        push_remote_ok: true,
-        ..Default::default()
-    };
-    let no_head_branch = inspect_akra_branch(&no_head_runtime, "/tmp/not-a-git-repo");
-    assert_eq!(no_head_branch.state, ParallelModeCapabilityState::Blocked);
-    assert!(
-        no_head_branch
-            .detail
-            .contains("origin/prerelease` is unavailable")
-    );
-
-    let missing_credentials = FakeReadinessRuntime {
-        push_url: Some("https://github.com/owner/repo.git".to_string()),
-        ..Default::default()
-    };
-    let missing_credentials = inspect_push_remote(&missing_credentials, "/tmp/repo");
-    assert_eq!(
-        missing_credentials.state,
-        ParallelModeCapabilityState::Degraded
-    );
-    assert!(
-        missing_credentials
-            .detail
-            .contains("credentials are not available")
-    );
-
-    let missing_username = FakeReadinessRuntime {
-        push_url: Some("https://github.com/owner/repo.git".to_string()),
-        credential_fill: Some("password=token\n".to_string()),
-        ..Default::default()
-    };
-    let missing_username = inspect_push_remote(&missing_username, "/tmp/repo");
-    assert_eq!(
-        missing_username.state,
-        ParallelModeCapabilityState::Degraded
-    );
-    assert!(missing_username.detail.contains("no username"));
-
-    let dry_run_failed = FakeReadinessRuntime {
-        push_url: Some("https://github.com/owner/repo.git".to_string()),
-        credential_fill: Some("username=akra\npassword=token\n".to_string()),
-        current_branch: Some("feature/readiness".to_string()),
-        ..Default::default()
-    };
-    let dry_run_failed = inspect_push_remote(&dry_run_failed, "/tmp/repo");
-    assert_eq!(dry_run_failed.state, ParallelModeCapabilityState::Degraded);
-    assert!(dry_run_failed.detail.contains("dry-run failed"));
-
-    let configured_without_branch = FakeReadinessRuntime {
-        push_url: Some("git@github.com:owner/repo.git".to_string()),
-        ..Default::default()
-    };
-    let configured_without_branch = inspect_push_remote(&configured_without_branch, "/tmp/repo");
-    assert_eq!(
-        configured_without_branch.state,
-        ParallelModeCapabilityState::Ready
-    );
-    assert!(
-        configured_without_branch
-            .detail
-            .contains("no branch was available")
-    );
-
-    let credential_without_branch = FakeReadinessRuntime {
-        push_url: Some("https://github.com/owner/repo.git".to_string()),
-        credential_fill: Some("username=akra\npassword=token\n".to_string()),
-        ..Default::default()
-    };
-    let credential_without_branch = inspect_push_remote(&credential_without_branch, "/tmp/repo");
-    assert_eq!(
-        credential_without_branch.state,
-        ParallelModeCapabilityState::Ready
-    );
-    assert!(
-        credential_without_branch
-            .detail
-            .contains("credential user: akra")
-    );
 }
 
 #[test]
-fn readiness_inspectors_cover_gh_planning_authority_and_command_edges() {
-    let missing_binary = inspect_gh_binary(&FakeReadinessRuntime::default());
-    assert_eq!(missing_binary.state, ParallelModeCapabilityState::Degraded);
-    let auth_waiting = inspect_gh_auth(&FakeReadinessRuntime::default(), &missing_binary, None);
-    assert_eq!(auth_waiting.state, ParallelModeCapabilityState::Degraded);
-    assert!(auth_waiting.detail.contains("unavailable"));
-
-    let gh_installed = FakeReadinessRuntime {
-        gh_path: Some(PathBuf::from("/usr/bin/gh")),
-        ..Default::default()
-    };
-    let gh_binary = inspect_gh_binary(&gh_installed);
-    let gh_unauthenticated = inspect_gh_auth(&gh_installed, &gh_binary, Some("/tmp/repo"));
-    assert_eq!(
-        gh_unauthenticated.state,
-        ParallelModeCapabilityState::Degraded
-    );
-
-    let forced_ready_binary = capability(
-        ParallelModeCapabilityKey::GhBinary,
-        ParallelModeCapabilityState::Ready,
-    );
-    let missing_fallback = inspect_gh_auth(
-        &FakeReadinessRuntime::default(),
-        &forced_ready_binary,
-        Some("/tmp/repo"),
-    );
-    assert_eq!(
-        missing_fallback.state,
-        ParallelModeCapabilityState::Degraded
-    );
-
+fn readiness_inspectors_cover_planning_authority_and_command_edges() {
     let missing_planning =
         inspect_planning_projection(&PlanningApplicationProjection::from_runtime_projection(
             &PlanningRuntimeProjection::uninitialized(),
@@ -833,11 +644,18 @@ fn readiness_inspectors_cover_gh_planning_authority_and_command_edges() {
     assert_eq!(authority_ready.state, ParallelModeCapabilityState::Ready);
     assert!(authority_ready.detail.contains("shadow store in sync"));
 
-    assert_eq!(parse_https_remote("https:///owner/repo"), None);
-    assert_eq!(parse_https_remote("https://github.com/"), None);
+    // adapter 는 다른 crate 의 제품 규칙을 쓴다. 이름만 준 `sh` 는 거부하므로 git 으로 출력을 확인한다.
+    assert_eq!(
+        run_command(
+            "git",
+            ["rev-parse", "--sq-quote", "readiness"],
+            Some("/tmp")
+        ),
+        Some("'readiness'".to_string())
+    );
     assert_eq!(
         run_command("sh", ["-c", "printf readiness"], Some("/tmp")),
-        Some("readiness".to_string())
+        None
     );
 }
 
@@ -891,6 +709,7 @@ struct FakeGithubAutomationPort {
     repository_identity: Arc<Mutex<String>>,
     repository_visibility: GithubRepositoryVisibility,
     repository_visibility_after_inspection: Arc<Mutex<Option<(usize, GithubRepositoryVisibility)>>>,
+    repository_visibility_error: Arc<Mutex<Option<String>>>,
     ensured_pull_request: GithubAutomationPullRequest,
     base_branch: Arc<Mutex<Option<String>>>,
     head_branch: Arc<Mutex<Option<String>>>,
@@ -947,6 +766,7 @@ impl FakeGithubAutomationPort {
             ),
             repository_visibility: GithubRepositoryVisibility::Private,
             repository_visibility_after_inspection: Arc::new(Mutex::new(None)),
+            repository_visibility_error: Arc::new(Mutex::new(None)),
             repository_identity: Arc::new(Mutex::new("RefinedStone/codex-exec-loop".to_string())),
             ensured_pull_request: GithubAutomationPullRequest::new(
                 77,
@@ -1297,6 +1117,14 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
         &self,
         _repo_root: &str,
     ) -> anyhow::Result<GithubRepositoryVisibility> {
+        if let Some(error) = self
+            .repository_visibility_error
+            .lock()
+            .expect("fake github visibility error mutex poisoned")
+            .clone()
+        {
+            anyhow::bail!(error);
+        }
         if let Some((required_inspections, visibility)) = *self
             .repository_visibility_after_inspection
             .lock()
@@ -1405,46 +1233,43 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
         run_command("git", ["-C", repo_root, "rev-parse", tracking_ref], None)
             .ok_or_else(|| anyhow::anyhow!("test tracking ref is unavailable"))
     }
-    fn push_branch(
+    fn fetch_commit_for_delivery_target(
         &self,
         repo_root: &str,
-        branch_name: &str,
-        force_with_lease: bool,
-    ) -> anyhow::Result<()> {
-        self.operations
-            .lock()
-            .expect("fake github operations mutex poisoned")
-            .push(format!("push:{branch_name}:{force_with_lease}"));
-        if force_with_lease
-            && let Some(error) = self
-                .force_push_error
-                .lock()
-                .expect("fake github force-push error mutex poisoned")
-                .clone()
-        {
-            anyhow::bail!(error);
-        }
-        if !force_with_lease
-            && let Some(error) = self
-                .source_push_error
-                .lock()
-                .expect("fake github source-push error mutex poisoned")
-                .clone()
-        {
-            anyhow::bail!(error);
-        }
-        let mut args = vec!["push"];
-        if force_with_lease {
-            args.push("--force-with-lease");
-        }
-        args.extend([DEFAULT_PUSH_REMOTE_NAME, branch_name]);
-        run_git_result(Path::new(repo_root), &args)?;
-        Ok(())
+        _push_remote: &str,
+        credential_redacted_push_url: &str,
+        commit_sha: &str,
+    ) -> anyhow::Result<String> {
+        run_git_result(
+            Path::new(repo_root),
+            &[
+                "fetch",
+                "--refetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                credential_redacted_push_url,
+                commit_sha,
+            ],
+        )?;
+        run_command(
+            "git",
+            [
+                "-C",
+                repo_root,
+                "rev-parse",
+                "--verify",
+                &format!("{commit_sha}^{{commit}}"),
+            ],
+            None,
+        )
+        .ok_or_else(|| anyhow::anyhow!("test start commit is unavailable"))
     }
-    fn push_frozen_commit_to_branch(
+    fn push_frozen_commit_to_delivery_target(
         &self,
         repo_root: &str,
         push_remote: &str,
+        _credential_redacted_push_url: &str,
         source_commit_sha: &str,
         branch_name: &str,
     ) -> anyhow::Result<()> {
@@ -1465,19 +1290,11 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
         self.run_boundary_hook(FakeGithubAutomationBoundary::SourcePushed);
         Ok(())
     }
-    fn push_frozen_commit_to_delivery_target(
+    fn ensure_pull_request_for_delivery_target(
         &self,
         repo_root: &str,
-        push_remote: &str,
+        _push_remote: &str,
         _credential_redacted_push_url: &str,
-        source_commit_sha: &str,
-        branch_name: &str,
-    ) -> anyhow::Result<()> {
-        self.push_frozen_commit_to_branch(repo_root, push_remote, source_commit_sha, branch_name)
-    }
-    fn ensure_pull_request(
-        &self,
-        repo_root: &str,
         base_branch: &str,
         head_branch: &str,
         title: &str,
@@ -1564,21 +1381,11 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
         self.run_boundary_hook(FakeGithubAutomationBoundary::PullRequestEnsured);
         Ok(pull_request)
     }
-    fn ensure_pull_request_for_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        base_branch: &str,
-        head_branch: &str,
-        title: &str,
-        body: &str,
-    ) -> anyhow::Result<GithubAutomationPullRequest> {
-        self.ensure_pull_request(repo_root, base_branch, head_branch, title, body)
-    }
-    fn inspect_pull_request(
+    fn inspect_pull_request_for_delivery_target(
         &self,
         _repo_root: &str,
+        _push_remote: &str,
+        _credential_redacted_push_url: &str,
         pr_number: u64,
     ) -> anyhow::Result<GithubAutomationPullRequest> {
         let ensured_base_branch = self
@@ -1774,50 +1581,6 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
             });
         Ok(pull_request)
     }
-    fn inspect_pull_request_for_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        pr_number: u64,
-    ) -> anyhow::Result<GithubAutomationPullRequest> {
-        self.inspect_pull_request(repo_root, pr_number)
-    }
-    fn push_integration_branch(
-        &self,
-        repo_root: &str,
-        branch_name: &str,
-        _expected_old_commit_sha: &str,
-    ) -> anyhow::Result<()> {
-        self.operations
-            .lock()
-            .expect("fake github operations mutex poisoned")
-            .push(format!("push-integration:{branch_name}"));
-        if let Some(error) = self
-            .integration_push_error
-            .lock()
-            .expect("fake github integration-push error mutex poisoned")
-            .clone()
-        {
-            anyhow::bail!(error);
-        }
-        let target_refspec = format!("HEAD:refs/heads/{branch_name}");
-        run_git_result(
-            Path::new(repo_root),
-            &["push", DEFAULT_PUSH_REMOTE_NAME, target_refspec.as_str()],
-        )?;
-        Ok(())
-    }
-    fn push_integration_branch_to_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        branch_name: &str,
-        expected_old_commit_sha: &str,
-    ) -> anyhow::Result<()> {
-        self.push_integration_branch(repo_root, branch_name, expected_old_commit_sha)
-    }
     fn push_frozen_integration_commit_to_delivery_target(
         &self,
         repo_root: &str,
@@ -1853,7 +1616,13 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
         )?;
         Ok(())
     }
-    fn close_pull_request(&self, _repo_root: &str, pr_number: u64) -> anyhow::Result<()> {
+    fn close_pull_request_for_delivery_target(
+        &self,
+        _repo_root: &str,
+        _push_remote: &str,
+        _credential_redacted_push_url: &str,
+        pr_number: u64,
+    ) -> anyhow::Result<()> {
         self.operations
             .lock()
             .expect("fake github operations mutex poisoned")
@@ -1868,35 +1637,6 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
         }
         self.run_boundary_hook(FakeGithubAutomationBoundary::PullRequestClosed);
         Ok(())
-    }
-    fn close_pull_request_for_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        pr_number: u64,
-    ) -> anyhow::Result<()> {
-        self.close_pull_request(repo_root, pr_number)
-    }
-    fn remote_branch_head(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        branch_name: &str,
-    ) -> anyhow::Result<Option<String>> {
-        Ok(run_command(
-            "git",
-            [
-                "-C",
-                repo_root,
-                "ls-remote",
-                "--heads",
-                push_remote,
-                &format!("refs/heads/{branch_name}"),
-            ],
-            None,
-        )
-        .and_then(|line| line.split_whitespace().next().map(str::to_string)))
     }
     fn remote_branch_head_for_delivery_target(
         &self,
@@ -1917,12 +1657,25 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
                 *remaining_reads -= 1;
             }
         }
-        self.remote_branch_head(repo_root, push_remote, branch_name)
+        Ok(run_command(
+            "git",
+            [
+                "-C",
+                repo_root,
+                "ls-remote",
+                "--heads",
+                push_remote,
+                &format!("refs/heads/{branch_name}"),
+            ],
+            None,
+        )
+        .and_then(|line| line.split_whitespace().next().map(str::to_string)))
     }
-    fn delete_branch_if_unchanged(
+    fn delete_branch_if_unchanged_for_delivery_target(
         &self,
         _repo_root: &str,
         _push_remote: &str,
+        _credential_redacted_push_url: &str,
         branch_name: &str,
         _expected_sha: &str,
     ) -> anyhow::Result<bool> {
@@ -1932,16 +1685,6 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
             .lock()
             .expect("fake github source cleanup counter mutex poisoned") += 1;
         Ok(true)
-    }
-    fn delete_branch_if_unchanged_for_delivery_target(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        _credential_redacted_push_url: &str,
-        branch_name: &str,
-        expected_sha: &str,
-    ) -> anyhow::Result<bool> {
-        self.delete_branch_if_unchanged(repo_root, push_remote, branch_name, expected_sha)
     }
 }
 
@@ -2077,28 +1820,11 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
         run_command("git", ["-C", repo_root, "rev-parse", tracking_ref], None)
             .ok_or_else(|| anyhow::anyhow!("test tracking ref is unavailable"))
     }
-    fn push_branch(
-        &self,
-        repo_root: &str,
-        branch_name: &str,
-        force_with_lease: bool,
-    ) -> anyhow::Result<()> {
-        self.operations
-            .lock()
-            .expect("git-backed github operations mutex poisoned")
-            .push(format!("push:{branch_name}:{force_with_lease}"));
-        let mut args = vec!["push"];
-        if force_with_lease {
-            args.push("--force-with-lease");
-        }
-        args.extend([DEFAULT_PUSH_REMOTE_NAME, branch_name]);
-        run_git_result(Path::new(repo_root), &args)?;
-        Ok(())
-    }
-    fn push_frozen_commit_to_branch(
+    fn push_frozen_commit_to_delivery_target(
         &self,
         repo_root: &str,
         push_remote: &str,
+        _credential_redacted_push_url: &str,
         source_commit_sha: &str,
         branch_name: &str,
     ) -> anyhow::Result<()> {
@@ -2110,19 +1836,11 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
         run_git_result(Path::new(repo_root), &["push", push_remote, &refspec])?;
         Ok(())
     }
-    fn push_frozen_commit_to_delivery_target(
+    fn ensure_pull_request_for_delivery_target(
         &self,
         repo_root: &str,
-        push_remote: &str,
+        _push_remote: &str,
         _credential_redacted_push_url: &str,
-        source_commit_sha: &str,
-        branch_name: &str,
-    ) -> anyhow::Result<()> {
-        self.push_frozen_commit_to_branch(repo_root, push_remote, source_commit_sha, branch_name)
-    }
-    fn ensure_pull_request(
-        &self,
-        repo_root: &str,
         base_branch: &str,
         head_branch: &str,
         _title: &str,
@@ -2157,21 +1875,11 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
             .insert(pr_number, pull_request.clone());
         Ok(pull_request)
     }
-    fn ensure_pull_request_for_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        base_branch: &str,
-        head_branch: &str,
-        title: &str,
-        body: &str,
-    ) -> anyhow::Result<GithubAutomationPullRequest> {
-        self.ensure_pull_request(repo_root, base_branch, head_branch, title, body)
-    }
-    fn inspect_pull_request(
+    fn inspect_pull_request_for_delivery_target(
         &self,
         _repo_root: &str,
+        _push_remote: &str,
+        _credential_redacted_push_url: &str,
         pr_number: u64,
     ) -> anyhow::Result<GithubAutomationPullRequest> {
         self.operations
@@ -2184,42 +1892,6 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
             .get(&pr_number)
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("test pull request #{pr_number} was not ensured"))
-    }
-    fn inspect_pull_request_for_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        pr_number: u64,
-    ) -> anyhow::Result<GithubAutomationPullRequest> {
-        self.inspect_pull_request(repo_root, pr_number)
-    }
-    fn push_integration_branch(
-        &self,
-        repo_root: &str,
-        branch_name: &str,
-        _expected_old_commit_sha: &str,
-    ) -> anyhow::Result<()> {
-        self.operations
-            .lock()
-            .expect("git-backed github operations mutex poisoned")
-            .push(format!("push-integration:{branch_name}"));
-        let target_refspec = format!("HEAD:refs/heads/{branch_name}");
-        run_git_result(
-            Path::new(repo_root),
-            &["push", DEFAULT_PUSH_REMOTE_NAME, target_refspec.as_str()],
-        )?;
-        Ok(())
-    }
-    fn push_integration_branch_to_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        branch_name: &str,
-        expected_old_commit_sha: &str,
-    ) -> anyhow::Result<()> {
-        self.push_integration_branch(repo_root, branch_name, expected_old_commit_sha)
     }
     fn push_frozen_integration_commit_to_delivery_target(
         &self,
@@ -2248,26 +1920,24 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
         )?;
         Ok(())
     }
-    fn close_pull_request(&self, _repo_root: &str, pr_number: u64) -> anyhow::Result<()> {
+    fn close_pull_request_for_delivery_target(
+        &self,
+        _repo_root: &str,
+        _push_remote: &str,
+        _credential_redacted_push_url: &str,
+        pr_number: u64,
+    ) -> anyhow::Result<()> {
         self.operations
             .lock()
             .expect("git-backed github operations mutex poisoned")
             .push(format!("close-pr:{pr_number}"));
         Ok(())
     }
-    fn close_pull_request_for_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        pr_number: u64,
-    ) -> anyhow::Result<()> {
-        self.close_pull_request(repo_root, pr_number)
-    }
-    fn remote_branch_head(
+    fn remote_branch_head_for_delivery_target(
         &self,
         repo_root: &str,
         push_remote: &str,
+        _credential_redacted_push_url: &str,
         branch_name: &str,
     ) -> anyhow::Result<Option<String>> {
         let output = run_command(
@@ -2284,23 +1954,20 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
         );
         Ok(output.and_then(|line| line.split_whitespace().next().map(str::to_string)))
     }
-    fn remote_branch_head_for_delivery_target(
+    fn delete_branch_if_unchanged_for_delivery_target(
         &self,
         repo_root: &str,
         push_remote: &str,
-        _credential_redacted_push_url: &str,
-        branch_name: &str,
-    ) -> anyhow::Result<Option<String>> {
-        self.remote_branch_head(repo_root, push_remote, branch_name)
-    }
-    fn delete_branch_if_unchanged(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
+        credential_redacted_push_url: &str,
         branch_name: &str,
         expected_sha: &str,
     ) -> anyhow::Result<bool> {
-        let Some(remote_head) = self.remote_branch_head(repo_root, push_remote, branch_name)?
+        let Some(remote_head) = self.remote_branch_head_for_delivery_target(
+            repo_root,
+            push_remote,
+            credential_redacted_push_url,
+            branch_name,
+        )?
         else {
             return Ok(true);
         };
@@ -2315,22 +1982,13 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
         )?;
         Ok(true)
     }
-    fn delete_branch_if_unchanged_for_delivery_target(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        _credential_redacted_push_url: &str,
-        branch_name: &str,
-        expected_sha: &str,
-    ) -> anyhow::Result<bool> {
-        self.delete_branch_if_unchanged(repo_root, push_remote, branch_name, expected_sha)
-    }
 }
 
 // 기본 서비스 fixture는 sqlite authority, fake GitHub automation, 실제 git runtime을
 // 조합한다. 이렇게 해야 application layer contract는 가짜로 통제하면서 worktree
 // 조작은 production adapter 경로와 같은 방식으로 검증된다.
 fn test_parallel_mode_service() -> ParallelModeService {
+    crate::test_utils::install_test_runtime_roots();
     ParallelModeService::new(
         Arc::new(SqlitePlanningAuthorityAdapter::new()),
         Arc::new(FakeGithubAutomationPort::ready()),
@@ -2392,25 +2050,8 @@ mod pr_validation_service;
 mod runtime_events;
 mod supervisor;
 
-// HTTPS remote parsing은 git credential fill에 넘길 host/path 정규화의 narrow contract다.
-// SSH remote는 credential fill 대상이 아니므로 push dry-run probe가 별도로 다룬다.
 #[test]
-fn parse_https_remote_extracts_host_and_path() {
-    assert_eq!(
-        parse_https_remote("https://github.com/RefinedStone/codex-exec-loop.git"),
-        Some((
-            "github.com".to_string(),
-            "RefinedStone/codex-exec-loop.git".to_string()
-        ))
-    );
-    assert_eq!(
-        parse_https_remote("git@github.com:RefinedStone/codex-exec-loop.git"),
-        None
-    );
-}
-
-#[test]
-fn inspect_akra_branch_uses_repo_configured_push_remote() {
+fn push_remote_name_comes_from_the_repository_configuration() {
     let _guard = crate::test_utils::process_environment_mutex()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2422,25 +2063,12 @@ fn inspect_akra_branch_uses_repo_configured_push_remote() {
         &["config", "akra.githubPushRemote", "upstream"],
     );
 
-    let capability = inspect_akra_branch(&test_parallel_runtime(), &repo.workspace_dir());
-
-    assert_eq!(capability.state, ParallelModeCapabilityState::Ready);
-    assert!(
-        capability
-            .detail
-            .contains("upstream/prerelease is available")
-    );
-}
-
-#[test]
-fn parallel_mode_integration_branch_parser_accepts_git_branch_names() {
     assert_eq!(
-        normalize_parallel_mode_integration_branch(Some("pre-release")),
-        Some("pre-release".to_string())
-    );
-    assert_eq!(
-        normalize_parallel_mode_integration_branch(Some("release/candidate")),
-        Some("release/candidate".to_string())
+        crate::application::service::parallel_mode::try_push_remote_name_with_runtime(
+            &test_parallel_runtime(),
+            &repo.workspace_dir()
+        ),
+        Ok("upstream".to_string())
     );
 }
 
@@ -2453,64 +2081,11 @@ fn parallel_mode_integration_branch_uses_repo_local_configuration() {
     );
 
     assert_eq!(
-        parallel_mode_integration_branch_for_repo(&test_parallel_runtime(), &repo.workspace_dir())
-            .expect("configured integration branch should be valid"),
+        try_parallel_mode_integration_branch_for_repo_with_runtime(
+            &test_parallel_runtime(),
+            &repo.workspace_dir()
+        )
+        .expect("configured integration branch should be valid"),
         "pre-release"
     );
-}
-
-#[test]
-fn parallel_mode_integration_branch_resolution_prefers_env_then_repo_config_then_default() {
-    assert_eq!(
-        resolve_parallel_mode_integration_branch(Some("release/env"), Some("pre-release")),
-        "release/env"
-    );
-    assert_eq!(
-        resolve_parallel_mode_integration_branch(None, Some("pre-release")),
-        "pre-release"
-    );
-    assert_eq!(
-        resolve_parallel_mode_integration_branch(None, None),
-        DEFAULT_PARALLEL_MODE_INTEGRATION_BRANCH
-    );
-}
-
-#[test]
-fn explicit_invalid_integration_branch_never_falls_back_to_another_target() {
-    assert!(
-        resolve_parallel_mode_integration_branch_strict(Some("bad branch"), Some("pre-release"))
-            .is_err()
-    );
-    assert!(resolve_parallel_mode_integration_branch_strict(None, Some("../oops")).is_err());
-    assert_eq!(
-        resolve_parallel_mode_integration_branch_strict(Some(""), Some("pre-release")),
-        Ok("pre-release".to_string())
-    );
-}
-
-#[test]
-fn parallel_mode_integration_branch_parser_rejects_invalid_values() {
-    for value in [
-        "",
-        "HEAD",
-        "@",
-        "../oops",
-        "bad branch",
-        "topic.lock",
-        "topic@{1}",
-        " topic",
-        "topic ",
-        "topic//child",
-        ".hidden",
-        "topic/.hidden",
-        "topic/part.lock/child",
-        "topic/control\u{1f}",
-        "topic/delete\u{7f}",
-    ] {
-        assert_eq!(
-            normalize_parallel_mode_integration_branch(Some(value)),
-            None,
-            "value `{value}` should be rejected"
-        );
-    }
 }

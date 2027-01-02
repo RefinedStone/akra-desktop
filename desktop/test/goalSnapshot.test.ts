@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { blockingGoal, canConfirmVerification, goalStatus, toolReceiptLabel } from "../src/renderer/session/goalControl";
+import { blockingGoal, budgetLabel, canConfirmVerification, criterionLabel, goalStatus, toolReceiptLabel } from "../src/renderer/session/goalControl";
 import { displayGoals, parseGoalSnapshot } from "../src/renderer/session/goalSnapshot";
 
 const contract = JSON.parse(readFileSync(new URL("../../tests/fixtures/goal_contract_v1.json", import.meta.url), "utf8"));
@@ -26,6 +26,21 @@ it("uses the Rust list golden without flattening project state or replay into ap
   expect(parseGoalSnapshot({ goals: [], replayed: false }).replayed).toBe(false);
 });
 
+it("shows the approved budget only when the host sends both limits", () => {
+  const until = Date.UTC(2026, 11, 26);
+  expect(budgetLabel(view({}))).toBeNull();
+  expect(budgetLabel(view({ remaining: { ...sample.remaining, requests: 4 } }))).toBeNull();
+  expect(budgetLabel(view({ remaining: { ...sample.remaining, requests: 0, until } })))
+    .toBe(`승인한 예산 · 새 요청 0회 남음 · ${new Date(until).toLocaleString("ko-KR")}까지`);
+  expect(() => view({ remaining: { ...sample.remaining, requests: -1, until } })).toThrow();
+});
+
+it("names the allowed paths and leaves every other criterion as written", () => {
+  expect(criterionLabel("changes-only:src/a, docs")).toBe("이 경로만 변경 · src/a, docs");
+  expect(criterionLabel("changes-only:")).toBe("changes-only:");
+  expect(criterionLabel("화면을 직접 확인한다")).toBe("화면을 직접 확인한다");
+});
+
 it("accepts legacy drafts, zero host revisions and absent controls, not journal-only fields", () => {
   const draft = view({
     capacity: { token: "synthetic", revision: 0, reason: "stale", used: null, own: true },
@@ -48,8 +63,8 @@ it("keeps merge history separate from review evidence and preserves user-only co
     receipt: { mergeCommit: "b".repeat(40), mergedAt: 5, mergedBy: "person", observedAt: 6, reviewer: null },
   };
   const verify = (source: string) => view({
-    phase: "verify", pullHistory: [pull],
-    verification: { taskId: "T1", attempt: 1, status: "unavailable", criteria: [{ index: 0, source, status: "unavailable" }] },
+    phase: "verify", sequence: 1, planVersion: 2, pullHistory: [pull],
+    verification: { taskId: "T1", planVersion: 2, attempt: 1, status: "unavailable", criteria: [{ index: 0, source, status: "unavailable" }] },
   });
   expect(verify("githubCheck").pullHistory).toEqual([pull]);
   expect(canConfirmVerification(verify("githubCheck"))).toBe(false);
@@ -103,4 +118,14 @@ it("rejects malformed or unfamiliar state as one bad snapshot without copying pr
       { pullHistory: [{ link: null }] }, { available: null }, { toolReceipt: { state: "new" } },
     ].map(patch => ({ goals: [{ ...sample, ...patch }] })),
   ]) expect(() => parseGoalSnapshot(input)).toThrow(/^목표 상태를 읽을 수 없습니다\.$/);
+});
+
+it("decodes the Rust user-confirmation projection without exposing the journal evidence", () => {
+  const contract = JSON.parse(readFileSync(new URL("../../tests/fixtures/goal_unavailable_confirmation_v1.json", import.meta.url), "utf8"));
+  const shown = view({ ...contract, verifiedSteps: [{ secret: "not exposed" }] });
+  expect(shown.userConfirmedFiles).toEqual(contract.userConfirmedFiles);
+  expect(shown).not.toHaveProperty("verifiedSteps");
+  expect(view({}).userConfirmedFiles).toBeUndefined();
+  for (const bad of [{ taskId: "", confirmedAt: 41, criteria: [] }, { taskId: "T1", confirmedAt: "41", criteria: [] },
+    { taskId: "T1", confirmedAt: 41, criteria: [5] }]) expect(() => view({ userConfirmedFiles: [bad] })).toThrow();
 });

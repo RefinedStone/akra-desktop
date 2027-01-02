@@ -4,13 +4,12 @@ use super::forms::{
 };
 use super::helpers::{
     AdminMutationFailure, encode_uri_component, ensure_csrf_cookie, internal_server_error,
-    is_htmx_request, notice_location, render_fragment, render_html, verify_draft_name_path,
-    verify_form_csrf,
+    notice_location, render_html, verify_draft_name_path, verify_form_csrf,
 };
 use super::views::{
     AkraDashboardTemplate, AkraMetricsTemplate, AppServerPromptLogView, AppServerPromptsTemplate,
-    ControlsTemplate, DashboardTemplate, DirectionsTemplate, DraftStatusTemplate,
-    EditorActionPaths, EditorTemplate, ReviewsTemplate, TasksTemplate,
+    ControlsTemplate, DashboardTemplate, DirectionsTemplate, EditorActionPaths, EditorTemplate,
+    ReviewsTemplate, TasksTemplate,
 };
 use super::{AdminAppState, reset_request};
 use crate::adapter::inbound::admin_api::admin_debug_dashboard::build_admin_dashboard_view;
@@ -23,14 +22,14 @@ use crate::application::port::inbound::planning_admin_port::{
 };
 use anyhow::anyhow;
 use axum::extract::{Form, Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
 use std::collections::HashMap;
 
 /*
  * pages.rs는 planning admin inbound adapter의 browser/form half다.
- * Askama template render, classic form POST, redirect, HTMX fragment response처럼 browser transport에만 필요한
+ * Askama template render, classic form POST, redirect처럼 browser transport에만 필요한
  * 결정을 여기서 처리한다. api.rs는 typed JSON body를 바로 받을 수 있지만, 이 파일은 csrf_token form field,
  * notice query string, dynamic editor field name 같은 browser-specific detail을 정리한 뒤에만
  * PlanningAdminFacadeService로 넘긴다.
@@ -773,6 +772,12 @@ pub(super) async fn editor_page(
     )
 }
 
+// 저장하지 못한 초안은 글로만 답한다. 편집 화면을 다시 그리면 사용자가 낸 글 대신 저장된 옛 글이 보인다.
+fn draft_failure_text(error: anyhow::Error) -> Response {
+    let failure = AdminMutationFailure::from_error(error);
+    (failure.status, failure.message).into_response()
+}
+
 pub(super) async fn create_draft_page(
     State(state): State<AdminAppState>,
     jar: CookieJar,
@@ -785,16 +790,18 @@ pub(super) async fn create_draft_page(
      */
     verify_form_csrf(&jar, &form.csrf_token)?;
     let surface = PlanningAdminSurface::from_token(form.surface.as_deref());
-    let session = state
+    let session = match state
         .facade
         .create_draft_session(form.kind, form.direction_id.as_deref())
-        .map_err(internal_server_error)?;
+    {
+        Ok(session) => session,
+        Err(error) => return Ok(draft_failure_text(error)),
+    };
     Ok(Redirect::to(&draft_editor_location(
         surface,
         &session.draft_name,
         session.kind,
         session.direction_id.as_deref(),
-        None,
     ))
     .into_response())
 }
@@ -802,30 +809,24 @@ pub(super) async fn create_draft_page(
 pub(super) async fn save_draft_page(
     State(state): State<AdminAppState>,
     jar: CookieJar,
-    headers: HeaderMap,
     Path(draft_name): Path<String>,
     Form(form): Form<DraftMutationForm>,
 ) -> std::result::Result<Response, StatusCode> {
     /*
-     * save는 full page POST와 HTMX partial update를 같은 mutation으로 처리한다.
-     * facade call은 submitted editor field를 저장하고 refreshed session을 돌려준다.
-     * transport 차이는 response shape뿐이다. HTMX는 draft status fragment만 다시 그리고, 일반 form submit은 같은 session으로
-     * editor page 전체를 다시 렌더링한다.
+     * facade call은 submitted editor field를 저장하고 refreshed session을 돌려준다. 그 session으로 editor page 전체를
+     * 다시 렌더링한다.
      */
     verify_form_csrf(&jar, &form.csrf_token)?;
     verify_draft_name_path(&draft_name)?;
     let csrf_token = form.csrf_token.clone();
     let surface = PlanningAdminSurface::from_token(form.surface.as_deref());
-    let session = state
+    let session = match state
         .facade
         .save_draft_session(page_mutation_request(draft_name, form))
-        .map_err(internal_server_error)?;
-    if is_htmx_request(&headers) {
-        return render_fragment(DraftStatusTemplate {
-            notice: Some("draft saved".to_string()),
-            session,
-        });
-    }
+    {
+        Ok(session) => session,
+        Err(error) => return Ok(draft_failure_text(error)),
+    };
     render_editor_page(
         jar,
         state.facade.workspace_dir(),
@@ -839,29 +840,24 @@ pub(super) async fn save_draft_page(
 pub(super) async fn validate_draft_page(
     State(state): State<AdminAppState>,
     jar: CookieJar,
-    headers: HeaderMap,
     Path(draft_name): Path<String>,
     Form(form): Form<DraftMutationForm>,
 ) -> std::result::Result<Response, StatusCode> {
     /*
      * browser validation은 JSON path와 같이 posted draft payload를 먼저 저장한다.
      * validation report가 disk에 남아 있던 이전 file content가 아니라 operator가 방금 제출한 form field를 설명해야 하기 때문이다.
-     * HTMX와 full page response가 같은 session을 받으므로 inline status와 editor shell의 validation copy도 같은 source를 쓴다.
      */
     verify_form_csrf(&jar, &form.csrf_token)?;
     verify_draft_name_path(&draft_name)?;
     let csrf_token = form.csrf_token.clone();
     let surface = PlanningAdminSurface::from_token(form.surface.as_deref());
-    let session = state
+    let session = match state
         .facade
         .save_draft_session(page_mutation_request(draft_name, form))
-        .map_err(internal_server_error)?;
-    if is_htmx_request(&headers) {
-        return render_fragment(DraftStatusTemplate {
-            notice: Some("draft validated".to_string()),
-            session,
-        });
-    }
+    {
+        Ok(session) => session,
+        Err(error) => return Ok(draft_failure_text(error)),
+    };
     render_editor_page(
         jar,
         state.facade.workspace_dir(),
@@ -939,11 +935,12 @@ pub(super) async fn reset_page(
     // reset은 api.rs와 같은 text-to-target parser를 써서 HTML control과 JSON control의 accepted label이 갈라지지 않게 한다.
     verify_form_csrf(&jar, &form.csrf_token)?;
     let request = reset_request(&form.target, form.confirm)?;
-    state
-        .facade
-        .reset_workspace(request)
-        .map_err(internal_server_error)?;
-    Ok(Redirect::to("/admin/controls?notice=planning%20workspace%20reset").into_response())
+    let outcome = state.facade.reset_workspace(request);
+    Ok(controls_mutation_response(
+        &state,
+        jar,
+        outcome.map(|_| "planning workspace reset".to_string()),
+    ))
 }
 
 fn page_mutation_request(
@@ -1006,11 +1003,10 @@ fn draft_editor_location(
     draft_name: &str,
     kind: PlanningAdminDraftKind,
     direction_id: Option<&str>,
-    notice: Option<&str>,
 ) -> String {
     /*
      * draft editor redirect target은 한곳에서 만든다.
-     * draft identity, kind, optional direction scope, transient notice encoding이 create/save/validate/promote flow마다
+     * draft identity, kind, optional direction scope encoding이 create/save/validate/promote flow마다
      * 조금씩 달라지면 같은 draft session을 다른 URL로 가리키는 문제가 생긴다.
      */
     let mut location = format!(
@@ -1025,10 +1021,6 @@ fn draft_editor_location(
     if let Some(surface_token) = surface.token() {
         location.push_str("&surface=");
         location.push_str(surface_token);
-    }
-    if let Some(notice) = notice {
-        location.push_str("&notice=");
-        location.push_str(&encode_uri_component(notice));
     }
     location
 }

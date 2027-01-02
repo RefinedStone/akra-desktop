@@ -1,4 +1,4 @@
-import type { ConfirmationControl, ConfirmationDisplay, ConfirmationEvent } from "../shared/issueConfirmationProcess";
+import type { ConfirmationControl, SentConfirmation, ConfirmationEvent } from "../shared/issueConfirmationProcess";
 import { IssueConfirmationConnection, isRecord } from "./connection";
 import { IssueConfirmationTransport } from "./transport";
 import { IssueConfirmationQueue, IssueConfirmationService } from "./service";
@@ -81,7 +81,7 @@ export class IssueConfirmationWorker {
     }
   }
 
-  private reply(kind: ReplyKind, event: { type: "prompt"; display: ConfirmationDisplay } | { type: "will-submit" }, signal: AbortSignal): Promise<boolean> {
+  private reply(kind: ReplyKind, event: { type: "prompt"; display: SentConfirmation } | { type: "will-submit" }, signal: AbortSignal): Promise<boolean> {
     if (this.cancelled || this.disposed || signal.aborted || this.pending) return Promise.resolve(false);
     return new Promise((resolve) => {
       const complete = (answer: boolean) => {

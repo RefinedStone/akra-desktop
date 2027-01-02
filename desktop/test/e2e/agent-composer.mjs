@@ -77,7 +77,7 @@ try {
   const tree = String((await tool("ui_snapshot", { surface: "composer" })).result);
   check("the snapshot shows the message field and the send button as commit", tree.includes("surface composer")
     && tree.includes("field message [textarea]") && tree.includes("action send [commit]"), tree);
-  const deniedSettings = await page.locator("[data-agent-deny] .next-turn-settings").count();
+  const deniedSettings = await page.locator("[data-agent-deny] .next-turn-chips").count();
   check("the next-turn settings sit under data-agent-deny and stay out of the snapshot", deniedSettings === 1
     && !/approval|sandbox|next-turn/i.test(tree), JSON.stringify({ deniedSettings, tree }));
   check("attachments, the viewing chip, reservation, and interrupt are not exposed",

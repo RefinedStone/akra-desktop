@@ -540,6 +540,7 @@ pub(super) fn apply_environment_file(
      * `export`, KEY=VALUE, and simple surrounding quotes. Unrelated keys are ignored, while unknown
      * `AKRA_TELEGRAM_*` keys fail closed so allowlist or token typos cannot look configured.
      */
+    let body = body.strip_prefix('\u{feff}').unwrap_or(body);
     for (line_number, raw_line) in body.lines().enumerate() {
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with('#') {

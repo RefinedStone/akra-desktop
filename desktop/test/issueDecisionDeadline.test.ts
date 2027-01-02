@@ -36,6 +36,8 @@ describe("decision deadline display", () => {
   it("shows the server's recommended option for Default without selecting or answering it", () => {
     const pending = { ...request(), on_timeout: "default" as const };
     expect(issueDecisionDeadline(pending, due - 60_000)?.afterDeadline).toContain("‘현재 계획으로 시작’ 선택을 적용합니다");
+    const coded = { ...pending, options: [{ ...pending.options[0]!, label: "Start", label_code: "start" as const }] };
+    expect(issueDecisionDeadline(coded, due - 60_000)?.afterDeadline).toContain("‘시작’ 선택을 적용합니다");
     expect(pending.state).toBe("open");
     expect(issueDecisionDeadline({ ...pending, recommended: null }, due)?.afterDeadline).not.toContain("선택을 적용합니다");
   });

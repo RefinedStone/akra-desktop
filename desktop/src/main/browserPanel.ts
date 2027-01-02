@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { type BrowserWindow, session, type Session, type WebContents, WebContentsView } from "electron";
 
-import { type BrowserBounds, type BrowserState, IPC_CHANNELS } from "../shared/bridge";
+import { type BrowserBounds, type BrowserFailure, type BrowserState, IPC_CHANNELS } from "../shared/bridge";
 import { normalizeUrl, profilePartition } from "./browserSettings";
 
 interface OwnerView {
@@ -15,6 +15,7 @@ interface OwnerView {
   visible: boolean;
   pageLastFocused: boolean;
   generation: number;
+  error: BrowserFailure | null;
 }
 
 export interface BrowserAgentView {
@@ -143,6 +144,16 @@ export class BrowserPanelService {
     if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
   }
 
+  /** 프로필의 페이지를 모든 창에서 닫는다. 살아 있는 페이지는 지운 쿠키를 다시 쓴다. */
+  async closeProfile(profileId: string): Promise<void> {
+    await Promise.all([...this.views].map(async ([ownerId, { view, profileId: used }]) => {
+      if (used !== profileId || view.webContents.isDestroyed()) return;
+      const gone = new Promise<void>((done) => view.webContents.once("destroyed", () => done()));
+      this.close(ownerId);
+      await gone;
+    }));
+  }
+
   private create(ownerId: number, window: BrowserWindow, profileId: string): OwnerView {
     const partition = profilePartition(profileId);
     hardenSession(session.fromPartition(partition));
@@ -152,7 +163,7 @@ export class BrowserPanelService {
         preload: join(__dirname, "../preload/browserPageZoom.js"),
       },
     });
-    const entry: OwnerView = { view, profileId, window, visible: false, pageLastFocused: false, generation: ++this.generation };
+    const entry: OwnerView = { view, profileId, window, visible: false, pageLastFocused: false, generation: ++this.generation, error: null };
     this.views.set(ownerId, entry);
     window.contentView.addChildView(view);
 
@@ -183,19 +194,23 @@ export class BrowserPanelService {
     contents.on("will-navigate", (event, url) => {
       if (!isWebUrl(url)) event.preventDefault();
     });
-    // 새 창은 열지 않고 같은 보기에서 연다.
+    // 새 창은 열지 않고 같은 보기에서 연다. 빈 팝업은 보일 것이 없으므로 지금 페이지를 지우지 않는다.
     contents.setWindowOpenHandler(({ url }) => {
-      if (isWebUrl(url)) void contents.loadURL(url).catch(() => undefined);
+      if (url !== "about:blank" && isWebUrl(url)) void contents.loadURL(url).catch(() => undefined);
       return { action: "deny" };
     });
+    // 실패는 상태이다. 패널을 닫았다 열어도 남고, 다시 읽기 시작하면 없어진다.
+    const failed = (error: BrowserFailure) => { entry.error = error; report(); };
+    contents.on("did-start-loading", () => { entry.error = null; });
     for (const event of ["did-start-loading", "did-stop-loading", "did-navigate", "did-navigate-in-page", "page-title-updated"] as const) {
       contents.on(event as "did-start-loading", report);
     }
     contents.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
       // -3 은 사용자가 다른 주소로 옮겨 가서 취소된 경우이다.
-      if (isMainFrame && code !== -3 && !window.isDestroyed()) {
-        window.webContents.send(IPC_CHANNELS.browserState, { ...this.state(entry), error: `${description} (${url})` });
-      }
+      if (isMainFrame && code !== -3) failed({ code: description, url });
+    });
+    contents.on("render-process-gone", (_event, { reason }) => {
+      if (reason !== "clean-exit") failed({ code: reason, url: contents.getURL() });
     });
     this.onCreate(contents, window);
     return entry;
@@ -210,7 +225,7 @@ export class BrowserPanelService {
       loading: contents.isLoading(),
       canGoBack: contents.navigationHistory.canGoBack(),
       canGoForward: contents.navigationHistory.canGoForward(),
-      error: null,
+      error: entry.error,
     };
   }
 }

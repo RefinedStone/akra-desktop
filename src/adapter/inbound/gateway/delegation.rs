@@ -1,6 +1,6 @@
 //! The local Desktop reverse RPC. Request bodies and responses bypass session recording.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,20 +10,20 @@ use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::application::port::inbound::delegation_host_port::DelegationHostPort;
 use crate::application::port::outbound::agent_backend_port::{
     AgentBackendPort, BackendCapabilities, BackendHealth, Dispatch, Observation,
-    TextDispatchProfile,
 };
 #[cfg(test)]
 use crate::application::port::outbound::chat_page_driver_port::ApprovalDecision;
 use crate::application::port::outbound::chat_page_driver_port::{
-    ApprovalOutcome, ChatPageApproval,
+    ApprovalOutcome, ChatPageApproval, ChatPageStopReceipt, ChatPageStopScope, ChatPageStopState,
+    is_stop_scope_id,
 };
-use crate::application::port::outbound::delegation_store_port::{DelegationStorePort, Job};
+use crate::application::port::outbound::delegation_store_port::DelegationStorePort;
 use crate::domain::delegation::policy::{CHAT, CODEX, DOT_ROOM};
 use crate::domain::delegation::{ChatBackendStatus, Circuit};
 
@@ -37,61 +37,76 @@ struct RegisteredDriver {
     protocol_version: u64,
     account_bound_submit: bool,
     native_web_approval: bool,
+    bound_stop_host_id: Option<String>,
 }
 const ID_PREFIX: &str = "akra-delegation-driver:";
 const RPC_TIMEOUT: Duration = Duration::from_secs(4);
 // The core waits up to its 60 s decision window for Stop to go, then 5 s for the card to close.
 const APPROVAL_RPC_TIMEOUT: Duration = Duration::from_secs(70);
+// The Web Host refuses the click after this time, and the reply must still arrive.
+const STOP_TTL: Duration = Duration::from_secs(15);
+const STOP_RPC_TIMEOUT: Duration = Duration::from_secs(20);
 type PendingReplies = HashMap<u64, (u64, oneshot::Sender<Value>)>;
 pub(super) type DelegationStore = Arc<dyn DelegationStorePort>;
 
-/// Compose this tick with the application coordinator without importing its implementation.
-pub(crate) struct DelegationTick<'a> {
-    pub store: &'a DelegationStore,
-    pub job: Job,
-    pub chat: &'a dyn AgentBackendPort,
-    pub codex: &'a dyn AgentBackendPort,
-    pub dot: Option<&'a dyn AgentBackendPort>,
-    pub workspace: &'a str,
-    pub issue_review_profile: TextDispatchProfile,
-    pub account: BoxFuture<'a, Option<(String, [u8; 32])>>,
-}
+type ReadAccount = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
-type RunDelegationTick =
-    dyn for<'a> Fn(DelegationTick<'a>) -> BoxFuture<'a, Result<()>> + Send + Sync;
-
-struct DelegationWorker {
-    handle: tokio::task::AbortHandle,
-    store: DelegationStore,
-}
-
-pub(crate) struct Delegations {
-    // A stop claims its persisted flag before waiting for transport acknowledgement.
-    // Keep that interval observable without serializing independent workers.
-    advancing: tokio::sync::RwLock<()>,
-    sequence: AtomicU64,
-    driver: Mutex<Option<RegisteredDriver>>,
-    pending: Mutex<PendingReplies>,
-    workers: Mutex<BTreeMap<PathBuf, DelegationWorker>>,
-    run_tick: Arc<RunDelegationTick>,
-    codex: Arc<dyn AgentBackendPort>,
-    dot: Option<Arc<dyn AgentBackendPort>>,
-    read_account: Arc<dyn Fn() -> Option<String> + Send + Sync>,
-    issue_review_profile: TextDispatchProfile,
+/// What the Gateway needs for the delegation requests: the Desktop connection, and the host that moves the jobs.
+#[derive(Clone)]
+pub(crate) struct DelegationRoute {
+    pub(crate) desktop: Arc<Delegations>,
+    pub(crate) host: Arc<dyn DelegationHostPort>,
 }
 
 #[cfg(test)]
-impl Default for Delegations {
+impl Default for DelegationRoute {
     fn default() -> Self {
         crate::composition::production::build_delegations(None)
     }
 }
 
-impl Drop for Delegations {
-    fn drop(&mut self) {
-        for worker in self.workers.get_mut().unwrap().values() {
-            worker.handle.abort();
-        }
+impl DelegationRoute {
+    // Don't track a submission that failed before creating a ledger.
+    // The blocking lease spans the durable commit *and* registration, even if the
+    // relay disconnects while validation or the transaction is in flight.
+    pub(super) async fn submit<T: Send + 'static>(
+        &self,
+        runtime: PathBuf,
+        workspace: String,
+        operation: impl FnOnce(&DelegationStore) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let store = crate::composition::production::delegation_store(runtime.clone(), false)
+            .expect("store creation enabled");
+        let host = self.host.clone();
+        db(store, move |store| {
+            let value = operation(&store)?;
+            host.clone().track(runtime.clone(), store, workspace);
+            host.wake(&runtime);
+            Ok(value)
+        })
+        .await
+    }
+
+    /// True while a job, a stop or a reverse RPC is open. Call it on a blocking thread.
+    pub(super) fn has_pending_work(&self) -> bool {
+        self.host.has_pending_work() || !self.desktop.pending.lock().unwrap().is_empty()
+    }
+}
+
+/// The local Desktop connection as a chat backend. It answers requests and never moves a job.
+pub(crate) struct Delegations {
+    sequence: AtomicU64,
+    driver: Mutex<Option<RegisteredDriver>>,
+    pending: Mutex<PendingReplies>,
+    pub(crate) codex: Arc<dyn AgentBackendPort>,
+    pub(crate) dot: Option<Arc<dyn AgentBackendPort>>,
+    pub(crate) read_account: ReadAccount,
+}
+
+#[cfg(test)]
+impl Default for Delegations {
+    fn default() -> Self {
+        crate::composition::production::build_delegation_desktop(None)
     }
 }
 
@@ -108,23 +123,17 @@ pub(super) fn dot_row(
 
 impl Delegations {
     pub(crate) fn new(
-        run_tick: Arc<RunDelegationTick>,
         codex: Arc<dyn AgentBackendPort>,
         dot: Option<Arc<dyn AgentBackendPort>>,
-        read_account: Arc<dyn Fn() -> Option<String> + Send + Sync>,
-        issue_review_profile: TextDispatchProfile,
+        read_account: ReadAccount,
     ) -> Self {
         Self {
-            advancing: tokio::sync::RwLock::default(),
             sequence: AtomicU64::default(),
             driver: Mutex::default(),
             pending: Mutex::default(),
-            workers: Mutex::default(),
-            run_tick,
             codex,
             dot,
             read_account,
-            issue_review_profile,
         }
     }
 
@@ -146,81 +155,6 @@ impl Delegations {
             id: self.next_id(),
             outbox,
         }
-    }
-
-    // Called on a blocking thread with the listener paused. A poller can live forever after
-    // its last job: consult durable work, including pending stops, not the poller's lifetime.
-    pub(super) fn can_stop_gateway(&self) -> bool {
-        let Ok(_idle) = self.advancing.try_write() else {
-            return false;
-        };
-        if !self.pending.lock().unwrap().is_empty() {
-            return false;
-        }
-        let stores: Vec<_> = self
-            .workers
-            .lock()
-            .unwrap()
-            .values()
-            .map(|worker| worker.store.clone())
-            .collect();
-        stores
-            .iter()
-            .all(|store| store.active().is_ok_and(|jobs| jobs.is_empty()))
-    }
-
-    // Don't register a worker for a submission that failed before creating a ledger.
-    // The blocking lease spans the durable commit *and* registration, even if the
-    // relay disconnects while validation or the transaction is in flight.
-    pub(super) async fn submit<T: Send + 'static>(
-        self: &Arc<Self>,
-        runtime: PathBuf,
-        workspace: String,
-        operation: impl FnOnce(&DelegationStore) -> Result<T> + Send + 'static,
-    ) -> Result<T> {
-        let store = crate::composition::production::delegation_store(runtime.clone(), false)
-            .expect("store creation enabled");
-        let service = self.clone();
-        db(store, move |store| {
-            let value = operation(&store)?;
-            service.track(runtime, store, workspace);
-            Ok(value)
-        })
-        .await
-    }
-
-    pub(super) fn track(
-        self: &Arc<Self>,
-        runtime: PathBuf,
-        store: DelegationStore,
-        workspace: String,
-    ) {
-        self.workers
-            .lock()
-            .unwrap()
-            .entry(runtime)
-            .or_insert_with(|| {
-                let service = Arc::downgrade(self);
-                let tracked = store.clone();
-                let handle = tokio::spawn(async move {
-                    let mut tick = tokio::time::interval(Duration::from_secs(2));
-                    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    loop {
-                        tick.tick().await;
-                        let Some(service) = service.upgrade() else {
-                            break;
-                        };
-                        if let Err(error) = service.reconcile_workspace(&store, &workspace).await {
-                            tracing::warn!(error = %error, "delegation ledger reconciliation failed");
-                        }
-                    }
-                })
-                .abort_handle();
-                DelegationWorker {
-                    handle,
-                    store: tracked,
-                }
-            });
     }
 
     pub(super) async fn account_id(&self) -> Option<String> {
@@ -305,6 +239,32 @@ impl Delegations {
             .as_ref()
             .filter(|driver| driver.account_bound_submit && !driver.outbox.is_closed())
             .map(|driver| driver.web_host_id.clone())
+    }
+
+    pub(super) fn stop_host_id(&self) -> Option<String> {
+        self.driver
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|driver| driver.account_bound_submit && !driver.outbox.is_closed())
+            .and_then(|driver| driver.bound_stop_host_id.clone())
+    }
+
+    /// Asks the Web Host that sent the turn. No failure leads to the unbound `stop`.
+    pub(super) async fn stop_page_turn(
+        &self,
+        scope: &ChatPageStopScope,
+        account_id: &str,
+    ) -> Result<ChatPageStopState> {
+        let expires_at = chrono::Utc::now() + STOP_TTL;
+        let params = json!({
+            "jobId": scope.turn_id(), "scope": scope, "expectedAccountId": account_id,
+            "expiresAtMs": expires_at.timestamp_millis(),
+        });
+        let receipt: ChatPageStopReceipt = self
+            .call_within(STOP_RPC_TIMEOUT, "stopBound", params, None)
+            .await?;
+        Ok(receipt.state)
     }
 
     /// Clicks Allow once or Deny of the card the attempt showed, bound to the current account.
@@ -396,6 +356,14 @@ impl Delegations {
                     || driver.native_web_approval,
                 "web host cannot request native approval"
             );
+            anyhow::ensure!(
+                name != "stopBound"
+                    || driver
+                        .bound_stop_host_id
+                        .as_deref()
+                        .is_some_and(|id| params["scope"]["webHostId"] == id),
+                "the web host that sent this turn is not registered"
+            );
             self.pending
                 .lock()
                 .unwrap()
@@ -422,39 +390,6 @@ impl Delegations {
             .get("result")
             .context("Desktop driver result missing")?;
         serde_json::from_value(result.clone()).context("Invalid Desktop driver result")
-    }
-
-    #[cfg(test)]
-    async fn reconcile(&self, store: &DelegationStore) -> Result<()> {
-        self.reconcile_workspace(store, "/fixture").await
-    }
-
-    async fn reconcile_workspace(&self, store: &DelegationStore, workspace: &str) -> Result<()> {
-        let active = db(store.clone(), |store| store.active()).await?;
-        if active.is_empty() {
-            return Ok(());
-        }
-        for job in active {
-            let _advancing = self.advancing.read().await;
-            let tick = DelegationTick {
-                store,
-                job,
-                chat: self,
-                codex: self.codex.as_ref(),
-                dot: self.dot.as_deref(),
-                workspace,
-                issue_review_profile: self.issue_review_profile,
-                account: Box::pin(async {
-                    let id = self.account_id().await?;
-                    let digest = account_fingerprint(&id);
-                    Some((id, digest))
-                }),
-            };
-            if let Err(error) = (self.run_tick)(tick).await {
-                tracing::warn!(error = %error, "delegation job reconciliation failed");
-            }
-        }
-        Ok(())
     }
 }
 
@@ -521,10 +456,6 @@ impl AgentBackendPort for Delegations {
     }
 }
 
-pub(super) fn account_fingerprint(account: &str) -> [u8; 32] {
-    Sha256::digest(account.as_bytes()).into()
-}
-
 pub(super) async fn db<T: Send + 'static>(
     store: DelegationStore,
     operation: impl FnOnce(DelegationStore) -> Result<T> + Send + 'static,
@@ -560,6 +491,8 @@ struct DriverRegistration {
     account_bound_submit: bool,
     #[serde(default)]
     native_web_approval: bool,
+    #[serde(default)]
+    bound_stop_host_id: Option<String>,
 }
 
 impl DriverConnection {
@@ -583,6 +516,10 @@ impl DriverConnection {
                 .filter(|registration| {
                     registration.protocol_version == CONTROL_DRIVER_VERSION
                         && registration.role == "webHost"
+                        && registration
+                            .bound_stop_host_id
+                            .as_deref()
+                            .is_none_or(is_stop_scope_id)
                 })
                 .ok_or("unsupported Web Host registration role or protocol version"),
         )
@@ -616,6 +553,7 @@ impl DriverConnection {
             protocol_version,
             account_bound_submit,
             native_web_approval,
+            bound_stop_host_id,
             ..
         } = registration;
         let mut driver = self.service.driver.lock().unwrap();
@@ -632,6 +570,7 @@ impl DriverConnection {
                     && driver.protocol_version == protocol_version
                     && driver.account_bound_submit == account_bound_submit
                     && driver.native_web_approval == native_web_approval
+                    && driver.bound_stop_host_id == bound_stop_host_id
             })
             .map_or_else(
                 || format!("web-host-{:032x}", rand::random::<u128>()),
@@ -644,6 +583,7 @@ impl DriverConnection {
             protocol_version,
             account_bound_submit,
             native_web_approval,
+            bound_stop_host_id,
         });
         Ok(if protocol_version == 0 {
             json!({})
@@ -731,7 +671,7 @@ pub(super) fn response(text: &str) -> Option<(u64, Value)> {
 }
 
 pub(super) fn private_kernel_payload(method: &str, text: &str) -> bool {
-    if method == crate::adapter::inbound::kernel_protocol::METHOD_FLEET_ATTENTION {
+    if method == crate::kernel_protocol::METHOD_FLEET_ATTENTION {
         return true;
     }
     matches!(method, "akra/kernel/command" | "akra/kernel/query")
@@ -751,6 +691,7 @@ pub(super) fn private_kernel_payload(method: &str, text: &str) -> bool {
                         | "delegation"
                         | "delegation_result"
                         | "delegation_backends"
+                        | "dot_backend"
                         | "delegation_my_turn"
                         | "pr_review_result"
                 )
@@ -761,6 +702,8 @@ pub(super) fn private_kernel_payload(method: &str, text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::service::delegation_host::DelegationHost;
+    use crate::domain::delegation::account_fingerprint;
 
     #[cfg(unix)]
     use crate::domain::delegation::{Attempt, ISSUE_DRAFT_REVIEW_FEATURE, Phase};
@@ -784,8 +727,10 @@ mod tests {
         };
         let instruction = r#"{"title":"Trusted title","body":"Run with [masked-1]."}"#;
         let fixture = CodexThreadFixture::new("completed");
-        let mut service = Delegations::default();
-        service.codex = Arc::new(fixture.driver());
+        let service = Service::new(Delegations {
+            codex: Arc::new(fixture.driver()),
+            ..Delegations::default()
+        });
         let job = store
             .submit_with_route(
                 "d2-review",
@@ -849,8 +794,10 @@ mod tests {
                 .unwrap()
         );
         drop(service);
-        let mut restarted = Delegations::default();
-        restarted.codex = Arc::new(fixture.driver());
+        let restarted = Service::new(Delegations {
+            codex: Arc::new(fixture.driver()),
+            ..Delegations::default()
+        });
         restarted.reconcile(&store).await.unwrap();
         let updated = store.find(&claimed.id).unwrap().unwrap();
         assert_eq!(updated.attempts[0].reason, Some(EndReason::Interrupted));
@@ -864,6 +811,39 @@ mod tests {
         );
     }
     use crate::composition::production::delegation_store;
+
+    /// The Desktop connection with the host that moves the jobs through it.
+    struct Service {
+        route: DelegationRoute,
+        host: Arc<DelegationHost>,
+    }
+
+    impl std::ops::Deref for Service {
+        type Target = Arc<Delegations>;
+        fn deref(&self) -> &Self::Target {
+            &self.route.desktop
+        }
+    }
+
+    impl Service {
+        fn new(desktop: Delegations) -> Self {
+            let desktop = Arc::new(desktop);
+            let host = crate::composition::production::build_delegation_host(&desktop);
+            let route = DelegationRoute {
+                desktop,
+                host: host.clone(),
+            };
+            Self { route, host }
+        }
+
+        async fn reconcile(&self, store: &DelegationStore) -> Result<()> {
+            self.host.step(store, "/fixture").await.map(|_| ())
+        }
+
+        fn has_pending_work(&self) -> bool {
+            self.route.has_pending_work()
+        }
+    }
 
     struct TestDirectory(PathBuf);
 
@@ -899,8 +879,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_bound_stop_goes_only_to_the_web_host_profile_that_sent_the_turn() {
+        let service = Service::new(Delegations::default());
+        let (outbox, mut messages) = mpsc::channel(4);
+        let driver = service.connection(outbox);
+        let register = |host: &str| {
+            let text = json!({"jsonrpc": "2.0", "params": {
+                "role": "webHost", "protocolVersion": 1, "accountBoundSubmit": true,
+                "nativeWebApproval": true, "boundStopHostId": host,
+            }})
+            .to_string();
+            let reply = driver.control_request(json!(1), &format!("{PREFIX}register"), &text);
+            serde_json::from_str::<Value>(&reply).unwrap()
+        };
+        assert_eq!(register("not plain")["error"]["code"], -32602);
+        assert!(register("profile-1").get("result").is_some());
+        assert_eq!(service.stop_host_id().as_deref(), Some("profile-1"));
+        let registration = service.web_host_id();
+        let scope = ChatPageStopScope::new("profile-1", "fingerprint", "thread", "turn").unwrap();
+        let stop = service.stop_page_turn(&scope, "account");
+        let browser = async {
+            let request = request(&mut messages, "stopBound").await;
+            let params = &request["params"];
+            assert_eq!(params["jobId"], "turn");
+            assert_eq!(params["expectedAccountId"], "account");
+            assert_eq!(
+                params["scope"],
+                json!({"version": 1, "webHostId": "profile-1", "accountFingerprint": "fingerprint",
+                    "threadId": "thread", "turnId": "turn"})
+            );
+            // The core refuses a request that ends more than 30 s later.
+            let left =
+                params["expiresAtMs"].as_i64().unwrap() - chrono::Utc::now().timestamp_millis();
+            assert!((1..=30_000).contains(&left), "{left}");
+            reply(&driver, &request, json!({"state": "unconfirmed"}));
+        };
+        let (state, ()) = tokio::join!(stop, browser);
+        assert_eq!(state.unwrap(), ChatPageStopState::Unconfirmed);
+        // Another profile is another registration, and it never gets the request.
+        register("profile-2");
+        assert_ne!(service.web_host_id(), registration);
+        assert!(service.stop_page_turn(&scope, "account").await.is_err());
+        driver.request(json!(2), &format!("{PREFIX}register"));
+        assert_eq!(service.stop_host_id(), None);
+        assert!(service.stop_page_turn(&scope, "account").await.is_err());
+        assert!(messages.try_recv().is_err());
+    }
+
+    #[tokio::test]
     async fn delegation_driver_registration_and_replies_are_connection_bound() {
-        let service = Arc::new(Delegations::default());
+        let service = Service::new(Delegations::default());
         let (outbox, mut messages) = mpsc::channel(4);
         let driver = service.connection(outbox);
         let (unrelated_outbox, _unrelated_messages) = mpsc::channel(4);
@@ -928,7 +956,7 @@ mod tests {
     async fn approval_choice_is_bound_to_the_current_account_and_sent_once() {
         let mut service = Delegations::default();
         service.set_test_account_reader(|| None);
-        let service = Arc::new(service);
+        let service = Service::new(service);
         let (outbox, mut messages) = mpsc::channel(4);
         let driver = service.connection(outbox);
         driver.request(json!(1), &format!("{PREFIX}register"));
@@ -942,7 +970,7 @@ mod tests {
 
         let mut service = Delegations::default();
         service.set_test_account_reader(|| Some("fixture-account".into()));
-        let service = Arc::new(service);
+        let service = Service::new(service);
         let (outbox, mut messages) = mpsc::channel(4);
         let driver = service.connection(outbox);
         driver.request(json!(1), &format!("{PREFIX}register"));
@@ -971,28 +999,31 @@ mod tests {
     #[tokio::test]
     async fn gateway_stop_distinguishes_invalid_new_task_from_lost_registered_ledger() {
         let directory = TestDirectory::new();
-        let service = Arc::new(Delegations::default());
+        let service = Service::new(Delegations::default());
         let workspace = directory.0.display().to_string();
         let rejected = service
+            .route
             .submit(directory.0.clone(), workspace.clone(), move |_| {
                 crate::composition::task_usage::validate_task(&workspace, "missing-task")
             })
             .await;
         assert!(rejected.is_err());
         assert!(delegation_store(directory.0.clone(), true).is_none());
-        assert!(service.workers.lock().unwrap().is_empty());
-        assert!(service.can_stop_gateway());
+        assert!(!service.has_pending_work());
 
         let store = delegation_store(directory.0.clone(), false).unwrap();
         store.list().unwrap();
-        service.track(directory.0.clone(), store, "/fixture".to_owned());
-        assert!(service.can_stop_gateway());
+        service
+            .host
+            .clone()
+            .track(directory.0.clone(), store, "/fixture".to_owned());
+        assert!(!service.has_pending_work());
         std::fs::rename(
             directory.0.join("delegations.sqlite3"),
             directory.0.join("lost"),
         )
         .unwrap();
-        assert!(!service.can_stop_gateway());
+        assert!(service.has_pending_work());
         assert!(delegation_store(directory.0.clone(), true).is_none());
     }
 
@@ -1000,15 +1031,18 @@ mod tests {
     async fn gateway_stop_does_not_abandon_a_durable_delegation_after_disconnect() {
         let directory = TestDirectory::new();
         let store = delegation_store(directory.0.clone(), false).unwrap();
-        let service = Arc::new(Delegations::default());
-        assert!(service.can_stop_gateway());
+        let service = Service::new(Delegations::default());
+        assert!(!service.has_pending_work());
         let job = store.submit("held", "text", "test").unwrap();
-        service.track(directory.0.clone(), store.clone(), "/fixture".to_owned());
-        assert!(!service.can_stop_gateway(), "queued");
+        service
+            .host
+            .clone()
+            .track(directory.0.clone(), store.clone(), "/fixture".to_owned());
+        assert!(service.has_pending_work(), "queued");
         let mut pending = job.clone();
         pending.state = State::AwaitingHuman;
         assert!(store.update(&job, &mut pending, None, false).unwrap());
-        assert!(!service.can_stop_gateway(), "waiting for approval");
+        assert!(service.has_pending_work(), "waiting for approval");
         let mut interrupted = pending.clone();
         interrupted.state = State::Interrupted;
         assert!(
@@ -1016,7 +1050,7 @@ mod tests {
                 .update(&pending, &mut interrupted, None, false)
                 .unwrap()
         );
-        assert!(!service.can_stop_gateway(), "resumable after interruption");
+        assert!(service.has_pending_work(), "resumable after interruption");
         let mut done = interrupted.clone();
         done.state = State::Succeeded;
         assert!(
@@ -1025,7 +1059,7 @@ mod tests {
                 .unwrap()
         );
         assert!(
-            service.can_stop_gateway(),
+            !service.has_pending_work(),
             "finished job with a live poller"
         );
     }
@@ -1034,7 +1068,7 @@ mod tests {
     async fn delegation_queued_by_desktop_is_observed_until_result() {
         let directory = TestDirectory::new();
         let store = delegation_store(directory.0.clone(), false).unwrap();
-        let service = Arc::new(Delegations::default());
+        let service = Service::new(Delegations::default());
         let (outbox, mut messages) = mpsc::channel(4);
         let driver = service.connection(outbox);
         driver.request(json!(1), &format!("{PREFIX}register"));
@@ -1077,7 +1111,7 @@ mod tests {
     async fn observed_chat_rate_limit_ends_as_quota_without_resending() {
         let directory = TestDirectory::new();
         let store = delegation_store(directory.0.clone(), false).unwrap();
-        let service = Arc::new(Delegations::default());
+        let service = Service::new(Delegations::default());
         let (outbox, mut messages) = mpsc::channel(4);
         let driver = service.connection(outbox);
         driver.request(json!(1), &format!("{PREFIX}register"));
@@ -1120,7 +1154,7 @@ mod tests {
     async fn delegation_lost_submit_ack_is_observed_without_resend_and_result_survives_restart() {
         let directory = TestDirectory::new();
         let store = delegation_store(directory.0.clone(), false).unwrap();
-        let service = Arc::new(Delegations::default());
+        let service = Service::new(Delegations::default());
         let (outbox, mut messages) = mpsc::channel(4);
         let driver = service.connection(outbox);
         driver.request(json!(1), &format!("{PREFIX}register"));
@@ -1151,7 +1185,7 @@ mod tests {
         assert_eq!(store.submit("key", "text", "test").unwrap().id, job.id);
         assert!(store.submit("key", "different", "test").is_err());
         assert_eq!(store.list().unwrap().len(), 1);
-        let service = Arc::new(Delegations::default());
+        let service = Service::new(Delegations::default());
         let (outbox, mut messages) = mpsc::channel(4);
         let driver = service.connection(outbox);
         driver.request(json!(1), &format!("{PREFIX}register"));
@@ -1182,6 +1216,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_recording_leaves_out_both_queries_that_return_the_backend_state() {
+        for query in ["delegation_backends", "dot_backend"] {
+            let request = json!({"params":{"query":{"type":query}}}).to_string();
+            assert!(private_kernel_payload("akra/kernel/query", &request));
+        }
+        let public = json!({"params":{"query":{"type":"planning"}}}).to_string();
+        assert!(!private_kernel_payload("akra/kernel/query", &public));
+    }
+
     #[tokio::test]
     async fn delegation_cancellation_survives_restart_and_stops_once_when_acknowledged() {
         let directory = TestDirectory::new();
@@ -1204,7 +1248,7 @@ mod tests {
         assert!(store.result(&job.id).unwrap().is_none());
 
         let store = delegation_store(directory.0.clone(), true).unwrap();
-        let service = Arc::new(Delegations::default());
+        let service = Service::new(Delegations::default());
         let (outbox, mut messages) = mpsc::channel(4);
         let driver = service.connection(outbox);
         driver.request(json!(1), &format!("{PREFIX}register"));
@@ -1213,14 +1257,14 @@ mod tests {
             let stop = request(&mut messages, "stop").await;
             assert_eq!(stop["params"]["jobId"], job.id);
             assert!(store.active().unwrap().is_empty(), "stop claimed");
-            assert!(!service.can_stop_gateway(), "stop still pending");
+            assert!(service.has_pending_work(), "stop still pending");
             reply(&driver, &stop, json!({}));
-            assert!(!service.can_stop_gateway(), "response not yet consumed");
+            assert!(service.has_pending_work(), "response not yet consumed");
         };
         let (result, ()) = tokio::join!(tick, browser);
         result.unwrap();
         assert!(store.active().unwrap().is_empty());
-        assert!(service.can_stop_gateway(), "stop acknowledged");
+        assert!(!service.has_pending_work(), "stop acknowledged");
         service.reconcile(&store).await.unwrap();
         assert!(messages.try_recv().is_err());
     }
@@ -1243,7 +1287,7 @@ mod tests {
         let job = store
             .submit_with_route("quota", "text", "test", Ok(route))
             .unwrap();
-        let service = Arc::new(Delegations::default());
+        let service = Service::new(Delegations::default());
         let (outbox, mut messages) = mpsc::channel(4);
         let driver = service.connection(outbox);
         driver.request(json!(1), &format!("{PREFIX}register"));
@@ -1287,6 +1331,7 @@ mod tests {
     struct FakeDot {
         dispatched: AtomicU64,
         observed: AtomicU64,
+        checked: AtomicU64,
         /// 상태 확인의 문제이다. 없으면 준비되었다.
         health: Option<&'static str>,
         answer: DotAnswer,
@@ -1305,6 +1350,7 @@ mod tests {
             Arc::new(Self {
                 dispatched: AtomicU64::new(0),
                 observed: AtomicU64::new(0),
+                checked: AtomicU64::new(0),
                 health: None,
                 answer: (delivery, phase, reason),
                 observe_answer: Mutex::new((
@@ -1339,6 +1385,7 @@ mod tests {
 
     impl AgentBackendPort for FakeDot {
         fn health(&self) -> BoxFuture<'_, BackendHealth> {
+            self.checked.fetch_add(1, Ordering::SeqCst);
             Box::pin(async {
                 BackendHealth {
                     status: crate::domain::delegation::BackendStatus {
@@ -1424,10 +1471,11 @@ mod tests {
         route
     }
 
-    fn with_dot(dot: Arc<FakeDot>) -> Arc<Delegations> {
-        let mut service = Delegations::default();
-        service.dot = Some(dot);
-        Arc::new(service)
+    fn with_dot(dot: Arc<FakeDot>) -> Service {
+        Service::new(Delegations {
+            dot: Some(dot),
+            ..Delegations::default()
+        })
     }
 
     #[tokio::test]
@@ -1507,6 +1555,87 @@ mod tests {
         assert_eq!(blocked.attempts[0].reason, Some(EndReason::NeedsHuman));
         assert_eq!(dot.dispatched.load(Ordering::SeqCst), 1);
         assert_eq!(dot.observed.load(Ordering::SeqCst), 0);
+
+        // 보내지 않은 작업은 자리를 잡지 않는다. 다음 작업이 나간다.
+        store
+            .submit_with_route("dot-next", "text", "test", Ok(dot_route()))
+            .unwrap();
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_codex_job_waits_for_its_slot_without_a_health_check() {
+        use crate::domain::delegation::{
+            Attempt, Phase,
+            policy::{Backend, Route},
+        };
+
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let route = || Route {
+            backends: vec![Backend {
+                name: CODEX.into(),
+                kind: CODEX.into(),
+                model: None,
+                max_concurrent: 1,
+                max_resumes: None,
+                dot: None,
+            }],
+            ..Route::default()
+        };
+        let submit = |key: &str| {
+            store
+                .submit_with_route(key, "text", "test", Ok(route()))
+                .unwrap()
+        };
+        let first = submit("codex-1");
+        let mut running = first.clone();
+        running.state = State::Running;
+        running.delivery = Delivery::Accepted;
+        running.attempts.push(Attempt {
+            id: first.id.clone(),
+            backend: CODEX.into(),
+            backend_kind: CODEX.into(),
+            model: None,
+            delivery: Delivery::Accepted,
+            phase: Phase::Working,
+            reason: None,
+            retry_at: None,
+            observations: vec![],
+            recovery: None,
+            resumes: None,
+        });
+        assert!(store.update(&first, &mut running, None, false).unwrap());
+        let second = submit("codex-2");
+        let mut codex = FakeDot::answering(Delivery::Accepted, Phase::Working, None);
+        // 준비되지 않은 backend 라서 자리가 나도 보내지 않는다. 이 시험은 확인 횟수만 센다.
+        Arc::get_mut(&mut codex).unwrap().health = Some("codex_unavailable");
+        let service = Service::new(Delegations {
+            codex: codex.clone(),
+            ..Delegations::default()
+        });
+        for _ in 0..3 {
+            service.reconcile(&store).await.unwrap();
+        }
+        assert_eq!(codex.checked.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            store.find(&second.id).unwrap().unwrap().state,
+            State::Queued
+        );
+
+        // 자리가 나면 다음 주기에 확인한다.
+        let holding = store.find(&first.id).unwrap().unwrap();
+        let mut finished = holding.clone();
+        finished.state = State::Succeeded;
+        finished.attempts[0].phase = Phase::Complete;
+        assert!(
+            store
+                .update(&holding, &mut finished, Some("result"), false)
+                .unwrap()
+        );
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(codex.checked.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -1535,7 +1664,7 @@ mod tests {
     /// 보낸 dot 작업 하나를 만들고 마감을 지나게 한다.
     async fn dot_job_past_its_deadline(
         store: &DelegationStore,
-        service: &Arc<Delegations>,
+        service: &Service,
         key: &str,
     ) -> String {
         let job = store
@@ -1704,7 +1833,7 @@ mod tests {
         let mut next = job.clone();
         next.deadline = Some(job.created_at - 1);
         assert!(store.update(&job, &mut next, None, false).unwrap());
-        let service = Arc::new(Delegations::default());
+        let service = Service::new(Delegations::default());
         service.reconcile(&store).await.unwrap();
         assert_eq!(store.find(&job.id).unwrap().unwrap().state, State::Expired);
         assert!(store.active().unwrap().is_empty());
@@ -1723,7 +1852,7 @@ mod tests {
         let job = store
             .submit_with_route("review", "untrusted content", "pr_review", Ok(route))
             .unwrap();
-        let service = Arc::new(Delegations::default());
+        let service = Service::new(Delegations::default());
         let (outbox, mut messages) = mpsc::channel(4);
         let driver = service.connection(outbox);
         driver.request(json!(1), &format!("{PREFIX}register"));
@@ -1754,7 +1883,7 @@ mod tests {
             .unwrap();
         let mut service = Delegations::default();
         service.set_test_account_reader(|| Some("different-account".into()));
-        let service = Arc::new(service);
+        let service = Service::new(service);
         let (outbox, mut messages) = mpsc::channel(4);
         let driver = service.connection(outbox);
         driver.request(json!(1), &format!("{PREFIX}register"));
@@ -1767,6 +1896,26 @@ mod tests {
         service.reconcile(&store).await.unwrap();
         assert_eq!(store.find(&job.id).unwrap().unwrap(), waiting);
         assert!(messages.try_recv().is_err());
+
+        // 보내지 않은 작업은 하나뿐인 Chat 자리를 잡지 않는다.
+        store
+            .submit_with_route("next", "fixture", "manual", Ok(Route::default()))
+            .unwrap();
+        let (tick, ()) = tokio::join!(service.reconcile(&store), async {
+            let status = request(&mut messages, "status").await;
+            reply(
+                &driver,
+                &status,
+                json!({ "state": "ready", "accountMatch": "match" }),
+            );
+            let submit = request(&mut messages, "submit").await;
+            reply(
+                &driver,
+                &submit,
+                json!({ "delivery": "sending", "phase": "unknown" }),
+            );
+        });
+        tick.unwrap();
     }
 
     #[tokio::test]
@@ -1784,7 +1933,7 @@ mod tests {
         let job = store
             .submit_with_route("queued-review", "acme/test:1:a", "pr_review", Ok(route))
             .unwrap();
-        let service = Arc::new(Delegations::default());
+        let service = Service::new(Delegations::default());
         let (outbox, mut messages) = mpsc::channel(4);
         let driver = service.connection(outbox);
         driver.request(json!(1), &format!("{PREFIX}register"));

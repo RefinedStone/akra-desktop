@@ -131,7 +131,11 @@ fn gateway_start_closes_captured_cli_streams_while_the_daemon_is_still_running()
         cmd.args(["gateway", action, "--json"]);
         cmd
     };
+    // The daemon must leave the folder of the client that started it, such as a worktree.
+    let start_folder = root.join("worktree");
+    std::fs::create_dir(&start_folder).unwrap();
     let mut child = gateway("start")
+        .current_dir(&start_folder)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -143,16 +147,22 @@ fn gateway_start_closes_captured_cli_streams_while_the_daemon_is_still_running()
         let _ = tx.send(child.wait_with_output());
     });
     let before_stop = rx.recv_timeout(Duration::from_secs(5));
-    let mut stopped = serde_json::Value::Null;
-    for _ in 0..50 {
-        let result = gateway("stop").output().unwrap();
-        stopped = serde_json::from_slice(&result.stdout).unwrap();
-        if stopped["error"]["code"] != "gateway_busy" {
-            break;
+    let left_start_folder = std::fs::remove_dir(&start_folder);
+    let stop = || {
+        let mut stopped = serde_json::Value::Null;
+        for _ in 0..50 {
+            let result = gateway("stop").output().unwrap();
+            stopped = serde_json::from_slice(&result.stdout).unwrap();
+            if stopped["error"]["code"] != "gateway_busy" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        std::thread::sleep(Duration::from_millis(100));
-    }
+        stopped
+    };
+    let stopped = stop();
     assert_eq!(stopped["already_stopped"], false, "{stopped}");
+    left_start_folder.expect("the daemon must not hold the start folder");
     reader.join().unwrap();
     assert!(status.success());
     let captured = before_stop
@@ -160,6 +170,46 @@ fn gateway_start_closes_captured_cli_streams_while_the_daemon_is_still_running()
         .unwrap();
     let started: serde_json::Value = serde_json::from_slice(&captured.stdout).unwrap();
     assert_eq!(started["endpoint"], expected);
+
+    // A Gateway that is stopping still owns the lock. The start waits for it and then launches again.
+    let owner = std::fs::File::open(root.join("fixture/run/gateway.lock")).unwrap();
+    owner.lock().unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        drop(owner);
+    });
+    let restarted = gateway("start").output().unwrap();
+    release.join().unwrap();
+    assert!(restarted.status.success(), "{restarted:?}");
+
+    // Desktop asks through the Gateway binary, which answers one word. A connected client keeps the Gateway.
+    let ask = || {
+        let mut cmd = command(env!("CARGO_BIN_EXE_akra-gateway"), "fixture");
+        let answer = cmd.arg("--stop").output().unwrap();
+        assert!(answer.status.success(), "{answer:?}");
+        String::from_utf8(answer.stdout)
+            .unwrap()
+            .trim_end()
+            .to_owned()
+    };
+    let client = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(&expected)
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(ask(), "busy");
+    drop(client);
+    let mut answer = ask();
+    for _ in 0..50 {
+        if answer != "busy" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        answer = ask();
+    }
+    assert_eq!(answer, "stopped");
+    assert_eq!(stop()["already_stopped"], true);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -213,7 +263,8 @@ fn cli_gateway_activation_is_local_and_separates_reads_storage_and_execution() {
         );
     }
     for args in [
-        &["extensions", "list", "--json"][..],
+        &["dots", "throws", "--json"][..],
+        &["extensions", "list", "--json"],
         &[
             "extensions",
             "call",
@@ -305,6 +356,20 @@ fn cli_gateway_activation_is_local_and_separates_reads_storage_and_execution() {
                 .as_str()
                 .is_some_and(|message| message.contains("no-such-launcher")),
             "{response}"
+        );
+    }
+    // The Windows pipe name belongs to the user, and this test must not throw through the Gateway of a developer.
+    #[cfg(unix)]
+    {
+        let thrown = json(
+            cli(&["dots", "throw", "fixture", "--id", "w-1"])
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(
+            [&thrown["id"], &thrown["delivery"]],
+            ["w-1", "not_sent"],
+            "{thrown}"
         );
     }
     let _ = std::fs::remove_dir_all(root);

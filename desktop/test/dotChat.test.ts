@@ -1,19 +1,32 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { reduceDotLive, type DotLiveSlice } from "../src/renderer/session/desktopStore";
-import { allowDotSending, dayLabel, DOT_SEND_WARNING, dotStatusLine, hasDotRepliedSince, nextDotReplyWait, isDotSendingAllowed, isSentDraft, lastReadMessageId, messageTime, resetDotSendPermissions } from "../src/renderer/views/dotSend";
+import { GATEWAY_OFFLINE } from "../src/renderer/rpc/jsonRpcClient";
+import { allowDotSending, dayLabel, DOT_SEND_WARNING, dotStatusLine, nextDotReplyWait, isDotSendingAllowed, isSentDraft, lastReadMessageId, resetDotSendPermissions, sendFailure, tooLong } from "../src/renderer/views/dotSend";
 
 afterEach(() => resetDotSendPermissions());
 
+it("says that a message was not sent only when that is known", () => {
+  expect(sendFailure("the dots send message request failed (HTTP 422): no")).toMatch(/^보내지 못했습니다: /);
+  expect(sendFailure(GATEWAY_OFFLINE)).toMatch(/^보내지 못했습니다: /);
+  for (const unknown of ["the dots send message request failed (HTTP 502)", "the dots send message request failed (exit code: 28)", "Gateway 연결이 끊어졌습니다.", `${GATEWAY_OFFLINE} (다른 까닭)`])
+    expect(sendFailure(unknown)).toMatch(/^보냈는지 확인하지 못했습니다\./);
+});
+
+it("counts a long message like the Gateway: characters, without the spaces around it", () => {
+  expect(tooLong(`  ${"😀".repeat(8_000)}\n`)).toBeNull();
+  expect(tooLong("가".repeat(9_234))).toBe("한 번에 8,000자까지 보냅니다. 1,234자를 줄이거나 나누어 보내세요.");
+});
+
 describe("permission to send to a dot (plan 25, session once)", () => {
-  it("asks once, and a refusal permits nothing", () => {
+  it("asks once, and a refusal permits nothing", async () => {
     const asked: string[] = [];
     const refuse = (message: string) => {
       asked.push(message);
       return false;
     };
     expect(isDotSendingAllowed("dot-1")).toBe(false);
-    expect(allowDotSending("dot-1", refuse)).toBe(false);
+    expect(await allowDotSending("dot-1", refuse)).toBe(false);
     expect(isDotSendingAllowed("dot-1")).toBe(false);
     expect(asked).toEqual([DOT_SEND_WARNING]);
 
@@ -21,42 +34,26 @@ describe("permission to send to a dot (plan 25, session once)", () => {
       asked.push(message);
       return true;
     };
-    expect(allowDotSending("dot-1", accept)).toBe(true);
+    expect(await allowDotSending("dot-1", accept)).toBe(true);
     expect(isDotSendingAllowed("dot-1")).toBe(true);
     // 이미 허락한 dot 은 다시 묻지 않는다.
-    expect(allowDotSending("dot-1", refuse)).toBe(true);
+    expect(await allowDotSending("dot-1", refuse)).toBe(true);
     expect(asked).toHaveLength(2);
   });
 
-  it("is separate for each dot", () => {
-    allowDotSending("dot-1", () => true);
+  it("is separate for each dot", async () => {
+    await allowDotSending("dot-1", () => true);
     expect(isDotSendingAllowed("dot-2")).toBe(false);
   });
-});
 
-describe("messageTime", () => {
-  it("keeps a value that is not a time", () => {
-    expect(messageTime("not a time")).toBe("not a time");
-    expect(messageTime("2026-11-14T01:00:00Z")).not.toBe("2026-11-14T01:00:00Z");
-  });
-});
-
-describe("hasDotRepliedSince", () => {
-  const me = (id: string) => ({ id, fromDot: false });
-  const dot = (id: string) => ({ id, fromDot: true });
-
-  it("does not take the message from before the send as the reply", () => {
-    // 보낸 직후의 읽기에 내 글이 아직 없다. 가장 새 메시지는 보내기 전의 dot 메시지이다.
-    expect(hasDotRepliedSince([me("m1"), dot("d1")], "d1")).toBe(false);
-    // 내 글만 도착했다.
-    expect(hasDotRepliedSince([me("m1"), dot("d1"), me("m2")], "d1")).toBe(false);
-  });
-
-  it("sees the reply when the newest message is a new one from the dot", () => {
-    expect(hasDotRepliedSince([me("m1"), dot("d1"), me("m2"), dot("d2")], "d1")).toBe(true);
-    // 빈 방에서 보낸 첫 글의 답이다.
-    expect(hasDotRepliedSince([me("m1"), dot("d1")], null)).toBe(true);
-    expect(hasDotRepliedSince([], null)).toBe(false);
+  it("applies a late answer only to the dot it asked about", async () => {
+    let answer: (allowed: boolean) => void = () => undefined;
+    const pending = allowDotSending("dot-1", () => new Promise((resolve) => { answer = resolve; }));
+    await allowDotSending("dot-2", () => true);
+    expect(isDotSendingAllowed("dot-1")).toBe(false);
+    answer(false);
+    expect(await pending).toBe(false);
+    expect(["dot-1", "dot-2"].map(isDotSendingAllowed)).toEqual([false, true]);
   });
 });
 

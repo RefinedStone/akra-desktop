@@ -1,34 +1,48 @@
 // 원문은 이 패널의 메모리 안에만 존재한다. 생성 의도의 재개는 Gateway의 공유본 기록으로 한다.
-import { newValidationId, ValidationCancel } from "./ValidationCancel";
-import { cancelledByUser } from "./issueDraft";
+// 두 단계이다 (plan 55): 쓰고, 공유본을 보고 만든다. 만들기가 보내는 승인은 지금 화면에 보이는 공유본의 값이다.
 import { useEffect, useRef, useState } from "react";
+import { t } from "../../shared/i18n";
+import { askConfirm } from "../design/askConfirm";
+import { Icon } from "../design/icons";
+import { T } from "../design/T";
 import { useUnsavedEditsHold } from "../session/unsavedEdits";
-
-import "./IssueDraftPanel.css";
-import { IssueReadinessPanel } from "./IssueReadinessPanel";
-import { IssueDraftPreviewView, IssueDraftRequirements, IssueDraftTextFields } from "./IssueDraftFields";
-import { expectedLabels, shiftSpans, type IssueDraftField, type IssueDraftSpan } from "./issueDraft";
+import { IssueCreationOutcome, SharedCopyView } from "./IssueCreationOutcome";
 import {
-  creationNeedsConfirmation, creationRestorePending, creationStatus, ISSUE_CREATE_METHOD, sameCreationApproval,
+  creationStatus, ISSUE_CREATE_METHOD, sameCreationApproval,
   type IssueCreationApproval, type IssueCreationIntent, type IssueCreationOpened,
   type IssueCreationPreview, type IssueCreationPublished, type IssueCreationTarget,
 } from "./issueCreation";
+import {
+  cancelledByUser, expectedLabels, shiftSpans, validationErrorText, type IssueDraftSpan, type IssueDraftValidationError,
+} from "./issueDraft";
+import { IssueAutomationForecast } from "./IssueReadinessPanel";
+import { addMissingSections, composeBody, splitBody, templateChanged } from "./issueSections";
+import { IssueWriteStep, writingStatus, type IssueWriting } from "./IssueWriteStep";
 import type { GatewayRequest } from "./notionHub";
+import { newValidationId, ValidationCancel } from "./ValidationCancel";
+import "./IssueDraftPanel.css";
+import "./IssueCreationPanel.css";
 
 const REFUSED: Record<string, string> = {
-  approval_mismatch: "미리보기에서 승인한 값과 생성 요청이 다릅니다.",
-  repository_changed: "저장소 식별자가 바뀌었습니다. 새 초안을 시작하세요.",
-  intent_not_current: "더 최근의 생성 의도가 있습니다. 생성 기록을 다시 열어 주세요.",
-  intent_abandoned: "종료된 생성 의도입니다. 새 초안을 시작하세요.",
-  intent_requires_confirmation: "이미 보냈을 수 있는 요청입니다. 생성 결과를 먼저 확인하세요.",
-  frozen_approval_changed: "기록된 승인과 현재 정책이 다릅니다. 새 초안을 시작하세요.",
-  target: "승인한 저장소와 요청 대상이 다릅니다.",
-  intent: "승인한 생성 의도와 요청이 다릅니다.",
-  shared_copy: "승인한 공유본과 요청 내용이 다릅니다.",
-  policy_version: "이슈 정책이 바뀌었습니다.",
-  template_version: "템플릿이 바뀌었습니다.",
+  approval_mismatch: t("work.approvalMismatch"),
+  repository_changed: t("work.repositoryChanged"),
+  intent_not_current: t("work.newerRecord"),
+  intent_abandoned: t("work.recordClosed"),
+  intent_requires_confirmation: t("work.maybeSent"),
+  frozen_approval_changed: t("work.frozenChanged"),
+  target: t("work.targetDiffers"),
+  intent: t("work.intentDiffers"),
+  shared_copy: t("work.copyDiffers"),
+  policy_version: t("work.policyChanged"),
+  template_version: t("work.templateChanged"),
 };
+const CHANGED_ELSEWHERE = t("work.changedElsewhere");
+const DISCARD_QUESTION = t("work.askDiscardNew");
+const EMPTY: IssueWriting = { title: "", sections: [], spans: [] };
 const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
+const startWriting = ({ intent, title, body, template, requiredSections }: IssueCreationOpened): IssueWriting => intent.state === "prepared"
+  ? { title, sections: splitBody([...template.requiredInputs.map((input) => input.label), ...requiredSections], body), spans: [] }
+  : EMPTY;
 
 export function IssueCreationPanel({ request, target, onClose, openExternal }: {
   request: GatewayRequest;
@@ -36,70 +50,61 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
   onClose(): void;
   openExternal(url: string): void | Promise<void>;
 }) {
-  useUnsavedEditsHold();
   const [opened, setOpened] = useState<IssueCreationOpened | null>(null);
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [spans, setSpans] = useState<IssueDraftSpan[]>([]);
+  const [writing, setWriting] = useState(EMPTY);
   const [labelInput, setLabelInput] = useState("");
-  const previewRequest = useRef(0);
   const [preview, setPreview] = useState<IssueCreationPreview | null>(null);
-  const [approval, setApproval] = useState<IssueCreationApproval | null>(null);
+  /** 두 번째 단계에서 보고 있는 공유본과 그 승인 값이다. 새 미리보기의 값이 다르면 첫 단계로 돌아간다. */
+  const [reviewing, setReviewing] = useState<{ copy: { title: string; body: string }; approval: IssueCreationApproval } | null>(null);
+  const [blocked, setBlocked] = useState<IssueDraftValidationError[]>([]);
+  const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [unknownRequest, setUnknownRequest] = useState(false);
+  /** 결과를 모르는 동안 다른 곳에서 새 이슈를 쓰기 시작했다. */
+  const [replaced, setReplaced] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [resultUrl, setResultUrl] = useState("");
-  const [acknowledgeUncertain, setAcknowledgeUncertain] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [validationId, setValidationId] = useState<string | null>(null);
   const epoch = useRef(0);
   const busyRef = useRef(false);
-  const approvalRef = useRef(approval);
-  approvalRef.current = approval;
+  const reviewingRef = useRef(reviewing);
+  reviewingRef.current = reviewing;
+  const root = useRef<HTMLElement>(null);
+  const reviewBody = useRef<HTMLDivElement>(null);
 
+  const reset = () => {
+    setPreview(null);
+    setReviewing(null);
+    setBlocked([]);
+    setUnknownRequest(false);
+    setReplaced(false);
+  };
   const installOpened = (next: IssueCreationOpened) => {
-    previewRequest.current += 1;
+    reset();
     setLabelInput("");
+    setTried(false);
     setOpened(next);
     // Frozen intents expose only the approved shared copy, never a rewritten raw draft.
-    setTitle(next.intent.state === "prepared" ? next.title : next.intent.sharedCopy?.title ?? "");
-    setBody(next.intent.state === "prepared" ? next.body : next.intent.sharedCopy?.body ?? "");
-    setSpans([]);
-    setApproval(null);
-    setPreview(null);
-    setUnknownRequest(false);
-    setResultUrl("");
-    setAcknowledgeUncertain(false);
+    setWriting(startWriting(next));
   };
-
   const installIntent = (intent: IssueCreationIntent) => {
-    previewRequest.current += 1;
+    reset();
     setOpened((current) => current ? { ...current, intent } : current);
-    if (intent.state !== "prepared") {
-      setTitle(intent.sharedCopy?.title ?? "");
-      setBody(intent.sharedCopy?.body ?? "");
-      setSpans([]);
-    }
-    setApproval(null);
-    setPreview(null);
-    setUnknownRequest(false);
-    setAcknowledgeUncertain(false);
+    if (intent.state !== "prepared") setWriting(EMPTY);
+  };
+  /** 보냈을 수 있는 요청이 실패했다. 승인을 버리고 기록을 다시 읽는 것만 허용한다. 원문은 기록을 읽은 뒤에 돌려주거나 버린다. */
+  const loseRequest = () => {
+    reset();
+    setUnknownRequest(true);
   };
 
   useEffect(() => {
     const generation = ++epoch.current;
-    previewRequest.current += 1;
-    setLabelInput("");
+    reset();
     busyRef.current = false;
     setBusy(false);
-    setUnknownRequest(false);
-    setApproval(null);
-    setPreview(null);
-    setTitle("");
-    setBody("");
-    setSpans([]);
-    setResultUrl("");
-    setAcknowledgeUncertain(false);
+    setWriting(EMPTY);
     setNotice(null);
     setOpened(null);
     setError(null);
@@ -112,38 +117,39 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
 
   const intent = opened?.intent;
   const editable = intent?.state === "prepared" && !unknownRequest;
-  const resumable = intent?.state === "held" || intent?.state === "recorded";
+  const resumable = (intent?.state === "held" || intent?.state === "recorded") && !unknownRequest;
+  const { title, sections, spans } = writing;
+  const body = composeBody(sections);
+  const text = () => editable ? { title, body, spans } : { title: intent?.sharedCopy?.title ?? "", body: intent?.sharedCopy?.body ?? "", spans: [] };
+  const dirty = intent?.state === "prepared" && (title !== opened!.title || spans.length > 0 || body !== composeBody(startWriting(opened!).sections));
+
+  useUnsavedEditsHold(dirty ? DISCARD_QUESTION : null);
+
   useEffect(() => {
-    const requestId = ++previewRequest.current;
-    const generation = epoch.current;
     setPreview(null);
-    if (!opened || busy || unknownRequest || (!editable && !resumable)) return;
+    if (!intent || busy || (!editable && !resumable)) return;
     let current = true;
     const timer = window.setTimeout(() => {
       void request<IssueCreationPreview>(ISSUE_CREATE_METHOD.preview, {
-        target, intentId: opened.intent.intentId, expectedLabels: expectedLabels(labelInput),
-        text: editable ? { title, body, spans } : { title: opened.intent.sharedCopy?.title ?? "", body: opened.intent.sharedCopy?.body ?? "", spans: [] },
+        target, intentId: intent.intentId, expectedLabels: expectedLabels(labelInput), text: text(),
       }).then(
         (next) => {
-          if (!current || requestId !== previewRequest.current || generation !== epoch.current) return;
+          if (!current) return;
           setPreview(next);
           setError(null);
-          const approved = approvalRef.current;
-          if (approved && (!next.approval || !sameCreationApproval(approved, next.approval))) {
-            setApproval(null);
-            setNotice("공유본이나 정책이 바뀌어서 승인을 지웠습니다. 미리보기를 다시 확인하세요.");
+          const shown = reviewingRef.current;
+          if (shown && (!next.approval || !sameCreationApproval(shown.approval, next.approval))) {
+            setReviewing(null);
+            setNotice(t("work.copyOrPolicyChanged"));
           }
         },
-        (cause: unknown) => {
-          if (!current || requestId !== previewRequest.current || generation !== epoch.current) return;
-          setPreview(null);
-          setApproval(null);
-          setError(errorMessage(cause));
-        },
+        (cause: unknown) => { if (current) setError(errorMessage(cause)); },
       );
     }, 300);
     return () => { current = false; window.clearTimeout(timer); };
   }, [request, target.cwd, target.owner, target.repository, intent?.intentId, intent?.state, title, body, spans, labelInput, refresh, busy, unknownRequest]);
+
+  useEffect(() => { if (reviewing) reviewBody.current?.focus(); }, [reviewing !== null]);
 
   const perform = async <T,>(method: string, params: unknown, accept: (result: T) => void, uncertainOnFailure = false) => {
     if (busyRef.current) return;
@@ -158,13 +164,7 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
     } catch (cause) {
       if (generation !== epoch.current) return;
       setError(errorMessage(cause));
-      if (uncertainOnFailure) {
-        setUnknownRequest(true);
-        setApproval(null);
-        setTitle("");
-        setBody("");
-        setSpans([]);
-      }
+      if (uncertainOnFailure) loseRequest();
     } finally {
       if (generation === epoch.current) {
         busyRef.current = false;
@@ -173,164 +173,150 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
     }
   };
 
-  const invalidatePreview = () => {
-    previewRequest.current += 1;
-    setPreview(null);
-  };
-  const invalidateApproval = () => {
-    invalidatePreview();
-    if (approvalRef.current) setNotice("내용이 바뀌어서 승인을 지웠습니다. 새 미리보기를 확인하세요.");
-    setApproval(null);
-    setPreview(null);
-  };
-  const edit = (field: IssueDraftField, value: string) => {
+  /** 글이 바뀌면 앞의 검사와 안내는 지금 글의 것이 아니다. */
+  const write = (next: IssueWriting) => {
     if (!editable || busyRef.current) return;
-    invalidateApproval();
-    setSpans((current) => shiftSpans(current, field, field === "title" ? title : body, value));
-    if (field === "title") setTitle(value);
-    else setBody(value);
+    setPreview(null);
+    setBlocked([]);
+    setNotice(null);
+    setError(null);
+    setWriting(next);
   };
-  const changeSpans = (next: IssueDraftSpan[]) => {
-    if (!editable || busyRef.current) return;
-    invalidateApproval();
-    setSpans(next);
+  const editTitle = (value: string) => write({ ...writing, title: value, spans: shiftSpans(spans, "title", title, value) });
+  const editSection = (index: number, value: string) => {
+    const next = sections.map((section, at) => at === index ? { ...section, value } : section);
+    write({ ...writing, sections: next, spans: shiftSpans(spans, "body", body, composeBody(next)) });
   };
+  const changeSpans = (next: IssueDraftSpan[]) => write({ ...writing, spans: next });
 
-  const [validationId, setValidationId] = useState<string | null>(null);
-  const publish = (sharedCopyOnly: boolean) => {
-    if (!intent || !approval || (!editable && !(resumable && sharedCopyOnly))) return;
-    const text = editable ? { title, body, spans } : { title: intent.sharedCopy?.title ?? "", body: intent.sharedCopy?.body ?? "", spans: [] };
+  const publish = (approval: IssueCreationApproval, sharedCopyOnly: boolean) => {
+    if (!intent) return;
     const id = newValidationId();
     setValidationId(id);
-    return perform<IssueCreationPublished>(ISSUE_CREATE_METHOD.publish, {
-      target, intentId: intent.intentId, text, approval, sharedCopyOnly, validationId: id,
+    setBlocked([]);
+    void perform<IssueCreationPublished>(ISSUE_CREATE_METHOD.publish, {
+      target, intentId: intent.intentId, text: text(), approval, sharedCopyOnly, validationId: id,
     }, (published) => {
       if (published.status === "blocked") {
-        setPreview(published.preview);
-        setApproval(null);
         const errors = published.preview.preview.status === "ready" ? published.preview.preview.errors : [];
-        setNotice(cancelledByUser(errors) ? "검증을 취소해서 생성하지 않았습니다." : "검증을 통과하지 못해 생성하지 않았습니다.");
+        setBlocked(errors);
+        setNotice(cancelledByUser(errors) ? t("work.notCreatedCancelled") : t("work.notCreatedFailed"));
       } else if (published.status === "refused") {
-        setApproval(null);
         setRefresh((value) => value + 1);
         const recoverIntent = published.reason === "intent_not_current" || published.reason === "intent_requires_confirmation";
-        if (recoverIntent) {
-          setUnknownRequest(true);
-          setPreview(null);
-          setTitle("");
-          setBody("");
-          setSpans([]);
-        }
-        const reason = REFUSED[published.reason] ?? "생성 요청이 현재 기록과 일치하지 않아 거절되었습니다.";
-        setNotice(reason + (recoverIntent ? "" : " 미리보기 또는 새 초안을 확인하세요."));
+        // 거절은 이 글을 보내지 않았다는 답이다. 쓰던 글은 복사할 수 있게 남긴다.
+        if (recoverIntent && !editable) loseRequest(); else setReviewing(null);
+        setNotice([t("work.notCreated"), recoverIntent && editable ? CHANGED_ELSEWHERE : REFUSED[published.reason] ?? t("work.requestDiffers"),
+          !recoverIntent && t("work.checkCopyAgain")].filter(Boolean).join(" "));
       } else {
         installIntent(published.intent);
       }
-    }, true)?.finally(() => setValidationId(null));
+    }, true).finally(() => setValidationId(null));
   };
 
   const recheck = () => intent && perform<IssueCreationIntent>(ISSUE_CREATE_METHOD.recheck, { target, intentId: intent.intentId }, installIntent);
-  const confirm = () => intent && resultUrl.trim() && perform<IssueCreationIntent>(
-    ISSUE_CREATE_METHOD.confirm, { target, intentId: intent.intentId, url: resultUrl.trim() }, installIntent,
-  );
-  const uncertain = unknownRequest || (intent ? creationNeedsConfirmation(intent) : false);
-  const restart = () => {
-    if (!intent || (uncertain && !acknowledgeUncertain)) return;
-    return perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.restart, {
-      target, previousIntentId: intent.intentId, acknowledgeUncertain: uncertain && acknowledgeUncertain,
-    }, installOpened, true);
-  };
-  const reopen = () => perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.open, target, installOpened);
+  const confirm = (url: string) => intent && perform<IssueCreationIntent>(ISSUE_CREATE_METHOD.confirm, { target, intentId: intent.intentId, url }, installIntent);
+  const restart = (acknowledgeUncertain: boolean) => intent && perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.restart, {
+    target, previousIntentId: intent.intentId, acknowledgeUncertain,
+  }, installOpened, true);
+  const keepWriting = (next: IssueCreationOpened) => setWriting({ ...writing, sections: addMissingSections(sections, startWriting(next).sections) });
+  const reopen = () => perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.open, target, (next) => {
+    // 다른 기록은 앞의 요청에 대해 아무것도 알려 주지 않는다. 새 기록에 쓰던 글을 넣으면 같은 이슈를 두 번 만들 수 있다.
+    if (intent?.state === "prepared" && next.intent.intentId !== intent.intentId) {
+      setReplaced(true);
+      return;
+    }
+    installOpened(next);
+    // 아직 준비 상태인 같은 기록은 보내지 않았다는 증거이다. 쓰던 글을 돌려준다.
+    if (next.intent.state === "prepared" && sections.length > 0) keepWriting(next);
+  });
+  /** 쓰던 글을 두고 템플릿만 다시 읽는다. 준비 중인 기록을 여는 것은 새 기록을 만들지 않는다. */
+  const refreshTemplate = () => perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.open, target, (next) => {
+    if (next.intent.intentId !== intent?.intentId || next.intent.state !== "prepared") {
+      setError(CHANGED_ELSEWHERE);
+      return;
+    }
+    setOpened(next);
+    keepWriting(next);
+  });
+  const close = async () => { if (!dirty || await askConfirm(DISCARD_QUESTION, t("common.close"))) onClose(); };
+
   const name = target.owner + "/" + target.repository;
-  const ready = preview?.preview.status === "ready" ? preview.preview : null;
-  const canApprove = Boolean(ready?.publishable && preview?.approval && !busy && !unknownRequest && (editable || resumable));
-  const approvedNow = Boolean(approval && preview?.approval && sameCreationApproval(approval, preview.approval));
-  const needsDecision = preview?.preview.status === "needs_confirmation" ? preview.preview.spanIndexes : [];
+  const draft = preview?.preview ?? null;
+  const ready = draft?.status === "ready" ? draft : null;
+  const strict = tried || dirty;
+  const stale = Boolean(opened && ready && templateChanged(sections, opened.template.requiredInputs, ready.errors));
+  const canReview = Boolean(ready?.publishable && preview?.approval);
+  const next = () => {
+    if (ready && preview?.approval && canReview) { setReviewing({ copy: ready.sharedCopy, approval: preview.approval }); setNotice(null); return; }
+    // 고칠 것이 있으면 넘어가지 않고 첫 자리로 간다.
+    setTried(true);
+    root.current?.querySelector<HTMLElement>(".issue-create-field:has(b, i) :is(input, textarea, select), .issue-create-asks")?.focus();
+  };
+  const status = stale ? { text: t("work.templateChangedWriting"), warn: true } : writingStatus(draft, strict, canReview, "create");
+  const approvedNow = Boolean(reviewing && preview?.approval && sameCreationApproval(reviewing.approval, preview.approval));
+  const blockedReasons = blocked.length > 0 && <ul className="issue-create-warn" data-testid="issue-draft-errors">
+    {blocked.map((each, index) => <li key={index}>{validationErrorText(each)}</li>)}
+  </ul>;
+  const messages = <>
+    {error && <span className="error" role="alert" data-testid="issue-create-error">{error}</span>}
+    {notice && <span className="issue-create-warn" role="status" data-testid="issue-create-notice">{notice}</span>}
+  </>;
 
   return (
-    <aside className="work-panel issue-draft" data-testid="issue-create-panel">
-      <div className="work-header">
-        <strong>새 이슈 · {name}</strong>
-        <button type="button" onClick={onClose} data-testid="issue-create-close">닫기</button>
+    <aside className="issue-create" data-testid="issue-create-panel" ref={root}>
+      <header className="issue-create-head">
+        <h2><T k="work.newIssueTitle" values={{ repository: <span className="muted">{name}</span> }} /></h2>
+        {editable && <ol className="issue-create-steps">
+          <li aria-current={reviewing ? undefined : "step"}>{t("work.stepWrite")}</li><li aria-current={reviewing ? "step" : undefined}>{t("work.stepCreate")}</li>
+        </ol>}
+        <button type="button" className="icon-button" title={t("work.closeNewIssue")} onClick={() => void close()} data-testid="issue-create-close"><Icon name="close" size={15} /></button>
+      </header>
+      {!opened || !intent ? <div className="issue-create-body">
+        {error ? <><p className="error" data-testid="issue-create-error">{error}</p><button type="button" className="button" onClick={() => void reopen()} disabled={busy}>{t("common.retry")}</button></>
+          : <p className="muted">{t("work.readingTemplate")}</p>}
       </div>
-      <div className="work-scroll">
-        {!opened && !error && <p className="muted work-section">생성 의도와 템플릿을 읽는 중…</p>}
-        {!opened && error && <button type="button" className="work-section" onClick={() => void reopen()} disabled={busy}>다시 읽기</button>}
-        {opened && intent && <>
-          {intent.predecessorIntentId && <p className="muted work-section" data-testid="issue-create-predecessor">
-            이전 시도에서 새 초안으로 전환했으며, 이 초안의 게시는 별도의 새 이슈를 만듭니다.
-          </p>}
-          <IssueDraftRequirements opened={opened} />
-          {editable && <IssueDraftTextFields
-            opened={opened} title={title} body={body} spans={spans} needsDecision={needsDecision}
-            disabled={busy} onEdit={edit} onSpansChange={changeSpans} onNotice={setNotice}
-          />}
-          {!editable && intent.sharedCopy && <section className="work-section" data-testid="issue-create-frozen">
-            <h3>기록된 공유본</h3>
-            <p className="muted">이 생성 의도에 승인된 내용입니다. 내용을 바꾸려면 새 초안을 시작하세요.</p>
-            <div className="issue-draft-shared" data-testid="issue-create-frozen-title">{intent.sharedCopy.title}</div>
-            <pre className="issue-draft-shared" data-testid="issue-create-frozen-body">{intent.sharedCopy.body}</pre>
-          </section>}
-          {(editable || resumable) && !unknownRequest && <>
-            <IssueDraftPreviewView preview={preview?.preview ?? null} showMarkers={editable} />
-            <IssueReadinessPanel result={preview?.preview.readiness} pending={preview === null && error === null}
-              labels={labelInput} disabled={busy || !editable}
-              onLabelsChange={(value) => { invalidatePreview(); setLabelInput(value); }}
-              onRefresh={() => { invalidatePreview(); setRefresh((value) => value + 1); }} />
+        : !editable ? <div className="issue-create-body"><div className="issue-create-outcome" data-testid="issue-create-status" data-status={unknownRequest ? "needs_confirmation" : creationStatus(intent)}>
+          <IssueCreationOutcome key={intent.intentId} intent={intent} name={name} unknownRequest={unknownRequest} busy={busy}
+            sharedOnly={!preview ? "checking" : preview.approval ? "allowed" : "policy_changed"}
+            onReopen={() => void reopen()} onRecheck={() => void recheck()} onConfirm={(url) => void confirm(url)} onRestart={(known) => void restart(known)}
+            onSharedOnly={() => { if (preview?.approval) publish(preview.approval, true); }} onOpenUrl={(url) => void openExternal(url)} />
+          {replaced && <label className="issue-create-warn">{t("work.startedElsewhere")}
+            <textarea readOnly rows={8} value={title + "\n\n" + body} data-testid="issue-create-kept" />
+          </label>}
+          <ValidationCancel validationId={validationId} request={request} testId="issue-create-cancel-validation" />
+          {messages}
+          {blockedReasons}
+          {error && resumable && !preview && <button type="button" className="button" onClick={() => setRefresh((value) => value + 1)}>{t("work.checkAgain")}</button>}
+        </div></div>
+          : <>
+            <div className="issue-create-body" ref={reviewBody} tabIndex={reviewing ? -1 : undefined} data-testid={reviewing ? "issue-create-review" : "issue-create-write"}>
+              {reviewing ? <>
+                <p className="muted">{t("work.goesTo", { repository: name })}</p>
+                <SharedCopyView copy={reviewing.copy} />
+                {blockedReasons}
+                <IssueAutomationForecast label={t("work.automationAfterCreate")} result={draft?.readiness} pending={preview === null && error === null} labels={labelInput} disabled={busy}
+                  onLabelsChange={(value) => { setPreview(null); setLabelInput(value); }}
+                  onRefresh={() => { setPreview(null); setRefresh((value) => value + 1); }} />
+              </> : <>
+                {intent.predecessorIntentId && <p className="muted" data-testid="issue-create-predecessor">{t("work.separateIssue")}</p>}
+                <IssueWriteStep opened={opened} writing={writing} body={body} preview={draft} strict={strict} disabled={busy}
+                  onTitle={editTitle} onSection={editSection} onSpans={changeSpans} onNotice={setNotice} />
+              </>}
+            </div>
+            <footer className="issue-create-bar" data-testid="issue-create-status" data-status={creationStatus(intent)}>
+              <div>{error || notice ? messages
+                : <span role="status" className={status.warn ? "issue-create-warn" : "muted"}>{status.text}</span>}</div>
+              {error && !preview && <button type="button" className="button" disabled={busy} onClick={() => setRefresh((value) => value + 1)} data-testid="issue-create-retry">{t("work.checkAgain")}</button>}
+              {reviewing ? <>
+                <ValidationCancel validationId={validationId} request={request} testId="issue-create-cancel-validation" />
+                <button type="button" className="button" disabled={busy} onClick={() => { setReviewing(null); setBlocked([]); setNotice(null); }} data-testid="issue-create-back">{t("work.revise")}</button>
+                <button type="button" className="button primary" disabled={busy || !approvedNow} onClick={() => publish(reviewing.approval, false)} data-testid="issue-create-publish">{busy ? t("work.creating") : t("work.createWithThis")}</button>
+              </> : stale
+                ? <button type="button" className="button primary" disabled={busy} onClick={() => void refreshTemplate()} data-testid="issue-create-refresh-template">{t("work.refreshTemplate")}</button>
+                : <button type="button" className="button primary" disabled={busy || !preview} onClick={next} data-testid="issue-create-next">{t("work.nextCopy")}</button>}
+            </footer>
           </>}
-          {resumable && preview && !preview.approval && <p className="error work-section" data-testid="issue-create-frozen-policy">
-            기록된 승인과 현재 정책 또는 템플릿이 달라 이 공유본을 다시 보낼 수 없습니다. 새 초안을 시작하고 다시 승인하세요.
-          </p>}
-          {(editable || resumable) && !unknownRequest && <section className="work-section work-form">
-            <label className="issue-draft-approve">
-              <input type="checkbox" checked={approval !== null} disabled={!canApprove}
-                onChange={(event) => setApproval(event.target.checked ? preview?.approval ?? null : null)}
-                data-testid="issue-create-approve" />
-              {resumable ? "복원 연결 없이 기록된 공유본만 새 이슈로 게시하는 것을 승인합니다." : name + "에 위 공유본으로 새 이슈를 생성하는 것을 승인합니다."}
-            </label>
-            {editable && <button type="button" disabled={!approvedNow || !canApprove} onClick={() => void publish(false)} data-testid="issue-create-publish">{busy ? "처리 중…" : "새 이슈 생성"}</button>}
-            <ValidationCancel validationId={validationId} request={request} testId="issue-create-cancel-validation" />
-            {resumable && <button type="button" disabled={!approvedNow || !canApprove} onClick={() => void publish(true)} data-testid="issue-create-shared-only">공유본만 게시</button>}
-          </section>}
-          <section className="work-section work-form" data-testid="issue-create-status" data-status={unknownRequest ? "needs_confirmation" : creationStatus(intent)}>
-            {intent.state === "prepared" && !unknownRequest && <p className="muted">아직 GitHub에 보내지 않았습니다.</p>}
-            {resumable && !unknownRequest && <>
-              <strong>{intent.state === "held" ? "생성 보류 · 아직 보내지 않음" : "생성 준비 기록됨 · 아직 보내지 않음"}</strong>
-              <p className="muted">기록된 공유본은 바꾸지 않습니다. 복원 연결 없이 게시할지 승인하거나 새 초안을 시작하세요.</p>
-            </>}
-            {uncertain && <>
-              <strong>생성 결과 확인 필요</strong>
-              <p className="muted">이슈가 이미 생성됐을 수 있어 자동으로 다시 보내지 않습니다. 결과를 다시 조회하거나 생성된 이슈의 정확한 URL을 입력하세요.</p>
-              {unknownRequest
-                ? <button type="button" disabled={busy} onClick={() => void reopen()} data-testid="issue-create-reopen">생성 기록 다시 읽기</button>
-                : <>
-                  <button type="button" disabled={busy} onClick={() => void recheck()} data-testid="issue-create-recheck">결과 다시 확인</button>
-                  <label>생성된 이슈 URL
-                    <input value={resultUrl} onChange={(event) => setResultUrl(event.target.value)} disabled={busy}
-                      placeholder={"https://github.com/" + name + "/issues/번호"} data-testid="issue-create-result-url" />
-                  </label>
-                  <button type="button" disabled={busy || !resultUrl.trim()} onClick={() => void confirm()} data-testid="issue-create-confirm">이 URL의 생성 결과 확인</button>
-                </>}
-            </>}
-            {intent.state === "confirmed" && !unknownRequest && <>
-              <strong>{creationRestorePending(intent) ? "생성 완료 · 복원 연결 대기" : "생성 확인"}</strong>
-              <p className="muted">{creationRestorePending(intent) ? "이슈는 생성됐습니다. 복원 연결만 다시 확인하며 이슈를 다시 만들지 않습니다." : "GitHub의 저장소와 이슈, 승인한 공유본이 확인됐습니다."}</p>
-              {intent.created && <button type="button" disabled={busy} onClick={() => void openExternal(intent.created!.url)} data-testid="issue-create-open-result">생성된 이슈 열기</button>}
-              {creationRestorePending(intent) && <button type="button" disabled={busy} onClick={() => void recheck()} data-testid="issue-create-recheck">복원 연결 다시 확인</button>}
-            </>}
-            {intent.state === "abandoned" && <p className="muted">이전 생성 의도의 확인을 종료했습니다. 새 초안에서 시작하세요.</p>}
-            {(!editable || unknownRequest) && <>
-              {uncertain && <label className="issue-draft-approve">
-                <input type="checkbox" checked={acknowledgeUncertain} disabled={busy} onChange={(event) => setAcknowledgeUncertain(event.target.checked)} data-testid="issue-create-restart-ack" />
-                이전 요청으로 이미 생성되어 새 초안 게시 시 이슈가 중복될 수 있음을 확인합니다.
-              </label>}
-              <button type="button" disabled={busy || (uncertain && !acknowledgeUncertain)} onClick={() => void restart()} data-testid="issue-create-restart">새 초안 시작</button>
-            </>}
-          </section>
-        </>}
-        {notice && <p className="muted work-section" data-testid="issue-create-notice">{notice}</p>}
-        {error && <div className="error work-section" data-testid="issue-create-error">{error}</div>}
-      </div>
     </aside>
   );
 }

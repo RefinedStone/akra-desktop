@@ -1,11 +1,9 @@
-use std::collections::BTreeMap;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
-};
-
-use super::*;
+use crate::adapter::outbound::filesystem::evidence_vault_store::{test_support::*, *};
 use crate::adapter::outbound::vault_key_store::FakeVaultKeyStoreAdapter;
+use crate::application::port::outbound::evidence_vault_port::{
+    VaultKey, VaultPlaintext, VaultRecordBinding, VaultRecordField, VaultRecordKey,
+    VaultRecordSaveRequest, VaultRecordScope, VaultStoreError,
+};
 use crate::application::port::outbound::issue_snapshot_port::{
     IssueRawFields, IssueSnapshotPort, IssueSnapshotReadRequest, IssueSnapshotResolveRequest,
     IssueSnapshotResponse,
@@ -20,7 +18,14 @@ use crate::application::service::evidence_vault_unlock::{
 };
 use crate::application::service::issue_masking::{IssueMaskedSpan, IssueTextField};
 use crate::domain::issue_publish_intent::{IssuePublishVaultField, confirmed_version_name};
-use crate::domain::issue_work::IssueComparisonBasis;
+use crate::domain::issue_work::{IssueComparisonBasis, IssueReference};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
 const MARKER: &str = "[synthetic-mask-1]";
 const SHARED_BODY: &str = "before [synthetic-mask-1] after";
