@@ -277,6 +277,21 @@ impl PlanService<'_> {
             let mut work = now.work.clone();
             let unknown = work.decisions.iter_mut().enumerate();
             for (position, decision) in unknown.filter(|(_, it)| researching(it) && looked(it)) {
+                // A code lookup is a constraint for the builder, not a factual answer.
+                // Do not invent evidence or write a user answer into project memory.
+                let topic = decision.research_ask.as_ref().unwrap_or(&decision.ask);
+                if work.repository.is_some()
+                    && !decision.locked
+                    && decision.borrowed.is_none()
+                    && super::technical::lookup(topic)
+                    && (topic == &decision.ask || !decision.ask.contains(['?', '？']))
+                {
+                    decision.answer = Some(super::listen::DELEGATED.into());
+                    decision.check =
+                        Some("구현 전에 저장소에서 확인하고 관련 테스트로 검증한다.".into());
+                    decision.revision = work.revision;
+                    continue;
+                }
                 decision.by = DecidedBy::Person;
                 let asked = super::answer::plan::unresolved_question(decision, position);
                 work.questions.push(asked);

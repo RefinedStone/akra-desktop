@@ -201,6 +201,15 @@ impl Plan {
                 .filter(|label| !label.trim().is_empty())
                 .collect();
             let person_ask = nonempty(proposal.person_ask).context("akra_missing_person_ask")?;
+            // A bare code lookup sometimes arrives in the person slot. No option,
+            // different display question or borrowed choice can take this route.
+            let lookup = asks_person
+                && options.is_empty()
+                && person_ask == ask
+                && work.repository.is_some()
+                && super::super::technical::lookup(&ask);
+            let asks_person = asks_person && !lookup;
+            let by = if lookup { DecidedBy::Research } else { by };
             let existing = work
                 .decisions
                 .iter()

@@ -623,7 +623,8 @@ it("renders live project fields on the sheet, in links and in accessible names, 
   expect(initial).toContain("그 밖 298개");
   expect(initial).toContain("정할 것 2개");
   expect(initial).toContain('aria-label="민트 서점 · ');
-  expect(initial).toContain('title="민트 서점 · ');
+  expect(initial).toContain("민트 서점 · ");
+  expect(initial).not.toContain('title="민트 서점 · ');
   expect(initial).not.toContain("old repository name");
   g.api.read = async () => response(1);
   g.lockChanged(1);

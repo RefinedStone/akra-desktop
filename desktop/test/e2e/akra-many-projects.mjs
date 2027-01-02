@@ -477,7 +477,7 @@ const choices = (ui, repo) => ui.page.locator(".akra-decision").filter({ hasText
 const button = (ui, repo, label = "위쪽") => choices(ui, repo).getByRole("button", { name: label, exact: true });
 
 async function decide(ui, repo, answer = "위쪽") {
-  const link = ui.at("akra-decisions").getByRole("button").filter({ hasText: repo.name });
+  const link = ui.at("akra-decisions").getByRole("button", { name: new RegExp(repo.name) });
   await link.click();
   assert.ok(await choices(ui, repo).evaluate(node => node === document.activeElement));
   await button(ui, repo, answer).click();
@@ -518,6 +518,7 @@ async function all(s) {
   assert.equal(s.merged.length, 3);
   assert.equal(s.jobs.size, 3);
   await main.at("akra-decisions").waitFor({ state: "detached" });
+  await main.at("akra-focus-completed").locator("summary").click();
   for (const repo of s.repos) {
     await tab(main, repo).click();
     await main.at("akra-stage").filter({ hasText: /^완료$/ }).waitFor();

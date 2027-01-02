@@ -253,6 +253,40 @@ async fn invalid_and_locked_choices_never_consume_a_question_or_append_speech() 
 }
 
 #[tokio::test]
+async fn read_folds_only_unlocked_optionless_code_lookups_without_spending() {
+    let world = World::new();
+    let db = ledger(&world);
+    let mut work = deciding();
+    let text = "Where is read_config defined?";
+    work.budget.sends_left = 0;
+    work.decisions[2].ask = text.into();
+    work.questions[0].text = text.into();
+    let options = std::mem::take(&mut work.questions[0].options);
+    db.save(&mut work, WorkChange::default()).unwrap();
+    let snapshot = read(&world, 0).await;
+    assert_eq!(
+        json!(snapshot.works[0])["technicalQuestionIds"],
+        json!(["q-place"])
+    );
+    work.decisions[2].locked = true;
+    db.save(&mut work, WorkChange::default()).unwrap();
+    assert!(
+        read(&world, 0).await.works[0]
+            .technical_question_ids
+            .is_empty()
+    );
+    work.decisions[2].locked = false;
+    work.questions[0].options = options;
+    db.save(&mut work, WorkChange::default()).unwrap();
+    assert!(
+        read(&world, 0).await.works[0]
+            .technical_question_ids
+            .is_empty()
+    );
+    assert_eq!(world.dots.sends(), 0);
+}
+
+#[tokio::test]
 async fn read_returns_every_work_but_only_later_speech_and_scoped_room_ids() {
     let world = World::new();
     world.throw("thrown").await.unwrap();

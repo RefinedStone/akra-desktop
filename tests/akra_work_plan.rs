@@ -529,6 +529,72 @@ fn a_plan_that_cites_a_file_it_was_not_given_is_refused() {
 }
 
 #[test]
+fn code_lookup_uses_exploration_then_builder_without_swallowing_a_product_choice() {
+    let location = "Where is read_config defined?";
+    let choice = "Where is read_config defined? Should we enable it?";
+    let world = World::new([
+        plan(
+            "person",
+            json!([person(location, &[]), person(choice, &["yes", "no"])]),
+        ),
+        pick(&[]),
+        plan("person", json!([person(location, &[])])),
+    ]);
+    world.run();
+    let work = world.work();
+    assert_eq!(
+        world.attempts(),
+        [(Plan, Passed), (Explore, Passed), (Plan, Passed)]
+    );
+    assert_eq!(work.questions.len(), 1);
+    assert_eq!(work.questions[0].text, choice);
+    assert_eq!(work.questions[0].options.len(), 2);
+    assert!(
+        work.decisions[0]
+            .answer
+            .as_deref()
+            .unwrap()
+            .contains("만드는 봇")
+    );
+    assert!(work.decisions[0].source.is_none());
+    assert!(work.decisions[1].answer.is_none());
+}
+
+#[test]
+fn mixed_code_and_product_questions_stay_with_the_user_without_options() {
+    for ask in [
+        "Where is read_config defined? Do you want a 30-day or 90-day retention period?",
+        "Which function do you want as the default storage behavior: save_local or sync_cloud?",
+        "설정 조회 함수가 어디에 있는가? 보존 기간은 며칠인가?",
+    ] {
+        let world = World::new([plan("person", json!([person(ask, &[])]))]);
+        world.run();
+        let work = world.work();
+        assert_eq!(work.questions[0].text, ask);
+        assert_eq!(work.stage, WorkStage::Deciding);
+        assert!(work.chunks.is_empty());
+        assert_eq!(world.attempts(), [(Plan, Passed)]);
+    }
+}
+
+#[test]
+fn unanswered_implementation_lookup_reaches_the_split_without_a_user_reply() {
+    let lookup = "현재 설정을 읽는 함수는 어디에 있는가?";
+    let world = World::new([
+        plan("facts", json!([research(lookup)])),
+        pick(&[]),
+        plan("facts", json!([research(lookup)])),
+        split(&[("설정 확인", &[ID_0])]),
+    ]);
+    world.run();
+    let work = world.work();
+    assert!(work.questions.is_empty());
+    assert_eq!(work.stage, WorkStage::Doing);
+    assert_eq!(work.chunks[0].keeps, [ID_0]);
+    assert_eq!(world.calls().len(), 4);
+}
+
+#[test]
 fn what_the_research_cannot_answer_is_asked_once() {
     let world = World::new([
         plan("facts", json!([research("환불은 누가 하나")])),

@@ -2116,7 +2116,13 @@ starts. Each worker gets the assigned goal, the decisions for that work and any 
 borrow with its sources. The repository check distinguishes the local Git identity from the GitHub id and
 checks the folder, remote and base branch before work leaves the Gateway.
 
-- **정할 것** above the conversation lists outstanding questions. Selecting an item focuses its question.
+- **정할 것** above the conversation lists decisions for the user. Selecting an item focuses its question.
+  The overview groups work by project. Open a work item to read the full request and sheet.
+  In multi-project mode, **기술 확인** keeps older code lookups available outside the decision count.
+  The Gateway sends new implementation lookups through the existing exploration step. If the
+  repository does not answer one, the builder must verify it within the existing settings and limits.
+  A lookup does not grant permission, replenish a budget, or authorize a merge. Dot work still needs
+  the selected room and repository grant. A deferred lookup does not mean a Dot accepted it.
   The tabs follow the projects in the conversation. A tab selects a sheet and its context. It leaves the
   target of the next message open. The waiting reason distinguishes a question, a busy slot and a disabled
   cycle. **아니, 그건 다른 프로젝트** stops the original work and creates a separate one. Earlier changes
