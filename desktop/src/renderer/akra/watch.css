@@ -6,6 +6,6 @@
 .akra-guard dd { margin: 0; }
 .akra-guard dt { color: var(--text-2); }
 .akra-guard label, .akra-guard input { display: block; box-sizing: border-box; width: 100%; margin-block: var(--space-2); }
-.akra-guard-path { padding: var(--space-2); background: var(--surface-2); border-inline-start: 2px solid var(--accent); }
+.akra-guard-path { padding: var(--space-2); background: var(--bg-elevated); border-inline-start: 2px solid var(--accent); }
 .akra-guard > .akra-options { flex: none; display: flex; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: var(--space-2); }
 .akra-guard button { white-space: normal; max-width: 100%; }

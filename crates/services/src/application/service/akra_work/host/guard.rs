@@ -226,7 +226,7 @@ fn observe(
         row.repairs_left = 0;
         return Ok(access);
     }
-    if row.watch.observation().is_some_and(|o| o.head == head) {
+    if row.watch.observation().is_some_and(|o| o.head == head) && !row.watch.needs_refresh(now) {
         return Ok(access);
     }
     let obs = Observation {

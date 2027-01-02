@@ -703,6 +703,18 @@ impl Watch {
         }
     }
 
+    pub fn needs_refresh(&self, now: i64) -> bool {
+        self.observation
+            .as_ref()
+            .is_some_and(|old| !fresh(old.at, now))
+            || (matches!(
+                self.state,
+                WatchState::Passed | WatchState::ReproducedFailure
+            ) && self
+                .last_result()
+                .is_some_and(|result| !fresh(result.at, now)))
+    }
+
     fn observe(&mut self, access: &WatchAccess, observation: Observation) -> Result<()> {
         if observation.target != self.target
             || observation.head != access.current_head
@@ -738,10 +750,7 @@ impl Watch {
             .observation
             .as_ref()
             .is_some_and(|old| same_basis(old, &observation));
-        let was_stale = self
-            .observation
-            .as_ref()
-            .is_some_and(|old| !fresh(old.at, access.now));
+        let was_stale = self.needs_refresh(access.now);
         let known = observation.head.as_ref().is_some_and(|h| text(h))
             && observation.sources.iter().all(|s| match &s.version {
                 SourceVersion::Present(v) => text(v),
@@ -765,10 +774,7 @@ impl Watch {
         if !known {
             self.pending = None;
             self.state = WatchState::Unknown;
-        } else if (!same
-            || (was_stale && self.state == WatchState::Unknown && self.results.is_empty()))
-            && !original
-        {
+        } else if (!same || was_stale) && !original {
             self.pending = None;
             self.state = WatchState::Pending;
         }

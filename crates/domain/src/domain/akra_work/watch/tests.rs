@@ -704,6 +704,33 @@ fn source_change_with_same_head_fences_late_results_and_unsent_old_intents() {
 }
 
 #[test]
+fn a_same_head_observation_renews_expired_evidence_without_duplicate_problems() {
+    let (mut w, mut a) = regression();
+    let problem = w.problem().unwrap().id;
+    w.policy.until = MAX_AGE_MS * 3;
+    w.budget.until = w.policy.until;
+    for (seq, result) in [
+        (2, CheckOutcome::ReproducedFailure),
+        (3, CheckOutcome::Passed),
+    ] {
+        a.now += MAX_AGE_MS;
+        assert!(w.needs_refresh(a.now));
+        let mut fresh = w.observation().unwrap().clone();
+        fresh.at = a.now;
+        fresh.sequence = seq;
+        apply(&mut w, &a, WatchEvent::Observe(fresh));
+        assert_eq!(w.state(), WatchState::Pending);
+        checked(&mut w, &a, &format!("check-{seq}"), result);
+        assert!(!w.needs_refresh(a.now));
+        if seq == 2 {
+            assert_eq!(w.problem().unwrap().id, problem);
+        }
+    }
+    assert_eq!(w.current_state(&a), Some(WatchState::Passed));
+    assert_eq!(w.history().len(), 1);
+}
+
+#[test]
 fn approval_cannot_cross_goal_or_check_and_expired_evidence_is_unknown() {
     let (mut w, mut a) = regression();
     let mut approval = Approval {

@@ -51,6 +51,17 @@ fn same(a: &str, b: &str) -> bool {
     a.replace('\\', "/") == b.replace('\\', "/")
 }
 
+fn in_scope(request: Option<&str>, root: &str) -> bool {
+    request.is_none_or(|workspace| same(workspace, root))
+}
+
+#[test]
+fn limit_all_answers_to_the_selected_checkout() {
+    assert!(in_scope(None, "C:/dev/a"));
+    assert!(in_scope(Some(r"C:\dev\a"), "C:/dev/a"));
+    assert!(!in_scope(Some(r"C:\dev\a"), "C:/dev/another"));
+}
+
 #[derive(Debug, PartialEq)]
 enum Query {
     Stage(Option<u32>, String),
@@ -255,7 +266,7 @@ impl AkraWorkHost {
         };
         let locks = projects.lock_changes();
         let now = (self.now)();
-        let entries = {
+        let mut entries = {
             let mut cache = self
                 .prepared
                 .lock()
@@ -267,18 +278,13 @@ impl AkraWorkHost {
         };
         let mut evidence = Vec::new();
         let mut sources = std::collections::BTreeSet::new();
-        let allowed = |key: &ProjectKey| ask.project_id.as_ref().is_none_or(|id| id == &key.id);
+        entries.retain(|key, entry| {
+            ask.project_id.as_ref().is_none_or(|id| id == &key.id)
+                && in_scope(ask.workspace.as_deref(), &entry.root)
+        });
         let text = if let Query::Stage(plan, stage) = query {
             let mut matches = Vec::new();
             for (key, entry) in &entries {
-                if !allowed(key)
-                    || ask
-                        .workspace
-                        .as_ref()
-                        .is_some_and(|w| !same(w, &entry.root))
-                {
-                    continue;
-                }
                 for (number, label, piece) in &entry.stages {
                     if plan.is_none_or(|p| p == *number) && label == &stage {
                         matches.push((key, entry, number, piece))
@@ -348,7 +354,7 @@ impl AkraWorkHost {
             let mut rows = Vec::new();
             for w in works.iter().rev() {
                 let Some(key) = &w.project_id else { continue };
-                let Some(e) = entries.get(key).filter(|_| allowed(key)) else {
+                let Some(e) = entries.get(key) else {
                     continue;
                 };
                 if w.repository

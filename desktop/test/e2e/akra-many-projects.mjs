@@ -395,7 +395,7 @@ function audit(s) {
     assert.equal(s.jobs.size, 0);
     return [];
   }
-  if (s.label === "progress") {
+  if (s.label === "progress" || s.label === "cold") {
     assert.deepEqual(s.events.filter(e => ["model", "dot.send", "kernel.handOver"].includes(e.method)), []);
     assert.equal(s.spoken.length, 30);
     return [];
@@ -1009,8 +1009,10 @@ async function progress(s) {
     git("add","docs"); git("commit","-qm","verdict");
     const sha = git("rev-parse","HEAD");
     git("update-ref","refs/remotes/origin/dev",sha);
-    const result = await s.client.ask("akra/work/prepare", {workspace:repo.folder});
-    assert.equal(result.prepared, 2);
+    if (s.label === "progress") {
+      const result = await s.client.ask("akra/work/prepare", {workspace:repo.folder});
+      assert.equal(result.prepared, 2);
+    }
     for (const ending of endings.slice(0, repo.index === 2 ? 6 : 7)) {
       questions.push({text:stage + " " + ending, answer, sha, key:repo.key});
     }
@@ -1026,6 +1028,11 @@ async function progress(s) {
     const line = ui.at("akra-talk").locator(".akra-reply").nth(index);
     await line.waitFor();
     const ms = performance.now() - start;
+    if (s.label === "cold") {
+      assert.match(await line.innerText(), /확인하지 못했습니다/);
+      assert.equal((await s.get()).said.at(-1).readPieces?.length ?? 0,0);
+      continue;
+    }
     assert.ok((await line.innerText()).includes(q.answer), await line.innerText());
     const answer = (await s.get()).said.at(-1);
     if (q.sha) {
@@ -1034,6 +1041,10 @@ async function progress(s) {
       assert.equal(answer.readPieces[0].sourceVersion,q.sha);
     } else assert.equal(answer.readPieces?.length ?? 0,0);
     if (index === 0) await ui.hidden.captureViewport({stage:"progress",path:join(output,"progress.png")});
+  }
+  if (s.label === "cold") {
+    passed("V4 unprepared control: no invented answer or citation for the same 30 questions");
+    return;
   }
   const p95 = times.sort((a,b) => a-b)[18];
   console.log("V4 evidence", { questions: questions.length, correct:30, prepared:times.length, p95 });
@@ -1092,6 +1103,7 @@ async function watch(s) {
     s.messages.push({ id: "msg-4", text: "#" + repair.number, createdAt: new Date().toISOString(),
       fromDot: true, replyTo: s.messages[2].id });
     count(s,"dot",-1);
+    writeFileSync(s.world.at("effects", "live"), "2");
     await until(s,async () => (await s.get()).works[0].work.stage === "done" && s.merged.length === 2,"independent review and merge",100_000);
     assert.equal((await watch("list"))[0].status,"merged");
     update();
@@ -1137,6 +1149,7 @@ async function watch(s) {
 await scenario("auto", watch);
 await scenario("watch", watch);
 await scenario("progress", progress);
+await scenario("cold", progress);
 await scenario("three", all);
 await scenario("two", two);
 await scenario("switches", switches);

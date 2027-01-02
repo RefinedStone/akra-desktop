@@ -63,6 +63,21 @@ export function useWatches(source: AkraSurfaceSource, snapshot: ReadResult, work
   return { run, selected, select, chosen, card, decisions, cards, problem, busy, supported: !!rows && !!source.watch && many };
 }
 
+const statusLabels = {
+  healthy: "akra.guard.healthy",
+  unknown: "akra.guard.unknown",
+  changed: "akra.guard.changed",
+  paused: "akra.guard.paused",
+  approved: "akra.guard.approved",
+  sent: "akra.guard.sent",
+  review: "akra.guard.review",
+  merged: "akra.guard.merged",
+  restored: "akra.guard.restored",
+  failed: "akra.guard.failed",
+  replaced: "akra.guard.replaced",
+  stopped: "akra.guard.stopped",
+} as const satisfies Record<WatchCard["status"], string>;
+
 function displayValue(value: WatchCard["observed"]): string {
   if (value === true) return t("akra.guard.on");
   if (value === false) return t("akra.guard.off");
@@ -82,7 +97,7 @@ export function WatchSheet({ view, state, back }: { view: WorkView; state: Retur
   return <section className="akra-projects akra-guard" id="akra-project-progress" data-testid="akra-guard" data-detail-open="true">
     <div className="akra-line"><b className="akra-grow">{shortLabel(work.project,36)}</b><button className="akra-link" onClick={back}>{t("akra.guard.close")}</button></div>
     <div className="akra-scroll" aria-live="polite">
-      <h2>{card ? t(`akra.guard.${card.status}`) : t("akra.guard.watch")}</h2>
+      <h2>{card ? t(statusLabels[card.status]) : t("akra.guard.watch")}</h2>
       <p>{shortLabel(work.goal,120)}</p>
       {problem ? <p role="alert">{t("akra.guard.failure")}</p> : card ? <>
         <p className="akra-guard-path">{card.path} · {card.pointer}</p>
