@@ -1,47 +1,20 @@
 //! Persist the pre-strict v1 shape, close and reopen the fixture DB, then exercise
 //! the current host decisions. This fixture is not the production store adapter.
+use super::super::test_fixture::{NOW, completed_work};
 use super::super::*;
 use crate::application::port::outbound::akra_work_code_port::{CodeFile, LocatedFile, PinnedFile};
 use crate::application::port::outbound::akra_work_store_port::{
     CommitResult, PendingPiece, StoreResult, WorkBatch, WorkChange, WorkSnapshot,
 };
 use crate::domain::akra_work::{
-    Budget, Said, WorkRepository,
+    Said, WorkRepository,
     attempt::{Attempt, Receipt},
     share::Limits,
-    speech::ProjectKey,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const NOW: i64 = 1_000_000;
-
 fn work() -> Work {
-    Work {
-        id: "legacy-work".into(),
-        version: 4,
-        project: "alpha".into(),
-        project_id: Some(ProjectKey {
-            id: "project".into(),
-            generation: 1,
-        }),
-        repository: Some(WorkRepository {
-            id: "R_1".into(),
-            workspace: "fixture".into(),
-            base_branch: "dev".into(),
-        }),
-        goal: "feature".into(),
-        check: None,
-        revision: 3,
-        stage: WorkStage::Done,
-        decisions: vec![],
-        questions: vec![],
-        sheet: vec![],
-        chunks: vec![],
-        budget: Budget {
-            sends_left: 9,
-            until: NOW + WEEK,
-        },
-    }
+    completed_work("legacy-work")
 }
 
 struct Code {

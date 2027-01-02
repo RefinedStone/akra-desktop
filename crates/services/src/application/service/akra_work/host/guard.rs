@@ -24,6 +24,8 @@ pub(in crate::application::service::akra_work) mod dispatch;
 mod moves_tests;
 mod patch;
 mod strict_json;
+#[cfg(test)]
+mod test_fixture;
 pub(in crate::application::service::akra_work) use patch::within_scope;
 const DAY: i64 = 86_400_000;
 const WEEK: i64 = 7 * DAY;
