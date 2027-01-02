@@ -219,6 +219,7 @@ fn run(fake: &Fake, db: &SqliteAkraWorkStore, enabled: bool) -> ReviewOutcome {
     };
     ReviewService {
         specialist: SpecialistService {
+            dots: None,
             check_project: None,
             bot: fake,
             ledger: db,
@@ -965,4 +966,57 @@ fn an_ordinary_first_file_cannot_hide_a_sensitive_or_unreadable_second_file() {
         risk(&read),
         ChangeRisk::NeedsPerson(SensitiveChange::Secrets)
     );
+}
+
+#[test]
+fn dot_pass_needs_a_separate_budgeted_review_and_cannot_override_a_fix() {
+    scenario(
+        |_| {},
+        false,
+        4,
+        |seed, db| {
+            let _ = run(seed, db, true);
+            let mut dot = db
+                .attempts(None)
+                .unwrap()
+                .into_iter()
+                .find(|a| a.role == Role::Review)
+                .unwrap();
+            dot.state = AttemptState::Passed;
+            dot.engine = Engine::Dot;
+            let receipt = db.receipts("w-1").unwrap().remove(0);
+            for (budget, fix) in [(0, false), (2, true), (2, false)] {
+                scenario(
+                    |_| {},
+                    fix,
+                    budget,
+                    |f, store| {
+                        let mut w = store.works().unwrap().remove(0);
+                        store
+                            .save(
+                                &mut w,
+                                WorkChange {
+                                    attempts: std::slice::from_ref(&dot),
+                                    receipt: Some(&receipt),
+                                    ..Default::default()
+                                },
+                            )
+                            .unwrap();
+                        let outcome = run(f, store, true);
+                        assert_eq!(
+                            matches!(outcome, ReviewOutcome::Merge(_)),
+                            budget > 0 && !fix
+                        );
+                        let calls = usize::from(budget > 0);
+                        assert_eq!(f.calls.load(Ordering::Relaxed), calls);
+                        assert_eq!(store.receipts("w-1").unwrap().len(), 1 + calls);
+                        assert_eq!(
+                            store.works().unwrap()[0].budget.sends_left,
+                            budget - calls as u32
+                        );
+                    },
+                )
+            }
+        },
+    )
 }

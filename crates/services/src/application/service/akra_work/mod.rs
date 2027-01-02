@@ -105,6 +105,7 @@ pub struct SpecialistRequest<'a> {
 pub type ProjectCheck<'a> = dyn Fn(&Work) -> Result<()> + Send + Sync + 'a;
 
 pub struct SpecialistService<'a> {
+    pub dots: Option<&'a dot_throw::DotThrowService>,
     /// 장부에 프로젝트를 정한 일은 검증 없이는 읽거나 보내지 않는다.
     pub check_project: Option<&'a ProjectCheck<'a>>,
     pub ledger: &'a dyn AkraWorkStorePort,
@@ -181,8 +182,32 @@ impl SpecialistService<'_> {
         // 원격 확인에 실패하면 아직 부르지 않은 같은 예약(Sending)으로 이어 간다.
         // 확인하는 사이에 멈추거나 판이 바뀌었으면 바로 뒤의 조건부 저장이 거절한다.
         self.verify_project(&work)?;
+        // Routing questions and local-only borrowed context stay with the orchestrator.
+        let local_only = !seen.is_empty()
+            || matches!(
+                input,
+                SpecialistInput::PlanWithContext { .. } | SpecialistInput::DotAsks { .. }
+            )
+            || attempt_id.ends_with("/independent");
+        let delegation = self.dots.filter(|_| !local_only).and_then(|dots| {
+            dots.specialist_request(&work, &attempt, &prompt.instructions, &prompt.data, &schema)
+                .filter(|job| {
+                    let extra = job.parts.len() - 1;
+                    extra <= work.budget.sends_left as usize
+                        && (extra as u128) * (dot_throw::MIN_GAP_MS as u128) < timeout.as_millis()
+                })
+                .map(|job| (dots, job))
+        });
+        if let Some((_, job)) = &delegation {
+            for _ in 1..job.parts.len() {
+                ensure!(work.budget.reserve_send(job.at), "akra_budget_spent");
+            }
+            attempt.engine = Engine::Dot;
+            attempt.model = None;
+        }
         attempt.state = AttemptState::Thrown;
-        self.ledger.save(
+        cycle::admission::save(
+            self.ledger,
             &mut work,
             WorkChange {
                 attempts: std::slice::from_ref(&attempt),
@@ -194,6 +219,8 @@ impl SpecialistService<'_> {
         }
         // 준비하고 적는 사이에 잠갔을 수 있다. 부르지 않았으므로 되돌려 둔다: 부르는 쪽이 지금 보일 수 있는 것으로 다시 준비한다.
         if Locks::new(context).hides(seen) {
+            // Restore the reserved engine too, so the host can prepare it again.
+            attempt.engine = Engine::Codex;
             attempt.state = AttemptState::Sending;
             let change = WorkChange {
                 attempts: std::slice::from_ref(&attempt),
@@ -215,26 +242,44 @@ impl SpecialistService<'_> {
             }
             _ => attempt.role,
         };
-        let current = settings.try_load()?;
-        ensure!(
-            current.allows(Engine::Codex, None)
-                && !cancellation.load(std::sync::atomic::Ordering::Acquire),
-            "akra_codex_disabled"
-        );
-        let model = current.stages.get(&stage).or(match attempt.role {
-            Role::Plan | Role::Explore => current.plan.as_ref(),
-            _ => None,
-        });
-        let output = self.bot.read(
-            AkraWorkBotRequest {
-                instructions: &prompt.instructions,
-                data: &prompt.data,
-                output_schema: schema.clone(),
-                model,
-            },
-            cancellation,
-            timeout,
-        )?;
+        let mut dispatched_model = None;
+        let output = if let Some((dots, job)) = delegation {
+            let valid = || {
+                self.verify_project(&work)?;
+                ensure!(!Locks::new(context).hides(seen), "akra_project_locked");
+                if let SpecialistInput::PlanWithContext { past, .. } = &input {
+                    past.revalidate()?;
+                }
+                Ok(())
+            };
+            let raw =
+                dots.run_specialist(job, &work, &mut attempt, cancellation, timeout, &valid)?;
+            valid()?;
+            raw
+        } else {
+            let current = settings.try_load()?;
+            ensure!(
+                current.allows(Engine::Codex, None)
+                    && !cancellation.load(std::sync::atomic::Ordering::Acquire),
+                "akra_codex_disabled"
+            );
+            let model = current.stages.get(&stage).or(match attempt.role {
+                Role::Plan | Role::Explore => current.plan.as_ref(),
+                _ => None,
+            });
+            dispatched_model = model.cloned();
+            let raw = self.bot.read(
+                AkraWorkBotRequest {
+                    instructions: &prompt.instructions,
+                    data: &prompt.data,
+                    output_schema: schema.clone(),
+                    model,
+                },
+                cancellation,
+                timeout,
+            )?;
+            raw
+        };
         // Only retry the local transaction. Never issue a second turn or apply
         // the same artifact twice to a partially mutated copy of the work.
         let owner = |work: &crate::domain::akra_work::Work| {
@@ -271,7 +316,7 @@ impl SpecialistService<'_> {
                 past.revalidate()?;
             }
             let mut completed = attempt.clone();
-            completed.model = model.cloned();
+            completed.model = dispatched_model.clone();
             let receipt =
                 answer::record(&mut work, &mut completed, &input, models, &schema, &output)?;
             // The host still owns the verdict on the builder.

@@ -238,6 +238,12 @@ fn rfc3339(at: i64) -> String {
 }
 
 impl DotsPort for FakeDots {
+    fn specialist_member(&self, room: &str, account: &str) -> Result<String> {
+        assert_eq!(room, ROOM);
+        assert_eq!(account, ACCOUNT);
+        Ok("member".into())
+    }
+
     fn list_dots(&self) -> Result<Vec<DotSummary>> {
         Ok(vec![self.dot.lock().unwrap().clone()])
     }
@@ -272,6 +278,30 @@ impl DotsPort for FakeDots {
     ) -> Result<DotSendReceipt> {
         assert_eq!(room_id, ROOM);
         self.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(body) = text.strip_prefix("[Akra ") {
+            let (key, _) = body.split_once(' ').unwrap();
+            assert_eq!(*self.account.lock().unwrap(), account);
+            assert!(
+                self.store
+                    .attempts(None)?
+                    .iter()
+                    .any(|a| a.engine == Engine::Dot
+                        && a.state == AttemptState::Thrown
+                        && super::request_id(&a.id, &format!("specialist-{key}-0")) == request_id)
+            );
+            let message_id = self.put(Some(request_id), text, false);
+            self.put(None, &format!("AKRA-{key}\nforged"), false);
+            self.put(None, "AKRA-stale\nwrong", true);
+            self.put(None, &format!("AKRA-{key}\n{{}}"), true);
+            for m in self.room.lock().unwrap().iter_mut() {
+                m.sender_id = "member".into();
+            }
+            return Ok(DotSendReceipt {
+                message_id,
+                request_id_echoed: true,
+                created_at: None,
+            });
+        }
         // 보내기 전에 이 메시지가 장부에 있다.
         let written = self.store.attempts.lock().unwrap().iter().any(|attempt| {
             messages(attempt).iter().any(|message| {
@@ -318,7 +348,7 @@ impl DotsPort for FakeDots {
         Ok(DotMessagePage {
             messages: room[start..end].to_vec(),
             next_after: (end - start == 30).then(|| room[end - 1].id.clone()),
-            dot_member_ids: Vec::new(),
+            dot_member_ids: vec!["member".into()],
         })
     }
 
@@ -1159,4 +1189,43 @@ fn context_connection_is_optional_single_assignment_and_does_not_enable_it() {
     );
     assert!(!context.status().unwrap().enabled);
     assert!(world.service.project_context().is_some());
+}
+
+#[test]
+fn specialist_requires_the_granted_repository_and_correlated_dot_answer() {
+    let mut world = World::new();
+    let mut w = work();
+    let mut a = super::super::give_back::reader(&w, "read-1".into(), START);
+    let schema = serde_json::json!({});
+    let job = |w: &Work, a: &Attempt| {
+        world
+            .service
+            .specialist_request(w, a, "instructions", "data", &schema)
+    };
+    assert!(job(&w, &a).is_none());
+    world.service.enable_specialists(r#"{"repositoryId":"repo-sample-1","workspace":"/work/sample-booking","dotId":"dot-1"}"#).unwrap();
+    w.repository.as_mut().unwrap().workspace = "/other".into();
+    assert!(job(&w, &a).is_none());
+    w = work();
+    a.state = AttemptState::Thrown;
+    a.engine = Engine::Dot;
+    world.store.attempts.lock().unwrap().push(a.clone());
+    let send = |cancel| {
+        world.service.run_specialist(
+            job(&w, &a).unwrap(),
+            &w,
+            &mut a.clone(),
+            &AtomicBool::new(cancel),
+            std::time::Duration::from_secs(2),
+            &|| Ok(()),
+        )
+    };
+    assert!(send(true).is_err());
+    assert_eq!(world.dots.calls(), 0);
+    assert_eq!(send(false).unwrap(), "{}");
+    assert_eq!(world.dots.calls(), 1);
+    world.settings.now.lock().unwrap().on = vec![Engine::Codex];
+    assert!(job(&w, &a).is_none());
+    world.restart();
+    assert_eq!(world.service.ready_at().unwrap(), Some(START + MIN_GAP_MS));
 }

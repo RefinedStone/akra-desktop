@@ -157,6 +157,7 @@ impl World {
     fn step(&self) -> Result<Step> {
         PlanService {
             specialist: SpecialistService {
+                dots: None,
                 check_project: None,
                 ledger: &self.db,
                 bot: self,
@@ -702,6 +703,7 @@ fn a_work_that_was_only_noted_and_a_work_that_ended_are_not_planned() {
     world.run();
     let service = PlanService {
         specialist: SpecialistService {
+            dots: None,
             check_project: None,
             ledger: &world.db,
             bot: &world,
@@ -3227,6 +3229,13 @@ fn two_past_questions_with_one_meaning_fill_one_decision_only_when_their_answers
             usize::from(agrees),
             "{agrees} {linked}"
         );
+        if agrees {
+            let sheet = serde_json::to_string(&work.sheet).unwrap();
+            assert!(sheet.contains("찾은 물음 1개") && sheet.contains("이번에는 아님 0개"));
+        }
         assert!(work.decisions.iter().all(|it| it.by == DecidedBy::Past));
     }
 }
+
+#[path = "akra_work_plan/repeated_past.rs"]
+mod repeated_past;

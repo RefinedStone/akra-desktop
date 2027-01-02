@@ -2902,3 +2902,24 @@ The local Gateway validates task IDs and relative worktree paths. It rejects sym
 `akra context search --query <phrase> --json` searches local document metadata with SQLite FTS5. It accepts the same task and path filters as `list`. It returns selected matches and pins, with their sources and last observed versions. `rename` corrects a local title and `unlink` removes an exact scope association. Both require CLI confirmation. Scope refresh and preference changes use the local Gateway. Remote profiles receive no local search results. [Work context contract](../plan/22-akra-work-context.md#a03-메타데이터-검색-3487)
 
 The local Gateway associates documents with file paths after confirmed successful turns. It uses completed file changes with a single referenced document, verified commit references, and same-repository PR diffs with locally available Git objects. `akra context observation --thread-id <id> --turn-id <id> --json` shows accepted evidence and why associations were skipped. Manual links and repository pins and exclusions still apply. [Automatic path associations](../plan/22-akra-work-context.md#a03-자동-경로-연결-3486)
+
+### 저장소별 Dot 전문 작업 위임
+
+기본 설정은 그대로 유지한다. 운영자가 대상 저장소와 Dot에 대한 공유를 명시적으로 허용한 경우에만
+Gateway의 비공개 Akra 홈 아래 `akra-work/specialist-dot.json`에 다음 값을 저장하고 Gateway를 다시 시작한다.
+값은 해당 작업 장부의 GitHub 저장소 ID, 작업 폴더, 설정에서 선택한 Dot ID와 정확히 일치해야 한다.
+
+```json
+{"repositoryId":"REPOSITORY_ID","workspace":"WORKSPACE","dotId":"DOT_ID"}
+```
+
+- 엔진 설정에서 Dot과 Codex를 켠다. Dot을 끄면 이후 전문 작업은 기존 경로를 사용한다.
+  파일을 제거하고 Gateway를 재시작하면 저장소별 허용을 해제한다.
+- 기획, 조사에 쓰는 파일 탐색, 분할, 결과 읽기, 검토는 같은 Dot 방에 요청한다.
+  허용된 자료와 코드 일부가 이 방에 남는다. 기존 구현 위임과 별도로 적용한다.
+  대화 해석과 작업 중 질문 판별은 오케스트레이터가 맡는다.
+- 작업 시도와 예산을 먼저 저장한다. 본문은 메시지당 7,500자씩 최대 다섯 개까지 보낸다.
+  허용 범위를 벗어나거나 분량, 남은 전송 횟수, 최소 전송 간격 때문에 보낼 수 없는 요청은 전송 전에 기존 Codex 경로를 선택한다.
+  보낸 뒤에는 같은 시도를 재전송하지 않는다. 방의 발신자와 요청 표식이 맞고 결과 형식 검증을 통과한 답만 사용한다.
+- Dot이 PR을 통과시켜도 같은 변경을 격리된 Codex 세션이 독립적으로 검토한다.
+  검토가 일치한 뒤에도 기존 병합 조건을 적용한다.

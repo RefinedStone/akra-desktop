@@ -187,6 +187,7 @@ impl Ledger {
         models: &[ModelChoice],
     ) -> anyhow::Result<Receipt> {
         SpecialistService {
+            dots: None,
             check_project: None,
             ledger: self,
             bot,
@@ -252,6 +253,7 @@ fn revoked_permission_prevents_an_already_reserved_turn() {
         .stages
         .insert(Role::Read, ledger.attempt.model.clone().unwrap());
     let error = SpecialistService {
+        dots: None,
         check_project: None,
         ledger: &ledger,
         bot: &fixture.backend(),
@@ -307,6 +309,7 @@ fn exploration_and_research_send_their_own_model_and_effort() {
         };
         // Inspect the wire request independently of artifact acceptance.
         let _result = SpecialistService {
+            dots: None,
             check_project: None,
             ledger: &ledger,
             bot: &fixture.backend(),
