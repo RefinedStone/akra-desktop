@@ -1091,6 +1091,13 @@ try {
         : (tooLarge ? /too large/ : /Check the workflow ID/));
       assert.equal(await workflowInput.getAttribute("aria-describedby"), await warning.getAttribute("id"));
     }
+    await workflowInput.clear();
+    assert.equal(await sheet.getByRole("alert").count(), 0);
+    assert.equal(await workflowInput.getAttribute("aria-invalid"), "false");
+    assert.equal(await register.isEnabled(), false);
+    await workflowInput.fill(String(Number.MAX_SAFE_INTEGER));
+    assert.equal(await workflowInput.getAttribute("aria-invalid"), "false");
+    assert.equal(await register.isEnabled(), true);
     await workflowInput.fill("42");
     assert.equal(await sheet.getByRole("alert").count(), 0);
     assert.equal(await workflowInput.getAttribute("aria-invalid"), "false");
