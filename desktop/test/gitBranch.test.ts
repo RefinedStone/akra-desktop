@@ -146,10 +146,28 @@ describe("branch summary in a real repository", () => {
     expect(await offered(open)).toBeUndefined();
   });
 
+  it("counts every commit that was not pushed when the list is cut", async () => {
+    const own = mkdtempSync(join(base, "long-"));
+    const run = (...args: string[]) => gitIn(own, ...args);
+    run("init", "-q", "-b", "main");
+    run("commit", "-q", "--allow-empty", "-m", "start");
+    run("update-ref", "refs/remotes/origin/main", "HEAD");
+    run("symbolic-ref", "HEAD", "refs/heads/feat/long");
+    // 원격에 있는 3개와 없는 101개이다.
+    const commit = (index: number) => `commit refs/heads/feat/long\ncommitter Sample <sample@example.com> ${1_700_000_000 + index} +0000\ndata 4\nmine\n${index === 0 ? "from refs/heads/main^0\n" : ""}`;
+    const stream = Array.from({ length: 104 }, (_, index) => `${commit(index)}\n${index === 2 ? "reset refs/remotes/origin/feat/long\nfrom refs/heads/feat/long\n\n" : ""}`).join("");
+    execFileSync("git", ["fast-import", "--quiet", "--force"], { cwd: own, input: stream, windowsHide: true });
+    const summary = await readBranchSummary(own, false, noPullRequest);
+    expect(summary).toMatchObject({ ok: true, truncated: true, distance: { ahead: 104, behind: 0, unpushed: 101 } });
+    run("update-ref", "-d", "refs/remotes/origin/feat/long");
+    expect(await readBranchSummary(own, false, noPullRequest)).toMatchObject({ distance: { ahead: 104, unpushed: 104 } });
+  });
+
   it("says how far the base moved and which files would conflict, without touching the folder", async () => {
     const own = mkdtempSync(join(base, "behind-"));
     const run = (...args: string[]) => gitIn(own, ...args);
     const write = (path: string, text: string) => { writeFileSync(join(own, path), text); run("add", "."); run("commit", "-q", "-m", path); };
+    const distance = async () => { const summary = await readBranchSummary(own, false, noPullRequest); return summary.ok ? summary.distance : null; };
     const behind = async () => { const summary = await readBranchSummary(own, false, noPullRequest); return summary.ok ? summary.behind : null; };
     run("init", "-q", "-b", "main");
     write("같은 파일.txt", "one\n");
@@ -158,6 +176,7 @@ describe("branch summary in a real repository", () => {
     run("checkout", "-q", "-b", "feat/x");
     write("같은 파일.txt", "mine\n");
     expect(await behind(), "the base did not move").toBeUndefined();
+    expect(await distance()).toEqual({ ahead: 1, behind: 0, unpushed: 1 });
     run("checkout", "-q", "main");
     write("other.txt", "two\n");
     run("update-ref", "refs/remotes/origin/main", "HEAD");
@@ -168,6 +187,7 @@ describe("branch summary in a real repository", () => {
     run("update-ref", "refs/remotes/origin/main", "HEAD");
     run("checkout", "-q", "feat/x");
     run("config", "merge.custom.driver", "exit 1");
+    expect(await distance()).toEqual({ ahead: 1, behind: 2, unpushed: 1 });
     expect(await behind(), "a merge program of the repository does not run").toEqual({ count: 2 });
     run("config", "--unset", "merge.custom.driver");
     // 합쳐 보다가 실패했다. 다음에 다시 합쳐 본다.
@@ -396,7 +416,7 @@ describe("branch summary in a real repository", () => {
   it("reports a folder that is not a git repository", async () => {
     const plain = mkdtempSync(join(tmpdir(), "akra-plain-"));
     try {
-      expect(await readBranchSummary(plain, false, noPullRequest)).toEqual({ ok: false, message: "git 저장소가 아닙니다." });
+      expect(await readBranchSummary(plain, false, noPullRequest)).toEqual({ ok: false, message: "이 폴더는 Git 저장소가 아닙니다." });
     } finally {
       rmSync(plain, { recursive: true, force: true, maxRetries: 5 });
     }

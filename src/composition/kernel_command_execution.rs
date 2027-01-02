@@ -40,7 +40,8 @@ use crate::domain::kernel_spec::{
 use crate::domain::planning::{
     PlanningAuthorityLocation, PlanningResetRequest, PlanningResetTarget, PriorityQueueService,
 };
-use crate::kernel::stored_command_recording::{self, StoredCommandRecordEnd};
+use crate::kernel::native_client_runtime::journal::KernelJournal;
+use crate::kernel::stored_command_recording::{StoredCommandRecordEnd, StoredFollowUp};
 use crate::kernel_protocol::{
     CommandRejection, CommandRequest, CommandResponse, IssueAutomationPolicyState,
     IssueAutomationState, IssueState, IssuesState, KernelCommand, KernelCommandInput,
@@ -159,7 +160,7 @@ impl CommandOnlyKernel {
         }
     }
 
-    fn drain_task_evidence_outbox(&self, log: &dyn KernelEventLogPort, last_sequence: &mut i64) {
+    fn drain_task_evidence_outbox(&self, journal: &mut KernelJournal) {
         let service = super::task_evidence::build(&self.workspace);
         // command-only에는 host cycle이 없다. 내구 원장의 총 receipt 상한만큼만 복구하고,
         // 실패한 사건은 ACK하지 않아 다음 명령이나 live kernel 부착에서 다시 읽는다.
@@ -167,12 +168,7 @@ impl CommandOnlyKernel {
             / crate::kernel::task_evidence_outbox::TASK_EVIDENCE_OUTBOX_BATCH
             + 1;
         for _ in 0..max_batches {
-            let result = crate::kernel::task_evidence_outbox::drain(
-                &service,
-                log,
-                &self.workspace,
-                last_sequence,
-            );
+            let result = crate::kernel::task_evidence_outbox::drain(&service, journal);
             if result.retry {
                 tracing::warn!("task evidence remains in the command-only durable outbox");
                 break;
@@ -286,6 +282,7 @@ impl KernelCommandPort for CommandOnlyKernel {
                 | KernelCommandKind::SetIssueBindingPaused
                 | KernelCommandKind::RetryIssueAccountQuota
                 | KernelCommandKind::DecidePrCreationOffer
+                | KernelCommandKind::HandOverWork
         ) {
             return unreachable_answer("This command requires the running repository kernel.");
         }
@@ -343,10 +340,9 @@ impl KernelCommandPort for CommandOnlyKernel {
         let mut descriptor = descriptor.context("stored mutation must have a descriptor")?;
         descriptor.caller = Some(self.caller.to_string());
         let log = super::production::kernel_event_log_port();
-        let mut last_sequence = log.last_kernel_event_sequence(&self.workspace)?;
-        self.drain_task_evidence_outbox(log.as_ref(), &mut last_sequence);
-        let memory =
-            CommandMemory::from_events(log.load_kernel_events(&self.workspace, &COMMAND_KINDS)?);
+        let mut journal = KernelJournal::command_only(log, &self.workspace)?;
+        self.drain_task_evidence_outbox(&mut journal);
+        let memory = CommandMemory::from_events(journal.load(&COMMAND_KINDS)?);
         if let Some(key) = &descriptor.idempotency_key {
             match memory.recall(key, &descriptor.fingerprint) {
                 CommandRecall::Same(receipt) => {
@@ -358,33 +354,13 @@ impl KernelCommandPort for CommandOnlyKernel {
                 CommandRecall::Unknown => {}
             }
         }
-        let op_id = last_sequence
-            .checked_add(1)
-            .context("kernel event sequence exhausted")?;
-        let completed_sequence = op_id
-            .checked_add(1)
-            .context("kernel event sequence exhausted")?;
-        let record = |sequence, event| RecordedKernelEvent {
-            sequence,
-            recorded_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-            event,
+        let drain_evidence = match &work {
+            CommandOnlyWork::Stored(command) => {
+                StoredFollowUp::for_command(command) == StoredFollowUp::Evidence
+            }
+            CommandOnlyWork::Reset { .. } => false,
         };
-        let caller = descriptor.caller.clone();
-        log.append_kernel_events(
-            &self.workspace,
-            &[record(
-                op_id,
-                KernelEvent::CommandReceived {
-                    op_id,
-                    command: kind.name().to_string(),
-                    thread_id: descriptor.thread_id.clone(),
-                    fingerprint: descriptor.fingerprint,
-                    idempotency_key: descriptor.idempotency_key,
-                    completion: Some(kind.spec().completion),
-                    caller: descriptor.caller,
-                },
-            )],
-        )?;
+        let op_id = journal.receive_command(&descriptor)?;
         let end = self.run(work);
         let failure_detail;
         let record_end = match &end {
@@ -395,29 +371,9 @@ impl KernelCommandPort for CommandOnlyKernel {
                 StoredCommandRecordEnd::Failed(&failure_detail)
             }
         };
-        let mut completed = Vec::new();
-        for event in stored_command_recording::command_only(
-            op_id,
-            &descriptor.thread_id,
-            caller.as_deref(),
-            record_end,
-        ) {
-            let sequence = completed_sequence
-                .checked_add(completed.len() as i64)
-                .context("kernel event sequence exhausted")?;
-            completed.push(record(sequence, event));
-        }
-        log.append_kernel_events(&self.workspace, &completed)?;
-        last_sequence = completed
-            .last()
-            .map_or(completed_sequence, |record| record.sequence);
-        if matches!(
-            kind,
-            KernelCommandKind::PrepareEvidence
-                | KernelCommandKind::RecordEvidence
-                | KernelCommandKind::WaiveCriterion
-        ) {
-            self.drain_task_evidence_outbox(log.as_ref(), &mut last_sequence);
+        journal.finish_command_only(op_id, &descriptor, record_end)?;
+        if drain_evidence {
+            self.drain_task_evidence_outbox(&mut journal);
         }
         work_answer(end, is_reset, op_id)
     }
@@ -445,6 +401,12 @@ impl CommandOnlyKernel {
         if let Some(task_id) = query.task_result_id().map_err(protocol_error)? {
             return Ok(serde_json::to_value(KernelQueryAnswer::TaskResult(
                 Box::new(super::task_result::query(&self.workspace, task_id)?),
+            ))?);
+        }
+        if let Some(attempt_id) = query.handed_attempt_id().map_err(protocol_error)? {
+            return Ok(serde_json::to_value(super::handed_work::query(
+                &self.workspace,
+                attempt_id,
             ))?);
         }
         if let Some(task_id) = query.task_usage_id().map_err(protocol_error)? {

@@ -5,6 +5,8 @@ export interface AnswerFile {
   /** 절대 경로이거나 대화의 작업 폴더에서 시작하는 경로이다. */
   path: string;
   line: number | null;
+  /** 문서 안의 제목이다: `guide.md#설치` 의 `설치`. */
+  heading?: string;
 }
 
 /** 답이 가리키는 이 PC 의 파일로 하는 일이다. `folder` 는 대화의 작업 폴더이다. */
@@ -16,7 +18,7 @@ export interface AnswerFiles {
   /** 영상과 소리의 주소이다. */
   mediaUrl(folder: string, path: string): Promise<string>;
   readDocument(folder: string, path: string): Promise<string>;
-  /** 이름마다 그 파일의 경로이다. 없거나 여럿이면 null 이다. */
+  /** 이름마다 그 파일의 경로, 커밋 해시의 전체 ID, 또는 `#123` 의 GitHub 주소이다. 없거나 여럿이면 null 이다. */
   find(folder: string, names: string[]): Promise<(string | null)[]>;
 }
 
@@ -29,29 +31,69 @@ export const documentText = (text: string): string => text.replace(/^\uFEFF?---\
 /** 끝의 구분자를 남긴다: `C:` 와 빈 글은 폴더가 아니다. */
 export const folderOf = (path: string): string => path.replace(/[^\\/]*$/, "");
 
-export const fullPath = (folder: string, path: string): string => /^(?:[A-Za-z]:)?[\\/]/.test(path) ? path : `${folder.replace(/[\\/]$/, "")}/${path}`;
+/** 파일을 여는 쪽(`path.resolve`)과 같이 `.`, `..`, 겹친 구분자를 없앤 절대 경로이다. 같은 파일은 어디에서 가리켜도 같은 글이다. */
+export function fullPath(folder: string, path: string): string {
+  const full = (/^(?:[A-Za-z]:)?[\\/]/.test(path) ? path : `${folder.replace(/[\\/]$/, "")}/${path}`).replaceAll("\\", "/");
+  const [root = "", ...parts] = full.split("/");
+  const kept: string[] = [];
+  for (const part of parts) {
+    if (part === "..") kept.pop();
+    else if (part !== "" && part !== ".") kept.push(part);
+  }
+  // 앞의 구분자 둘은 네트워크나 WSL 의 폴더이다.
+  return `${full.startsWith("//") ? "/" : ""}${[root, ...kept].join("/")}`;
+}
 
 /** 파일이 이 PC 에 없는 곳(원격 대화, dot, 이슈 본문)에서는 null 이다. */
-export const AnswerFilesContext = createContext<{ folder: string; files: AnswerFiles; revision?: unknown; /** 턴이 시작하거나 끝나면 바뀐다. */ moment?: unknown } | null>(null);
+export const AnswerFilesContext = createContext<{ folder: string; files: AnswerFiles; /** 글이 문서이면 그 파일의 이름이다. `#제목` 링크가 문서 안에서 간다. */ document?: string; revision?: unknown; /** 턴이 시작하거나 끝나면 바뀐다. */ moment?: unknown; /** 대화의 글이다. 커밋 그래프는 대화의 저장소를 보이므로 문서 안의 커밋은 열지 않는다. */ commits?: true } | null>(null);
+
+/**
+ * GitHub 와 같은 규칙으로 제목의 자리를 찾는다: `## 1. 문제 (요약)` 은 `1-문제-요약` 이고, 이미 쓴 이름이면 쓰지 않은 번호가 나올
+ * 때까지 `-1`, `-2` 를 붙인다. 없으면 -1 이다.
+ */
+export function headingIndex(titles: readonly string[], heading: string): number {
+  /** 쓴 이름마다 마지막에 붙인 번호이다. */
+  const used = new Map<string, number>();
+  return titles.findIndex((title) => {
+    const name = title.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, "").replaceAll(" ", "-");
+    let own = name;
+    while (used.has(own)) {
+      const count = used.get(name)! + 1;
+      used.set(name, count);
+      own = `${name}-${count}`;
+    }
+    used.set(own, 0);
+    return own === heading.toLowerCase();
+  });
+}
 
 /** 링크가 가리키는 파일과 줄이다. 웹 주소, 다른 프로토콜, 네트워크 경로, 글 안의 위치는 null 이다. */
 export function answerFile(href: string | undefined): AnswerFile | null {
   const [address = "", fragment = ""] = (href ?? "").split("#", 2);
-  let path = address.replace(/^file:\/\/(?=\/)/i, "");
-  try { path = decodeURIComponent(path); } catch { /* 이름에 `%` 가 있는 파일이다. */ }
+  let path = decoded(address.replace(/^file:\/\/(?=\/)/i, ""));
   const position = /:(\d+)(?::\d+)?$/.exec(path);
   if (position) path = path.slice(0, position.index);
   path = path.replace(/^\/(?=[A-Za-z]:[\\/])/, "");
   if (path === "" || path.startsWith("?") || /^[\\/]{2}/.test(path) || /^[a-z][a-z\d+.-]+:/i.test(path)) return null;
   const line = Number(position?.[1] ?? /^L(\d+)/.exec(fragment)?.[1] ?? 0);
-  return { path, line: line > 0 ? line : null };
+  return { path, line: line > 0 ? line : null, ...(line === 0 && fragment !== "" && { heading: decoded(fragment) }) };
 }
 
-/** 코드로 적은 글이 파일의 이름이면 그 이름과 줄이다: `src/app.ts`, `App.tsx:12`, `a.rs:3-9`. 그런 파일이 있는지는 모른다. */
-export function writtenFile(code: string): AnswerFile | null {
-  const [, path, line] = /^((?:[A-Za-z]:(?=[\\/]))?[^\s:*?"<>|]*\.[A-Za-z][A-Za-z0-9]{0,9})(?::([1-9]\d*)(?:[:-]\d+)?)?$/.exec(code) ?? [];
-  return !path || /^[\\/]{2}/.test(path) ? null : { path, line: line ? Number(line) : null };
+function decoded(text: string): string {
+  try { return decodeURIComponent(text); } catch { return text; } // 이름에 `%` 가 있는 파일이다.
 }
+
+/** 코드로 적은 글이 파일의 이름이면 그 이름과 줄이다: `src/app.ts`, `App.tsx:12`, `a.rs:3-9`, `C:/work/app`. 그런 것이 있는지는 모른다. */
+export function writtenFile(code: string): AnswerFile | null {
+  if (/^[\\/]{2}/.test(code)) return null;
+  const [, path, line] = /^((?:(?:[A-Za-z]:[\\/]|\/[^/]+\/)[^:*?"<>|\n]*|[^\s:*?"<>|]*)\.[A-Za-z][A-Za-z0-9]{0,9})(?::([1-9]\d*)(?:[:-]\d+)?)?$/.exec(code) ?? [];
+  if (path) return { path, line: line ? Number(line) : null };
+  // 절대 경로는 폴더일 수 있다.
+  return /^(?:[A-Za-z]:[\\/]|\/[^/]+\/)[^:*?"<>|\n]+$/.test(code) ? { path: code, line: null } : null;
+}
+
+/** 코드로 적은 글이 커밋의 해시인가이다. 그런 커밋이 있는지는 모른다. */
+export const writtenCommit = (code: string): string | null => /^[0-9a-f]{7,40}$/.test(code) ? code : null;
 
 const FIND_LIMIT = 200;
 const known = new Map<string, { found: Promise<string | null>; moment: unknown }>();

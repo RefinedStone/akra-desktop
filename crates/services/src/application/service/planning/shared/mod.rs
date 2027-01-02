@@ -5,6 +5,7 @@ pub mod authority_seed;
 // auto_follow_copy는 자동 후속 실행 transcript 문구와 queue-idle evaluator prompt를 한곳에 모으는 사용자-facing copy 계약이다.
 // runtime prompt와 conversation transcript가 같은 큐 상태 표현을 쓰도록 copy drift를 막는다.
 pub mod auto_follow_copy;
+pub(crate) mod handed_work;
 // planning_paths는 contract 경로를 실제 workspace path와 연결하는 crate-local helper다. 외부 API로 경로 조립 세부를 노출하지 않는다.
 // path traversal guard와 prefix 판정을 service 내부에 묶어 adapter가 문자열 조합 정책을 중복하지 않게 한다.
 pub(crate) mod planning_paths;

@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use super::IssueDecisionRequestState;
 use super::issue_automation::IssueSharedCopyState;
 use crate::domain::issue_automation::interaction::{
-    IssueActionCommand, IssueActionProjection, IssueControlProjection, IssueConversationTarget,
-    IssueDecisionHistory, IssueDecisionResolutionCode,
+    IssueActionCommand, IssueActionProjection, IssueActionReason, IssueControlProjection,
+    IssueConversationTarget, IssueDecisionHistory, IssueDecisionResolutionCode,
 };
 use crate::domain::kernel_event::IssueDecisionFactRecord;
 
@@ -37,7 +37,10 @@ impl From<&IssueControlProjection> for IssueControlState {
 pub struct IssueActionState {
     pub command: IssueActionCommand,
     pub enabled: bool,
+    /// `reason_code` 를 모르는 화면을 위한 영어이다.
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<IssueActionReason>,
 }
 
 impl From<&IssueActionProjection> for IssueActionState {
@@ -45,7 +48,8 @@ impl From<&IssueActionProjection> for IssueActionState {
         Self {
             command: action.command,
             enabled: action.enabled,
-            reason: action.reason.clone(),
+            reason: action.reason.map(|reason| reason.english().to_owned()),
+            reason_code: action.reason,
         }
     }
 }
@@ -75,15 +79,15 @@ impl From<&IssueDecisionHistory> for IssueDecisionHistoryState {
             resolution_reason: Some(IssueDecisionResolutionReasonState {
                 code: history.resolution,
                 summary: match history.resolution {
-                    IssueDecisionResolutionCode::Answered => "이미 답변한 결정 요청입니다.",
+                    IssueDecisionResolutionCode::Answered => "This decision request is already answered.",
                     IssueDecisionResolutionCode::Expired => {
-                        "응답 기한이 지나 더 이상 답변할 수 없습니다."
+                        "The time limit expired. You cannot answer this request."
                     }
                     IssueDecisionResolutionCode::Withdrawn => {
-                        "요청이 철회되어 더 이상 답변할 수 없습니다."
+                        "The request was withdrawn. You cannot answer it."
                     }
                     IssueDecisionResolutionCode::BasisChanged => {
-                        "이슈나 정책의 기준이 바뀌어 새 결정 요청이 필요합니다."
+                        "The basis of the issue or the policy changed. A new decision request is necessary."
                     }
                 }
                 .to_owned(),
@@ -103,7 +107,7 @@ pub enum IssueConversationState {
 impl Default for IssueConversationState {
     fn default() -> Self {
         Self::Unavailable {
-            reason: "안전한 대화 연결을 확인할 수 없습니다.".to_owned(),
+            reason: "A safe connection to the conversation could not be confirmed.".to_owned(),
         }
     }
 }

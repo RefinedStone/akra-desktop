@@ -152,7 +152,7 @@ export function answer(method: string, params: unknown, stage: string): GatewayA
     issue_automation_policy: () => ({
       type: "issue_automation_policy", status: "ready", workspace: WORKSPACE, version: "policy-7",
       files: [{ scope: "project", label: "프로젝트 정책", path: `${WORKSPACE}/.akra/issue-automation.toml`, status: "readable", open_target: "project" }],
-      settings: [{ key: "budget.max_parallel", label: "동시 실행 상한", value: "2", origins: [{ scope: "project", label: "프로젝트 정책" }], resolution: "minimum", resolution_summary: "사용자와 프로젝트의 상한 중 작은 값입니다." }],
+      settings: [{ key: "budget.max_running", label: "동시 실행 상한", value: "2", origins: [{ scope: "project", label: "프로젝트 정책" }], resolution: "minimum", resolution_summary: "사용자와 프로젝트의 상한 중 작은 값입니다." }],
     }),
     thread_activity: () => ({ type: "thread_activity", threads: [] }),
   };

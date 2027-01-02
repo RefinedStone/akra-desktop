@@ -48,6 +48,16 @@ describe("groupWork", () => {
     expect(pictures.items).toHaveLength(2);
   });
 
+  it("gathers the pictures that a finished turn made one by one, but not across an answer", () => {
+    const make = (id: string) => ({ type: "imageGeneration", id }) as unknown as ThreadItem;
+    const blocks = turnBlocks([run("r1"), make("m1"), run("r2"), say("c", "commentary"), make("m2"), make("m3"), run("r3"), say("answer", "final_answer"), make("m4")]);
+    const kinds = (gather: boolean) => groupWork(blocks, gather).map((block) => (block.type === "work" ? block.blocks.length : block.type === "pictures" ? block.items.map((item) => item.id).join() : block.type));
+    expect(kinds(false)).toEqual([1, "m1", 2, "m2,m3", 1, "agent", "m4"]);
+    expect(kinds(true)).toEqual([4, "m1,m2,m3", "agent", "m4"]);
+    expect(groupWork(turnBlocks([make("m1"), run("r1"), make("m2")]), true).map((block) => block.id), "the work comes first").toEqual(["work:r1", "m1"]);
+    expect(kinds(false), "the blocks of the turn do not change").toEqual([1, "m1", 2, "m2,m3", 1, "agent", "m4"]);
+  });
+
   it("does not split the work at a wait, a sub-agent, or the end of a browser task", () => {
     const steps = [run("r1"), { type: "sleep", id: "s", durationMs: 45_000 }, { type: "subAgentActivity", id: "g", kind: "completed", agentPath: "/root/explorer", agentThreadId: "t" },
       { type: "functionCallOutput", id: "f", name: "lookup", namespace: "docs", output: "found" }, run("r2")] as unknown as ThreadItem[];
@@ -202,5 +212,15 @@ describe("answerText", () => {
     expect(answerText([say("c1", "commentary"), run("r1"), say("partial", "partial_answer"), say("answer", "final_answer")])).toBe("partial\n\nanswer");
     expect(answerText([say("c1", "commentary"), say("c2", "commentary")])).toBe("c1\n\nc2");
     expect(answerText([say("a", null), say("b", null)])).toBe("a\n\nb");
+    // 계획 모드의 답은 계획이다. 앞의 글은 일하는 동안 쓴 것이다.
+    const plan = { type: "plan", id: "p", text: "# 계획" } as ThreadItem;
+    expect(answerText([say("c1", "commentary"), plan])).toBe("# 계획");
+    expect(foldsWork({ status: "completed", items: [say("c1", "commentary"), run("r1"), plan] })).toBe(true);
+    // 글이 오지 않은 계획은 답이 아니다.
+    const empty = { type: "plan", id: "e", text: " " } as ThreadItem;
+    expect(answerText([empty, empty])).toBe("");
+    expect(answerText([say("c1", "commentary"), empty])).toBe(answerText([say("c1", "commentary")]));
+    expect(foldsWork({ status: "completed", items: [say("c1", "commentary"), run("r1"), empty] })).toBe(false);
+    expect(turnBlocks([plan])).toEqual([{ type: "agent", id: "p", text: "# 계획", plan: true }]);
   });
 });

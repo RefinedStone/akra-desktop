@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { t } from "../../shared/i18n";
 import { toast } from "../session/uiStore";
 import { forgetReceipt, useAttachmentReceipts } from "./attachmentReceipt";
 import type { DraftTarget } from "./fileAttachment";
@@ -21,23 +22,23 @@ export function AttachmentReceipts({ scope, target }: { readonly scope: string; 
   }, [records, scope, waiting]);
   const finish = (chosen: typeof comments) => {
     const saved = chosen.filter(({ key, item }) => saveReview(key, item, { choice: "confirmed", snapshotId: null }));
-    if (saved.length < chosen.length) toast(`의견 ${chosen.length - saved.length}개는 저장 공간이 모자라 목록에 남았습니다.`);
-    if (saved.length > 0) toast(`의견 ${saved.length}개를 확인했습니다.`, () => {
-      if (saved.filter(({ key, item, review }) => !saveReview(key, item, review)).length > 0) toast("저장 공간이 모자라 모두 되돌리지 못했습니다.");
+    if (saved.length < chosen.length) toast(t("conversation.commentsNoSpace", { count: chosen.length - saved.length }));
+    if (saved.length > 0) toast(t("conversation.commentsChecked", { count: saved.length }), () => {
+      if (saved.filter(({ key, item, review }) => !saveReview(key, item, review)).length > 0) toast(t("conversation.commentsNotRestored"));
     });
   };
   return <>
     {requests.map(({ key, receipt }) =>
       <p key={key} className="sent-request" role="status" data-testid="attachment-receipt" data-status={receipt.rejected ? "rejected" : "unknown"}>
-        <span>{receipt.rejected ? "첨부를 보내지 못했습니다. 글과 첨부는 입력창에 있습니다."
-          : "첨부가 갔는지 확인하지 못했습니다. 대화에 보이지 않으면 다시 보내세요."}</span>
-        <button type="button" className="subtle-button" onClick={() => forgetReceipt(key)}>확인함</button>
+        <span>{receipt.rejected ? t("conversation.attachmentsNotSent")
+          : t("conversation.attachmentsUnknown")}</span>
+        <button type="button" className="subtle-button" onClick={() => forgetReceipt(key)}>{t("conversation.markChecked")}</button>
       </p>)}
     {comments.length > 0 && <details className="sent-comments" data-testid="sent-comments">
-      <summary>보낸 의견 · 확인할 것 {comments.length}개</summary>
+      <summary>{t("conversation.sentComments", { count: comments.length })}</summary>
       <ul>{comments.map((comment) => <FeedbackHistory key={`${comment.key}:${comment.item.attachmentId}`} item={comment.item} review={comment.review} target={target}
         onAskAgain={(snapshotId) => saveReview(comment.key, comment.item, { choice: "requested", snapshotId })} onDone={() => finish([comment])} />)}</ul>
-      {comments.length > 1 && <button type="button" className="subtle-button" onClick={() => finish(comments)}>모두 확인함</button>}
+      {comments.length > 1 && <button type="button" className="subtle-button" onClick={() => finish(comments)}>{t("conversation.markAllChecked")}</button>}
     </details>}
   </>;
 }

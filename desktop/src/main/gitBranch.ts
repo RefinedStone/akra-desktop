@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { GitBranchSummary, GitChecksState, GitCommit, GitCommitDiff, GitPullRequest, RemoteAhead } from "../shared/bridge";
-import { branchFolder, failureMessage, type GitReadOptions, LOCAL_GIT_READ, requireDirectory, runGit } from "./gitStatus";
+import { t } from "../shared/i18n";
+import { branchFolder, failureMessage, type GitReadOptions, LOCAL_GIT_READ, NOT_A_REPOSITORY, requireDirectory, runGit } from "./gitStatus";
 import { type GhRunner, runGh } from "./githubService";
 
 /** 한 번에 보여 주는 커밋 수이다. 더 많으면 최근 것만 보여 준다. */
@@ -181,8 +182,7 @@ async function readRemoteAhead(branch: string, head: string, git: GitLine): Prom
 const mergeTries = new Map<string, { key: string; conflicts?: string[] }>();
 
 /** 기준 브랜치가 앞선 만큼과 합치면 충돌할 파일을 읽는다. 합친 결과는 임시 폴더에 쓰고 지우므로 저장소는 바뀌지 않는다. */
-async function readBehind(cwd: string, base: string, head: string, git: GitLine): Promise<{ count: number; conflicts?: string[] } | null> {
-  const count = Number(await git("rev-list", "--count", "--end-of-options", `${head}..${base}`));
+async function readBehind(cwd: string, base: string, head: string, count: number, git: GitLine): Promise<{ count: number; conflicts?: string[] } | null> {
   if (!count) return null;
   // 저장소가 정한 병합 프로그램은 읽는 화면에서 실행하지 않는다.
   if ((await git("config", "--get-regexp", "^merge\\..*\\.driver$")) !== null) return { count };
@@ -233,9 +233,10 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   const existing = async (ref: string | null): Promise<string | null> =>
     ref && (await git("rev-parse", "--verify", "-q", "--end-of-options", `${ref}^{commit}`)) !== null ? ref : null;
 
-  const root = await git("rev-parse", "--show-toplevel");
+  const top = await runGit(cwd, ["rev-parse", "--show-toplevel"], 1 << 14, options);
+  const root = top.code === 0 ? top.stdout.trim() : null;
   if (root === null) {
-    return { ok: false, message: "git 저장소가 아닙니다." };
+    return { ok: false, message: failureMessage(top, NOT_A_REPOSITORY) };
   }
   const branch = await git("symbolic-ref", "-q", "--short", "HEAD");
   const headOid = await git("rev-parse", "--verify", "-q", "HEAD^{commit}");
@@ -302,7 +303,7 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
 
   const log = await runGit(cwd, ["log", "-z", LOG_FORMAT, "-n", String(COMMIT_LIMIT + 1), "--end-of-options", `${base}..${headOid}`], LOG_OUTPUT_LIMIT, options);
   if (log.code !== 0) {
-    return { ok: false, message: failureMessage(log, "git log 가 실패했습니다.") };
+    return { ok: false, message: failureMessage(log, t("main.gitLogFailed")) };
   }
   const parsed = parseCommitLog(log.stdout);
   // 원격 브랜치가 없으면 push 전이다. 다만 머지한 뒤 지운 브랜치와 브랜치 없이 보는 커밋은 알 수 없다.
@@ -311,20 +312,24 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   const hasUnpushedCommits = remoteBranch ? remoteHasUnpushed : unknown || parsed.length === 0 ? null : true;
   const commits = parsed.slice(0, COMMIT_LIMIT).map((commit) => ({ ...commit, pushed: unknown ? null : unpushed ? !unpushed.has(commit.sha) : false }));
   const newBody = !localOnly && repository && commits.length > 0 && pullRequest?.state !== "OPEN" ? await newPullRequestBody(cwd, base, commits, options) : "";
-  const behind = localOnly || landing || mergedHead || commits.length === 0 ? null : await readBehind(cwd, base, headOid, git);
-  return { ...shared, base, ...(behind ? { behind } : {}), commits, hasUnpushedCommits, truncated: parsed.length > COMMIT_LIMIT || log.truncated, ...(newBody ? { newPullRequestBody: newBody } : {}) };
+  const counts = /^(\d+)\t(\d+)$/.exec((await git("rev-list", "--left-right", "--count", "--end-of-options", `${base}...${headOid}`)) ?? "");
+  // 목록은 잘릴 수 있으므로 push 하지 않은 수는 따로 센다. 모르면 null 이다.
+  const outside = unknown ? null : remoteBranch ? await git("rev-list", "--count", "--end-of-options", headOid, `^${base}`, `^${remoteBranch}`) : counts?.[2] ?? null;
+  const distance = counts && { behind: Number(counts[1]), ahead: Number(counts[2]), unpushed: outside === null ? null : Number(outside) };
+  const behind = localOnly || landing || mergedHead || commits.length === 0 ? null : await readBehind(cwd, base, headOid, distance?.behind ?? 0, git);
+  return { ...shared, base, ...(distance ? { distance } : {}), ...(behind ? { behind } : {}), commits, hasUnpushedCommits, truncated: parsed.length > COMMIT_LIMIT || log.truncated, ...(newBody ? { newPullRequestBody: newBody } : {}) };
 }
 
 /** 커밋 하나의 변경이다 (git diff 형식). 병합 커밋은 첫 부모와 비교한다. */
 export async function readCommitDiff(cwdInput: unknown, sha: unknown): Promise<GitCommitDiff> {
   const cwd = await requireDirectory(cwdInput);
   if (typeof sha !== "string" || !/^[0-9a-f]{7,40}$/.test(sha)) {
-    throw new Error("커밋 id 가 올바르지 않습니다.");
+    throw new Error(t("main.commitIdInvalid"));
   }
   const output = await runGit(cwd, ["show", "--format=", "--first-parent", "--no-color", "--no-ext-diff", "--no-textconv", "--end-of-options", `${sha}^{commit}`, "--"], COMMIT_DIFF_LIMIT);
   if (output.code !== 0) {
-    if (/unknown revision|bad revision|bad object/.test(output.stderr)) throw new Error("이 저장소에 없는 커밋입니다. 다른 저장소의 커밋이거나 지운 커밋입니다.");
-    throw new Error(failureMessage(output, "git show 가 실패했습니다."));
+    if (/unknown revision|bad revision|bad object/.test(output.stderr)) throw new Error(t("main.commitNotHere"));
+    throw new Error(failureMessage(output, t("main.gitShowFailed")));
   }
   return { text: output.stdout, truncated: output.truncated };
 }

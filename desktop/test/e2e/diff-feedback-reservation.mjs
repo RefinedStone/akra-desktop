@@ -21,8 +21,15 @@ const starts = [];
 const threadId = "01a1abfb-8f0a-7581-a8e4-c2953347f470";
 const activeTurn = { id: "01a1abfb-98d2-7ce1-ae1a-703e023db1e0", status: "completed", items: [], error: null };
 let outcome = "accepted";
-let holdManifest;
+let holdManifest, holdStart;
 let activeChild;
+
+async function openThread(page) {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor();
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByTestId("approval").waitFor();
+}
 
 async function scenario(gateway, action, { quitWithReservation = false } = {}) {
   const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile") };
@@ -33,11 +40,8 @@ async function scenario(gateway, action, { quitWithReservation = false } = {}) {
   activeChild = child;
   try {
     const page = await app.firstWindow();
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor();
-    await page.getByTestId("thread-entry").first().click();
-    await page.getByTestId("approval").waitFor();
-    await action(page);
+    await openThread(page);
+    await action(page, app);
     if (quitWithReservation) {
       // The restart case deliberately leaves one reservation. Check the native warning before choosing Quit.
       const warning = await app.evaluate(({ app, dialog }) => {
@@ -137,7 +141,7 @@ try {
     starts.push({ id, params });
     if (outcome === "drop") return null;
     if (outcome === "rejected") return { error: { code: -32602, message: "fixture rejected" } };
-    return { result: { turn: { id: `feedback-turn-${starts.length}` } } };
+    return { result: { turn: { id: `feedback-turn-${starts.length}` } }, ...(holdStart && { replyAfter: holdStart.promise }) };
   } });
   const complete = () => gateway.sendAppServerNotification("turn/completed", { threadId, turn: activeTurn });
   try {
@@ -293,6 +297,50 @@ try {
       assert.equal(starts.length, 5, "only explicit send and the new reservation reach the Gateway");
       assert.equal(await composer(page).inputValue(), "edited while preflight was pending");
       assert.deepEqual(await page.getByLabel("담은 의견").evaluateAll(list => list.map(note => note.value)), originalFiles);
+    });
+    // 한 창의 전송이 접수되어도, 그사이에 다른 창이 저장한 글과 첨부는 남는다 (#4373).
+    await scenario(gateway, async (page, app) => {
+      outcome = "accepted";
+      holdStart = Promise.withResolvers();
+      const opened = app.waitForEvent("window");
+      await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("new-window").click());
+      const other = await opened;
+      await openThread(other);
+      await composer(page).fill("sent from the first window");
+      await reserve(page);
+      complete();
+      await composer(other).fill("written in the other window");
+      const notes = await other.getByLabel("담은 의견").evaluateAll(list => list.map(note => note.value));
+      assert.equal(notes.length, 2);
+      const sent = async count => {
+        for (let i = 0; starts.length < count; i++) {
+          assert.ok(i < 100, "the window did not send");
+          await new Promise(done => setTimeout(done, 100));
+        }
+      };
+      await sent(6);
+      holdStart.resolve();
+      await queueBox(page).waitFor({ state: "detached" });
+      assert.equal(await composer(page).inputValue(), "");
+      assert.equal(await page.getByLabel("담은 의견").count(), 0);
+      await other.reload();
+      await openThread(other);
+      assert.equal(await composer(other).inputValue(), "written in the other window");
+      assert.deepEqual(await other.getByLabel("담은 의견").evaluateAll(list => list.map(note => note.value)), notes);
+      // 의견을 빼 두고 글만 보낼 때에도 같다.
+      gateway.sendAppServerNotification("turn/completed", { threadId, turn: { ...activeTurn, id: "feedback-turn-6" } });
+      await other.getByTestId("composer-interrupt").waitFor({ state: "detached" });
+      holdStart = Promise.withResolvers();
+      for (const box of await other.getByRole("checkbox", { name: "포함", exact: true }).all()) await box.uncheck();
+      await composer(other).fill("only text");
+      await other.getByTestId("composer-send").click();
+      await sent(7);
+      await composer(page).fill("written in the first window");
+      holdStart.resolve();
+      await other.waitForFunction(() => document.querySelector('[data-testid="composer-input"]').value === "");
+      await page.reload();
+      await openThread(page);
+      assert.equal(await composer(page).inputValue(), "written in the first window");
     });
     console.log("PASS Electron reservation cancellation/restart/stale gate, exact batch and request ID, rejection/unknown without replay, and separate persisted user review");
   } finally { await gateway.close(); }

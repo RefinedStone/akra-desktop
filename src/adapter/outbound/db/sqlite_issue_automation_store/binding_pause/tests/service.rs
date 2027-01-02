@@ -497,7 +497,10 @@ fn the_resume_confirmation_shows_the_level_of_the_selected_provider() {
         .prepare_confirmation("resume", &fixture.binding, false, 1)
         .unwrap();
     assert!(
-        preview.display.detail.contains("현재 자율 수준: Propose"),
+        preview
+            .display
+            .detail
+            .contains("Current autonomy level: Propose"),
         "{}",
         preview.display.detail
     );

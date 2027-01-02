@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, parse } from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { join, parse, sep } from "node:path";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { answerMediaUrl, serveAnswerMedia } from "../src/main/answerMedia";
 import { findAnswerFiles, leadsToNetwork, openablePath, readAnswerDocument, readAnswerImage, resolveAnswerFile } from "../src/main/answerFile";
@@ -45,9 +45,25 @@ it("finds a file by the end of its path only when the repository has one such fi
     expect(await find(join(root, "app"), "src/index.ts", "main.ts", "src\\main.ts", "./main.ts")).toEqual(["app/src/index.ts", "app/src/main.ts", "app/src/main.ts", "app/src/main.ts"].map((path) => join(root, path)));
     expect(await find(root, "index.ts", "web/src/index.ts", "gone.ts", "built.ts", "ain.ts", "app/src", "../main.ts", "/main.ts", "//server/a.ts", "")).toEqual([null, join(root, "web/src/index.ts"), null, null, null, null, null, null, null, null]);
     expect(await find(join(root, "removed"), "main.ts", join(root, "app/src/main.ts"))).toEqual([null, join(root, "app/src/main.ts")]);
+    // 절대 경로는 폴더여도 된다. `src` 같은 말은 폴더의 이름이 아닐 때가 많다.
+    expect(await find(join(root, "app"), join(root, "web"), `${root}/web/src/`, join(root, "gone"), "src")).toEqual([join(root, "web", sep), join(root, "web/src", sep), null, null]);
+    await mkdir(join(root, "web/notes.md"));
+    expect(await find(root, join(root, "web/notes.md"))).toEqual([join(root, "web/notes.md", sep)]);
     // 옮긴 파일의 앞 자리는 스테이지할 때까지 목록에 남는다.
     await rename(join(root, "app/src/main.ts"), join(root, "web/main.ts"));
     expect(await find(root, "main.ts")).toEqual([join(root, "web/main.ts")]);
+    // 커밋은 이 저장소에 있을 때만 전체 ID 로 바뀐다. 파일과 섞여도 차례가 그대로이다.
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@localhost.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "one");
+    const [head, tree] = ["HEAD", "HEAD^{tree}"].map((name) => execFileSync("git", ["rev-parse", name], { cwd: root, encoding: "utf8" }).trim());
+    expect(await find(root, head!.slice(0, 7), "main.ts", "0000000", tree!.slice(0, 10), head!)).toEqual([head, join(root, "web/main.ts"), null, null, head]);
+    expect(await find(join(root, "removed"), head!)).toEqual([null]);
+    // 번호는 작업 폴더의 저장소가 GitHub 에 있을 때만 주소가 된다.
+    expect(await find(root, "#42")).toEqual([null]);
+    git("remote", "add", "origin", "git@github.com:acme/app.git");
+    expect(await find(root, "#42", "main.ts", "#0")).toEqual(["https://github.com/acme/app/issues/42", join(root, "web/main.ts"), null]);
+    // Git 을 실행하지 못해도 폴더에 있는 파일은 찾는다.
+    vi.stubEnv("PATH", "");
+    try { expect(await find(root, head!, "web/main.ts", "#42")).toEqual([null, join(root, "web/main.ts"), null]); } finally { vi.unstubAllEnvs(); }
     for (const names of ["a.ts", [1], Array(201).fill("a.ts")]) await expect(findAnswerFiles(root, names)).rejects.toThrow();
   } finally {
     await rm(root, { recursive: true, force: true });

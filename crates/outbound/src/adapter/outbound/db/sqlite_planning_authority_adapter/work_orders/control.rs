@@ -581,3 +581,58 @@ pub(in crate::adapter::outbound::db::sqlite_planning_authority_adapter) fn claim
     tx.commit()?;
     Ok(instructions)
 }
+
+/// A typed, pre-dispatch refusal is not a consumed execution attempt.
+/// The existing seal still fences duplicate launches until the worktree is released.
+pub(in crate::adapter::outbound::db::sqlite_planning_authority_adapter) fn defer_unstarted_work_order_launch(
+    workspace: &str,
+    expected: &crate::domain::parallel_mode::ParallelModeSlotLeaseSnapshot,
+) -> Result<()> {
+    use crate::domain::parallel_mode::{ParallelModeSlotLeaseSnapshot, ParallelModeSlotLeaseState};
+    let location =
+        SqlitePlanningAuthorityAdapter::resolve_authority_location_from_workspace(workspace)?;
+    let mut connection = open_authority_connection(&location)?;
+    ensure_work_order_tables(&connection)?;
+    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let Some(work_order_id) = load_task_membership(&tx, &expected.task_id)? else {
+        return Ok(());
+    };
+    let json: String = tx.query_row(
+        "SELECT content FROM runtime_slot_leases WHERE slot_id=?1",
+        params![expected.slot_id],
+        |row| row.get(0),
+    )?;
+    let current: ParallelModeSlotLeaseSnapshot = serde_json::from_str(&json)?;
+    anyhow::ensure!(
+        current.same_generation_as(expected)
+            && current.state == ParallelModeSlotLeaseState::Leased
+            && current.delivery_target == expected.delivery_target,
+        "the deferred worker lease changed"
+    );
+    let sealed: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM planning_work_order_launch_seals
+          WHERE work_order_id=?1 AND slot_id=?2 AND session_key=?3)",
+        params![work_order_id, current.slot_id, current.session_key()],
+        |row| row.get(0),
+    )?;
+    anyhow::ensure!(sealed, "the deferred worker launch claim changed");
+    let removed = tx.execute(
+        "DELETE FROM planning_work_order_started_tasks
+         WHERE work_order_id=?1 AND task_id=?2 AND first_session_key=?3",
+        params![work_order_id, current.task_id, current.session_key()],
+    )?;
+    if removed > 0 {
+        super::super::runtime_projection::append_runtime_event(
+            &tx,
+            "work_order_execution_deferred",
+            "work_order",
+            &work_order_id,
+            "unstarted worker reservation returned",
+            &serde_json::json!({"work_order_id":work_order_id,"task_id":current.task_id,
+                "session_key":current.session_key()})
+            .to_string(),
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}

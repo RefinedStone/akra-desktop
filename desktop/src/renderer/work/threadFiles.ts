@@ -1,5 +1,6 @@
 // 대화의 답이 가리킨 이 PC 의 파일이다. Codex 는 보고서, 영상, 그림을 답의 링크로 주고, Claude 는 이름을 코드로 적는다. 읽은 턴에서만 찾는다.
 import { isMedia } from "../../shared/answerMedia";
+import { t } from "../../shared/i18n";
 import { type AnswerFile, answerFile, fullPath, writtenFile } from "../conversation/answerFile";
 import { ANSWER, type AnswerNode as Node } from "../conversation/answerMarkdown";
 import type { TurnView } from "../conversation/transcript";
@@ -57,17 +58,6 @@ export function writtenNames(turns: readonly TurnView[]): string[] {
   return [...new Set(turns.flatMap(filesOf).flatMap(({ file, written }) => written ? [file.path] : []))];
 }
 
-/** 파일을 여는 쪽(`path.resolve`)과 같이 `.`, `..`, 겹친 구분자를 없앤 절대 경로이다. */
-function plainPath(path: string): string {
-  const [root = "", ...parts] = path.split("/");
-  const kept: string[] = [];
-  for (const part of parts) {
-    if (part === "..") kept.pop();
-    else if (part !== "" && part !== ".") kept.push(part);
-  }
-  return [root, ...kept].join("/");
-}
-
 /** 최근에 말한 파일이 먼저이다. 여러 번 말한 파일은 마지막 것만 둔다. `written` 은 코드로 적은 이름마다 찾은 파일의 경로이다. */
 export function threadFiles(turns: readonly TurnView[], folder: string, written: ReadonlyMap<string, string>): ThreadFile[] {
   const files = new Map<string, ThreadFile>();
@@ -76,7 +66,7 @@ export function threadFiles(turns: readonly TurnView[], folder: string, written:
       const path = code ? written.get(said.path) : said.path;
       if (path === undefined) continue;
       const file = { path, line: null };
-      const full = plainPath(fullPath(folder, file.path).replaceAll("\\", "/"));
+      const full = fullPath(folder, file.path);
       const key = /^[A-Za-z]:/.test(full) ? full.toLowerCase() : full;
       const place = full.split("/").slice(-2).join("/");
       if (!files.has(key)) files.set(key, { file, label: label || full.split("/").at(-1)!, place });
@@ -85,11 +75,11 @@ export function threadFiles(turns: readonly TurnView[], folder: string, written:
   return [...files.values()];
 }
 
-const OTHER = "그 밖의 파일";
+const OTHER = t("work.otherFiles");
 const KINDS: readonly { name: string; has(path: string): boolean }[] = [
-  { name: "문서", has: (path) => /\.(md|markdown|html?|pdf|docx?|pptx?|xlsx?|csv|txt)$/i.test(path) },
-  { name: "영상과 소리", has: isMedia },
-  { name: "그림", has: (path) => /\.(png|jpe?g|gif|webp|svg)$/i.test(path) },
+  { name: t("work.fileDocuments"), has: (path) => /\.(md|markdown|html?|pdf|docx?|pptx?|xlsx?|csv|txt)$/i.test(path) },
+  { name: t("work.fileMedia"), has: isMedia },
+  { name: t("work.filePictures"), has: (path) => /\.(png|jpe?g|gif|webp|svg)$/i.test(path) },
   { name: OTHER, has: () => true },
 ];
 const kindOf = (path: string): string => KINDS.find(({ has }) => has(path))!.name;

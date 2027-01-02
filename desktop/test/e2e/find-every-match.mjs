@@ -76,6 +76,12 @@ try {
   await find.press("Enter");
   assert.equal(await seen("턴 1/3 · 3/3"), "바늘 셋");
   console.log("PASS Enter goes to each place in one turn");
+  // 찾기 칸을 떠나서도 F3 으로 이어서 찾는다.
+  await input.press("Shift+F3");
+  assert.equal(await seen("턴 1/3 · 2/3"), "바늘 둘");
+  await input.press("F3");
+  assert.equal(await seen("턴 1/3 · 3/3"), "바늘 셋");
+  console.log("PASS F3 and Shift+F3 step through the places from the message box");
 
   await find.press("Enter");
   assert.equal(await seen("턴 2/3 · 1/2"), "바늘");
@@ -125,7 +131,7 @@ try {
   await row.locator(".step-command").waitFor({ state: "detached" });
   await row.getByTestId("turn-work").click();
   await row.getByTestId("item-command").waitFor({ state: "detached" });
-  await page.keyboard.press("ControlOrMeta+f");
+  await page.keyboard.press("F3");
   // 패널을 열어 대화가 좁아도 단추는 막대 안에 있다.
   const outside = await page.evaluate(() => {
     const wrap = document.querySelector(".conversation-wrap"), bar = document.querySelector(".find-bar");

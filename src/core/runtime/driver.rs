@@ -17,7 +17,13 @@ pub(crate) struct CoreRuntime<E> {
     // A read-only binding, not another command bus or an execution authority.
     parallel_mode_source: Option<Box<dyn Fn() -> bool + Send>>,
     // 기록의 저장을 기다리는 효과이다 (#3934). 기록이 없는 호스트는 `None` 이고 효과를 바로 낸다.
-    held_effects: Option<Vec<CoreEffect>>,
+    held_effects: Option<Vec<HeldCoreEffect>>,
+}
+
+/// Correlation ownership is captured with the effect, before another dispatch changes state.
+pub(crate) struct HeldCoreEffect {
+    pub(crate) effect: CoreEffect,
+    pub(crate) operation: Option<(i64, String)>,
 }
 
 pub(crate) trait CoreEffectExecutor {
@@ -106,7 +112,7 @@ where
         self.held_effects.get_or_insert_default();
     }
 
-    pub(crate) fn take_held_effects(&mut self) -> Vec<CoreEffect> {
+    pub(crate) fn take_held_effects(&mut self) -> Vec<HeldCoreEffect> {
         self.held_effects
             .as_mut()
             .map(std::mem::take)
@@ -162,7 +168,10 @@ where
             if let Some(held) = &mut self.held_effects
                 && effect.waits_for_its_record()
             {
-                held.push(effect);
+                held.push(HeldCoreEffect {
+                    operation: self.controller.effect_operation(&effect),
+                    effect,
+                });
                 continue;
             }
             let Some(immediate_input) = self.effect_executor.run_effect(effect) else {

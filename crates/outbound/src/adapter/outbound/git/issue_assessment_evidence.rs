@@ -84,7 +84,12 @@ impl IssueAssessmentEvidencePort for GitIssueAssessmentEvidenceAdapter {
         let mut entries = Vec::with_capacity(paths.len());
         let mut total_bytes = 0usize;
         for path in paths {
-            let entry = read_path(&workspace, &tree, &path)?;
+            let entry = read_path(
+                &workspace,
+                &tree,
+                &path,
+                MAX_ISSUE_ASSESSMENT_EVIDENCE_FILE_BYTES,
+            )?;
             if let IssueAssessmentEvidenceEntry::File { text, .. } = &entry {
                 total_bytes = total_bytes.checked_add(text.len()).ok_or(Error::TooLarge)?;
                 if total_bytes > MAX_ISSUE_ASSESSMENT_EVIDENCE_TOTAL_BYTES {
@@ -173,7 +178,7 @@ fn permitted_paths(paths: &[String], policy: &IssueAutomationPolicy) -> Result<V
     Ok(selected.into_iter().collect())
 }
 
-fn checked_workspace(workspace: &str) -> Result<PathBuf, Error> {
+pub(super) fn checked_workspace(workspace: &str) -> Result<PathBuf, Error> {
     if workspace.is_empty() || workspace.chars().any(char::is_control) {
         return Err(Error::Unavailable);
     }
@@ -184,7 +189,7 @@ fn checked_workspace(workspace: &str) -> Result<PathBuf, Error> {
     Ok(workspace)
 }
 
-fn current_head(workspace: &Path) -> Result<String, Error> {
+pub(super) fn current_head(workspace: &Path) -> Result<String, Error> {
     oid_line(&git(
         workspace,
         &["rev-parse", "--verify", "HEAD^{commit}"],
@@ -192,10 +197,11 @@ fn current_head(workspace: &Path) -> Result<String, Error> {
     )?)
 }
 
-fn read_path(
+pub(super) fn read_path(
     workspace: &Path,
     root_tree: &str,
     path: &str,
+    maximum: usize,
 ) -> Result<IssueAssessmentEvidenceEntry, Error> {
     let components: Vec<_> = path.split('/').collect();
     let mut tree = root_tree.to_owned();
@@ -219,7 +225,7 @@ fn read_path(
             if !matches!(entry.mode.as_str(), "100644" | "100755") || entry.kind != "blob" {
                 return Err(Error::UnsupportedEntry);
             }
-            let text = read_blob(workspace, &entry.oid)?;
+            let text = read_blob(workspace, &entry.oid, maximum)?;
             return Ok(IssueAssessmentEvidenceEntry::File {
                 path: path.to_owned(),
                 blob_sha: entry.oid,
@@ -263,7 +269,7 @@ fn tree_entry(bytes: &[u8], name: &str, oid_length: usize) -> Result<Option<Tree
     }))
 }
 
-fn read_blob(workspace: &Path, oid: &str) -> Result<String, Error> {
+fn read_blob(workspace: &Path, oid: &str, maximum: usize) -> Result<String, Error> {
     if git(workspace, &["cat-file", "-t", oid], 32)? != b"blob\n" {
         return Err(Error::UnsupportedEntry);
     }
@@ -274,14 +280,10 @@ fn read_blob(workspace: &Path, oid: &str) -> Result<String, Error> {
         return Err(Error::Incomplete);
     }
     let size = size.parse::<usize>().map_err(|_| Error::TooLarge)?;
-    if size > MAX_ISSUE_ASSESSMENT_EVIDENCE_FILE_BYTES {
+    if size > maximum {
         return Err(Error::TooLarge);
     }
-    let bytes = git(
-        workspace,
-        &["cat-file", "blob", oid],
-        MAX_ISSUE_ASSESSMENT_EVIDENCE_FILE_BYTES,
-    )?;
+    let bytes = git(workspace, &["cat-file", "blob", oid], maximum)?;
     if bytes.len() != size {
         return Err(Error::Incomplete);
     }
@@ -307,7 +309,7 @@ fn valid_oid(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn oid_line(bytes: &[u8]) -> Result<String, Error> {
+pub(super) fn oid_line(bytes: &[u8]) -> Result<String, Error> {
     let text = std::str::from_utf8(bytes).map_err(|_| Error::Incomplete)?;
     let value = text.strip_suffix('\n').ok_or(Error::Incomplete)?;
     if !valid_oid(value) {
@@ -316,7 +318,7 @@ fn oid_line(bytes: &[u8]) -> Result<String, Error> {
     Ok(value.to_owned())
 }
 
-fn git(workspace: &Path, args: &[&str], maximum: usize) -> Result<Vec<u8>, Error> {
+pub(super) fn git(workspace: &Path, args: &[&str], maximum: usize) -> Result<Vec<u8>, Error> {
     let mut command = safe_git_command(workspace);
     command.arg("--literal-pathspecs").args(args);
     let child = subprocess::spawn(&mut command).map_err(|_| Error::Unavailable)?;

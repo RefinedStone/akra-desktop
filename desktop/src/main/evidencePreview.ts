@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { isAbsolute } from "node:path";
 import { type BrowserWindow, dialog } from "electron";
 import { isEvidencePreview } from "../shared/evidencePreview";
+import { t } from "../shared/i18n";
 import { resolveGatewayExecutablePath } from "./gatewayExecutablePath";
 
 /** Private pipe, then a modal. No artifact bytes return to renderer or diagnostics. */
@@ -20,8 +21,8 @@ export async function openEvidencePreview(owner: BrowserWindow, executable: stri
   });
   if (review) return;
   if (owner.isDestroyed() || !owner.isVisible()) throw unavailable();
-  await dialog.showMessageBox(owner, { type: "info", title: "완료 기준 증거", message: "정제된 증거 (읽기 전용)",
-    detail: text, buttons: ["닫기"], noLink: true });
+  await dialog.showMessageBox(owner, { type: "info", title: t("main.evidenceTitle"), message: t("main.evidenceMessage"),
+    detail: text, buttons: [t("common.close")], noLink: true });
 }
 
-function unavailable(): Error { return new Error("정제된 증거를 열 수 없습니다."); }
+function unavailable(): Error { return new Error(t("main.evidenceFailed")); }

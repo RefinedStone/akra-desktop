@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 
 import { _electron as electron } from "playwright-core";
 
+import { exitAsk } from "./fixtures/exitAsk.mjs";
+
 import * as fake from "../fake-gateway/fakeGateway.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -86,6 +88,17 @@ try {
 
   // 고른 저장소에만 스테이지한다. 두 저장소에 같은 이름의 바뀐 파일이 있다.
   const staged = (cwd) => git(cwd, "diff", "--cached", "--name-only").toString().trim();
+  // 줄을 오른쪽 클릭해도 그 파일의 메뉴이다. 사용자의 클립보드를 바꾸지 않는다.
+  await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { globalThis.copied = text; }; });
+  await file("src/total.ts").locator("summary").first().click({ button: "right", position: { x: 40, y: 8 } });
+  await page.getByTestId("git-copy-path").click();
+  // macOS 는 단추를 떼기 전에 메뉴 사건을 준다. 떼는 일이 새 메뉴를 닫지 않게 뗀 뒤에 연다.
+  await file("src/total.ts").locator("summary").first().evaluate((row) => row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, buttons: 2 })));
+  await page.waitForTimeout(100);
+  assert.equal(await page.getByTestId("git-copy-path").count(), 0);
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointerup")));
+  await page.getByTestId("git-copy-path").click();
+  assert.equal(await page.evaluate(() => globalThis.copied), "src/total.ts");
   await file("src/total.ts").getByTestId("git-file-menu").click();
   await page.getByTestId("git-stage").click();
   for (let i = 0; i < 100 && staged(fix) === ""; i += 1) await page.waitForTimeout(50);
@@ -120,6 +133,8 @@ try {
   // 앱에서 커밋할 수 있으면 메시지 칸으로 간다. 합치다가 충돌했으면 터미널에서 정리한다.
   const refresh = async () => { await panel.getByTestId("review-view-menu").click(); await page.getByTestId("review-refresh").click(); };
   const form = panel.getByTestId("commit-form"), message = form.getByLabel("커밋 메시지");
+  await message.waitFor();
+  assert.deepEqual(await message.evaluate((field) => [field.spellcheck, document.querySelector("[data-testid=composer-input]")?.spellcheck]), [true, false], "only the text for other people is checked");
   await panel.getByRole("button", { name: "커밋 메시지로 이동" }).click();
   assert.equal(await message.evaluate((field) => document.activeElement === field), true);
   git(fix, "checkout", "-q", "--detach");
@@ -214,7 +229,8 @@ try {
   await page.keyboard.type("feat: 장바구니");
   // 펼친 파일도 그대로 두고, 그 파일의 새 내용을 보인다.
   const readme = file("README.md");
-  await readme.locator("summary").click();
+  // 앞에서 펼친 파일은 다른 폴더를 보고 와도 펼쳐져 있다.
+  if (!await readme.locator("details").first().evaluate((details) => details.open)) await readme.locator("summary").click();
   await readme.getByTestId("snapshot-diff").waitFor();
   await message.click();
   await writeFile(join(shop, "README.md"), (await readFile(join(shop, "README.md"), "utf8")).replace(/\n$/, " by the turn\n"));
@@ -245,6 +261,7 @@ try {
   await writeFile(join(shop, ".git/go"), "");
   await form.getByRole("alert").getByText("lint: cart.ts:1 is wrong", { exact: true }).waitFor();
   assert.equal(await message.inputValue(), "feat: 장바구니 화면");
+  assert.match(await exitAsk(app, "close"), /쓰던 커밋 메시지/);
   if (process.env.COMMIT_SHOT) {
     await commit("스테이지한 2개 커밋").scrollIntoViewIfNeeded();
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
@@ -270,6 +287,44 @@ try {
   assert.deepEqual(log(), ["fix: 합계", "README.md", "src/total.ts"]);
   assert.equal(await form.count(), 0);
   console.log("PASS all files are staged, taken back, and committed");
+
+  // hook 이 거절한 커밋을 터미널이나 에이전트가 끝냈다. 그 뒤의 변경에는 옛 까닭이 보이지 않는다. 쓰던 메시지는 남는다.
+  await writeFile(hook, "#!/bin/sh\necho 'lint: total.ts:1 is wrong'\nexit 1\n", { mode: 0o755 });
+  const again = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await writeFile(join(shop, "src/total.ts"), "export const total = 7;\n");
+  git(shop, "add", ".");
+  await again();
+  await message.fill("fix: 다시");
+  await commit("스테이지한 1개 커밋").click();
+  await form.getByTestId("git-failure").waitFor();
+  git(shop, "commit", "--no-verify", "-qm", "fix: 터미널에서");
+  await writeFile(join(shop, "README.md"), "다음 일\n");
+  await again();
+  await file("README.md").waitFor();
+  assert.equal(await form.getByTestId("git-failure").count(), 0, "the failure of a commit that is done is gone");
+  assert.equal(await message.inputValue(), "fix: 다시");
+  // 목록을 다시 읽기 전에 다른 곳에서 커밋이 끝났으면, 거절한 까닭은 새 HEAD 의 것이라 보인다.
+  await rm(hook);
+  await panel.getByTestId("git-stage-all").filter({ hasText: "모두 스테이지 1개" }).click();
+  await commit("스테이지한 1개 커밋").waitFor();
+  git(shop, "commit", "-qm", "fix: 그 사이");
+  await writeFile(join(shop, "README.md"), "또 다음 일\n");
+  await commit("스테이지한 1개 커밋").click();
+  // 목록을 다시 읽은 뒤이다. 그때 화면의 HEAD 도 새것이다.
+  await form.getByText("커밋할 파일을 먼저 스테이지하세요.").waitFor();
+  assert.equal(await form.getByTestId("git-failure").locator("pre").innerText(), "스테이지한 변경이 없습니다.");
+  // "모두 스테이지" 의 실패도 같다. 다른 git 이 index 를 잠그고 있다.
+  git(shop, "add", ".");
+  git(shop, "commit", "-qm", "fix: 또 그 사이");
+  await writeFile(join(shop, "README.md"), "세 번째 일\n");
+  await writeFile(join(shop, ".git/index.lock"), "");
+  await panel.getByTestId("git-stage-all").filter({ hasText: "모두 스테이지 1개" }).click();
+  await form.getByTestId("git-failure").getByText("index.lock").waitFor();
+  await page.waitForFunction(() => !document.querySelector('[data-testid="git-stage-all"]').disabled);
+  await page.waitForTimeout(500);
+  assert.equal(await form.getByTestId("git-failure").count(), 1, "the reason stays after the list is read again");
+  await rm(join(shop, ".git/index.lock"));
+  console.log("PASS a failure belongs to the commit that it refused");
 } finally {
   await app?.close();
   await gateway.close();

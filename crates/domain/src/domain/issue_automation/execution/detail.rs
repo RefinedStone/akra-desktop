@@ -93,11 +93,11 @@ impl IssueExecutionDetail {
 
 fn state_label(state: IssueExecutionState) -> &'static str {
     match state {
-        IssueExecutionState::Queued => "실행 대기",
-        IssueExecutionState::Running => "실행 중",
-        IssueExecutionState::InReview => "리뷰 중",
-        IssueExecutionState::Done => "통합 완료",
-        IssueExecutionState::Failed => "실행 실패",
+        IssueExecutionState::Queued => "Waiting to run",
+        IssueExecutionState::Running => "Running",
+        IssueExecutionState::InReview => "In review",
+        IssueExecutionState::Done => "Merged",
+        IssueExecutionState::Failed => "Run failed",
     }
 }
 
@@ -107,8 +107,8 @@ fn recovery(progress: &IssueExecutionProgress) -> Option<IssueExecutionRecovery>
         .as_ref()
         .map(|terminal| terminal_recovery(terminal.classification));
     if progress.attempts_exhausted {
-        let exhausted = "허용된 실행 횟수를 모두 사용했습니다.";
-        let handoff = "작업 결과를 확인하고 직접 맡기 또는 취소를 선택해 주세요.";
+        let exhausted = "All permitted run attempts are used.";
+        let handoff = "Check the result of the work, then select Take it over or Cancel work.";
         return Some(IssueExecutionRecovery {
             reason: IssueExecutionRecoveryReason::AttemptsExhausted,
             summary: terminal
@@ -129,34 +129,58 @@ fn terminal_recovery(terminal: IssueExecutionTerminalClass) -> IssueExecutionRec
     let (reason, summary) = match terminal {
         IssueExecutionTerminalClass::ReworkNeeded => (
             IssueExecutionRecoveryReason::ReworkNeeded,
-            "PR 검증에서 보완할 내용이 확인되었습니다.",
+            "The PR verification found that more work is necessary.",
         ),
         IssueExecutionTerminalClass::ObserveAgain => (
             IssueExecutionRecoveryReason::ObserveAgain,
-            "검증 결과를 다시 확인해야 합니다.",
+            "The verification result must be checked again.",
         ),
         IssueExecutionTerminalClass::ContractRecovery => (
             IssueExecutionRecoveryReason::ContractRecovery,
-            "통합 증거 또는 필수 검증 설정에 복구가 필요합니다.",
+            "The merge evidence or the required verification settings must be repaired.",
         ),
         IssueExecutionTerminalClass::IdentityConflict => (
             IssueExecutionRecoveryReason::IdentityConflict,
-            "검증 대상의 식별 정보가 일치하지 않습니다.",
+            "The identity of the verification target does not match.",
         ),
         IssueExecutionTerminalClass::PullRequestClosed => (
             IssueExecutionRecoveryReason::PullRequestClosed,
-            "PR이 통합되지 않은 채 닫혔습니다.",
+            "The PR was closed without a merge.",
         ),
         IssueExecutionTerminalClass::QueueRecovery => (
             IssueExecutionRecoveryReason::QueueRecovery,
-            "보완 작업의 실행 큐를 복구해야 합니다.",
+            "The run queue of the follow-up work must be repaired.",
         ),
     };
     IssueExecutionRecovery {
         reason,
         summary: summary.into(),
-        next_summary: terminal.recovery_summary().into(),
+        next_summary: recovery_next(terminal).into(),
         requires_human: terminal.requires_human_recovery(),
+    }
+}
+
+/// 화면에 보내는 글이다. GitHub 댓글은 `recovery_summary` 의 한국어를 쓴다.
+fn recovery_next(terminal: IssueExecutionTerminalClass) -> &'static str {
+    match terminal {
+        IssueExecutionTerminalClass::ReworkNeeded => {
+            "Check the follow-up work that the PR verification linked."
+        }
+        IssueExecutionTerminalClass::ObserveAgain => {
+            "The verification result is read again. No new implementation task is created."
+        }
+        IssueExecutionTerminalClass::ContractRecovery => {
+            "Repair the merge evidence or the required verification settings."
+        }
+        IssueExecutionTerminalClass::IdentityConflict => {
+            "The work is on hold until the identity of the verification target is confirmed."
+        }
+        IssueExecutionTerminalClass::PullRequestClosed => {
+            "Decide whether to open the PR again or to link a new PR."
+        }
+        IssueExecutionTerminalClass::QueueRecovery => {
+            "The queue of the earlier follow-up work is repaired. Then the verification is checked again."
+        }
     }
 }
 

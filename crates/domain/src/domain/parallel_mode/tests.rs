@@ -22,6 +22,7 @@ use super::{
     PrValidationRemediationCorrelation, PrValidationRequiredCheck, PrValidationTarget,
     PrValidationTargetShaSnapshot, PrValidationTerminalReason, PrValidationTransitionRejection,
 };
+use super::{ParallelModeDeliveryTargetSnapshot, ParallelModeRepositoryVisibility};
 
 // readiness 집계의 최우선 안전 규칙을 고정한다. 하나라도 Blocked가 있으면 다른
 // capability가 Ready여도 병렬 실행을 막아 supervisor가 Recover 경로로 갈 수 있어야 한다.
@@ -1667,4 +1668,69 @@ fn live_defaults() -> ParallelModeLiveSessionDetailDefaults<'static> {
         validation_summary: "validation unavailable",
         authority_refresh_outcome: "authority unavailable",
     }
+}
+
+#[test]
+fn start_commit_is_optional_and_round_trips_in_the_lease() {
+    let request = ParallelModeSlotLeaseRequest::from_task_identity("task", "Task");
+    assert!(request.start_commit_sha.is_none());
+    let start = "a".repeat(40);
+    assert_eq!(
+        request.with_start_commit_sha(&start).start_commit_sha,
+        Some(start.clone())
+    );
+    let legacy = lease(
+        "slot-1",
+        "task",
+        "Task",
+        "agent",
+        ParallelModeSlotLeaseState::Leased,
+        "now",
+        None,
+    );
+    let json = serde_json::to_string(&legacy).unwrap();
+    assert!(!json.contains("start_commit_sha"));
+    assert!(
+        serde_json::from_str::<ParallelModeSlotLeaseSnapshot>(&json)
+            .unwrap()
+            .start_commit_sha
+            .is_none()
+    );
+    let legacy = legacy.with_delivery_target(ParallelModeDeliveryTargetSnapshot::new(
+        "origin",
+        "owner/repo",
+        ParallelModeRepositoryVisibility::Private,
+        "dev",
+        "b".repeat(40),
+    ));
+    assert_eq!(
+        legacy.execution_base_commit_sha(),
+        Some("b".repeat(40).as_str())
+    );
+    assert_eq!(
+        legacy.frozen_source_base_commit_sha(),
+        legacy.execution_base_commit_sha()
+    );
+    let selected = legacy
+        .with_start_commit_sha(Some(start.clone()))
+        .with_source_range_base_commit_sha(Some("c".repeat(40)));
+    let restored: ParallelModeSlotLeaseSnapshot =
+        serde_json::from_str(&serde_json::to_string(&selected).unwrap()).unwrap();
+    assert_eq!(restored.start_commit_sha, Some(start));
+    assert_eq!(restored, selected);
+    assert_eq!(
+        restored.execution_base_commit_sha(),
+        restored.start_commit_sha.as_deref()
+    );
+    assert_eq!(
+        restored.frozen_source_base_commit_sha(),
+        Some("c".repeat(40).as_str())
+    );
+    let missing_range = restored.clone().with_source_range_base_commit_sha(None);
+    assert!(missing_range.frozen_source_base_commit_sha().is_none());
+    assert!(!restored.same_generation_as(&missing_range));
+    assert!(!restored.same_generation_as(&restored.clone().with_start_commit_sha(None)));
+    assert!(
+        !restored.same_generation_as(&restored.clone().with_start_commit_sha(Some("b".repeat(40))))
+    );
 }

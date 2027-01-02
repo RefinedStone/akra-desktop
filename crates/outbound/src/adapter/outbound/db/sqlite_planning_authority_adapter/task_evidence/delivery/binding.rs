@@ -31,10 +31,7 @@ fn initial_binding(
         || lease.session_key() != queue.session_key
         || lease.branch_name != queue.effective_source_branch()
         || lease.worktree_path != queue.worktree_path
-        || lease
-            .delivery_target
-            .as_ref()
-            .is_none_or(|target| target.integration_base_commit_sha != queue.source_base_commit_sha)
+        || !queue.matches_lease_source_range(&lease)
     {
         return Ok(None);
     }
@@ -53,6 +50,20 @@ pub(in crate::adapter::outbound::db::sqlite_planning_authority_adapter) fn prote
 ) -> Result<PlanningAuthorityDistributorQueueRecord> {
     let mut next = incoming.clone();
     if let Some(previous) = read_queue(transaction, &incoming.queue_item_id)? {
+        let previous_identity = previous
+            .delivery_target
+            .as_ref()
+            .and_then(|target| target.explicit_start_identity.as_ref());
+        let next_identity = incoming
+            .delivery_target
+            .as_ref()
+            .and_then(|target| target.explicit_start_identity.as_ref());
+        if previous_identity != next_identity
+            || (previous_identity.is_some()
+                && previous.source_base_commit_sha != incoming.source_base_commit_sha)
+        {
+            return Err(TaskDeliveryEvidenceError::Conflict.into());
+        }
         if incoming.evidence_binding.is_some()
             && incoming.evidence_binding != previous.evidence_binding
         {

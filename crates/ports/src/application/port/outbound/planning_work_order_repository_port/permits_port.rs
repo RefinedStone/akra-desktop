@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::domain::handed_work::HANDED_WORK_ORIGIN;
 pub use crate::domain::planning::PlanningWorkDeliveryAuthority;
 
 use anyhow::{Result, bail};
@@ -197,6 +198,13 @@ pub fn evaluate_work_order_permit(
         || current_basis.is_some_and(|basis| basis.validate().is_err())
     {
         return PlanningWorkPermitDecision::Denied(PlanningWorkPermitBlockReason::Stale);
+    }
+    // Handing over the work permits it up to an open pull request. Akra merges that pull request itself, so
+    // the kernel integrates it only with a stored permit, whatever the delivery policy of the process is.
+    if work_order.origin == HANDED_WORK_ORIGIN && stage != PlanningWorkPermitStage::Integrate {
+        return PlanningWorkPermitDecision::Granted {
+            requires_human_review: false,
+        };
     }
     let Some(permit) = work_order
         .permits

@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
-import { gitRoots } from "../src/main/gitRoots";
+import { gitRoots, realFolders } from "../src/main/gitRoots";
 
 it("finds the repository or worktree of each file, and nothing outside this computer", async () => {
   const folder = await mkdtemp(join(await realpath(tmpdir()), "akra-roots-"));
@@ -22,6 +22,19 @@ it("finds the repository or worktree of each file, and nothing outside this comp
     expect(roots).toEqual([join(folder, "app"), join(folder, "app"), join(folder, "app-fix"), null, null, null]);
     await expect(gitRoots("a")).rejects.toThrow("목록이 아닙니다");
     await expect(gitRoots([1])).rejects.toThrow("목록이 아닙니다");
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+it("follows the links of a folder, and gives back a folder it cannot know", async () => {
+  const folder = await mkdtemp(join(await realpath(tmpdir()), "akra-real-"));
+  try {
+    await mkdir(join(folder, "app/src"), { recursive: true });
+    await symlink(join(folder, "app"), join(folder, "linked"), "junction");
+    const unknown = [join(folder, "gone"), "src", "\\\\server\\share", "//server/share"];
+    expect(await realFolders([join(folder, "linked/src"), join(folder, "app"), ...unknown])).toEqual([join(folder, "app/src"), join(folder, "app"), ...unknown]);
+    await expect(realFolders("a")).rejects.toThrow("목록이 아닙니다");
   } finally {
     await rm(folder, { recursive: true, force: true });
   }

@@ -12,14 +12,16 @@ import { DEFAULT_SETTINGS, mergeSettings, shouldKeepAwake, shouldNotify, validat
 describe("app settings", () => {
   it("replaces unknown values with the defaults and clamps font sizes", () => {
     expect(validateSettings(null)).toEqual(DEFAULT_SETTINGS);
-    expect(validateSettings({ fonts: { ui: 99, reading: 3, code: "big", terminal: 14.4 }, notifications: { mode: "loud", sound: "yes" }, keepAwake: 1, agentUi: "yes", conversationDetail: "invalid", extra: true })).toEqual({
+    expect(validateSettings({ fonts: { ui: 99, reading: 3, code: "big", terminal: 14.4 }, notifications: { mode: "loud", sound: "yes" }, keepAwake: 1, agentUi: "yes", conversationDetail: "invalid", sendKey: "space", editor: "../idea", extra: true })).toEqual({
       fonts: { ui: 24, reading: 10, code: 13, terminal: 14 },
       notifications: { mode: "background", sound: true },
       keepAwake: "off",
       agentUi: false,
       conversationDetail: "normal",
+      sendKey: "enter",
+      editor: "auto",
     });
-    expect(validateSettings({ agentUi: true }).agentUi).toBe(true);
+    expect(validateSettings({ agentUi: true, editor: "vscode-insiders" })).toMatchObject({ agentUi: true, editor: "vscode-insiders" });
     expect(validateSettings({ notifications: { mode: "always", sound: false }, keepAwake: "working" })).toMatchObject({ notifications: { mode: "always", sound: false }, keepAwake: "working" });
   });
 
@@ -70,6 +72,8 @@ describe("nested setting patches", () => {
       keepAwake: "off",
       agentUi: false,
       conversationDetail: "normal",
+      sendKey: "enter",
+      editor: "auto",
     });
     expect(DEFAULT_SETTINGS.fonts.reading).toBe(15);
   });

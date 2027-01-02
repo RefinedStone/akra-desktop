@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { command, type CommandId, COMMANDS, commandForKey, commandMatches, PALETTE_ORDER } from "../../shared/commands";
+import { flushSync } from "react-dom";
+import { command, type CommandId, COMMANDS, commandForKey, commandMatches, commandText, PALETTE_ORDER, PALETTE_SEARCHED, shellGivesUp } from "../../shared/commands";
+import { t } from "../../shared/i18n";
+import type { SendKey } from "../../shared/settings";
 import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/ThreadSearchResult";
 import { focusComposer } from "../conversation/addToDraft";
 import { matchRanges } from "../conversation/find";
+import { QUESTION_KEYS } from "../conversation/questionNav";
 import { Icon, type IconName } from "../design/icons";
 import { Overlay } from "../design/Overlay";
-import type { Panel } from "../extensions/panelDefinitions";
+import { type Panel, panelText } from "../extensions/panelDefinitions";
 import { openCommitActions } from "../git/openCommitActions";
 import { nextAttentionPlace, type AttentionPlace } from "../kernel/attentionNavigation";
 import { currentFleet } from "../kernel/fleetFeed";
@@ -14,12 +18,15 @@ import { CLAUDE_HOST, groupThreadsByCwd, lastUsedAt } from "../session/desktopSe
 import { remoteHostStore, useDesktopStore } from "../session/desktopStore";
 import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openNewThread } from "../session/newThread";
-import { EFFORT_KEYS, MOD_KEY, openPanel, openSettings, showView, togglePanel, toggleDotsCloud, toggleSidebar, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
+import { useSettings } from "../session/settingsStore";
+import { closePanel, EFFORT_KEYS, MOD_KEY, openPanel, openSettings, showView, TERMINAL_FIND_KEYS, togglePanel, toggleDotsCloud, toggleSidebar, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
+import { typedFilter } from "../design/typedFilter";
 import { StatusMark } from "../sidebar/Sidebar";
 import { claudePlace, useFolderParents, useResumeThreads } from "../sidebar/resumeThreads";
 import { CHOOSE_KEYS } from "../sidebar/threadChoice";
 import { inOrder, placeName, relativeAge, type ThreadMark } from "../sidebar/threadStatus";
-import { scrollConversationByKey } from "./pageKeys";
+import { notePressed, scrollConversationByKey, selectTextByKey, stepQuestionByKey } from "./pageKeys";
+import { findableSettings } from "./SettingsDialog";
 
 interface PaletteEntry {
   id: string;
@@ -33,6 +40,8 @@ interface PaletteEntry {
   /** 스레드의 상태이다. 할 일이 없는 스레드에는 없다. */
   mark?: ThreadMark;
   matches?(needle: string): boolean;
+  /** 이름과 옆 글 말고 더 찾을 글이다. */
+  words?: string;
   run(): void;
 }
 
@@ -40,34 +49,50 @@ const PALETTE_LIMIT = 50;
 /** 글을 쓰기 전에 명령 위에 보일 스레드의 수이다. */
 const PALETTE_THREADS = 6;
 
+/** "다음 할 일이나 새 답"이 읽지 않은 답을 연 때의 이동 번호이다. 사람이 다른 곳으로 옮기면 번호가 달라져서 처음부터 돈다. */
+let readAt = -1;
+
 /**
- * 명령 표의 id 마다 renderer 가 하는 일이다 (#2840). 표에 없는 동작은 여기에 없다. 메뉴가 맡는 명령(확대, 새 창)은 main 이
- * 처리한다. `onNavigate` 는 단축키에서만 준다.
+ * 명령 표의 id 마다 renderer 가 하는 일이다 (#2840). 표에 없는 동작은 여기에 없다. 새 창은 main 의 기존 메뉴에
+ * 요청한다. 메뉴 단축키는 main 이 처리한다. `onNavigate` 는 단축키에서만 준다.
  */
 export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThread?: (id: string) => void): Partial<Record<CommandId, () => void>> {
   return {
     "next-attention": () => {
-      const { view, remoteHost } = useUiStore.getState();
+      const { view, remoteHost, navigationRevision } = useUiStore.getState();
       const claude = view === "remote" && remoteHost === CLAUDE_HOST;
-      const threadId = (claude ? remoteHostStore(CLAUDE_HOST) : useDesktopStore).getState().openThreadId;
+      // 패널이 덮은 대화는 보고 있는 것이 아니다. 다시 열면 패널이 비킨다.
+      const { openThreadId, threadVisible } = (claude ? remoteHostStore(CLAUDE_HOST) : useDesktopStore).getState();
+      const threadId = threadVisible ? openThreadId : null;
       const here: AttentionPlace | null = view === "fleet" ? { view } : (view === "thread" || claude) && threadId ? { view: "thread", threadId } : null;
-      const { rows, complete } = currentFleet();
-      const next = nextAttentionPlace(rows, here);
+      const { rows, unread, complete } = currentFleet();
+      const next = nextAttentionPlace(rows, unread, here, navigationRevision === readAt);
       if (!next || JSON.stringify(next) === JSON.stringify(here)) {
-        toast(!complete ? "할 일을 모두 읽지 못했습니다. 현황판에서 확인하세요." : next ? "다른 할 일이 없습니다." : "지금 할 일이 없습니다.");
+        toast(!complete ? t("views.nextIncomplete") : next ? t("views.nothingElseToSee") : t("views.nothingToSee"));
       } else if (next.view === "fleet") showView("fleet");
-      else onOpenThread?.(next.threadId);
+      else {
+        onOpenThread?.(next.threadId);
+        if (unread.includes(next.threadId)) readAt = useUiStore.getState().navigationRevision;
+      }
     },
     palette: () => useUiStore.setState((state) => ({ overlay: state.overlay === "palette" ? null : "palette" })),
     "new-thread": () => openNewThread(),
+    "new-window": () => window.akra.newWindow(),
     sidebar: toggleSidebar,
-    "right-panel": () => (useUiStore.getState().panel ? useUiStore.setState({ panel: null }) : openPanel("review")),
+    "right-panel": () => (useUiStore.getState().panel ? closePanel() : openPanel("review")),
     terminal: toggleTerminal,
-    // 대화가 화면에 있을 때만 찾기 막대를 연다. 이미 열려 있으면 입력란으로 포커스를 옮긴다.
+    // 패널을 보고 있으면 그 패널의 찾기 칸으로 간다. 아니면 대화의 찾기 막대를 연다. 이미 열려 있으면 입력란으로 포커스를 옮긴다.
     find: () => {
-      const view = useUiStore.getState().view;
-      if (view !== "thread" && view !== "remote") return;
-      useUiStore.setState({ findOpen: true, overlay: null });
+      const { view, panelMaximized } = useUiStore.getState();
+      const conversation = view === "thread" || view === "remote";
+      const field = (inPanel || panelMaximized || !conversation) && [...document.querySelectorAll<HTMLInputElement>(PANEL_FIND)].find((each) => each.checkVisibility({ visibilityProperty: true }));
+      if (field) {
+        // 떠 있는 창이 닫힌 다음에야 그 뒤의 칸이 초점을 받는다.
+        flushSync(() => useUiStore.setState({ overlay: null }));
+        return field.select();
+      }
+      if (!conversation) return;
+      useUiStore.setState({ findOpen: true, overlay: null, panelMaximized: false });
       document.querySelector<HTMLInputElement>("[data-find-input]")?.select();
     },
     composer: () => {
@@ -94,12 +119,14 @@ export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThre
     "new-features": () => useUiStore.setState({ overlay: "new-features" }),
     theme: toggleTheme,
     settings: () => openSettings(),
+    shortcuts: () => useUiStore.setState({ overlay: "shortcuts" }),
+    diagnostics: () => useUiStore.setState({ overlay: "diagnostics" }),
   };
 }
 
-function paletteCommands(onOpenThread: (id: string) => void): PaletteEntry[] {
+function paletteCommands(ids: readonly CommandId[], onOpenThread: (id: string) => void): PaletteEntry[] {
   const handlers = commandHandlers(undefined, onOpenThread);
-  return PALETTE_ORDER.map((id) => {
+  return ids.map((id) => {
     const spec = command(id);
     return {
       id,
@@ -107,6 +134,7 @@ function paletteCommands(onOpenThread: (id: string) => void): PaletteEntry[] {
       label: spec.paletteTitle ?? spec.title,
       hint: spec.keyLabel ? `${MOD_KEY}${spec.keyLabel}` : "",
       matches: (needle) => commandMatches(spec, needle),
+      words: commandText(spec),
       run: () => handlers[id]?.(),
     };
   });
@@ -145,8 +173,8 @@ function useConversationSearch(term: string, clientVersion: string, claude: Clau
   const hits = useMemo(() => [...(codex ?? NO_HITS).map<Hit>((hit) => ({ ...hit, claude: null })), ...(others ?? NO_HITS).map<Hit>((hit) => ({ ...hit, claude }))]
     .sort((left, right) => lastUsedAt(right.thread) - lastUsedAt(left.thread)), [codex, others, claude]);
   /** 답하지 않은 쪽을 말하는 글이다. */
-  const missed = codex === null && (others === null || !claude) ? "대화 내용은 찾지 못했습니다. 이름과 명령만 찾았습니다."
-    : codex === null || others === null ? `${codex === null ? "Codex" : "Claude Code"} 대화의 내용은 찾지 못했습니다.` : null;
+  const missed = codex === null && (others === null || !claude) ? t("views.searchTextMissed")
+    : codex === null || others === null ? t("views.searchAppMissed", { app: codex === null ? "Codex" : "Claude Code" }) : null;
   return { searching: codex === undefined || others === undefined, hits, missed };
 }
 
@@ -210,18 +238,24 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
   const named = useMemo(() => {
     const start = claude?.start;
     const chat: PaletteEntry[] = [
-      ...(start ? [{ id: "claude-new", icon: "message", label: "Claude로 대화", hint: "새 대화", run: start } satisfies PaletteEntry] : []),
-      { id: "chatgpt-new", icon: "message", label: "ChatGPT로 대화", hint: "새 대화", run: () => startChat("chat") },
-      { id: "chatgpt-goal", icon: "stack", label: "목표 시작 · ChatGPT", hint: "새 목표", run: () => startChat("goal") },
+      ...(start ? [{ id: "claude-new", icon: "message", label: t("common.chatWithClaude"), hint: t("common.newConversation"), run: start } satisfies PaletteEntry] : []),
+      { id: "chatgpt-new", icon: "message", label: t("common.chatWithChatgpt"), hint: t("common.newConversation"), run: () => startChat("chat") },
+      { id: "chatgpt-goal", icon: "stack", label: t("views.startGoalChatgpt"), hint: t("views.newGoal"), run: () => startChat("goal") },
     ];
-    const dots: PaletteEntry[] = [{ id: "dots-cloud", icon: "sparkle", label: "Dots 켜기 / 끄기", hint: "", run: () => void toggleDotsCloud() }];
-    const tools = panels.filter(({ id }) => !COMMANDS.some((spec) => spec.id === id))
-      .map<PaletteEntry>(({ id, icon, label }) => ({ id, icon, label: `${label} 패널`, hint: "", run: () => togglePanel(id) }));
-    const commands = [...paletteCommands(onOpenThread), ...tools, ...chat, ...dots];
+    const dots: PaletteEntry[] = [{ id: "dots-cloud", icon: "sparkle", label: t("views.toggleDots"), hint: "", run: () => void toggleDotsCloud() }];
+    const tools = panels.filter(({ id }) => !COMMANDS.some((spec) => spec.id === id)).map<PaletteEntry>((panel) => {
+      const words = panelText(panel);
+      return { id: panel.id, icon: panel.icon, label: t("views.panelNamed", { name: panel.label }), hint: "", words, matches: (text) => words.toLowerCase().includes(text), run: () => togglePanel(panel.id) };
+    });
+    const commands = [...paletteCommands(PALETTE_ORDER, onOpenThread), ...tools, ...chat, ...dots];
     const needle = query.trim().toLowerCase();
     if (!needle) return [...threads.filter(({ id }) => first.includes(id)), ...commands];
-    return [...commands, ...threads]
-      .filter((entry) => entry.label.toLowerCase().includes(needle) || entry.matches?.(needle)).slice(0, PALETTE_LIMIT);
+    // 이름으로 찾은 명령과 스레드 뒤, 대화 내용에서 찾은 줄의 앞이다. 앞에 두면 익숙한 낱말의 Enter 가 다른 일을 한다.
+    const settings = findableSettings().map<PaletteEntry>(({ id, group, label, words = "" }) => ({
+      id: `setting-${id}`, icon: "sliders", label, hint: t("common.settings"), words, matches: (text) => words.toLowerCase().includes(text), run: () => openSettings(group),
+    }));
+    return typedFilter([...commands, ...threads, ...paletteCommands(PALETTE_SEARCHED, onOpenThread), ...settings], query, (entry) => entry.label.toLowerCase().includes(needle) || !!entry.matches?.(needle),
+      ({ label, hint, words }) => [label, hint, words].join("\n")).slice(0, PALETTE_LIMIT);
   }, [threads, first, query, onOpenThread, startChat, panels, claude]);
   /** 글을 쓰기 전에 스레드 다음에 오는 첫 명령의 자리이다. */
   const firstCommand = term ? -1 : named.findIndex(({ id }) => id === PALETTE_ORDER[0]);
@@ -240,13 +274,14 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
   };
   return (
     <Overlay close={close}>
-      <div className="palette" role="dialog" aria-modal="true" aria-label="검색과 명령" onClick={(event) => event.stopPropagation()} data-testid="palette">
+      <div className="palette" role="dialog" aria-modal="true" aria-label={t("common.palette")} onClick={(event) => event.stopPropagation()} data-testid="palette">
         <div className="palette-input">
           <Icon name="search" />
           <input
             autoFocus
             value={query}
-            placeholder="명령, 스레드 이름, 대화 내용 찾기"
+            placeholder={t("views.palettePlaceholder")}
+            aria-label={t("common.palette")}
             onChange={(event) => {
               setQuery(event.target.value);
               setChosen(null);
@@ -271,9 +306,9 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
         <ul ref={list}>
           {entries.map((entry, index) => (
             <li key={entry.id}>
-              {index === named.length && <h4 className="palette-heading">대화 내용</h4>}
-              {index === 0 && firstCommand > 0 && <h4 className="palette-heading">스레드</h4>}
-              {index === firstCommand && index > 0 && <h4 className="palette-heading">명령</h4>}
+              {index === named.length && <h4 className="palette-heading">{t("views.conversationText")}</h4>}
+              {index === 0 && firstCommand > 0 && <h4 className="palette-heading">{t("common.threads")}</h4>}
+              {index === firstCommand && index > 0 && <h4 className="palette-heading">{t("common.commands")}</h4>}
               <button type="button" className={index === cursor ? "selected" : undefined} onMouseMove={() => setChosen(entry.id)} onClick={() => run(entry)}>
                 {entry.mark ? <StatusMark mark={entry.mark} /> : <Icon name={entry.icon} />}
                 {entry.snippet ? <span className="palette-found"><span className="palette-title">{entry.label}</span><Snippet text={entry.snippet} term={term} /></span> : <span>{entry.label}</span>}
@@ -282,9 +317,9 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
               </button>
             </li>
           ))}
-          {searching ? <li className="empty-row">대화 내용에서 찾는 중…</li>
+          {searching ? <li className="empty-row">{t("views.searchingText")}</li>
             : missed ? <li className="empty-row">{missed}</li>
-            : entries.length === 0 && <li className="empty-row">결과가 없습니다</li>}
+            : entries.length === 0 && <li className="empty-row">{t("views.noResults")}</li>}
         </ul>
       </div>
     </Overlay>
@@ -292,37 +327,43 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
 }
 
 /** 명령 표에 없는 입력 규칙이다. 단축키 창에만 보인다. */
-const INPUT_KEYS = [
-  ["↑ · ↓", "빈 입력창에서 이전 프롬프트 불러오기"],
-  ["PgUp · PgDn", "입력창에서: 대화를 한 화면씩 넘기기"],
-  ["⏎", "보내기 (진행 중이면 추가 지시)"],
-  ["⇧⏎", "줄바꿈"],
-  [`${MOD_KEY}⏎`, "입력창에서: 진행 중인 턴이 끝나면 보내기"],
-  ["Esc Esc", "진행 중인 턴 중단 (입력창이나 대화에서)"],
-  [EFFORT_KEYS, "입력창에서: 다음 턴의 추론 수준 낮추기 · 높이기"],
-  [`${MOD_KEY}⏎`, "승인 카드에서: 허용"],
-  [`${MOD_KEY}⌫`, "승인 카드에서: 거부"],
-] as const;
+const inputKeys = (sendKey: SendKey): ReadonlyArray<readonly [string, string]> => [
+  ["↑ · ↓", t("views.keyPreviousPrompt")],
+  ["PgUp · PgDn", t("views.keyPage")],
+  [QUESTION_KEYS.join(" · "), t("views.keyQuestions")],
+  [sendKey === "enter" ? "⏎" : `${MOD_KEY}⏎`, t("views.keySend")],
+  [sendKey === "enter" ? "⇧⏎" : "⏎", t("views.keyNewLine")],
+  [sendKey === "enter" ? `${MOD_KEY}⏎` : `${MOD_KEY}⇧⏎`, t("views.keySendAfter")],
+  ["Esc Esc", t("views.keyStop")],
+  [EFFORT_KEYS, t("views.keyEffort")],
+  ["F2", t("views.keyRename")],
+  ["F3 · ⇧F3", t("views.keyFindNext")],
+  [`${MOD_KEY}⏎`, t("views.keyAllow")],
+  [`${MOD_KEY}⌫`, t("views.keyDeny")],
+];
 
-const SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
+const shortcuts = (sendKey: SendKey): ReadonlyArray<readonly [string, string]> => [
   ...COMMANDS.filter((spec) => (spec.keys || spec.accelerator) && spec.keyLabel).map((spec) => [`${MOD_KEY}${spec.keyLabel}`, spec.title] as const),
-  ...INPUT_KEYS,
-  [CHOOSE_KEYS, "사이드바에서 스레드를 여러 개 골라 한 번에 보관하기"],
+  ...inputKeys(sendKey),
+  [CHOOSE_KEYS, t("views.keyChoose")],
+  [TERMINAL_FIND_KEYS, t("terminal.find")],
+  [`${MOD_KEY}W`, t("views.keyClose")],
 ];
 
 export function ShortcutsDialog() {
+  const sendKey = useSettings((state) => state.sendKey);
   const close = () => useUiStore.setState({ overlay: null });
   return (
     <Overlay close={close}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label="단축키" onClick={(event) => event.stopPropagation()}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-label={t("common.shortcuts")} onClick={(event) => event.stopPropagation()}>
         <header>
-          <strong>단축키</strong>
-          <button type="button" className="icon-button" title="닫기" onClick={close}>
+          <strong>{t("common.shortcuts")}</strong>
+          <button type="button" className="icon-button" title={t("common.close")} onClick={close}>
             <Icon name="close" />
           </button>
         </header>
         <dl>
-          {SHORTCUTS.map(([keys, label]) => (
+          {shortcuts(sendKey).map(([keys, label]) => (
             <div key={label}>
               <dt>
                 <kbd>{keys}</kbd>
@@ -336,23 +377,61 @@ export function ShortcutsDialog() {
   );
 }
 
+/** 오른쪽 패널의 찾기 칸이다. */
+const PANEL_FIND = ".right-panel :is(input[type=search], [role=search] input, .review-search input)";
+/** 마지막으로 누르거나 초점을 둔 곳이 오른쪽 패널이다. 패널의 글을 누르면 초점은 어디에도 없으므로 따로 기억한다. */
+let inPanel = false;
+const noteArea = ({ target }: Event) => { inPanel = target instanceof Element && target.closest(".right-panel") !== null; };
+
+/** 맨 위에 뜬 것을 닫는다: 대화 상자(`Esc` 와 같다), 없으면 오른쪽 패널. 닫을 것이 없으면 false 이다. */
+function closeTopmost(): boolean {
+  const dialog = document.activeElement?.closest<HTMLDialogElement>("dialog:modal") ?? [...document.querySelectorAll<HTMLDialogElement>("dialog:modal")].at(-1);
+  if (dialog) dialog.requestClose();
+  else if (document.querySelector(".right-panel:not([inert])")) closePanel();
+  else return false;
+  return true;
+}
+
+/** 다른 데스크톱 앱에서 익은 글쇠이다: F3 은 다음 자리(Shift 는 앞 자리), Alt+화살표는 뒤로와 앞으로. 터미널에서는 셸의 것이고, macOS 의 Option+화살표는 낱말로 옮긴다. */
+function pressedWindowKey(event: KeyboardEvent, onNavigate: (delta: -1 | 1) => void): boolean {
+  if (event.metaKey || event.ctrlKey || (event.target instanceof Element && event.target.closest(".terminal-body"))) return false;
+  if (event.key === "F3" && !event.altKey) {
+    const bar = (document.activeElement?.closest(".answer-document") ?? document).querySelector(".find-bar");
+    if (bar) bar.querySelector<HTMLButtonElement>(`[data-find-step="${event.shiftKey ? -1 : 1}"]`)?.click();
+    else commandHandlers().find?.();
+    return true;
+  }
+  if (!event.altKey || event.shiftKey || MOD_KEY === "⌘" || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return false;
+  onNavigate(event.key === "ArrowLeft" ? -1 : 1);
+  return true;
+}
+
 /** 전역 단축키이다. 입력창에 글을 쓰는 중에도 동작한다. `onNavigate` 는 이동 기록에서 뒤(-1)나 앞(1)으로 간다. */
 export function useShortcuts(onNavigate: (delta: -1 | 1) => void, onOpenThread?: (id: string) => void): void {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // 앱 메뉴의 Ctrl+W 는 창을 닫고, 마지막 창이면 앱을 끝낸다. 글쇠를 누르고 있어도 창까지 닫지 않는다.
+      if (event.code === "KeyW" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey
+        && !(event.target instanceof Element && event.target.closest(".terminal-body") && !event.metaKey)) {
+        if (event.repeat || closeTopmost()) event.preventDefault();
+        return;
+      }
       // 명령 창과 단축키 창에서는 단축키로 닫거나 다른 것을 연다.
       if (document.querySelector("dialog:modal:not(.overlay)")) return;
       scrollConversationByKey(event);
+      stepQuestionByKey(event);
+      selectTextByKey(event);
       if (event.key === "Escape") {
         const { overlay, findOpen } = useUiStore.getState();
         if (overlay !== null || findOpen) event.preventDefault();
         useUiStore.setState(({ overlay }) => (overlay === null ? { findOpen: false } : { overlay: null }));
         return;
       }
+      if (pressedWindowKey(event, onNavigate)) { event.preventDefault(); return; }
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
-      // 터미널 안의 Ctrl 조합은 셸의 것이다 (Ctrl+K, Ctrl+N 등). Ctrl+` 만 받는다.
+      // 터미널 안의 Ctrl 조합은 셸의 것이다 (Ctrl+K, Ctrl+N 등). 터미널을 여닫는 글쇠만 받는다.
       const inTerminal = event.target instanceof Element && event.target.closest(".terminal-body") !== null;
-      if (inTerminal && !event.metaKey && event.code !== "Backquote") return;
+      if (inTerminal && !event.metaKey && !shellGivesUp(event.code, MOD_KEY === "⌘")) return;
       // 글자가 아니라 글쇠 자리로 찾는다. 한글 입력 상태에서는 `event.key` 가 한글 자모이다.
       const id = commandForKey(event.code);
       const actions = commandHandlers(onNavigate, onOpenThread);
@@ -370,7 +449,13 @@ export function useShortcuts(onNavigate: (delta: -1 | 1) => void, onOpenThread?:
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("mouseup", onMouse);
+    window.addEventListener("pointerdown", noteArea, true);
+    window.addEventListener("pointerdown", notePressed, true);
+    window.addEventListener("focusin", noteArea, true);
     return () => {
+      window.removeEventListener("pointerdown", noteArea, true);
+      window.removeEventListener("pointerdown", notePressed, true);
+      window.removeEventListener("focusin", noteArea, true);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("mouseup", onMouse);
     };

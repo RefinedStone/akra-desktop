@@ -1,11 +1,12 @@
 // 사이드바에서 스레드를 여러 개 고른다. 누르는 방법은 운영체제의 목록과 같다: Ctrl(⌘) 은 하나를 더하거나 빼고, Shift 는 사이를 모두 고른다.
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import { useDesktopStore } from "../session/desktopStore";
 import { MOD_KEY } from "../session/uiStore";
 import { nextChoice } from "./threadStatus";
 
-export const CHOOSE_KEYS = `${MOD_KEY}클릭, Shift+클릭`;
+export const CHOOSE_KEYS = t("sidebar.chooseKeys", { key: MOD_KEY });
 
 const NONE: ReadonlySet<string> = new Set();
 const threadIdAt = (target: EventTarget) => (target instanceof Element ? target.closest<HTMLElement>("[data-thread-id]")?.dataset.threadId : undefined);

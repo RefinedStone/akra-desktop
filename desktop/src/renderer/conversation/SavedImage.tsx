@@ -1,6 +1,7 @@
 // 기록에서 번호만 받은 그림이다 (`turnPages.ts`). 보는 자리에 가까워지면 읽고 멀어지면 놓는다: 한 턴에 수천 장일 수 있다.
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import { Picture } from "../design/Picture";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import type { ThreadImageRef } from "../session/turnPages";
@@ -47,7 +48,7 @@ export function SavedImage({ image, path, onReveal, children }: {
   const size = image.width && image.height ? { width: image.width, height: image.height } : UNKNOWN_SIZE;
   return (
     <div ref={place} className={url ? undefined : "picture-waiting"}>
-      <Picture url={url ?? EMPTY} alt="만든 그림" size={size} path={path} testId="generated-image" onReveal={onReveal} />
+      <Picture url={url ?? EMPTY} alt={t("conversation.madePicture")} size={size} path={path} testId="generated-image" onReveal={onReveal} />
     </div>
   );
 }

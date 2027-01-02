@@ -53,6 +53,14 @@ try {
   await page.locator(".composer-area .error").filter({ hasText: "MB 까지" }).waitFor({ timeout: 5_000 });
   check("an image over the size limit is refused with a reason", (await page.locator('[data-testid="attachments"] img').count()) === 2);
 
+  const reason = page.locator(".composer-area .error"), box = page.getByTestId("composer-input");
+  await box.pressSequentially("가");
+  await reason.waitFor({ state: "detached", timeout: 5_000 });
+  await box.fill("");
+  await paste(page, [{ name: "huge.png", type: "image/png", size: 10 * 1024 * 1024 + 1 }]);
+  await reason.waitFor({ timeout: 5_000 });
+  check("the reason of a refused image stays until the message changes", true);
+
   // 세 번째 이미지는 읽기가 끝나지 않은 채로 둔다.
   await page.evaluate(() => {
     const read = FileReader.prototype.readAsDataURL;
@@ -62,12 +70,16 @@ try {
     };
   });
   await paste(page, [{ name: "slow.png", type: "image/png", size: 64 }]);
+  await reason.waitFor({ state: "detached", timeout: 5_000 });
+  check("the next image takes the old reason away", true);
   await page.getByTestId("composer-input").fill("이 화면을 보세요");
   await page.getByTestId("composer-input").press("Enter");
   await page.locator(".composer-area .error").filter({ hasText: "이미지를 읽는 중" }).waitFor({ timeout: 5_000 });
   check("a message is not sent while an image is still loading", starts.length === 0 && await page.getByTestId("composer-input").inputValue() === "이 화면을 보세요");
   await page.evaluate(() => globalThis.finishRead());
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="attachments"] img').length === 3, null, { timeout: 5_000 });
+  await reason.waitFor({ state: "detached", timeout: 5_000 });
+  check("an image that is read is no longer called loading", true);
   await page.getByTestId("composer-send").click();
   const deadline = Date.now() + 10_000;
   while (starts.length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -76,6 +88,20 @@ try {
     && input.slice(1).every((item) => item.type === "image" && String(item.url).startsWith("data:image/png;base64,")), JSON.stringify(input).slice(0, 200));
   await page.waitForFunction(() => document.querySelector('[data-testid="attachments"]') === null, null, { timeout: 5_000 });
   check("the attachments clear after sending", true);
+
+  // 읽지 못한 까닭은 읽기가 끝나도 남는다. ↑ 로 앞의 글을 불러오면 없어진다.
+  await page.evaluate(() => {
+    const read = FileReader.prototype.readAsDataURL;
+    FileReader.prototype.readAsDataURL = function () { FileReader.prototype.readAsDataURL = read; setTimeout(() => this.onerror(), 50); };
+  });
+  await paste(page, [{ name: "broken.png", type: "image/png", size: 64 }]);
+  await reason.filter({ hasText: "broken.png" }).waitFor({ timeout: 5_000 });
+  await page.waitForTimeout(500);
+  check("the reason of a failed read stays after the reading ends", (await reason.count()) === 1);
+  await box.press("ArrowUp");
+  await reason.waitFor({ state: "detached", timeout: 5_000 });
+  check("a recalled message takes the old reason away", await box.inputValue() === "이 화면을 보세요");
+  await box.fill("");
 
   // 보낸 메시지에는 내부 이름이 아니라 이미지가 보인다.
   const picture = await page.evaluate(() => {

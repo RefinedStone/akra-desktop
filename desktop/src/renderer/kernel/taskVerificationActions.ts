@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import type { KernelCommand, PlanningState, TaskEvidenceTaskState } from "./protocol";
 import type { PlanningEvidenceFreshness } from "./kernelConnection";
 
@@ -29,22 +30,22 @@ export function verificationBlockReason(
   snapshot: PlanningState["task_evidence"], freshness: PlanningEvidenceFreshness,
   target: TaskVerificationTarget, request?: TaskVerificationRequestView,
 ): string | null {
-  if (freshness !== "current" || !snapshot || snapshot.unavailable) return "현재 기준을 다시 조회한 뒤 요청할 수 있습니다.";
+  if (freshness !== "current" || !snapshot || snapshot.unavailable) return t("kernel.verifyReadFirst");
   const task = snapshot.tasks.find((entry) => entry.scope.task_id === target.task_id);
   if (!task || task.unavailable || task.scope.scope_id !== target.scope_id
-    || task.scope.acceptance_revision !== target.expected_acceptance_revision) return "작업의 완료 기준이 바뀌었습니다. 다시 조회해 주세요.";
+    || task.scope.acceptance_revision !== target.expected_acceptance_revision) return t("kernel.verifyScope");
   const entry = task.criteria.find((item) => item.criterion.id === target.criterion_id);
   if (!entry || entry.criterion.channel !== "command" || !entry.criterion.verification_recipe) {
-    return "이 기준은 Akra 가 확인하도록 정해져 있지 않습니다.";
+    return t("kernel.verifyNoRecipe");
   }
-  if (task.source?.kind !== "running_lease") return "실행 중인 작업에서만 확인할 수 있습니다.";
-  if (request?.status === "sending") return "요청을 보내는 중입니다.";
+  if (task.source?.kind !== "running_lease") return t("kernel.verifyRunningOnly");
+  if (request?.status === "sending") return t("kernel.requestSending");
   const host = entry.host_verification;
-  if (host?.phase === "running" || (host?.phase === "pending" && host.attempt)) return "확인이 예약되었거나 실행 중입니다.";
+  if (host?.phase === "running" || (host?.phase === "pending" && host.attempt)) return t("kernel.verifyQueued");
   if (request?.status === "accepted") {
     const observed = request.attemptId !== null && host?.phase === "finished"
       && host.attempt?.attempt_id === request.attemptId;
-    if (!observed) return "접수한 요청의 결과를 확인하고 있습니다.";
+    if (!observed) return t("kernel.verifySettling");
   }
   return null;
 }

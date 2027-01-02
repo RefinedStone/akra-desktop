@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { AkraBridge } from "../../shared/bridge";
 import type { GitHunkAction, GitHunkDiff } from "../../shared/gitHunks";
+import { t } from "../../shared/i18n";
 import { toast } from "../session/uiStore";
 import type { ActionLock } from "./BranchCommits";
 import { diffFileFromChange } from "./diff";
@@ -58,24 +59,24 @@ export function HunkChanges({
     ).finally(() => lock.setBusy(false));
   };
 
-  if (state.phase === "loading") return <div className="muted diff-hint">부분 변경을 읽는 중…</div>;
+  if (state.phase === "loading") return <div className="muted diff-hint">{t("conversation.readingParts")}</div>;
   if (state.phase === "failed") return <div className="error diff-hint">{state.message}</div>;
   if (state.diff.hunks.length === 0) {
-    return <div className="muted diff-hint">{state.diff.message ?? "스테이지 전 변경이 없습니다."}</div>;
+    return <div className="muted diff-hint">{state.diff.message ?? t("conversation.noUnstagedChanges")}</div>;
   }
   return (
     <div data-testid="git-hunks" ref={list}>
-      <div className="muted diff-hint">스테이지 전 변경 · {state.diff.hunks.length}개</div>
+      <div className="muted diff-hint">{t("conversation.unstagedParts", { count: state.diff.hunks.length })}</div>
       {state.diff.hunks.map((hunk, index) => (
         <section key={hunk.id} data-testid="git-hunk">
           <header className="review-toolbar">
-            <span className="muted">부분 {index + 1}</span>
+            <span className="muted">{t("conversation.part", { number: index + 1 })}</span>
             <span className="bar-spacer" />
             <button type="button" className="button" disabled={lock.busy || done} onClick={() => run("stage", hunk.id, index)} data-testid="git-hunk-stage">
-              이 부분 스테이지
+              {t("conversation.stagePart")}
             </button>
             <button type="button" className="button" disabled={lock.busy || done} onClick={() => run("discard", hunk.id, index)} data-testid="git-hunk-discard">
-              이 부분 버리기
+              {t("conversation.discardPart")}
             </button>
           </header>
           <DiffBody file={diffFileFromChange({ path, kind: { type: "update", move_path: null }, diff: hunk.text })} />

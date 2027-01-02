@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import { samePath, fetchFirstGraphPage } from "../git/gitGraph";
 import { isDefiniteRejection } from "../rpc/jsonRpcClient";
 import type { GatewayRequest } from "../work/notionHub";
@@ -45,7 +46,7 @@ export class IsolatedWorkspaceStarter {
   bind(thread: WorkspaceThreadIdentity, workspace: PreparedWorkspace): void {
     if (!thread.id || !samePath(thread.cwd, workspace.workspaceDir)
       || (thread.gitInfo?.branch != null && thread.gitInfo.branch !== workspace.branch)) {
-      throw new Error("격리 공간과 스레드의 연결을 확인하지 못했습니다. 준비된 공간은 보존됩니다.");
+      throw new Error(t("session.spaceUnlinked"));
     }
     this.bindings.set(thread.id, workspace);
   }
@@ -57,13 +58,13 @@ export class IsolatedWorkspaceStarter {
   completeResume(threadId: string, thread: WorkspaceThreadIdentity): void {
     const workspace = this.bindings.get(threadId);
     if (!workspace) return;
-    if (thread.id !== threadId) throw new Error("격리 공간의 스레드 식별자가 일치하지 않습니다.");
+    if (thread.id !== threadId) throw new Error(t("session.spaceThreadMismatch"));
     this.bind(thread, workspace);
     this.verifying.delete(threadId);
   }
 
   assertVerified(threadId: string): void {
-    if (this.verifying.has(threadId)) throw new Error("격리 공간 연결을 확인한 뒤 입력을 보내세요.");
+    if (this.verifying.has(threadId)) throw new Error(t("session.spaceCheckFirst"));
   }
 
   branchFor(thread: WorkspaceThreadIdentity): string | null {
@@ -72,18 +73,18 @@ export class IsolatedWorkspaceStarter {
   }
 
   async start(cwd: string, open: (workspace: PreparedWorkspace, markStartRequested: () => void) => Promise<string>, baseCommit?: string): Promise<string> {
-    if (this.busy) throw new Error("격리 공간 요청이 진행 중입니다.");
+    if (this.busy) throw new Error(t("session.spaceBusy"));
     this.busy = true;
     let attempt = this.attempts.get(cwd);
     try {
       if (attempt?.startRequested) {
-        throw new UnconfirmedWorkspaceThread(`스레드 생성 결과가 불명입니다. 자동으로 다시 만들지 않습니다. 작업 공간: ${attempt.prepared?.workspaceDir ?? cwd}`);
+        throw new UnconfirmedWorkspaceThread(t("session.spaceThreadUnknown", { path: attempt.prepared?.workspaceDir ?? cwd }));
       }
       if (!attempt || (baseCommit && attempt.baseCommit !== baseCommit)) {
         const graph = baseCommit === undefined ? await fetchFirstGraphPage(this.request, cwd, 1) : null;
         const selected = baseCommit ?? (graph?.repository ? graph.head : null);
         if (!isWorkspaceBaseCommit(selected)) {
-          throw new Error("격리 공간에는 커밋된 Git HEAD가 필요합니다.");
+          throw new Error(t("session.spaceNeedsCommit"));
         }
         attempt = { requestId: this.newId(), baseCommit: selected, startRequested: false };
         this.attempts.set(cwd, attempt);
@@ -98,9 +99,9 @@ export class IsolatedWorkspaceStarter {
         || typeof record.repositoryDir !== "string" || typeof record.workspaceDir !== "string"
         || !record.workspaceDir || samePath(record.workspaceDir, cwd)
         || samePath(record.workspaceDir, record.repositoryDir) || typeof record.branch !== "string" || !record.branch) {
-        throw new Error("격리 공간 준비 결과를 검증하지 못했습니다.");
+        throw new Error(t("session.spaceUnverified"));
       }
-      if (record.state !== "prepared") throw new Error(`격리 공간 준비 미완료: ${record.reason ?? record.state}`);
+      if (record.state !== "prepared") throw new Error(t("session.spaceIncomplete", { reason: record.reason ?? record.state }));
       attempt.prepared = record;
       const preparedAttempt = attempt;
       // The caller marks dispatch after its last cancellation/write-permission check.

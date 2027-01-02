@@ -1,6 +1,77 @@
 use super::*;
 use crate::domain::kernel_event::{sample_task_evidence_events, sample_task_verification_event};
 
+#[test]
+fn a_stopped_kernel_needs_to_run_only_for_unfinished_work() {
+    use crate::adapter::outbound::db::SqliteIssueAutomationStoreAdapter;
+    use crate::application::port::outbound::issue_account_quota_port::IssueQuotaLane;
+    use crate::application::port::outbound::issue_automation_store_port::IssueAutomationStorePort;
+
+    let directory = Workspace::new("needs-kernel");
+    let workspace = directory.name();
+    let location =
+        SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(&workspace).unwrap();
+    let needs = || SqlitePlanningAuthorityAdapter::attention_needs_running_kernel(&location);
+    assert!(!needs().unwrap(), "no store");
+    SqlitePlanningAuthorityAdapter::new()
+        .append_kernel_events(
+            &workspace,
+            &[record(
+                1,
+                KernelEvent::TurnStarted {
+                    thread_id: "thread".into(),
+                    turn_id: "turn".into(),
+                    op_id: None,
+                },
+            )],
+        )
+        .unwrap();
+    let runtime = std::path::PathBuf::from(&location.runtime_dir);
+    SqliteIssueAutomationStoreAdapter::new(move |_| Ok(runtime.clone()))
+        .issue_quota_wait(&workspace, IssueQuotaLane::Start)
+        .unwrap();
+    assert!(!needs().unwrap(), "stores without open work");
+
+    let change = |file: &str, sql: &str| {
+        let store =
+            rusqlite::Connection::open(std::path::Path::new(&location.runtime_dir).join(file))
+                .unwrap();
+        store
+            .execute_batch(&format!("PRAGMA foreign_keys=OFF; {sql}"))
+            .unwrap();
+    };
+    let planning = "planning-authority.db";
+    change(
+        planning,
+        "INSERT INTO planning_tasks (task_id,task_order,direction_id,title,status,base_priority,dynamic_priority_delta,combined_priority,updated_at,content_json) VALUES ('t',1,'d','t','proposed',0,0,0,'now','{}')",
+    );
+    assert!(needs().unwrap(), "a proposed task");
+    change(planning, "UPDATE planning_tasks SET status='done'");
+    assert!(!needs().unwrap(), "a finished task");
+    let issues = "issue-automation.db";
+    change(
+        issues,
+        &format!(
+            "INSERT INTO issue_decision_requests VALUES ('d','w','github','s','r','i','b','{}','open','{{}}',1)",
+            "0".repeat(64)
+        ),
+    );
+    assert!(needs().unwrap(), "an open decision");
+    change(
+        issues,
+        "UPDATE issue_decision_requests SET state='answered'",
+    );
+    assert!(!needs().unwrap(), "an answered decision");
+    change(
+        planning,
+        "INSERT INTO runtime_pr_validation_records (record_key,updated_at,content) VALUES ('r','now','{}')",
+    );
+    assert!(needs().unwrap(), "a PR validation record");
+    change(planning, "DELETE FROM runtime_pr_validation_records");
+    change(issues, "PRAGMA user_version=999");
+    assert!(needs().is_err(), "a store of a newer Akra is not empty");
+}
+
 struct Workspace(std::path::PathBuf);
 impl Workspace {
     fn new(label: &str) -> Self {

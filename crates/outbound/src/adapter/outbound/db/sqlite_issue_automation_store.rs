@@ -57,6 +57,7 @@ mod execution_answers;
 mod feedback;
 mod intervention;
 mod private_store;
+pub(super) use private_store::DATABASE_NAME;
 mod quota;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -1184,6 +1185,15 @@ fn schema_identity(connection: &Connection) -> Result<(i64, i64)> {
         connection.pragma_query_value(None, "application_id", |row| row.get(0))?,
         connection.pragma_query_value(None, "user_version", |row| row.get(0))?,
     ))
+}
+
+/// Validate a store of any supported version. A reader does not migrate it.
+pub(super) fn validate_existing_schema(connection: &Connection) -> Result<()> {
+    let (application, version) = schema_identity(connection)?;
+    if application != APPLICATION_ID {
+        bail!("the issue automation store belongs to another application")
+    }
+    validate_schema_version(connection, version)
 }
 
 fn validate_schema(connection: &Connection) -> Result<()> {

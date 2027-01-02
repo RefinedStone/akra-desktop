@@ -175,7 +175,7 @@ try {
   await panel.getByRole("button",{name:"파일로 내보내기"}).click();
   await panel.getByText("blog/2026-11-23-review-post/post.md").waitFor();
   const exportedPath = article.exported.path;
-  await panel.getByRole("button",{name:"편집기로 열기"}).click();
+  await panel.getByRole("button",{name:"편집기에서 열기"}).click();
   const openDeadline = Date.now() + 15_000;
   while ((await app.evaluate(() => globalThis.blogExportOpens.length)) === 0) {
     if (Date.now() > openDeadline) throw new Error("exported article open did not reach the main process");
@@ -203,7 +203,7 @@ try {
   await panel.getByRole("button",{name:"다시 쓰기…"}).click();
   await panel.getByText("판 2").waitFor();
   await panel.getByText("내보낸 파일보다 새 판입니다.").waitFor();
-  assert.equal(await panel.getByRole("button",{name:"편집기로 열기"}).count(), 0, "a stale export does not open as the current edition");
+  assert.equal(await panel.getByRole("button",{name:"편집기에서 열기"}).count(), 0, "a stale export does not open as the current edition");
   assert.equal(await panel.locator(".blog-preview h1").textContent(), "짧게 고친 글");
   await panel.getByRole("button",{name:"이전 판으로"}).click();
   await panel.getByText("판 3").waitFor();

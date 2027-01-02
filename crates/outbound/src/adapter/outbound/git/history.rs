@@ -94,7 +94,20 @@ impl GitHistoryPort for GitHistoryAdapter {
             )?,
             "git for-each-ref",
         )?;
-        let refs = listing.lines().filter_map(parse_ref_line).collect();
+        let refs: Vec<GitGraphRef> = listing.lines().filter_map(parse_ref_line).collect();
+        // stash 커밋의 첫 부모는 치울 때의 HEAD 이다. 나머지 부모가 안쪽 커밋이다.
+        let stash = refs.iter().find(|r| r.kind == GitGraphRefKind::Stash);
+        let stash_internals = match stash {
+            Some(stash) => required(
+                git_output(repository, &["rev-parse", &format!("{}^@", stash.target)])?,
+                "git rev-parse",
+            )?
+            .lines()
+            .skip(1)
+            .map(str::to_string)
+            .collect(),
+            None => Vec::new(),
+        };
         let worktrees = parse_worktrees(&required(
             git_bytes(repository, &["worktree", "list", "--porcelain", "-z"])?,
             "git worktree list",
@@ -103,6 +116,7 @@ impl GitHistoryPort for GitHistoryAdapter {
             head,
             refs,
             worktrees,
+            stash_internals,
         }))
     }
 
@@ -294,8 +308,7 @@ fn read_commit_diff(repository: &Path, id: &str) -> Result<Option<String>> {
         .current_dir(repository)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let child = subprocess::spawn(&mut command)
-        .with_context(|| format!("failed to run git in `{}`", repository.display()))?;
+    let child = subprocess::spawn(&mut command).with_context(|| not_run(repository))?;
     let output = match subprocess::wait_with_output_timeout_and_limits(
         child,
         "git commit diff",
@@ -444,6 +457,17 @@ fn git_output(repository: &Path, args: &[&str]) -> Result<std::result::Result<St
     Ok(git_bytes(repository, args)?.map(|stdout| String::from_utf8_lossy(&stdout).into_owned()))
 }
 
+/// git 을 실행하지 못한 이유이다. 지운 폴더와 없는 git 은 같은 OS 오류를 내므로 나누어 말한다.
+fn not_run(repository: &Path) -> String {
+    let folder = repository.display();
+    // 확인하지 못한 폴더 (권한, 끊긴 드라이브) 는 없는 폴더가 아니다.
+    if matches!(repository.try_exists(), Ok(false)) {
+        format!("the working folder does not exist: `{folder}`")
+    } else {
+        format!("failed to run git in `{folder}`")
+    }
+}
+
 fn git_bytes(repository: &Path, args: &[&str]) -> Result<std::result::Result<Vec<u8>, String>> {
     let mut command = git_subprocess::command(args.iter().copied());
     command
@@ -451,7 +475,7 @@ fn git_bytes(repository: &Path, args: &[&str]) -> Result<std::result::Result<Vec
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let output = subprocess::command_output(&mut command, "git history")
-        .with_context(|| format!("failed to run git in `{}`", repository.display()))?;
+        .with_context(|| not_run(repository))?;
     if output.status.success() {
         return Ok(Ok(output.stdout));
     }
@@ -579,6 +603,45 @@ mod tests {
         assert_eq!(second_page.len(), 1);
         assert_eq!(second_page[0].id, base.id);
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn the_inner_commits_of_a_stash_are_known() {
+        let directory = temp_repository("stash");
+        let repository = directory.display().to_string();
+        initialize(&directory);
+        std::fs::write(directory.join("a.txt"), "one\n").unwrap();
+        git(&directory, &["add", "a.txt"]);
+        commit(&directory, "base");
+        assert!(
+            GitHistoryAdapter
+                .read_refs(&repository)
+                .unwrap()
+                .unwrap()
+                .stash_internals
+                .is_empty()
+        );
+
+        std::fs::write(directory.join("a.txt"), "two\n").unwrap();
+        std::fs::write(directory.join("new.txt"), "new\n").unwrap();
+        git(
+            &directory,
+            &["stash", "push", "--quiet", "--include-untracked"],
+        );
+
+        let refs = GitHistoryAdapter.read_refs(&repository).unwrap().unwrap();
+        let commits = GitHistoryAdapter
+            .read_commits(&repository, true, 0, 10)
+            .unwrap();
+        let mut inner: Vec<&str> = commits
+            .iter()
+            .filter(|commit| refs.stash_internals.contains(&commit.id))
+            .map(|commit| commit.subject.split(" on ").next().unwrap())
+            .collect();
+        inner.sort_unstable();
+        assert_eq!(inner, ["index", "untracked files"]);
+        assert_eq!(commits.len(), 4);
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     fn head_sha(directory: &Path) -> String {
@@ -880,6 +943,12 @@ mod tests {
                 .is_err()
         );
         let _ = std::fs::remove_dir_all(&directory);
+        let gone = adapter.read_refs(&directory.display().to_string());
+        let error = gone.unwrap_err().to_string();
+        assert!(
+            error.starts_with("the working folder does not exist"),
+            "{error}"
+        );
     }
 
     #[test]

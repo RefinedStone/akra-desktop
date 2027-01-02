@@ -1,258 +1,112 @@
-// git 작업의 화면이다 (plan 27 G3): 고른 커밋의 작업 단추, 계획, 결과 알림, 작업 기록.
-// 단추는 계획을 읽는다. 저장소는 "실행"을 눌러야 바뀐다. Gateway 는 계획 뒤에 저장소가 바뀌었으면 실행하지 않고 새
-// 계획을 준다. 끝난 작업은 알림과 작업 기록에서 되돌린다.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// git 작업의 화면이다 (plan 27 G3, plan 62): 계획, 결과 알림, 끝나지 않은 작업, 작업 기록. 계획과 요청은 `useGitPlan.ts` 와
+// `useGitOperationLog.ts` 가 한다.
+import { useEffect, useRef } from "react";
 
-import { CommitPlanButtons } from "./CommitPlanButtons";
-import { protectionError } from "./protection";
-import type { GatewayRequest } from "../work/notionHub";
-import { fullTime, type GitRef, type GitWorktree } from "./gitGraph";
-import {
-  blockerText,
-  canUndo,
-  commitActions,
-  executePlan,
-  fetchOperations,
-  fetchPlan,
-  type GitOperation,
-  type GitOperationOutcome,
-  type GitOperationPlan,
-  type GitOperationRecord,
-  noticeFrom,
-  type OperationNotice,
-  outcomeFrom,
-  operationTitle,
-  planSummary,
-  recordStatus,
-  recordTitle,
-  undoOperation,
-} from "./gitOperations";
+import { t } from "../../shared/i18n";
+import { Icon } from "../design/icons";
+import { openPanel } from "../session/uiStore";
+import { fullTime, type GitWorktreeProgress, samePath } from "./gitGraph";
+import { blockerText, canUndo, type GitOperationRecord, planSummary, recordStatus, recordTitle } from "./gitOperations";
+import type { GitOperationLog, ResolveAction } from "./useGitOperationLog";
+import type { GitPlan } from "./useGitPlan";
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-export interface GitOperationLog {
-  records: GitOperationRecord[];
-  notice: OperationNotice | null;
-  /** 되돌리기나 실행이 도는 중이다. */
-  working: boolean;
-  /** 실행의 결과를 받는다: 알림을 쓰고, 기록을 다시 읽고, 그래프를 다시 읽게 한다. */
-  finished(outcome: GitOperationOutcome, undo?: boolean): void;
-  undo(opId: string): void;
-  dismiss(): void;
-}
-
-/** 저장소의 작업 기록과 마지막 결과이다. 폴더가 바뀌면 다시 읽는다. `onChanged` 는 저장소가 바뀌었을 때 부른다. */
-export function useGitOperationLog(request: GatewayRequest, cwd: string | null, onChanged: () => void): GitOperationLog {
-  const [records, setRecords] = useState<GitOperationRecord[]>([]);
-  const [notice, setNotice] = useState<OperationNotice | null>(null);
-  const [working, setWorking] = useState(false);
-  // 늦게 온 답이 다른 폴더의 화면을 덮지 않게 한다.
-  const shownCwd = useRef(cwd);
-  shownCwd.current = cwd;
-
-  const reload = useCallback(() => {
-    if (!cwd) return;
-    // 기록을 읽지 못해도 그래프는 쓸 수 있다. 옛 Gateway 에는 이 메서드가 없다.
-    fetchOperations(request, cwd).then(
-      (loaded) => shownCwd.current === cwd && setRecords(loaded),
-      () => undefined,
-    );
-  }, [request, cwd]);
-
-  useEffect(() => {
-    setRecords([]);
-    setNotice(null);
-    reload();
-  }, [reload]);
-
-  const finished = useCallback(
-    (outcome: GitOperationOutcome, undo = false) => {
-      setNotice(noticeFrom(outcome, undo));
-      reload();
-      if (outcome.status === "done" || outcome.status === "paused" || outcome.status === "failed") onChanged();
-    },
-    [reload, onChanged],
-  );
-
-  const undo = useCallback(
-    (opId: string) => {
-      if (!cwd) return;
-      setWorking(true);
-      undoOperation(request, cwd, opId)
-        .then(
-          (outcome) => shownCwd.current === cwd && finished(outcome, true),
-          (error: unknown) => shownCwd.current === cwd && setNotice({ text: `되돌리지 못했습니다. ${errorText(error)}`, failed: true, record: null }),
-        )
-        .finally(() => setWorking(false));
-    },
-    [request, cwd, finished],
-  );
-
-  return { records, notice, working, finished, undo, dismiss: useCallback(() => setNotice(null), []) };
-}
-
-/** 마지막 결과의 알림과 작업 기록이다. 패널의 머리 아래에 있다. */
-export function OperationLogView({ request, log, cwd, busyReason }: { request: GatewayRequest; log: GitOperationLog; cwd: string; busyReason: string | null }) {
-  const { records, notice, working } = log;
-  const [resolving, setResolving] = useState(false);
-  const [publicationNote,setPublicationNote]=useState("");
-  const [resolutionError, setResolutionError] = useState("");
-  const blocked = resolving || working || busyReason !== null;
-  const resolve = async (opId: string, action: "continue" | "skip" | "abort") => {
-    setResolving(true); setResolutionError("");
-    try { log.finished(outcomeFrom(await request("akra/git/resolvePick", { cwd, opId, action }))); }
-    catch (error) { setResolutionError(errorText(error)); }
-    finally { setResolving(false); }
-  };
-  if (notice === null && records.length === 0) return null;
+/** 계획과 그 실행 단추이다. 실행 전에 저장소는 그대로이다. */
+export function PlanCard({ plan: { state, run, cancel }, isPushed, blockedBy }: { plan: GitPlan; isPushed(commit: string): boolean | null; /** 지금 실행하면 안 되는 까닭이다. 계획은 볼 수 있다. */ blockedBy: string | null }) {
+  const card = useRef<HTMLElement>(null);
+  // 중괄호가 필요하다: `scrollIntoView` 는 Promise 를 돌려주고, React 는 돌려받은 것을 정리 함수로 부른다.
+  useEffect(() => { card.current?.scrollIntoView({ block: "nearest" }); }, [state]);
+  if (state.phase === "idle") return null;
+  if (state.phase === "planning") return <p className="muted">{t("git.planning", { title: state.title })}</p>;
+  if (state.phase === "failed") return <p className="error" role="alert" data-testid="git-plan-error">{state.message}</p>;
+  const { plan, title, stale, running } = state;
   return (
-    <div className="git-operations">
-      {notice !== null && (
-        <div className={`git-operation-notice${notice.failed ? " error" : ""}`} role="status" data-testid="git-operation-notice">
-          <span>{notice.text}</span>
-          {notice.record !== null && canUndo(notice.record, cwd) && (
-            <button type="button" disabled={blocked} title={busyReason ?? undefined} onClick={() => log.undo(notice.record!.opId)} data-testid="git-operation-undo">
-              되돌리기
-            </button>
-          )}
-          <button type="button" onClick={log.dismiss} aria-label="알림 닫기">
-            닫기
-          </button>
-        </div>
-      )}
-      {publicationNote && <p role="status">{publicationNote}</p>}
-      {resolutionError && <p role="alert">{resolutionError}</p>}
-      {records.length > 0 && (
-        <details className="git-operation-log" data-testid="git-operation-log">
-          <summary>작업 기록 {records.length}개</summary>
-          <ul>
-            {records.map((record) => (
-              <li key={record.opId} data-testid="git-operation-entry">
-                <span className="git-operation-title" title={record.error ?? record.worktree}>
-                  {recordTitle(record)}
-                </span>
-                <span className="muted">
-                  {recordStatus(record)} · {fullTime(record.startedAt)}
-                </span>
-                {record.operation.kind==="realign" && record.operation.publish && record.status==="done" && !record.undoneBy && record.worktree===cwd && <button disabled={blocked} onClick={async()=>{setResolving(true);try{await window.akra.gitOperator(cwd,"group-publish",record.opId);setPublicationNote("원격에도 반영했습니다.");}catch(e){setPublicationNote("로컬은 끝났습니다. 원격은 반영하지 못했거나 결과를 모릅니다. "+protectionError(e));}finally{setResolving(false);}}}>원격에도 반영…</button>}
-                {(record.operation.kind === "cherry_pick" || record.operation.kind === "realign" || record.operation.kind === "rebase" || record.operation.kind === "merge")
-                  && record.worktree === cwd && (record.status === "paused" || record.status === "started")
-                  && ([["continue", "계속"], ["skip", "건너뛰기"], ["abort", "전체 중단"]] as const)
-                    .filter(([action]) => record.operation.kind !== "merge" || action !== "skip")
-                    .map(([action, label]) => <button type="button" key={action} disabled={blocked} onClick={() => void resolve(record.opId, action)}>{label}</button>)}
-                {canUndo(record, cwd) && (
-                  <button type="button" disabled={blocked} title={busyReason ?? undefined} onClick={() => log.undo(record.opId)}>
-                    되돌리기
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </div>
+    <section className="git-plan" ref={card} aria-label={t("git.plan")} data-testid="git-plan">
+      <strong>{title}</strong>
+      {stale && <p className="error">{t("git.planChanged")}</p>}
+      <ul>
+        {planSummary(plan, isPushed).map((line) => <li key={line} data-testid="git-plan-line">{line}</li>)}
+        {plan.blockers.map((blocker) => <li key={blocker.code} className="error" title={blocker.message} data-testid="git-plan-blocker">{blockerText(blocker, plan.operation.kind)}</li>)}
+        {plan.blockers.length === 0 && blockedBy !== null && <li className="error">{blockedBy}</li>}
+      </ul>
+      <div className="git-buttons">
+        <button type="button" className="primary" disabled={running || blockedBy !== null || plan.blockers.length > 0} onClick={run} data-testid="git-plan-run">{running ? t("git.runningNow") : t("git.run")}</button>
+        <button type="button" disabled={running} onClick={cancel} data-testid="git-plan-cancel">{t("common.cancel")}</button>
+      </div>
+    </section>
   );
 }
 
-type PlanState = { phase: "idle" } | { phase: "planning"; title: string } | { phase: "planned"; plan: GitOperationPlan; stale: boolean; running: boolean } | { phase: "failed"; message: string };
-
-export interface CommitActionsProps {
-  picks: readonly string[];
-  request: GatewayRequest;
-  cwd: string;
-  commit: string;
-  refs: readonly GitRef[];
-  head: string | null;
-  worktrees: readonly GitWorktree[];
-  /** 지금 실행하면 안 되는 이유이다 (이 스레드의 턴이 실행 중이다). 계획은 볼 수 있다. */
-  busyReason: string | null;
+interface LogProps {
   log: GitOperationLog;
-  /** 보이는 계획이 바뀌면 부른다. 계획이 닫히면 `null` 이다. 그래프가 결과를 점선으로 그린다. */
-  onPreview(plan: GitOperationPlan | null): void;
+  cwd: string;
+  /** 지금 저장소를 고치면 안 되는 까닭이다 (이 작업 트리의 턴이 실행 중이다). */
+  busyReason: string | null;
 }
 
-/** 고른 커밋의 작업 단추와 계획이다. 커밋이 바뀌면 부모가 `key` 로 새로 만든다. */
-export function CommitActionsView({ picks, request, cwd, commit, refs, head, worktrees, busyReason, log, onPreview }: CommitActionsProps) {
-  const actions = useMemo(() => commitActions(commit, refs, head, worktrees), [commit, refs, head, worktrees]);
-  const [state, setState] = useState<PlanState>({ phase: "idle" });
-  const previewed = state.phase === "planned" ? state.plan : null;
-  useEffect(() => {
-    onPreview(previewed);
-    return () => onPreview(null);
-  }, [previewed, onPreview]);
-  // 계획을 읽는 사이에 다른 작업을 고르면 앞의 답을 버린다.
-  const asked = useRef(0);
-
-  const plan = (operation: GitOperation, branch: string | null) => {
-    const current = ++asked.current;
-    setState({ phase: "planning", title: operationTitle(operation, branch) });
-    fetchPlan(request, cwd, operation).then(
-      (loaded) => current === asked.current && setState({ phase: "planned", plan: loaded, stale: false, running: false }),
-      (error: unknown) => current === asked.current && setState({ phase: "failed", message: errorText(error) }),
-    );
-  };
-
-  const run = (planned: GitOperationPlan) => {
-    const current = ++asked.current;
-    setState({ phase: "planned", plan: planned, stale: false, running: true });
-    executePlan(request, cwd, planned).then(
-      (outcome) => {
-        if (current !== asked.current) return;
-        // 저장소가 계획과 다르다. 고치지 않았다. 새 계획을 보이고 다시 정하게 한다.
-        if (outcome.status === "stale") {
-          setState({ phase: "planned", plan: outcome.plan, stale: true, running: false });
-          return;
-        }
-        setState({ phase: "idle" });
-        log.finished(outcome);
-      },
-      (error: unknown) => current === asked.current && setState({ phase: "failed", message: errorText(error) }),
-    );
-  };
-
-  // 실행 중에는 다른 작업을 고르지 못한다. 고르면 실행의 답을 버리게 되고, 저장소는 이미 바뀌었다.
-  const running = state.phase === "planned" && state.running;
-  const nothing = actions.reset === null && actions.checkoutBranches.length === 0 && actions.checkoutCommit === null && actions.movableBranches.length === 0;
-  if (nothing) return null;
+/** 마지막 작업의 결과 한 줄이다. */
+export function OperationNoticeLine({ log, cwd, busyReason }: LogProps) {
+  const { notice, working, undo, dismiss } = log;
+  if (notice === null) return null;
+  const { record } = notice;
   return (
-    <div className="git-actions">
-      <CommitPlanButtons cwd={cwd} picks={picks} actions={actions} disabled={running || log.working} commit={commit} plan={plan}
-        selectedStash={refs.some((ref) => ref.kind === "stash" && ref.target === commit)} />
-      {state.phase === "planning" && <p className="muted">{state.title}: 계획을 읽는 중…</p>}
-      {state.phase === "failed" && (
-        <p className="error" data-testid="git-plan-error">
-          {state.message}
-        </p>
-      )}
-      {state.phase === "planned" && (
-        <div className="git-plan" data-testid="git-plan">
-          <strong>{operationTitle(state.plan.operation, state.plan.branch)}</strong>
-          {state.stale && <p className="error">저장소가 바뀌어서 실행하지 않았습니다. 아래는 지금 상태의 계획입니다.</p>}
-          <ul>
-            {planSummary(state.plan).map((line) => (
-              <li key={line} data-testid="git-plan-line">
-                {line}
-              </li>
-            ))}
-            {state.plan.blockers.map((blocker) => (
-              <li key={blocker.code} className="error" title={blocker.message} data-testid="git-plan-blocker">
-                {blockerText(blocker)}
-              </li>
-            ))}
-            {state.plan.blockers.length === 0 && busyReason !== null && <li className="error">{busyReason}</li>}
-          </ul>
-          <div className="git-action-buttons">
-            <button type="button" className="primary" disabled={state.running || log.working || busyReason !== null || state.plan.blockers.length > 0} onClick={() => run(state.plan)} data-testid="git-plan-run">
-              {state.running ? "실행 중…" : "실행"}
-            </button>
-            <button type="button" disabled={state.running} onClick={() => setState({ phase: "idle" })} data-testid="git-plan-cancel">
-              취소
-            </button>
-          </div>
-        </div>
-      )}
+    <div className={`git-operation-notice${notice.failed ? " error" : ""}`} role="status" data-testid="git-operation-notice">
+      <span>{notice.text}</span>
+      {record !== null && canUndo(record, cwd) && <button type="button" disabled={working || busyReason !== null} title={busyReason ?? undefined} onClick={() => undo(record.opId)} data-testid="git-operation-undo">{t("common.undo")}</button>}
+      <button type="button" className="icon-button" title={t("git.closeNotice")} aria-label={t("git.closeNotice")} onClick={dismiss}><Icon name="close" size={13} /></button>
     </div>
+  );
+}
+
+const RESOLVABLE: readonly GitOperationRecord["operation"]["kind"][] = ["cherry_pick", "realign", "rebase", "merge"];
+const RESOLVES: readonly { action: ResolveAction; label: string }[] = [{ action: "continue", label: t("git.continue") }, { action: "skip", label: t("git.skip") }, { action: "abort", label: t("git.abort") }];
+
+/** 이 작업 트리에서 이어 가거나 중단할 수 있는 기록이다. */
+const resolvable = (record: GitOperationRecord, cwd: string) =>
+  RESOLVABLE.includes(record.operation.kind) && samePath(record.worktree, cwd) && (record.status === "paused" || record.status === "started");
+
+function ResolveButtons({ record, log: { working, resolve }, busyReason }: { record: GitOperationRecord } & LogProps) {
+  return RESOLVES.filter(({ action }) => record.operation.kind !== "merge" || action !== "skip").map(({ action, label }) => (
+    <button key={action} type="button" disabled={working || busyReason !== null} title={busyReason ?? undefined} onClick={() => resolve(record.opId, action)}>{label}</button>
+  ));
+}
+
+/** 끝나지 않은 일을 알리고, 이어 가는 단추를 같은 자리에 둔다. */
+export function UnfinishedWork({ parts, progress, ...props }: { /** `unfinishedWork` 의 글들이다. */ parts: readonly string[]; progress: GitWorktreeProgress | null } & LogProps) {
+  if (parts.length === 0) return null;
+  const record = progress?.operation ? props.log.records.find((each) => resolvable(each, props.cwd)) : undefined;
+  return (
+    <section className="git-status-strip" role="status" data-testid="git-status-strip">
+      <strong><Icon name="alert" size={14} /> {parts.join(" · ")}</strong>
+      {progress?.operation && <>
+        <p>{t(progress.conflictedFiles > 0 ? "git.fixConflicts" : "git.canContinue")}{!record && ` ${t("git.notByAkra")}`}</p>
+        <div className="git-buttons">
+          {progress.conflictedFiles > 0 && <button type="button" className="primary" onClick={() => openPanel("review")}>{t("git.showConflicts")}</button>}
+          {record && <ResolveButtons record={record} {...props} />}
+        </div>
+      </>}
+    </section>
+  );
+}
+
+/** 이 저장소의 작업들이다. 새 것이 앞이다. 일지는 모든 작업 트리가 함께 쓴다. */
+export function OperationLogView({ log, cwd, busyReason, onBack }: LogProps & { onBack(): void }) {
+  const blocked = log.working || busyReason !== null;
+  return (
+    <section className="git-cover" aria-label={t("git.historyTitle")} data-testid="git-operation-log">
+      <div className="git-cover-head"><button type="button" onClick={onBack}>{t("git.backToList")}</button><strong>{t("git.historyTitle")}</strong></div>
+      <OperationNoticeLine log={log} cwd={cwd} busyReason={busyReason} />
+      <ul>
+        {log.records.map((record) => (
+          <li key={record.opId} data-testid="git-operation-entry">
+            <span className="git-operation-title" title={record.error ?? record.worktree}>{recordTitle(record)}</span>
+            <span className="muted">{recordStatus(record)} · {fullTime(record.startedAt)}</span>
+            {record.operation.kind === "realign" && record.operation.publish && record.status === "done" && record.undoneBy === null && samePath(record.worktree, cwd)
+              && <button type="button" disabled={blocked} title={busyReason ?? undefined} onClick={() => log.publish(record.opId)}>{t("git.publishToo")}</button>}
+            {resolvable(record, cwd) && <ResolveButtons record={record} log={log} cwd={cwd} busyReason={busyReason} />}
+            {canUndo(record, cwd) && <button type="button" disabled={blocked} title={busyReason ?? undefined} onClick={() => log.undo(record.opId)}>{t("common.undo")}</button>}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

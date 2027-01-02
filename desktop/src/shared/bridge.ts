@@ -3,7 +3,7 @@ import type { GitHunkAction, GitHunkDiff } from "./gitHunks";
 import type { ProviderConnectionBridge, ProviderCredentialBridge } from "./providerCredentials";
 import type { BrowserAgentBridge } from "./browserAgent";
 import type { AgentUiBridge } from "./agentUi";
-import type { AppSettings, AppSettingsPatch } from "./settings";
+import type { AppSettings, AppSettingsPatch, Editor } from "./settings";
 import type { SkillsBridge } from "./skills";
 import type { VaultApprovedMapping, VaultRestoreTarget, VaultRestoreViewState } from "./vaultRestore";
 import type { EvidencePreview } from "./evidencePreview";
@@ -27,11 +27,16 @@ export interface ConnectionState {
   cause?: "gateway" | "codex";
 }
 
+/** 앱을 끄거나 화면을 새로 고치면 사라지는 글의 종류이다. 글 자체는 알리지 않는다. `taskSave` 는 결과를 아직 모르는 작업 저장이다. */
+export const UNSAVED_TEXTS = ["issue", "task", "taskSave", "commit", "pullRequest", "image", "draft"] as const;
+export type UnsavedText = (typeof UNSAVED_TEXTS)[number];
+
 export const IPC_CHANNELS = {
   send: "akra:send",
   message: "akra:message",
   connectionState: "akra:connection-state",
   ready: "akra:ready",
+  newWindow: "akra:new-window",
   diagnosticsPreview: "akra:diagnostics-preview",
   diagnosticsSave: "akra:diagnostics-save",
   diagnosticsDiscard: "akra:diagnostics-discard",
@@ -42,11 +47,19 @@ export const IPC_CHANNELS = {
   remoteState: "akra:remote-state",
   chooseFolder: "akra:choose-folder",
   folderExists: "akra:folder-exists",
+  freeSpace: "akra:free-space",
+  searchModelGet: "akra:search-model-get",
+  searchModelDownload: "akra:search-model-download",
+  searchModelStop: "akra:search-model-stop",
+  searchModelDiscard: "akra:search-model-discard",
+  searchModelRemove: "akra:search-model-remove",
+  searchModelChanged: "akra:search-model-changed",
   openFolder: "akra:open-folder",
   codexAppKnows: "akra:codex-app-knows",
   openCodexThread: "akra:open-codex-thread",
   gitStatus: "akra:git-status",
   gitRoots: "akra:git-roots",
+  realFolders: "akra:real-folders",
   gitFileDiff: "akra:git-file-diff",
   gitChangedText: "akra:git-changed-text",
   gitPictures: "akra:git-pictures",
@@ -62,6 +75,7 @@ export const IPC_CHANNELS = {
   readAnswerDocument: "akra:read-answer-document",
   answerMediaUrl: "akra:answer-media-url",
   storageReveal: "akra:storage-reveal",
+  gatewayRestart: "akra:gateway-restart",
   issueAutomationPolicyOpenFile: "issueAutomationPolicy:openFile",
   confirmIssueDecision: "akra:confirm-issue-decision",
   confirmIssueAutomationMode: "akra:confirm-issue-automation-mode",
@@ -164,9 +178,11 @@ export const IPC_CHANNELS = {
   appFocused: "akra:app-focused",
   settingsGet: "akra:settings-get",
   settingsSet: "akra:settings-set",
+  settingsEditors: "akra:settings-editors",
   settingsChanged: "akra:settings-changed",
   settingsOpen: "akra:settings-open",
   reportWorking: "akra:report-working",
+  reportTheme: "akra:report-theme",
   reportReservations: "akra:report-reservations",
   reportUnsaved: "akra:report-unsaved",
   reportAttention: "akra:report-attention",
@@ -176,6 +192,10 @@ export const IPC_CHANNELS = {
   skillsList: "akra:skills-list",
   skillsLink: "akra:skills-link",
   skillsCheck: "akra:skills-check",
+  skillsLinkAll: "akra:skills-link-all",
+  skillsCheckAll: "akra:skills-check-all",
+  skillsRead: "akra:skills-read",
+  skillsFind: "akra:skills-find",
   skillsPreview: "akra:skills-preview",
   skillsApply: "akra:skills-apply",
   skillsRollback: "akra:skills-rollback",
@@ -306,12 +326,18 @@ export interface BrowserState {
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
-  /** 마지막 페이지 열기 실패이다. */
-  error: string | null;
+  /** 지금 페이지를 열지 못한 까닭이다. 다시 읽기 시작하면 없어진다. */
+  error: BrowserFailure | null;
 }
+
+/** `code` 는 Chromium 의 이름(`ERR_CONNECTION_REFUSED`)이나 페이지의 프로세스가 끝난 까닭(`crashed`)이다. */
+export interface BrowserFailure { code: string; url: string }
 
 /** 어느 창에서 프로필을 지우려고 그 페이지를 닫았다. 화면은 설정을 다시 읽고 보기를 다시 연다. */
 export interface BrowserSettingsChanged { settingsChanged: true }
+
+/** 페이지에서 Ctrl+W 를 눌렀다. 화면이 패널을 닫는다. */
+export interface BrowserCloseRequested { closeRequested: true }
 
 /** 프로필마다 쿠키, localStorage, 캐시가 따로 있다. */
 export interface BrowserProfile {
@@ -342,7 +368,7 @@ export interface BrowserBridge {
   /** 열 수 없는 주소이면 false 이다. */
   navigate(input: string): Promise<boolean>;
   command(command: BrowserCommand): void;
-  onState(listener: (state: BrowserState | BrowserSettingsChanged) => void): () => void;
+  onState(listener: (state: BrowserState | BrowserSettingsChanged | BrowserCloseRequested) => void): () => void;
   loadSettings(): Promise<BrowserSettings>;
   saveSettings(settings: BrowserSettings): Promise<BrowserSettings>;
   /** 프로필과 그 즐겨찾기, 쿠키, 로그인을 지운다. 마지막 프로필은 거절한다. */
@@ -386,8 +412,8 @@ export interface GitChangedFile {
 }
 
 export type GitStatusResult =
-  | { ok: true; branch: string | null; files: GitChangedFile[]; truncated: boolean; /** 브랜치, HEAD, 스테이지한 내용의 지문이다. */ stagedId?: string }
-  | { ok: false; message: string };
+  | { ok: true; branch: string | null; files: GitChangedFile[]; truncated: boolean; /** 브랜치, HEAD, 스테이지한 내용의 지문이다. */ stagedId?: string; /** 첫 커밋 전에는 없다. */ headOid?: string }
+  | { ok: false; message: string; /** 읽기에 실패한 것이 아니라 저장소가 없는 폴더이다. */ outsideRepository?: true };
 
 /** 파일 하나에 하는 git 동작이다. `discard` 는 변경을 버린다 (되돌릴 수 없다). */
 export type GitFileAction = "stage" | "unstage" | "discard";
@@ -395,8 +421,13 @@ export type GitFileAction = "stage" | "unstage" | "discard";
 /** `cancelled` 는 사용자가 확인 창에서 취소했다는 뜻이다. */
 export type GitActionResult = { ok: true } | { ok: false; message: string; cancelled?: boolean };
 /** `skipped` 는 스테이지하지 않은 새 폴더이다 (파일이 아주 많거나 다른 저장소이다). */
-export type GitStageAllResult = { ok: true; skipped: string[] } | { ok: false; message: string };
-export type GitCommitResult = { ok: true; shortSha: string } | { ok: false; message: string };
+/**
+ * `headOid` 는 실행하기 전에 읽은 HEAD 이다. 화면이 본 뒤에 다른 커밋이 있었으면 화면의 것과 다르다. 첫 커밋 전이면 null 이고,
+ * 저장소를 읽지 못했으면 없다.
+ */
+export interface GitCommitRefusal { ok: false; message: string; headOid?: string | null }
+export type GitStageAllResult = { ok: true; skipped: string[] } | GitCommitRefusal;
+export type GitCommitResult = { ok: true; shortSha: string } | GitCommitRefusal;
 
 export type GitDiffSource = "head_worktree" | "head_index" | "index_worktree" | "untracked" | "worktree_file";
 
@@ -537,6 +568,8 @@ export type GitBranchSummary =
       base: string | null;
       /** 마지막으로 가져온 기준 브랜치에 있고 이 브랜치에 없는 커밋이다. 없으면 빠진다. */
       behind?: { count: number; /** 합치면 충돌할 때 있다. 폴더 이름이 엇갈린 충돌에는 파일이 없다. */ conflicts?: string[] };
+      /** 이 브랜치에만 있는 커밋과 기준 브랜치에만 있는 커밋의 수이다. 기준이 없거나 세지 못했으면 빠진다. */
+      distance?: { ahead: number; behind: number; /** `ahead` 가운데 push 하지 않은 수이다. 모르면 null 이다. */ unpushed: number | null };
       /** 최근 것부터이다. */
       commits: GitCommit[];
       truncated: boolean;
@@ -569,6 +602,8 @@ export interface GitCommitDiff {
   truncated: boolean;
 }
 
+/** Claude Code host 의 id 이다 (plan 17 R7, Gateway `CLAUDE_HOST_ID`). 이 PC 의 작업 폴더에서 실행하므로 `cwd` 를 보낸다. */
+export const CLAUDE_HOST = "claude";
 /** Gateway의 계정 단위 Dots 및 ChatGPT 기록을 소비하는 클라우드 호스트이다. */
 export const DOTS_CLOUD_HOST = "cloud";
 
@@ -604,9 +639,41 @@ export interface IssueAutomationPolicyFileRequest {
   host: { kind: "local" } | { kind: "remote"; id: string };
 }
 
+/** `busy`: 일하는 중이거나 다른 프로그램이 붙어 있어 Gateway 가 거절했다. `external`: 앱이 띄운 Gateway 가 아니다. */
+export type GatewayRestart = "restarted" | "busy" | "external";
+
+/** 드라이브 하나의 남은 공간(바이트)이다. `drive` 는 Windows 에서 "C:" 이고 다른 운영체제에서는 빈 글이다. */
+export interface FreeSpace { drive: string; free: number }
+
+/** 받지 못한 까닭이다: 연결, 디스크의 자리, 정한 것과 다른 파일, 파일을 적거나 지우지 못함. */
+export type SearchModelFailure = "network" | "space" | "mismatch" | "files";
+/** 이 PC 에 받은 검색 모델이다 (#4664). 수는 바이트이다. */
+export interface SearchModelState {
+  /** `removing` 은 지우기로 했지만 아직 남아 있는 것이다. */
+  readonly state: "absent" | "downloading" | "ready" | "removing";
+  readonly received: number;
+  readonly total: number;
+  /** 받으려면 비어 있어야 하는 디스크이다. */
+  readonly needed: number;
+  readonly failure: SearchModelFailure | null;
+}
+interface SearchModelBridge {
+  get(): Promise<SearchModelState>;
+  /** 정해진 곳에서 정해진 파일만 받는다. 사람이 받겠다고 답한 뒤에만 부른다. 결과는 `onChanged` 로 온다. */
+  download(): void;
+  /** 받던 것을 지운다. */
+  stop(): void;
+  /** 지우기로 했다고 적는다. Gateway 가 모델을 놓으면 `remove` 를 부른다. */
+  discard(): Promise<void>;
+  remove(): Promise<void>;
+  onChanged(listener: (state: SearchModelState) => void): () => void;
+}
+
 export interface AkraBridge {
   readonly diagnostics: DiagnosticsBridge;
   revealStoragePath(request: { path: string; host: "local" }): Promise<void>;
+  /** Gateway 를 끄고 새로 띄운다. 앱은 스스로 다시 붙는다. */
+  restartGateway(): Promise<GatewayRestart>;
   /** JSON-RPC 메시지 한 개를 Gateway 로 보낸다. */
   send(text: string): void;
   onMessage(listener: (text: string) => void): () => void;
@@ -616,10 +683,14 @@ export interface AkraBridge {
    * `connected` 알림을 renderer 가 놓치지 않는다.
    */
   ready(): void;
+  /** 기존 앱 메뉴의 새 창 동작을 한 번 요청한다. */
+  newWindow(): void;
   /** 시스템 폴더 선택 대화상자를 연다. 고르지 않으면 null 이다. */
   chooseFolder(): Promise<string | null>;
   /** 이 PC 에 그 절대 경로의 폴더가 있는지이다. */
   folderExists(path: string): Promise<boolean>;
+  /** 대화와 설정이 있는 폴더들과 `path` 의 드라이브 중 남은 공간이 가장 작은 쪽이다. 읽지 못하면 null 이다. */
+  freeSpace(path: string | null): Promise<FreeSpace | null>;
   /** 사용자가 끌어 놓거나 붙여넣은 파일의 경로이다. 디스크에 없는 파일이면 빈 글이다. */
   filePath(file: File): Promise<string>;
   /** 있는 폴더를 운영체제의 파일 관리자로 연다. 열지 못하면 false 이다 (#2841). */
@@ -632,6 +703,8 @@ export interface AkraBridge {
   gitStatus(cwd: string, localOnly?: boolean): Promise<GitStatusResult>;
   /** 파일마다 그 파일이 있는 저장소(작업 트리)의 폴더이다. 저장소 밖이면 null 이다. */
   gitRoots(paths: readonly string[]): Promise<(string | null)[]>;
+  /** 링크를 따라간 실제 폴더를 받은 차례대로 준다. 알 수 없는 폴더는 받은 글 그대로이다. */
+  realFolders(folders: readonly string[]): Promise<string[]>;
   /** 바뀐 파일 하나의 diff 를 읽는다. 새 파일은 내용을 돌려준다. */
   gitFileDiff(cwd: string, path: string, untracked: boolean, source?: GitDiffSource | "review_untracked_origin", localOnly?: boolean): Promise<GitFileDiff>;
   /** 바뀐 줄에서 글자를 찾을 때 바뀐 글을 모두 읽는다. 둘레의 줄은 없다. */
@@ -652,11 +725,12 @@ export interface AkraBridge {
   gitCommit(cwd: string, message: string, stagedId: string): Promise<GitCommitResult>;
   gitHunks(cwd: string, path: string): Promise<GitHunkDiff>;
   gitHunkAction(cwd: string, action: GitHunkAction, path: string, hunkId: string): Promise<GitActionResult>;
-  /** 파일을 편집기(VS Code)로 연다. 편집기가 없으면 파일이 있는 폴더를 연다. */
+  /** 파일을 설정에서 고른 편집기로 연다. 편집기가 없으면 파일이 있는 폴더를 연다. */
   gitOpenFile(cwd: string, path: string): Promise<void>;
   /** 답의 링크가 가리키는 파일을 연다. `folder` 는 대화의 작업 폴더이다. 없는 파일과 네트워크 경로는 거절한다. */
   openAnswerFile(folder: string, path: string, line: number | null): Promise<void>;
   /** 답이 코드로 적은 이름의 파일이다. 받은 차례대로 `openAnswerFile` 이 받는 경로를 주고, 없거나 여럿이면 null 이다. 한 번에 200개까지이다. */
+  /** 커밋의 해시에는 경로 대신 그 커밋의 전체 ID 를, `#123` 에는 GitHub 의 주소를 준다. */
   findAnswerFiles(folder: string, names: string[]): Promise<(string | null)[]>;
   /** 답에 있는 이 PC 의 그림(png, jpg, gif, webp)을 `data:` 주소로 읽는다. */
   readAnswerImage(folder: string, path: string): Promise<string>;
@@ -715,6 +789,7 @@ export interface AkraBridge {
   providerCredentials: ProviderCredentialBridge;
   notion: NotionBridge;
   dots: DotsBridge;
+  searchModel: SearchModelBridge;
   zoom: ZoomBridge;
   /** 이 앱의 창 가운데 하나에 포커스가 있는지 묻는다. 브라우저 패널에 포커스가 있어도 true 이다. */
   isAppFocused(scope?: "window"): Promise<boolean>;
@@ -730,15 +805,20 @@ interface SettingsBridge {
   get(): Promise<AppSettings>;
   /** 설정의 한 부분을 바꾼다. main 이 지금 값에 합치고, 검증하고, 저장한 값을 돌려준다. */
   set(patch: AppSettingsPatch): Promise<AppSettings>;
+  /** 이 PC 에 있는 편집기이다. */
+  editors(): Promise<Editor[]>;
   /** 설정이 바뀌면 부른다. 다른 창에서 바꾼 것도 온다. */
   onChanged(listener: (settings: AppSettings) => void): () => void;
   /** 앱 메뉴의 "설정…" 을 고르면 부른다. */
   onOpen(listener: () => void): () => void;
   /** 이 창에 실행 중인 턴이 있는지 알린다. main 이 "일할 때만 잠자기 방지"에 쓴다. `elsewhere` 는 터미널이나 Codex 앱이 일하는 것이고, 잠자기에만 쓴다. */
   reportWorking(working: boolean, activeThreadIds: readonly string[] | null, elsewhere: boolean): void;
-  reportReservations(count: number): void;
+  /** 창을 닫으면 끊기는 것의 수이다: 예약과, 이 창이 구독한 대화에서 에이전트가 켜 둔 명령. main 이 닫기 전에 묻는다. */
+  reportReservations(count: number, commands: number): void;
+  /** 사용자가 고른 밝기와 이 창의 바탕색(`rgb(…)`)이다. main 이 창의 바탕, 제목 막대, 운영체제의 메뉴에 쓴다. */
+  reportTheme(choice: "system" | "light" | "dark", background: string): void;
   /** 이 창에 저장하지 않은 이슈 글이 있는지 알린다. main 이 창 닫기, 종료, 새로 고침 전에 묻는다. */
-  reportUnsaved(unsaved: boolean): void;
+  reportUnsaved(texts: readonly UnsavedText[]): void;
   reportAttention(kernel: string | null, count: number): void;
 }
 

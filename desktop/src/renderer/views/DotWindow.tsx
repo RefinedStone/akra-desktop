@@ -3,14 +3,17 @@
 // 머리줄의 단추로 대화를 본 창의 옆 칸으로 되돌린다. 이 창이 열려 있는 동안 답의 알림은 이 창이 낸다.
 import { useCallback, useEffect, useRef } from "react";
 
+import { t } from "../../shared/i18n";
+import { GATEWAY_OFFLINE } from "../rpc/jsonRpcClient";
 import { DesktopSession, remoteHostBridge } from "../session/desktopSession";
 import { desktopSessionStore, remoteHostStore } from "../session/desktopStore";
-import { dotDraftKey, followTheme, setDraft, useUiStore } from "../session/uiStore";
+import { dotDraftKey, setDraft, useUiStore } from "../session/uiStore";
 import type { GatewayRequest } from "../work/notionHub";
 import { DotChat } from "./DotChat";
-import { scrollConversationByKey } from "./pageKeys";
+import { notePressed, scrollConversationByKey, selectTextByKey } from "./pageKeys";
 import { notifyDotReply } from "./notify";
 import { useAppSettings } from "./useAppSettings";
+import { useTheme } from "./useTheme";
 import { useZoom } from "./useZoom";
 import { ZoomNotice } from "./Views";
 import type { ZoomScope } from "../../shared/zoom";
@@ -43,15 +46,15 @@ export function DotWindow({ host, dotId, clientVersion }: { host: string; dotId:
       () => undefined,
     );
   }, [host, dotId]);
-  // 이 창은 본 창과 같은 밝기를 쓴다.
-  const theme = useUiStore((state) => state.theme);
+  useTheme();
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
-  useEffect(followTheme, []);
-  useEffect(() => {
-    window.addEventListener("keydown", scrollConversationByKey);
-    return () => window.removeEventListener("keydown", scrollConversationByKey);
+    const onKey = (event: KeyboardEvent) => { scrollConversationByKey(event); selectTextByKey(event); };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", notePressed, true);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", notePressed, true);
+    };
   }, []);
 
   const dot = useStore((state) => state.dots.find((candidate) => candidate.id === dotId) ?? null);
@@ -73,7 +76,7 @@ export function DotWindow({ host, dotId, clientVersion }: { host: string; dotId:
   }, [answered, host, dotId]);
   const request = useCallback<GatewayRequest>((method, params) => {
     const current = session.current;
-    return current ? current.requestGatewayService(method, params) : Promise.reject(new Error("Gateway 에 연결되어 있지 않습니다."));
+    return current ? current.requestGatewayService(method, params) : Promise.reject(new Error(GATEWAY_OFFLINE));
   }, []);
   const watchRoom = useCallback((roomId: string) => void session.current?.watchOpenedDotRoom(roomId), []);
 
@@ -81,7 +84,7 @@ export function DotWindow({ host, dotId, clientVersion }: { host: string; dotId:
     return (
       <div className="dot-window" data-testid="dot-window">
         <p className={problem ? "empty error" : "empty muted"} data-testid="dot-window-state">
-          {problem ?? (phase === "connected" ? "에이전트를 찾는 중입니다." : "Gateway 에 연결하는 중입니다.")}
+          {problem ?? (phase === "connected" ? t("views.dotFinding") : t("views.gatewayConnecting"))}
         </p>
         <ZoomNotice />
       </div>

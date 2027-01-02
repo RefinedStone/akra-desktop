@@ -97,15 +97,14 @@ fn execute_inner(
     }
     let base = stored
         .lease
-        .delivery_target
-        .as_ref()
+        .frozen_source_base_commit_sha()
         .ok_or(TaskVerificationNotRunReason::LeaseChanged)?;
     // Preparing objects/configuration and waiting for Git never retain the pool mutation guard.
     let prepared = dependencies.runner.prepare(
         TaskVerificationPrepareRequest {
             workspace_directory: &stored.lease.worktree_path,
             recipe: stored.attempt.recipe,
-            base_commit_sha: &base.integration_base_commit_sha,
+            base_commit_sha: base,
             source: &source,
         },
         &check_cancelled,
@@ -116,13 +115,10 @@ fn execute_inner(
         .map_err(|_| TaskVerificationNotRunReason::Unavailable)?;
     if manifest.recipe != stored.attempt.recipe
         || manifest.source != source
-        || manifest.base_commit_sha != base.integration_base_commit_sha
+        || manifest.base_commit_sha != base
         || dependencies
             .runtime
-            .read_commit_tree(
-                &stored.lease.worktree_path,
-                &base.integration_base_commit_sha,
-            )
+            .read_commit_tree(&stored.lease.worktree_path, base)
             .map_err(|_| TaskVerificationNotRunReason::Unavailable)?
             != manifest.base_tree_sha
     {

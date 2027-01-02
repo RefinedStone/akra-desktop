@@ -23,11 +23,14 @@ use crate::application::port::outbound::thread_transcript_port::{
 };
 use crate::domain::work_context::path_observation::ObservedFileChange;
 
+mod talk;
+pub(in crate::adapter::outbound) use self::talk::own_words;
+
 const UPSTREAM_WEBSOCKET_URL: &str = "ws://localhost/rpc";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const PAGE_LIMIT: u64 = 100;
 /// 한 번에 읽는 최대 쪽수이다. 넘으면 거기까지만 읽고, 가장 새 아이템을 읽은 위치로 남긴다.
-/// shortcut: 처음 여는 아주 긴 스레드는 최근 5,000 아이템만 본다. 더 필요하면 오래된 쪽을 나누어 읽는다.
+/// shortcut: `text_after` 는 처음 여는 아주 긴 스레드의 최근 5,000 아이템만 본다. 끝까지 읽는 쪽은 `talk` 이다.
 const MAX_PAGES: usize = 50;
 const MAX_OBSERVED_TURN_PAGES: usize = 5;
 /// 명령 출력이 든 아이템 한 쪽은 tungstenite 기본 한도(64 MiB)를 넘을 수 있다. Gateway 세션과 같은 값이다.
@@ -80,6 +83,14 @@ impl ThreadTranscriptPort for AppServerThreadTranscript {
 }
 
 async fn connect(upstream: &dyn GatewayUpstreamPort) -> Result<Upstream> {
+    connect_for(upstream, "akra-work-context", true).await
+}
+
+async fn connect_for(
+    upstream: &dyn GatewayUpstreamPort,
+    client: &str,
+    experimental_api: bool,
+) -> Result<Upstream> {
     let stream = upstream.open_session()?;
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_WEBSOCKET_MESSAGE_BYTES))
@@ -93,8 +104,8 @@ async fn connect(upstream: &dyn GatewayUpstreamPort) -> Result<Upstream> {
         1,
         "initialize",
         json!({
-            "clientInfo": { "name": "akra-work-context", "version": env!("CARGO_PKG_VERSION") },
-            "capabilities": { "experimentalApi": true }
+            "clientInfo": { "name": client, "version": env!("CARGO_PKG_VERSION") },
+            "capabilities": { "experimentalApi": experimental_api }
         }),
     )
     .await?;
@@ -104,6 +115,94 @@ async fn connect(upstream: &dyn GatewayUpstreamPort) -> Result<Upstream> {
     )
     .await?;
     Ok(websocket)
+}
+
+/// Read-only catalog using the Gateway's actual local Codex host, never a
+/// client-provided list or a second app-server process.
+pub struct AppServerEngineModelCatalog {
+    upstream: Arc<dyn GatewayUpstreamPort>,
+}
+
+impl AppServerEngineModelCatalog {
+    pub fn new(upstream: Arc<dyn GatewayUpstreamPort>) -> Self {
+        Self { upstream }
+    }
+}
+
+impl crate::application::port::outbound::akra_work_store_port::EngineModelCatalogPort
+    for AppServerEngineModelCatalog
+{
+    fn supports(&self, choice: &crate::domain::akra_work::engine::ModelChoice) -> Result<bool> {
+        Ok(self.unsupported(&[choice])?.is_empty())
+    }
+
+    fn unsupported(
+        &self,
+        choices: &[&crate::domain::akra_work::engine::ModelChoice],
+    ) -> Result<Vec<crate::domain::akra_work::engine::ModelChoice>> {
+        if choices.is_empty() {
+            return Ok(Vec::new());
+        }
+        let generation = self.upstream.generation();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let result = runtime.block_on(async {
+            // Leave headroom for the settings RPC client deadline.
+            tokio::time::timeout(Duration::from_secs(8), async {
+                let mut ws =
+                    connect_for(self.upstream.as_ref(), "akra-engine-settings", false).await?;
+                let mut cursor = None;
+                let mut seen = std::collections::BTreeSet::new();
+                let mut matches = vec![(0, false); choices.len()];
+                for id in 2..=11 {
+                    let page: super::protocol::ModelListResponse = serde_json::from_value(
+                        request(
+                            &mut ws,
+                            id,
+                            "model/list",
+                            json!({"cursor": cursor, "limit": 100, "includeHidden": false}),
+                        )
+                        .await?,
+                    )?;
+                    for entry in page.data {
+                        for (choice, (count, supported)) in choices.iter().zip(&mut matches) {
+                            if entry.model == choice.model {
+                                *count += 1;
+                                *supported = entry.hidden == Some(false)
+                                    && entry
+                                        .supported_reasoning_efforts
+                                        .iter()
+                                        .any(|effort| effort.reasoning_effort == choice.effort);
+                            }
+                        }
+                    }
+                    match page.next_cursor {
+                        None => {
+                            return Ok(choices
+                                .iter()
+                                .copied()
+                                .zip(matches)
+                                .filter(|(_, result)| *result != (1, true))
+                                .map(|(choice, _)| choice.clone())
+                                .collect());
+                        }
+                        Some(next) if !next.is_empty() && seen.insert(next.clone()) => {
+                            cursor = Some(next)
+                        }
+                        _ => bail!("invalid model catalog cursor"),
+                    }
+                }
+                bail!("model catalog exceeded page limit")
+            })
+            .await
+        })??;
+        anyhow::ensure!(
+            matches!(generation.has_changed(), Ok(false)),
+            "model catalog changed during read"
+        );
+        Ok(result)
+    }
 }
 
 /// A relay disconnect is not a terminal turn receipt. Inspect only the live
@@ -361,8 +460,10 @@ fn fragment_from_item(item: &Value) -> Option<ThreadTextFragment> {
         return None;
     }
     Some(ThreadTextFragment {
+        item_id: text_field("id").unwrap_or_default(),
         source: source.to_string(),
         text,
+        said_at: None,
     })
 }
 
@@ -465,12 +566,16 @@ mod tests {
             page.fragments,
             vec![
                 ThreadTextFragment {
+                    item_id: "i2".into(),
                     source: "user".into(),
-                    text: "fix it".into()
+                    text: "fix it".into(),
+                    said_at: None,
                 },
                 ThreadTextFragment {
+                    item_id: "i3".into(),
                     source: "agent".into(),
-                    text: "done https://github.com/a/b/pull/1".into()
+                    text: "done https://github.com/a/b/pull/1".into(),
+                    said_at: None,
                 },
             ]
         );
@@ -578,5 +683,94 @@ mod tests {
         assert_eq!(page.newest_item_id.as_deref(), Some("i2"));
         let evidence = transcript.completed_turn_evidence("t", "turn-1").unwrap();
         assert_eq!(evidence.fragments[0].text, "글");
+    }
+    struct CatalogUpstream {
+        generation: tokio::sync::watch::Sender<u64>,
+        duplicate: bool,
+        opens: std::sync::atomic::AtomicUsize,
+    }
+
+    impl GatewayUpstreamPort for CatalogUpstream {
+        fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
+            let (client, server) = tokio::io::duplex(1 << 16);
+            self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let duplicate = self.duplicate;
+            tokio::spawn(async move {
+                let mut socket = tokio_tungstenite::accept_async(server).await.unwrap();
+                while let Some(Ok(Message::Text(text))) = socket.next().await {
+                    let call: Value = serde_json::from_str(&text).unwrap();
+                    let result = match call["method"].as_str().unwrap() {
+                        "initialize" => {
+                            assert_eq!(call["params"]["capabilities"]["experimentalApi"], false);
+                            json!({})
+                        }
+                        "initialized" => continue,
+                        "model/list" => {
+                            assert_eq!(call["params"]["includeHidden"], false);
+                            let entry = json!({"model":"advertised","hidden":false,"supportedReasoningEfforts":[{"reasoningEffort":"fresh-level"}]});
+                            match call["params"]["cursor"].as_str() {
+                                None => {
+                                    json!({"data":if duplicate { vec![entry] } else { vec![] },"nextCursor":"next"})
+                                }
+                                Some("next") => json!({"data":[entry],"nextCursor":null}),
+                                _ => panic!("unexpected cursor"),
+                            }
+                        }
+                        other => panic!("unexpected model-calling or write method: {other}"),
+                    };
+                    socket
+                        .send(Message::text(
+                            json!({"jsonrpc":"2.0","id":call["id"],"result":result}).to_string(),
+                        ))
+                        .await
+                        .unwrap();
+                }
+            });
+            Ok(Box::new(client))
+        }
+        fn snapshot(&self) -> GatewayUpstreamSnapshot {
+            unreachable!()
+        }
+        fn generation(&self) -> tokio::sync::watch::Receiver<u64> {
+            self.generation.subscribe()
+        }
+        fn shutdown(&self) {}
+    }
+
+    #[test]
+    fn engine_model_catalog_reads_all_pages_and_rejects_ambiguous_or_unlisted_choices() {
+        use crate::application::port::outbound::akra_work_store_port::EngineModelCatalogPort;
+        use crate::domain::akra_work::engine::ModelChoice;
+        let choice = ModelChoice {
+            model: "advertised".into(),
+            effort: "fresh-level".into(),
+        };
+        for duplicate in [false, true] {
+            let upstream = Arc::new(CatalogUpstream {
+                generation: tokio::sync::watch::channel(0).0,
+                duplicate,
+                opens: Default::default(),
+            });
+            let catalog = AppServerEngineModelCatalog::new(upstream.clone());
+            let other = ModelChoice {
+                effort: "unlisted".into(),
+                ..choice.clone()
+            };
+            let missing = catalog
+                .unsupported(&[&choice, &other, &choice, &other])
+                .unwrap();
+            assert_eq!(missing.len(), if duplicate { 4 } else { 2 });
+            assert!(missing.contains(&other));
+            assert_eq!(upstream.opens.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert_eq!(catalog.supports(&choice).unwrap(), !duplicate);
+            assert!(
+                !catalog
+                    .supports(&ModelChoice {
+                        effort: "unlisted".into(),
+                        ..choice.clone()
+                    })
+                    .unwrap()
+            );
+        }
     }
 }

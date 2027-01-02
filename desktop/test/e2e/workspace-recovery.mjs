@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron as electron } from "playwright-core";
+import { closePop, openPop, option } from "./fixtures/composerBar.mjs";
+import { everyFolderExists } from "./fixtures/folders.mjs";
 import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -32,24 +34,31 @@ let headBranch = "work";
 const listResponse = readFileSync(fake.APPROVAL_THREAD_LIST_RECORDING, "utf8").trim().split("\n").map(line => JSON.parse(JSON.parse(line).text)).at(-1);
 const template = listResponse.result.data[0];
 let firstPrepare;
+let holdPrepare;
+let holdGraph = Promise.resolve();
 let prepared;
 let sentMessage;
+let answerTurn;
+let turnFails = false;
+let laterThreads = 0;
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.BASIC_RECORDING], {
-  gitGraph: () => ({repository: true, head, rows: [], refs: [
+  gitGraph: () => holdGraph.then(() => ({repository: true, head, rows: [], refs: [
     {name: `agent/${"long-name-".repeat(14)}`, kind: "local_branch", target: head},
     {name: headBranch, kind: "local_branch", target: head, head: true},
     {name: "feature/dev", kind: "local_branch", target: head},
     {name: "origin/dev", kind: "remote_branch", target: head},
     {name: "origin/feature", kind: "remote_branch", target: branchCommit},
-  ]}),
+  ]})),
   appServer(method, params) {
     if (method === "thread/start" && prepared) return {result:{thread: {
-      ...template, id: "prepared-thread", name: "Isolated fixture", cwd: params.cwd, turns: [],
+      ...template, id: sentMessage ? `prepared-thread-${++laterThreads}` : "prepared-thread", name: "Isolated fixture", cwd: params.cwd, turns: [],
       gitInfo: {branch: prepared.branch, sha: prepared.baseCommit}, status:{type:"idle"},
     }}};
     if (method === "turn/start") {
       sentMessage = params;
-      return {result:{turn:{id: "fixture-turn", status:"inProgress", items:[], error:null}}};
+      const replyAfter = new Promise(resolve => { answerTurn = resolve; });
+      if (turnFails) return {replyAfter, error:{code:-32000,message:"Synthetic send failure"}};
+      return {replyAfter, result:{turn:{id: "fixture-turn", status:"inProgress", items:[], error:null}}};
     }
     if (!method.startsWith("akra/conversationWorkspace/")) return undefined;
     requests.push({ method, params });
@@ -57,7 +66,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     if (method === "akra/conversationWorkspace/prepare") {
       if (firstPrepare) return {error:{code:-32000,message:"Synthetic prepare failure"},replyAfter:firstPrepare};
       prepared = {...entry(params.requestId, []).record, repositoryDir:params.cwd, baseCommit:params.baseCommit};
-      return {result: prepared};
+      return {result: prepared, ...(holdPrepare && {replyAfter: holdPrepare})};
     }
     if (malformed) return { result: { items: [{ ...first, cleanupAllowed: true }], nextAfter: null } };
     if (prepared) return { result: { items: [entry(prepared.requestId, ["thread_ownership_unconfirmed"])], nextAfter: null } };
@@ -77,6 +86,7 @@ try {
   const selectRepository = async () => {
     await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
     await page.getByTestId("thread-entry").first().waitFor({ timeout: 15_000 });
+    await everyFolderExists(app, page);
     await folderPicker.locator(":scope > button").click();
     await folderPicker.getByRole("option").filter({ hasNotText: "폴더 고르기" }).first().click();
     await page.getByRole("button", { name: "격리 공간 복구 목록", exact: true }).click();
@@ -178,11 +188,26 @@ try {
   await page.getByTestId("composer-send").click();
   await page.getByTestId("workspace-start").getByRole("status").filter({hasText:"moved 기준 격리 공간 준비 중"}).waitFor();
   rejectMoved();
-  await page.getByTestId("workspace-start").getByRole("button",{name:"새 스레드로 돌아가기"}).click();
+  await page.getByTestId("workspace-start").getByRole("button",{name:"새 대화로 돌아가기"}).click();
   requests.length = 0;
   await branch.selectOption({label:"origin/feature"});
   const text = "Prepare the isolated fixture";
   await page.getByTestId("composer-input").fill(text);
+  // 글은 다른 화면에 갔다 와도, 앱을 다시 켜도 남는다. 어디에서 시작할지도 함께 남아야 다른 곳에서 시작하지 않는다.
+  const chosen = async () => [await page.getByTestId("composer-input").inputValue(), await page.getByRole("combobox", {name:"작업 위치"}).inputValue(), await branch.locator("option:checked").textContent()];
+  const startFolder = await folderPicker.locator(":scope > button").innerText();
+  const baseRead = () => page.waitForFunction(() => document.querySelector('select[aria-label="기준 브랜치"]:enabled') !== null);
+  await page.getByTestId("fleet-open").click();
+  await page.getByTestId("home").waitFor({ state: "detached" });
+  await page.getByTestId("new-thread").click();
+  await baseRead();
+  assert.deepEqual(await chosen(), [text, "isolated", "origin/feature"], "after another screen");
+  await page.waitForTimeout(500);
+  await page.reload();
+  await page.getByRole("combobox", {name:"작업 위치"}).waitFor();
+  await baseRead();
+  assert.deepEqual(await chosen(), [text, "isolated", "origin/feature"], "after a restart");
+  requests.length = 0;
   // 홈을 연 뒤에 생긴 커밋에서 시작한다. 다시 시도는 처음 시작한 커밋을 그대로 쓴다.
   const startCommit = branchCommit = "c".repeat(40);
   let rejectFirst;
@@ -206,10 +231,140 @@ try {
   assert.equal(prepares[0].params.baseCommit,startCommit);
   assert.equal(gateway.receivedMethods.filter(method => method === "thread/start").length,1);
   await page.getByTestId("new-folder-thread").click();
-  assert.equal(await page.getByTestId("composer-input").inputValue(),"");
+  // 시작한 대화의 격리 공간이 아니라 처음의 폴더를 다시 고른다.
+  const chooseStartFolder = async () => {
+    await folderPicker.locator(":scope > button").click();
+    await folderPicker.getByRole("option").filter({ hasText: startFolder.split("\n").at(-1) }).first().click();
+    assert.equal(await folderPicker.locator(":scope > button").innerText(), startFolder);
+  };
+  await chooseStartFolder();
+  await baseRead();
+  const turnAsked = async () => {
+    for (let waited = 0; !answerTurn && waited < 10_000; waited += 20) await page.waitForTimeout(20);
+    assert(answerTurn, "the first message is sent");
+  };
+  // 첫 메시지의 답이 오기 전에 다음 기준을 고른다. 늦은 답이 그 기준을 지우지 않는다.
+  assert.equal(await branch.locator("option:checked").textContent(), "현재 브랜치 · moved", "the base belonged to the request that started");
+  await branch.selectOption({label:"origin/dev"});
+  answerTurn();
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]').value === "");
+  await page.waitForTimeout(300);
+  assert.deepEqual(await chosen(), ["", "isolated", "origin/dev"], "a late answer keeps the next base");
   assert.equal(gateway.receivedMethods.filter(method => method === "turn/start").length,1);
   assert.equal(sentMessage.threadId,"prepared-thread");
   assert.equal(sentMessage.input[0].text,text);
+  // 첫 전송이 실패하고 새 대화에 이미 쓴 글이 있으면, 요청은 새 대화 화면에 남는다. 그사이 고르지 않았으면 기준도 돌아온다.
+  const failStart = async (between) => {
+    turnFails = true;
+    await page.getByTestId("composer-input").fill("Try again later");
+    await page.getByTestId("composer-send").click();
+    await page.getByTestId("home").waitFor({state:"detached"});
+    await page.getByTestId("workspace-start").waitFor({state:"detached"});
+    while (!answerTurn) await new Promise(resolve => setTimeout(resolve, 20));
+    await page.getByTestId("composer-input").fill("typed in the new thread");
+    await page.getByTestId("new-folder-thread").click();
+    await chooseStartFolder();
+    await baseRead();
+    assert.equal(await branch.locator("option:checked").textContent(), "현재 브랜치 · moved");
+    await between();
+    answerTurn();
+    answerTurn = null;
+    await page.getByText("Synthetic send failure").first().waitFor();
+    await page.waitForTimeout(300);
+    return chosen();
+  };
+  answerTurn = null;
+  assert.deepEqual(await failStart(async () => {}), ["Try again later", "isolated", "origin/dev"], "the base comes back with the request");
+  assert.deepEqual(await failStart(async () => {
+    await branch.selectOption({label:"origin/feature"});
+    await branch.selectOption("");
+  }), ["Try again later", "isolated", "현재 브랜치 · moved"], "the last choice stays");
+  // 준비하는 동안 다른 대화를 보러 가도 시작은 이어진다. 보던 대화는 그대로이다.
+  turnFails = false;
+  const begin = async (request) => {
+    let release;
+    answerTurn = null;
+    holdPrepare = new Promise(resolve => { release = resolve; });
+    await page.getByTestId("composer-input").fill(request);
+    await page.getByTestId("composer-send").click();
+    await preparing.getByText(request, {exact:true}).waitFor();
+    await page.getByTestId("thread-entry").filter({hasNotText:"Isolated fixture"}).first().click();
+    await preparing.waitFor({state:"detached"});
+    return release;
+  };
+  const preparing = page.getByTestId("workspace-start");
+  const title = () => page.locator(".top-title strong").innerText();
+  const turns = () => gateway.receivedMethods.filter(method => method === "turn/start").length;
+  const sentSoFar = turns();
+  let release = await begin("Go on without me");
+  const watchedTitle = await title();
+  release();
+  await turnAsked();
+  answerTurn();
+  assert.equal(sentMessage.input[0].text, "Go on without me");
+  await page.waitForTimeout(300);
+  assert.equal(await title(), watchedTitle, "the conversation in view stays");
+  // 돌아오면 다른 폴더에서도 준비 화면이 보이고, 끝나면 그 대화가 열린다.
+  await page.getByTestId("new-folder-thread").click();
+  await chooseStartFolder();
+  await baseRead();
+  assert.equal(await page.getByTestId("composer-input").inputValue(), "");
+  await option(await openPop(page, "next-turn-policy"), "dangerFullAccess").click();
+  await closePop(page, "next-turn-policy");
+  await page.getByRole("button", {name:"넓은 권한 적용 확인",exact:true}).click();
+  let releaseGraph;
+  holdGraph = new Promise(resolve => { releaseGraph = resolve; });
+  release = await begin("Come back to it");
+  const other = page.locator(".project-header").filter({hasNotText:startFolder.split("\n")[0]}).first();
+  await other.getByTestId("new-thread").click();
+  await preparing.getByText("Come back to it", {exact:true}).waitFor();
+  releaseGraph();
+  release();
+  await preparing.waitFor({state:"detached"});
+  await page.locator(".top-title strong").filter({hasText:"Isolated fixture"}).waitFor();
+  await turnAsked();
+  answerTurn();
+  assert.equal(turns(), sentSoFar + 2, "each request is sent one time");
+  assert.equal(sentMessage.input[0].text, "Come back to it");
+  assert.equal(sentMessage.sandboxPolicy.type, "dangerFullAccess", "the permission of the request, not of the folder in view");
+  // 떠나 있을 때 실패하면 알린다. 글은 새 대화 화면에 있다.
+  await page.getByTestId("new-folder-thread").click();
+  await chooseStartFolder();
+  await baseRead();
+  // 다른 폴더의 화면을 거친 넓은 권한은 다음 대화에서 다시 확인한다.
+  await page.getByRole("button", {name:"넓은 권한 적용 확인",exact:true}).click();
+  let reject;
+  firstPrepare = new Promise(resolve => { reject = resolve; });
+  await begin("Tell me when it fails");
+  reject();
+  await page.locator(".toast").filter({hasText:"격리 공간에서 시작하지 못했습니다. 글은 새 대화 화면에 있습니다. Synthetic prepare failure"}).waitFor();
+  firstPrepare = holdPrepare = undefined;
+  await page.getByTestId("new-folder-thread").click();
+  await chooseStartFolder();
+  await baseRead();
+  assert.equal(await page.getByTestId("composer-input").inputValue(), "Tell me when it fails");
+  assert.equal(turns(), sentSoFar + 2);
+  // 다시 시도한 뒤에 떠나도, 첫 메시지의 답이 오기 전에는 같은 글을 다시 보내지 못한다.
+  firstPrepare = Promise.resolve();
+  answerTurn = null;
+  await page.getByTestId("composer-send").click();
+  await preparing.getByRole("alert").waitFor();
+  firstPrepare = undefined;
+  holdPrepare = new Promise(resolve => { release = resolve; });
+  await preparing.getByRole("button",{name:"다시 시도",exact:true}).click();
+  await page.getByTestId("thread-entry").filter({hasNotText:"Isolated fixture"}).first().click();
+  release();
+  await turnAsked();
+  await page.getByTestId("new-folder-thread").click();
+  assert.equal(await page.getByTestId("composer-input").inputValue(), "Tell me when it fails");
+  assert.equal(await page.getByTestId("composer-send").isDisabled(), true, "the same request cannot be sent again");
+  answerTurn();
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]').value === "");
+  assert.equal(turns(), sentSoFar + 3);
+  holdPrepare = undefined;
+  await chooseStartFolder();
+  console.log("PASS an isolated start goes on while the person looks at another conversation");
+  await page.getByTestId("composer-input").fill("");
   await page.getByRole("button", { name: "격리 공간 복구 목록", exact: true }).click();
   await rows.getByText("Isolated fixture", { exact: true }).waitFor();
   await rows.getByRole("button", { name: "대화 열기", exact: true }).click();

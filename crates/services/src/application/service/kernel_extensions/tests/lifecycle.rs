@@ -181,6 +181,60 @@ fn cleanup_failure_stays_visible_and_disable_can_retry_before_reenable() {
 }
 
 #[test]
+fn an_enabled_extension_leaves_the_error_when_a_later_cleanup_succeeds() {
+    let handler = Arc::new(TestHandler::default());
+    handler.panic_worker.store(true, Ordering::Release);
+    handler.fail_cleanup.store(true, Ordering::Release);
+    let store = Arc::new(MemoryStore::default());
+    let host = service(store.clone(), handler.clone());
+    enable(&host);
+    let failed = call(&host, "work", json!({"text":"panic"}), Some("panic")).unwrap();
+    let id = failed["id"].as_str().unwrap();
+    wait_until(|| host.catalog()[0].lifecycle == ExtensionLifecycle::Error);
+    assert_eq!(
+        host.job("akra.test", id).unwrap().cleanup,
+        ExtensionCleanupState::Failed
+    );
+
+    // A restart that still cannot clean up keeps the error and its reason.
+    let still = service(store.clone(), handler.clone());
+    assert_eq!(still.catalog()[0].lifecycle, ExtensionLifecycle::Error);
+    assert!(still.catalog()[0].error.is_some());
+
+    // An older release completed the cleanup and left the error behind.
+    let mut stuck = store.load().unwrap();
+    stuck.jobs.get_mut(id).unwrap().cleanup = ExtensionCleanupState::Complete;
+    store.save(&stuck).unwrap();
+    let healed = service(store.clone(), handler.clone());
+    assert!(healed.catalog()[0].enabled && healed.catalog()[0].error.is_none());
+
+    // The host that saw the failure recovers in its sweep, after the last failed cleanup succeeds.
+    let expire = |jobs: &[&str]| {
+        let mut state = host.lock();
+        let mut next = state.durable.clone();
+        let mut other = next.jobs[id].clone();
+        other.id = "other".into();
+        next.jobs.entry(other.id.clone()).or_insert(other);
+        for job in jobs {
+            next.jobs.get_mut(*job).unwrap().result_expires_at_ms = 1;
+        }
+        host.persist(&mut state, next).unwrap();
+    };
+    handler.fail_cleanup.store(false, Ordering::Release);
+    expire(&[id]);
+    host.reap_expired().unwrap();
+    assert_eq!(host.catalog()[0].lifecycle, ExtensionLifecycle::Error);
+    let revision = host.catalog()[0].revision;
+    expire(&["other"]);
+    host.reap_expired().unwrap();
+    assert!(host.catalog()[0].enabled && host.catalog()[0].error.is_none());
+    assert_eq!(host.catalog()[0].revision, revision + 1);
+    handler.panic_worker.store(false, Ordering::Release);
+    handler.release.store(true, Ordering::Release);
+    call(&host, "work", json!({"text":"again"}), Some("again")).unwrap();
+}
+
+#[test]
 fn retention_cleanup_racing_disable_finishes_once_and_allows_reenable() {
     let handler = Arc::new(TestHandler::default());
     handler.release.store(true, Ordering::Release);

@@ -1,5 +1,6 @@
 // git 작업의 자료이다 (plan 27 G3). Gateway 의 작업 엔진이 계획을 만들고, 기대 상태를 다시 본 뒤 실행하고, 일지에
 // 적고, 되돌린다. 여기서는 요청을 보내고, 답을 읽고, 화면에 쓸 글을 만든다. git 을 직접 부르지 않는다.
+import { t } from "../../shared/i18n";
 import type { GatewayRequest } from "../work/notionHub";
 import { type GitRef, type GitWorktree, samePath, shortSha } from "./gitGraph";
 
@@ -7,6 +8,8 @@ export const GIT_PLAN_METHOD = "akra/git/plan";
 export const GIT_EXECUTE_METHOD = "akra/git/execute";
 export const GIT_OPERATIONS_METHOD = "akra/git/operations";
 export const GIT_UNDO_METHOD = "akra/git/undo";
+/** Gateway 가 한 번에 다시 적용하는 커밋의 최댓값이다. */
+export const PICK_LIMIT = 32;
 
 /** 작업 하나이다. 커밋은 전체 sha 이다. */
 export interface GroupDestination { readonly url:string; readonly branch:string; readonly sha:string }
@@ -122,7 +125,7 @@ function positionFrom(value: unknown): GitHeadPosition | null {
 export function planFrom(result: unknown): GitOperationPlan {
   const plan = (result ?? {}) as Record<string, unknown>;
   const operation = operationFrom(plan.operation);
-  if (!operation || !Array.isArray(plan.blockers)) throw new Error("git 작업 계획의 형식을 알 수 없습니다.");
+  if (!operation || !Array.isArray(plan.blockers)) throw new Error(t("git.planFormat"));
   const impact = plan.impact as Record<string, unknown> | null | undefined;
   return {
     operation,
@@ -142,16 +145,16 @@ export function planFrom(result: unknown): GitOperationPlan {
 }
 
 function readPickPreviews(value: unknown): string[] {
-  if (!Array.isArray(value)) throw new Error("cherry-pick 예측을 읽을 수 없습니다.");
+  if (!Array.isArray(value)) throw new Error(t("git.previewUnreadable"));
   return value.map((p) => {
-    if (typeof p?.commit !== "string") throw new Error("커밋 sha가 없습니다.");
-    const prefix = shortSha(p.commit) + ": ";
+    if (typeof p?.commit !== "string") throw new Error(t("git.shaMissing"));
+    const sha = shortSha(p.commit);
     switch (p.prediction?.status) {
-      case "clean": return prefix + "적용 가능";
-      case "already_applied": return prefix + "이미 적용됨 · 제외";
-      case "conflict": return prefix + "충돌 예상: " + p.prediction.paths.join(", ");
-      case "after_conflict": return prefix + "앞선 충돌 해결 뒤 결정";
-      default: throw new Error("알 수 없는 cherry-pick 예측입니다.");
+      case "clean": return t("git.pickClean", { sha });
+      case "already_applied": return t("git.pickApplied", { sha });
+      case "conflict": return t("git.pickConflict", { sha, files: p.prediction.paths.join(", ") });
+      case "after_conflict": return t("git.pickAfter", { sha });
+      default: throw new Error(t("git.previewUnknown"));
     }
   });
 }
@@ -177,7 +180,7 @@ export function outcomeFrom(result: unknown): GitOperationOutcome {
   if (outcome.status === "refused") return { status: "refused", message: text(outcome.message) ?? "" };
   const record = recordFrom(outcome.record);
   if ((outcome.status === "done" || outcome.status === "paused" || outcome.status === "failed") && record) return { status: outcome.status, record };
-  throw new Error("git 작업 결과의 형식을 알 수 없습니다.");
+  throw new Error(t("git.resultFormat"));
 }
 
 export async function fetchPlan(request: GatewayRequest, cwd: string, operation: GitOperation): Promise<GitOperationPlan> {
@@ -242,66 +245,105 @@ export function commitActions(commit: string, refs: readonly GitRef[], head: str
 
 /** 작업을 한 줄로 쓴다: "작업: 무엇 → 어디". 이름 뒤에 조사를 붙이지 않는다. 이름의 끝 글자를 알 수 없다. */
 export function operationTitle(operation: GitOperation, branch: string | null): string {
+  const current = branch ?? t("git.currentBranch");
   switch (operation.kind) {
-    case "realign": return `base 다시 맞추기: ${branch??"현재 브랜치"} → ${shortSha(operation.base)}`;
-    case "rebase": return `rebase: ${branch ?? "현재 브랜치"} → ${shortSha(operation.base)}`;
-    case "merge": return `merge: ${shortSha(operation.source)} → ${branch ?? "현재 브랜치"}`;
-    case "stash_save": return "stash 에 저장: 작업 트리의 변경";
-    case "stash_apply": return `stash 적용: ${shortSha(operation.source)}`;
-    case "cherry_pick": return `cherry-pick: 커밋 ${operation.commits.length}개`;
+    case "realign": return t("git.titleRealign", { branch: current, sha: shortSha(operation.base) });
+    case "rebase": return `rebase: ${current} → ${shortSha(operation.base)}`;
+    case "merge": return `merge: ${shortSha(operation.source)} → ${current}`;
+    case "stash_save": return t("git.titleSaveStash");
+    case "stash_apply": return t("git.titleApplyStash", { sha: shortSha(operation.source) });
+    case "cherry_pick": return t("git.titlePick", { count: operation.commits.length });
     case "reset":
-      return `reset: ${branch ?? "현재 브랜치"} → ${shortSha(operation.target)}`;
+      return `reset: ${current} → ${shortSha(operation.target)}`;
     case "move_branch":
-      return `브랜치 이동: ${operation.branch} → ${shortSha(operation.target)}`;
+      return t("git.titleMove", { branch: operation.branch, sha: shortSha(operation.target) });
     case "checkout_branch":
-      return `체크아웃: ${operation.branch}`;
+      return t("git.checkoutNamed", { branch: operation.branch });
     case "checkout_commit":
-      return `체크아웃: ${shortSha(operation.target)} (브랜치 없이)`;
+      return t("git.titleDetach", { sha: shortSha(operation.target) });
   }
 }
 
+/** 이미 push 한 커밋인지이다. 모르면 `null` 이다. */
+type IsPushed = (commit: string) => boolean | null;
+
+/**
+ * 사람이 고른 때와 자리가 달라져서 이 계획을 쓰면 안 되는 까닭이다. 다른 브랜치가 되었으면 제목과 고른 커밋이 틀린다. 옮기기는 브랜치에 커밋이
+ * 늘어도 닫는다: 고른 커밋의 목록에 새 커밋이 없어서 그 커밋이 빠진다. 그 밖에는 `null` 이다.
+ */
+export function movedAway(seen: { commit: string | null; branch: string | null }, plan: GitOperationPlan): string | null {
+  if (!plan.before) return null;
+  const { commit } = plan.before;
+  if (plan.branch !== seen.branch) return t("git.branchMoved", { from: seen.branch ?? t("git.noBranch"), to: plan.branch ?? t("git.noBranch") });
+  return commit !== seen.commit && (plan.operation.kind === "realign" || plan.operation.kind === "rebase") ? t("git.commitsMoved") : null;
+}
+
+/**
+ * 옮기기(realign)의 계획이다. Gateway 의 영향은 브랜치를 새 자리로 옮긴 때의 수이다. 그 커밋들은 뒤에 다시 만들어지므로 "빠진다" 고만
+ * 하지 않는다. 다시 만들지 않는 커밋이 있으면 그것을 말한다.
+ */
+function realignSummary(plan: GitOperationPlan, { base, commits, publish }: Extract<GitOperation, { kind: "realign" }>, isPushed: IsPushed): string[] {
+  const clean = new Set(commits.map((commit) => t("git.pickClean", { sha: shortSha(commit) })));
+  const dropped = plan.impact?.dropped ?? 0, trouble = (plan.pickLines ?? []).filter((line) => !clean.has(line));
+  const rewritten = commits.filter((commit) => isPushed(commit) === true).length, unsure = commits.filter((commit) => isPushed(commit) === null).length;
+  const branch = plan.branch ?? "HEAD";
+  return [
+    commits.length > 0 ? t("git.realignPlan", { branch, dropped, count: commits.length, sha: shortSha(base) }) : t("git.movesTo", { branch, sha: shortSha(base) }),
+    ...(dropped > commits.length ? [t("git.notRemade")] : []),
+    ...(trouble.length > 0 ? trouble : commits.length > 0 ? [t("git.noConflicts")] : []),
+    ...(rewritten > 0 ? [t("git.pushedChange", { count: rewritten })] : []),
+    ...(unsure > 0 ? [t("git.pushedMaybe", { count: unsure })] : []),
+    publish ? t("git.publishPlan", { url: publish.url, branch: publish.branch, sha: shortSha(publish.sha) }) : t("git.remoteUnchanged"),
+    t("git.backupKept"),
+  ];
+}
+
 /** 계획의 영향을 문장들로 쓴다. 브랜치를 옮기지 않는 작업은 자리의 변화만 쓴다. */
-export function planSummary(plan: GitOperationPlan): string[] {
+export function planSummary(plan: GitOperationPlan, isPushed: IsPushed = () => false): string[] {
+  if (plan.operation.kind === "realign") return realignSummary(plan, plan.operation, isPushed);
   const lines: string[] = [...(plan.pickLines ?? [])];
-  if(plan.operation.kind==="realign"){lines.unshift(`먼저 ${shortSha(plan.operation.base)} 로 옮기고, 그 위에 고른 커밋을 적용합니다.`);lines.push(plan.operation.publish ? `로컬을 끝낸 뒤에 ${plan.operation.publish.url} 의 ${plan.operation.publish.branch} (${shortSha(plan.operation.publish.sha)}) 를 덮어쓸 수 있습니다. 작업 기록에서 따로 확인합니다.` : "원격은 바꾸지 않습니다.");}
-  if (plan.before && plan.after) {
+  // 결과를 아직 모르는 작업도 어느 브랜치에 하는지는 말한다.
+  if (plan.before && !plan.after) lines.push(t("git.planPlace", { branch: plan.branch ?? "HEAD", sha: shortSha(plan.before.commit) }));
+  // stash 는 브랜치를 옮기지 않는다.
+  if (plan.before && plan.after && plan.operation.kind !== "stash_save" && plan.operation.kind !== "stash_apply") {
     const place = (position: GitHeadPosition) => (plan.branch === null && position.branch ? `${position.branch} (${shortSha(position.commit)})` : shortSha(position.commit));
     lines.push(`${plan.branch ?? "HEAD"}: ${place(plan.before)} → ${place(plan.after)}`);
   }
   if (plan.impact) {
     const { dropped, unreachable, gained } = plan.impact;
     if (dropped > 0) {
-      lines.push(`브랜치에서 커밋 ${dropped}개가 빠집니다.`);
-      lines.push(unreachable > 0 ? `그중 ${unreachable}개는 다른 브랜치와 태그가 닿지 못합니다. 백업 ref 가 지킵니다.` : "빠지는 커밋은 모두 다른 브랜치나 태그에서 닿습니다.");
+      lines.push(t("git.dropped", { count: dropped }));
+      lines.push(unreachable > 0 ? t("git.unreachable", { count: unreachable }) : t("git.reachable"));
     }
-    if (gained > 0) lines.push(`브랜치에 커밋 ${gained}개가 들어옵니다.`);
+    if (gained > 0) lines.push(t("git.gained", { count: gained }));
   }
-  if (plan.operation.kind === "reset") lines.push("작업 트리의 파일도 그 커밋으로 바뀝니다. 추적하지 않는 파일은 그대로 둡니다.");
-  if (plan.operation.kind === "merge") lines.push("병합 전 브랜치 끝을 백업 ref에 보존합니다.");
-  if (plan.operation.kind === "stash_save") lines.push("추적 중인 파일의 스테이지와 작업 트리 변경을 보관합니다.");
-  if (plan.operation.kind === "stash_apply") lines.push("보관한 스테이지와 작업 트리 변경을 복원합니다. stash 항목은 보존합니다.");
-  if (plan.operation.kind === "move_branch") lines.push("작업 트리의 파일은 바뀌지 않습니다.");
-  if (plan.operation.kind === "checkout_commit") lines.push("브랜치가 없는 자리입니다. 여기서 만든 커밋은 브랜치를 만들어야 남습니다.");
+  if (plan.operation.kind === "reset") lines.push(t("git.resetFiles"));
+  if (plan.operation.kind === "merge") lines.push(t("git.mergeBackup"));
+  if (plan.operation.kind === "stash_save") lines.push(t("git.stashKeeps"));
+  if (plan.operation.kind === "stash_apply") lines.push(t("git.stashRestores"));
+  if (plan.operation.kind === "move_branch") lines.push(t("git.filesUnchanged"));
+  if (plan.operation.kind === "checkout_commit") lines.push(t("git.detachedPlan"));
   return lines;
 }
 
 const BLOCKER_TEXT: Record<string, string> = {
-  not_repository: "이 폴더는 git 저장소가 아닙니다.",
-  no_commits: "이 저장소에는 아직 커밋이 없습니다.",
-  execution_config: "이 저장소는 Akra 가 고치지 않습니다. 파일이 필터(Git LFS 등)를 쓰거나, git 설정이 프로그램을 실행합니다. 터미널에서 git 으로 처리하세요.",
-  operation_in_progress: "끝나지 않은 git 작업(merge, rebase, cherry-pick 등)이 있습니다. 먼저 끝내거나 중단하세요.",
-  unknown_commit: "저장소에 그 커밋이 없습니다.",
-  unknown_branch: "그 이름의 로컬 브랜치가 없습니다.",
-  detached_head: "지금 체크아웃한 브랜치가 없습니다. 옮길 현재 브랜치가 없습니다.",
-  uncommitted_changes: "커밋하지 않은 변경이 있습니다. 먼저 커밋하거나 stash 하세요.",
-  nothing_to_do: "이미 그 자리입니다.",
-  branch_checked_out: "다른 작업 트리가 그 브랜치를 체크아웃했습니다. 그 작업 트리에서 하세요.",
-  agent_worktree: "병렬 작업 슬롯의 브랜치입니다. 병렬 런타임이 관리합니다.",
-  turn_running: "이 작업 트리에 폴더가 있는 스레드의 턴이 실행 중입니다. 턴이 끝난 뒤에 하세요.",
+  not_repository: t("git.blockedNotRepository"),
+  no_commits: t("git.noCommits"),
+  execution_config: t("git.blockedConfig"),
+  operation_in_progress: t("git.blockedOperation"),
+  unknown_commit: t("git.blockedCommit"),
+  unknown_branch: t("git.blockedBranch"),
+  detached_head: t("git.blockedDetached"),
+  uncommitted_changes: t("git.blockedChanges"),
+  nothing_to_do: t("git.blockedNothing"),
+  branch_checked_out: t("git.blockedElsewhere"),
+  agent_worktree: t("git.blockedAgent"),
+  turn_running: t("git.blockedTurn"),
 };
 
-/** 막는 이유를 한국어 한 문장으로 쓴다. 모르는 종류는 Gateway 의 글을 쓴다. */
-export function blockerText(blocker: GitOperationBlocker): string {
+/** 막는 이유를 한 문장으로 쓴다. 모르는 종류는 Gateway 의 글을 쓴다. */
+export function blockerText(blocker: GitOperationBlocker, operation?: GitOperation["kind"]): string {
+  if (operation === "stash_save" && blocker.code === "nothing_to_do") return t("git.nothingToStash");
   return BLOCKER_TEXT[blocker.code] ?? (blocker.message || blocker.code);
 }
 
@@ -309,13 +351,13 @@ export function blockerText(blocker: GitOperationBlocker): string {
 export function recordTitle(record: GitOperationRecord): string {
   const branch = record.operation.kind === "reset" ? record.after.branch : null;
   const title = operationTitle(record.operation, branch);
-  return record.undoOf === null ? title : `되돌리기 (${title})`;
+  return record.undoOf === null ? title : t("git.titleUndo", { title });
 }
 
-const STATUS_TEXT: Record<GitOperationStatus, string> = { started: "끝을 적지 못함", paused: "중단됨", aborted: "취소됨", done: "완료", failed: "실패" };
+const STATUS_TEXT: Record<GitOperationStatus, string> = { started: t("git.endUnknown"), paused: t("common.paused"), aborted: t("git.aborted"), done: t("common.done"), failed: t("common.failed") };
 
 export function recordStatus(record: GitOperationRecord): string {
-  return record.undoneBy !== null ? "되돌림" : STATUS_TEXT[record.status];
+  return record.undoneBy !== null ? t("git.undone") : STATUS_TEXT[record.status];
 }
 
 /** 실행이나 되돌리기 뒤에 보이는 한 줄이다. */
@@ -330,14 +372,17 @@ export interface OperationNotice {
 export function noticeFrom(outcome: GitOperationOutcome, undo: boolean): OperationNotice {
   switch (outcome.status) {
     case "done":
-      return { text: `${recordTitle(outcome.record)} · 완료`, failed: false, record: outcome.record };
-    case "paused": return { text: `${recordTitle(outcome.record)} · 중단됨. ${outcome.record.error ?? "작업 기록에서 이어 가세요."}`, failed: false, record: outcome.record };
+      if (outcome.record.status === "aborted") return { text: t("git.noticeAborted", { title: recordTitle(outcome.record) }), failed: false, record: null };
+      return { text: t("git.noticeDone", { title: recordTitle(outcome.record) }), failed: false, record: outcome.record };
+    case "paused": return { text: t("git.noticeStopped", { title: recordTitle(outcome.record), reason: outcome.record.error ?? t("git.fixConflicts") }), failed: false, record: outcome.record };
     case "failed":
       // git 이 파일을 쓰다가 멈췄을 수 있다 (다른 프로그램이 파일을 잡고 있었다). 작업 트리를 보게 한다.
-      return { text: `${recordTitle(outcome.record)} · 실패. ${outcome.record.error ?? ""} 터미널에서 git status 로 작업 트리를 확인하세요.`.replace(/\s+/g, " "), failed: true, record: null };
-    case "stale":
-      return { text: `${undo ? "되돌리지" : "실행하지"} 않았습니다. ${outcome.plan.blockers.map(blockerText).join(" ") || "저장소가 계획과 다릅니다."}`, failed: true, record: null };
+      return { text: t("git.noticeFailed", { title: recordTitle(outcome.record), reason: outcome.record.error ?? "" }).replace(/\s+/g, " "), failed: true, record: null };
+    case "stale": {
+      const reason = outcome.plan.blockers.map((blocker) => blockerText(blocker, outcome.plan.operation.kind)).join(" ") || t("git.planDiffers");
+      return { text: undo ? t("git.notUndone", { reason }) : t("git.notRun", { reason }), failed: true, record: null };
+    }
     case "refused":
-      return { text: undo ? "되돌리지 않았습니다. 그 작업 뒤에 저장소가 바뀌었거나, 이미 되돌린 작업입니다." : `실행하지 않았습니다. ${outcome.message}`, failed: true, record: null };
+      return { text: undo ? t("git.undoStale") : t("git.notRun", { reason: outcome.message }), failed: true, record: null };
   }
 }

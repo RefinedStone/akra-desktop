@@ -1,6 +1,7 @@
 // 답이 참고한 기억이다. Codex 는 `CODEX_HOME/memories` 의 어느 줄을 썼는지 답과 함께 준다. 틀린 기억을 사람이 찾아 고칠 수 있다.
 import { useContext, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import { useConversationStore } from "../session/desktopStore";
 import { AnswerFilesContext } from "./answerFile";
@@ -15,11 +16,12 @@ export function AnswerMemory({ items }: { items: readonly ThreadItem[] }) {
   if (entries.length === 0) return null;
   return (
     <>
-      <button type="button" className="turn-memory-toggle" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="answer-memory-toggle">참고한 기억 {entries.length}</button>
+      <button type="button" className="turn-memory-toggle" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="answer-memory-toggle">{t("conversation.memories", { count: entries.length })}</button>
       {open && (
         <ul className="turn-memory" data-testid="answer-memory">
           {entries.map(({ path, lineStart, lineEnd, note }, index) => {
-            const place = `${path.split("/").at(-1)} ${lineStart === lineEnd ? lineStart : `${lineStart}–${lineEnd}`}줄`;
+            const name = path.split("/").at(-1)!;
+            const place = lineStart === lineEnd ? t("conversation.memoryLine", { name, line: lineStart }) : t("conversation.memoryLines", { name, start: lineStart, end: lineEnd });
             return (
               <li key={index}>
                 {note && <span>{note}</span>}

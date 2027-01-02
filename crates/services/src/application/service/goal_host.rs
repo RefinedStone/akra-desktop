@@ -3,7 +3,9 @@
 use super::goals::GoalService;
 use super::host_clock;
 use crate::application::port::goal_protocol::VERSION;
-use crate::application::port::inbound::goal_host_port::{GoalHostPort, GoalRequestError};
+use crate::application::port::inbound::goal_host_port::{
+    GoalCommand, GoalHostPort, GoalPlan, GoalRequest, GoalRequestError,
+};
 use crate::application::port::outbound::goal_port::{GoalExecutionPort, GoalOwner};
 use crate::domain::goal::GoalReadiness;
 use futures_util::future::BoxFuture;
@@ -78,14 +80,18 @@ impl GoalHost {
         self.writer.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn control(&self, params: &Value, owner: Option<GoalOwner>) -> Result<Value, GoalRequestError> {
+    fn control(
+        &self,
+        command: GoalCommand,
+        owner: Option<GoalOwner>,
+    ) -> Result<Value, GoalRequestError> {
         // Reading does not wait for a slow verification.
-        let changes = params["action"] != "list";
+        let changes = !matches!(command, GoalCommand::List);
         let _writer = changes.then(|| self.writer());
         let mut executor = self.execution.executor(owner);
         let result = self
             .service
-            .control(executor.as_mut(), params, now_millis())
+            .execute(executor.as_mut(), command, now_millis())
             .map_err(refused)?;
         if changes {
             self.wake.notify_one();
@@ -94,13 +100,13 @@ impl GoalHost {
         Ok(result)
     }
 
-    async fn admit(&self, params: &Value) -> Result<Value, GoalRequestError> {
-        let readiness = self.execution.admission(thread(params)?).await.readiness;
+    async fn admit(&self, thread: &str) -> Result<Value, GoalRequestError> {
+        let readiness = self.execution.admission(thread).await.readiness;
         Ok(json!({ "state": readiness }))
     }
 
-    async fn plan(self: Arc<Self>, params: Value) -> Result<Value, GoalRequestError> {
-        let admission = self.execution.admission(thread(&params)?).await;
+    async fn plan(self: Arc<Self>, plan: GoalPlan) -> Result<Value, GoalRequestError> {
+        let admission = self.execution.admission(&plan.thread_id).await;
         if admission.readiness != GoalReadiness::Ready {
             let state = json!(admission.readiness);
             return Err(refused(format!("goal dispatch refused: {state}")));
@@ -108,35 +114,32 @@ impl GoalHost {
         let owner = admission
             .owner
             .ok_or_else(|| refused("web_host_unavailable"))?;
-        if params["action"] != "plan" {
-            return Err(refused("expected a plan"));
-        }
-        blocking(move || self.control(&params, Some(owner))).await
+        blocking(move || self.control(GoalCommand::Plan(plan), Some(owner))).await
     }
 }
 
 impl GoalHostPort for GoalHost {
     fn request(
         self: Arc<Self>,
-        method: String,
-        params: Value,
+        request: GoalRequest,
     ) -> BoxFuture<'static, Result<Value, GoalRequestError>> {
         Box::pin(async move {
-            match method.as_str() {
-                "goal/capabilities" => {
+            match request {
+                GoalRequest::Capabilities => {
                     let backend = self.execution.executor(None).goal_backend().id;
                     Ok(
                         json!({ "version": VERSION, "backendId": backend, "announcesChanges": true,
                             "verifiedGoals": true }),
                     )
                 }
-                "goal/readiness" => self.admit(&params).await,
-                "goal/plan" => self.plan(params).await,
-                "goal/control" => blocking(move || self.control(&params, None)).await,
-                "goal/publish" => {
-                    blocking(move || self.service.publish(&params).map_err(refused)).await
+                GoalRequest::Readiness(thread) => self.admit(&thread).await,
+                GoalRequest::Plan(plan) => self.plan(plan).await,
+                GoalRequest::Control(command) => {
+                    blocking(move || self.control(command, None)).await
                 }
-                _ => Err(GoalRequestError::Unsupported),
+                GoalRequest::Publish(publication) => {
+                    blocking(move || self.service.publish(publication).map_err(refused)).await
+                }
             }
         })
     }
@@ -151,12 +154,6 @@ impl GoalHostPort for GoalHost {
     fn has_pending_work(&self) -> bool {
         self.service.has_pending_work()
     }
-}
-
-fn thread(params: &Value) -> Result<&str, GoalRequestError> {
-    params["threadId"]
-        .as_str()
-        .ok_or_else(|| refused("threadId is required"))
 }
 
 fn refused(reason: impl std::fmt::Display) -> GoalRequestError {

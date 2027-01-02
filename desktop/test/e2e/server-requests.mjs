@@ -17,6 +17,8 @@ const check = (name, ok, detail = "") => {
   if (!ok) failures.push(name);
 };
 
+let lastRequest;
+const answeredWrites = [];
 function recordingWith(folder, method, params, additionalRequests = []) {
   let requestId;
   const lines = readFileSync(fake.APPROVAL_TURN_RECORDING, "utf8").split(/\r?\n/).filter(Boolean).flatMap((line) => {
@@ -25,6 +27,7 @@ function recordingWith(folder, method, params, additionalRequests = []) {
     if (entry.direction === "gateway" && message.method === "item/commandExecution/requestApproval") {
       const { threadId, turnId, itemId } = message.params;
       requestId = String(message.id);
+      lastRequest = { threadId, turnId };
       const requests = [{ method, id: message.id, params }, ...additionalRequests];
       return requests.map((request) => JSON.stringify({
         ...entry, text: JSON.stringify({ ...request, params: { threadId, turnId, itemId, ...request.params } }),
@@ -81,11 +84,39 @@ const cases = [
         const { left, top, height } = button.getBoundingClientRect();
         return button.contains(document.elementFromPoint(left + 8, top + height / 2));
       });
+      await card.page().waitForFunction(() => document.querySelector(".approvals").getAnimations({ subtree: true }).length === 0);
       check("the answer buttons of a long command are in view without scrolling", await box.evaluate(({ scrollTop, scrollHeight, clientHeight }) => scrollTop === 0 && scrollHeight > clientHeight * 2) && await reachable());
       await more.waitFor({ state: "visible" });
       await box.evaluate((element) => { element.scrollTop = element.scrollHeight; });
       await more.waitFor({ state: "hidden" });
       check("the end of the command is above the buttons after scrolling", await reachable() && await card.locator("p").evaluate((reason, button) => reason.getBoundingClientRect().bottom <= button.getBoundingClientRect().top, await allow.elementHandle()));
+      // 긴 초안이 있어도 대화, 명령의 첫 줄, 답하는 단추, 보내기 단추가 함께 보인다. 확대하면 명령부터 줄지만 사라지지 않는다.
+      const page = card.page(), input = page.getByTestId("composer-input"), draft = Array.from({ length: 20 }, (_, index) => `${index + 1}째 줄`).join("\n");
+      await box.evaluate((element) => { element.scrollTop = 0; });
+      await input.fill(draft);
+      const room = () => page.evaluate(() => {
+        const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+        const seen = (selector) => { const { left, top, height } = rect(selector); return !!document.elementFromPoint(left + 12, top + Math.min(height, 40) / 2)?.closest(selector); };
+        return { zoom: document.querySelector(".main-view").currentCSSZoom, conversation: rect(".conversation-wrap").height, command: rect(".approval-body").height,
+          seen: [".approval-command", '[data-testid="approval-accept"]', '[data-testid="composer-send"]'].filter((selector) => !seen(selector)) };
+      });
+      const fits = async (steps, zoom) => {
+        await page.evaluate((ways) => { for (const way of ways) window.akra.zoom.step("thread", way); }, steps);
+        let now;
+        for (let wait = 0; wait < 100; wait += 1) {
+          now = await room();
+          if (now.zoom === zoom && now.conversation >= 119 && now.command >= 40 * zoom && now.seen.length === 0) return true;
+          await page.waitForTimeout(50);
+        }
+        console.log(zoom, JSON.stringify(now));
+        return false;
+      };
+      check("a long draft leaves room for the conversation, the command, and the answer", await fits(["reset"], 1));
+      check("the same at 125%", await fits(["in", "in"], 1.25));
+      check("the same at 150%", await fits(["in"], 1.5));
+      await page.evaluate(() => window.akra.zoom.step("thread", "reset"));
+      check("the draft is unchanged", await input.inputValue() === draft);
+      await input.fill("");
       await allow.click();
     },
     expected: { decision: "accept" },
@@ -118,6 +149,45 @@ const cases = [
       await page.getByTestId("approval-decline").click();
     },
     expectedById: (first) => ({ [first]: { decision: "decline" }, "second-command": { decision: "accept" } }),
+  },
+  {
+    name: "two short commands",
+    method: "item/commandExecution/requestApproval",
+    params: { startedAtMs: 0, cwd: "/work/example-app", reason: "first", command: "node first.mjs" },
+    answer: async (card, page, gateway) => {
+      const allow = page.getByTestId("approval-accept"), center = async (button) => { const { x, y, width, height } = await button.boundingBox(); return [x + width / 2, y + height / 2]; };
+      await allow.click({ trial: true });
+      const place = await center(allow);
+      await page.mouse.move(...place);
+      const { threadId, turnId } = lastRequest;
+      gateway.sendServerRequest("local", { id: "late-command", method: "item/commandExecution/requestApproval",
+        params: { threadId, turnId, itemId: "late", startedAtMs: 0, cwd: "/work/example-app", reason: "late", command: "node late.mjs" } });
+      await card.nth(1).waitFor();
+      check("a new card takes the place of the button", JSON.stringify(await center(allow.nth(1))) === JSON.stringify(place));
+      await page.mouse.click(...place);
+      await allow.nth(1).click({ trial: true });
+      check("a click at the moment when a card comes answers nothing", await card.count() === 2 && gateway.answeredRequests.length === 0);
+      await page.mouse.dblclick(...place);
+      await allow.click({ trial: true });
+      check("a double click answers only the card that was there", await card.count() === 1 && await card.getByText("node first.mjs").count() === 1);
+      // ChatGPT 도구의 카드는 화면 위에 떠 있다. 쉬는 동안의 클릭이 뒤로 빠지지 않아야 한다.
+      const write = page.getByTestId("mcp-write-approve"), box = page.getByTestId("mcp-write-approvals");
+      for (const id of ["one", "two"]) gateway.sendAppServerNotification("akra/mcp/writeApproval/requested", { id, server: "docs", tool: "write", arguments: { id } });
+      await page.waitForFunction(() => {
+        const last = [...document.querySelectorAll('[data-testid="mcp-write-approve"]')][1]?.getBoundingClientRect();
+        if (last) globalThis.behind = !document.elementFromPoint(last.x + 5, last.y + 5)?.closest('[data-testid="mcp-write-approvals"]');
+        return last;
+      });
+      check("a click on a new tool card does not reach the screen behind it", !await page.evaluate(() => globalThis.behind));
+      await write.nth(1).click({ trial: true });
+      await page.mouse.dblclick(...await center(write.nth(1)));
+      await write.click({ trial: true });
+      check("a double click answers only one tool card", await box.getByTestId("mcp-write-approval").count() === 1 && answeredWrites.length === 1);
+      await write.click();
+      await box.waitFor({ state: "detached" });
+      await page.getByTestId("approval-decline").click();
+    },
+    expectedById: (first) => ({ [first]: { decision: "decline" }, "late-command": { decision: "accept" } }),
   },
   {
     name: "permissions",
@@ -156,6 +226,29 @@ const cases = [
       await card.getByTestId("user-input-submit").click();
     },
     expected: { answers: { q1: { answers: ["main"] } } },
+  },
+  {
+    name: "secret user input with the other send key",
+    method: "item/tool/requestUserInput",
+    params: { isBlocking: true, autoResolutionMs: null, questions: [question, { ...question, id: "q2", question: "Enter a token", isSecret: true }] },
+    answer: async (card, page) => {
+      await page.evaluate(() => new Promise((done) => {
+        const stop = window.akra.settings.onChanged(() => { stop(); setTimeout(done); });
+        void window.akra.settings.set({ sendKey: "mod-enter" });
+      }));
+      const [note, token] = [card.getByTestId("user-input-text").first(), card.getByTestId("user-input-text").last()];
+      await token.fill("secret");
+      await note.fill("a");
+      await note.press("End");
+      await note.press("Enter");
+      await note.pressSequentially("b");
+      check("Enter is a new line in an answer", await note.inputValue() === "a\nb");
+      await token.press("Enter");
+      await page.waitForTimeout(300);
+      check("Enter does not send a secret answer", await card.getByTestId("user-input-submit").isEnabled() && await token.inputValue() === "secret");
+      await token.press("ControlOrMeta+Enter");
+    },
+    expected: { answers: { q1: { answers: ["a\nb"] }, q2: { answers: ["secret"] } } },
   },
   {
     name: "MCP elicitation",
@@ -343,7 +436,9 @@ try {
     const userData = mkdtempSync(join(folder, "user-data-"));
     const endpoint = fake.uniqueTestEndpoint();
     const recording = recordingWith(folder, testCase.method, testCase.params, testCase.additionalRequests);
-    const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, recording.path]);
+    const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, recording.path], { appServer(method, params) {
+      if (method === "akra/mcp/writeApproval/answer") { answeredWrites.push(params.id); return { result: {} }; }
+    } });
     const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
     delete env.ELECTRON_RUN_AS_NODE;
     const app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });

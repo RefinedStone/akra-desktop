@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Goal } from "./goalControl";
-import { goalMoves, planComplete } from "./goalMoves";
+import { goalMoves, planComplete, pullCriteria } from "./goalMoves";
 
 const task = { id: "T1", title: "조사", scope: "src", deliverables: ["목록"], dependsOn: [], acceptanceCriteria: ["모두 적는다"] };
 const goal: Goal = {
@@ -63,4 +63,27 @@ it("needs every field of the remaining steps before approval", () => {
   expect(planComplete({ index: 0, tasks: [{ ...task, scope: " " }] })).toBe(false);
   expect(planComplete({ index: 1, tasks: [{ ...task, scope: "" }, task] })).toBe(true);
   expect(planComplete({ index: 1, tasks: [task] })).toBe(false);
+});
+
+it("keeps machine criteria out of both pull selectors without renumbering the rest", () => {
+  const machine = ["file:a", "contains:a:b", "changes-only:src/", "host-check:t:c", "ci-check:6:Tests"];
+  const withCriteria = (acceptanceCriteria: string[]) => ({ ...goal, tasks: [{ ...task, acceptanceCriteria }] });
+  expect(at({ ...withCriteria(machine), phase: "blocked" }).menu).not.toContain("linkPr");
+  const choices = pullCriteria(withCriteria([...machine, "merge", "pr-review:6"]));
+  expect(choices?.merge.map(row => row.i)).toEqual([5]);
+  expect(choices?.review.map(row => row.i)).toEqual([6]);
+  expect(choices?.number).toBe("6");
+  expect(pullCriteria(withCriteria(["pr-merge:6", "pr-review:7"]))).toBeNull();
+  expect(pullCriteria(withCriteria(["pr-merge:6", "pr-merge:6"]))).toBeNull();
+  expect(pullCriteria(withCriteria(["pr-review:6"]))).toBeNull();
+});
+
+it("keeps a dependent goal on hold through resume, confirmation and PR linking", () => {
+  for (const projectGate of ["wait", "broken"] as const) {
+    const held = at({ phase: "blocked", projectGate });
+    expect(held.main).toBeNull();
+    expect(held.menu).not.toContain("linkPr");
+    expect(held.menu).toContain("cancel");
+    expect(at({ phase: "verify", projectGate })).toMatchObject({ main: null, side: [] });
+  }
 });

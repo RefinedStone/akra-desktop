@@ -76,11 +76,14 @@ fn goal_gateway_owner_probe() {
 
 // admin 의 planning 변경이 Gateway 가 쥔 저장소 커널로 가는가이다 (plan 18 K4-9d).
 mod admin_planning;
+mod akra_work_conversation;
+mod akra_work_routes;
 mod auxiliary;
 mod chat_routes;
 mod conversation_workspace;
 mod daemon_idle;
 mod describe_only_client;
+mod handed_work;
 // 이슈 게시, 복원, 외부 변경 흐름의 검증이다 (#2429). Vault 파일 저장소는 unix 에서만 동작한다.
 mod human_confirmation;
 mod issue_decision;
@@ -89,6 +92,7 @@ mod issue_flow;
 mod issue_intervention;
 #[cfg(any(unix, windows))]
 mod issue_shared_copy_flow;
+mod project_context;
 mod provider_credentials;
 mod repository_extensions;
 mod shared_repository_recovery;
@@ -337,6 +341,11 @@ fn arguments_accept_help_and_desktop_browser_bridge() {
         GatewayCommand::PrintEndpoint
     );
     assert!(parse_args(&["--print-endpoint".to_string(), "extra".to_string()]).is_err());
+    assert_eq!(
+        parse_args(&["--stop".to_string()]).unwrap(),
+        GatewayCommand::Stop
+    );
+    assert!(parse_args(&["--stop".to_string(), "extra".to_string()]).is_err());
     assert!(parse_args(&["desktop-browser-bridge".to_string(), "extra".to_string()]).is_err());
     let error = parse_args(&["--port".to_string()]).unwrap_err().to_string();
     assert!(error.contains("unsupported argument: --port"), "{error}");
@@ -1695,6 +1704,15 @@ async fn connect_to_hosts(
     services: super::session::GatewayServices,
     hosts: GatewayHosts,
 ) -> WebSocketStream<DuplexStream> {
+    connect_with_recorder(path, services, hosts, None).await
+}
+
+async fn connect_with_recorder(
+    path: &str,
+    services: super::session::GatewayServices,
+    hosts: GatewayHosts,
+    recorder: Option<Arc<super::recorder::GatewayRecorder>>,
+) -> WebSocketStream<DuplexStream> {
     let (client_side, gateway_side) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
     tokio::spawn(async move {
         let _ = run_session(
@@ -1702,7 +1720,7 @@ async fn connect_to_hosts(
             hosts,
             Arc::new(crate::composition::repository_kernel::RepositoryKernelRegistry::default()),
             services,
-            None,
+            recorder,
         )
         .await;
     });

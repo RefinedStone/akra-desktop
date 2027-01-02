@@ -3,6 +3,7 @@ import { constants, type BigIntStats } from "node:fs";
 import { open, lstat, mkdir, rename, link, rm, rmdir, readdir } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { t } from "../shared/i18n";
 import {
   type ConnectionConfiguration, type DisconnectRequest, type LegacyMigrationTarget, type Provider,
   isOperationId, isProfileId, isProvider, isRevision, isSnapshotId, publicRecord,
@@ -35,7 +36,7 @@ export interface LegacyMigrationJournal extends LegacyMigrationTarget {
   readonly snapshotId: string;
   readonly files: readonly LegacyFileExpectation[];
 }
-function unavailable(): never { throw new Error("기존 연결을 안전하게 읽거나 정리할 수 없습니다."); }
+function unavailable(): never { throw new Error(t("main.legacyFailed")); }
 function hash(bytes: Uint8Array): string { return createHash("sha256").update(bytes).digest("hex"); }
 function identity(stat: BigIntStats): Identity { return { dev: String(stat.dev), ino: String(stat.ino) }; }
 function sameIdentity(left: Identity, right: Identity): boolean { return left.dev === right.dev && left.ino === right.ino; }

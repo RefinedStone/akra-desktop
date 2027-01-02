@@ -64,6 +64,7 @@ fn storage_analysis_known_runtime_root_is_protected_without_git_discovery() {
             vec![StorageEvidence {
                 code: "active_session".into(),
                 detail: "fixture existing session".into(),
+                text: None,
                 observed_at: chrono::Utc::now().to_rfc3339(),
             }]
         }),
@@ -144,6 +145,7 @@ fn storage_analysis_windows_plain_volume_root_preserves_runtime_protection() {
             vec![StorageEvidence {
                 code: "active_session".into(),
                 detail: "existing fixture session".into(),
+                text: None,
                 observed_at: chrono::Utc::now().to_rfc3339(),
             }]
         }),
@@ -329,5 +331,89 @@ fn storage_analysis_submodule_requires_registered_parent_gitlink() {
             .protection
             .iter()
             .any(|reason| reason.code == "submodule")
+    );
+}
+
+/// Worktrees and rebuildable folders can contain each other. The two totals together count each folder once.
+#[test]
+fn storage_analysis_cleanup_totals_do_not_overlap_in_any_nesting() {
+    let f = Fixture::new();
+    let repository = f.source.join("shop");
+    fs::create_dir_all(&repository).unwrap();
+    fixture_git(&repository, &["init", "-q"]);
+    fs::write(repository.join("Cargo.toml"), "[package]\nname='shop'\n").unwrap();
+    fs::write(repository.join(".gitignore"), "target\n").unwrap();
+    fixture_commit(&repository);
+    let place = |relative: &str| {
+        relative
+            .split('/')
+            .fold(f.source.clone(), |path, part| path.join(part))
+    };
+    let fill = |relative: &str, bytes: usize| {
+        fs::create_dir_all(place(relative)).unwrap();
+        fs::write(place(relative).join("data.bin"), vec![1; bytes]).unwrap();
+    };
+    let worktree = |branch: &str, relative: &str| {
+        let path = place(relative);
+        fixture_git(
+            &repository,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                path.to_str().unwrap(),
+            ],
+        );
+    };
+    // A build result contains a worktree, and that worktree contains a build result.
+    fill("shop/target", 300_000);
+    worktree("inside", "shop/target/inside");
+    fill("shop/target/inside/target", 200_000);
+    // One folder is a build result and a worktree.
+    fs::create_dir_all(place("both")).unwrap();
+    fs::write(place("both/Cargo.toml"), "[package]\nname='both'\n").unwrap();
+    worktree("both", "both/target");
+    fill("both/target/files", 150_000);
+    // A worktree contains a worktree with a build result.
+    worktree("outer", "outer");
+    fill("outer/files", 100_000);
+    worktree("inner", "outer/inner");
+    fill("outer/inner/target", 250_000);
+
+    let adapter = f.adapter();
+    super::tests::run(&adapter, "nesting");
+    let cleanup = adapter.cleanup_candidates("nesting", 100).unwrap();
+    let root = fs::canonicalize(&f.source).unwrap();
+    let sizes = |group: &StorageCleanupGroup| {
+        group
+            .items
+            .iter()
+            .map(|item| {
+                let place = Path::new(&item.path).strip_prefix(&root).unwrap();
+                let place = place.to_string_lossy().replace('\\', "/");
+                (place, item.node.known_bytes())
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let rebuildable = sizes(&cleanup.rebuildable);
+    let worktrees = sizes(&cleanup.worktrees);
+    assert_eq!(
+        rebuildable.keys().collect::<Vec<_>>(),
+        ["both/target", "outer/inner/target", "shop/target"]
+    );
+    assert_eq!(
+        worktrees.keys().collect::<Vec<_>>(),
+        ["both/target", "outer", "outer/inner", "shop/target/inside"]
+    );
+    let total = |group: &StorageCleanupGroup| group.total_bytes.parse::<u64>().unwrap();
+    assert_eq!(
+        total(&cleanup.rebuildable),
+        rebuildable.values().sum::<u64>()
+    );
+    assert_eq!(
+        total(&cleanup.worktrees),
+        worktrees["outer"] - rebuildable["outer/inner/target"]
     );
 }

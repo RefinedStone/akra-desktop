@@ -16,7 +16,7 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::json;
 
 use self::host::ApprovalInbox;
-pub use self::host::{ClaudeGatewayUpstream, PERMISSION_COMMAND, ask_permission};
+pub use self::host::{ClaudeGatewayUpstream, ClaudeTalks, PERMISSION_COMMAND, ask_permission};
 pub(crate) use self::planning::ClaudePlanningThreadLauncher;
 use self::process::{ClaudeProcess, ProcessOutput};
 use self::stream::{ClaudeEvent, ClaudeResult, ClaudeToolUse};

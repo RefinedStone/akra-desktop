@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::domain::issue_automation::IssueAutomationAutonomy;
 pub use crate::domain::issue_automation::autonomy::IssueAutonomyLevel;
 use crate::domain::issue_automation::autonomy::{
-    IssueAutonomyChoice, IssueAutonomyProjection, validate_command_id,
+    IssueAutonomyChoice, IssueAutonomyProjection, IssueAutonomyReason, validate_command_id,
 };
 
 use super::KernelProtocolError;
@@ -42,7 +42,10 @@ pub struct IssueAutonomyChoiceState {
     pub level: IssueAutonomyLevel,
     pub enabled: bool,
     pub requires_confirmation: bool,
+    /// `reason_code` 를 모르는 화면을 위한 영어이다.
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<IssueAutonomyReason>,
 }
 
 impl IssueAutonomyState {
@@ -71,7 +74,8 @@ impl From<&IssueAutonomyChoice> for IssueAutonomyChoiceState {
             level: choice.level,
             enabled: choice.enabled,
             requires_confirmation: choice.requires_confirmation,
-            reason: choice.reason.clone(),
+            reason: choice.reason.map(|reason| reason.english().to_owned()),
+            reason_code: choice.reason,
         }
     }
 }

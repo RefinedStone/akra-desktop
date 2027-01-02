@@ -26,7 +26,12 @@ pub(super) struct ScanControl<'a> {
     pub progress: &'a (dyn Fn(ScanProgress) + Sync),
     pub runtime_probe: Option<&'a super::StorageRuntimeProbe>,
     pub scheduling: &'a std::sync::Mutex<super::live::ScanSchedulingState>,
+    /// The bytes that the index may still use. No value: the disk does not tell.
+    pub space: &'a dyn Fn() -> Option<u64>,
 }
+/// The live readers see a commit. More commits write the same pages again.
+const COMMIT_EVENTS: u32 = 4096;
+const COMMIT_AFTER: Duration = Duration::from_millis(500);
 pub(super) fn scan(
     db: &mut StorageIndex,
     root: &Path,
@@ -40,6 +45,7 @@ pub(super) fn scan(
         progress,
         runtime_probe,
         scheduling,
+        space,
     } = control;
     let root = fs::canonicalize(root)?;
     let index_root = fs::canonicalize(index_root)?;
@@ -52,7 +58,7 @@ pub(super) fn scan(
     if root_meta.issue.is_some() || !root_meta.directory {
         return Err(anyhow!("storage_unverified_root"));
     }
-    native::verify_root_volume(&root_meta, &request.volume_id, root_volume_binding)?;
+    native::verify_root_volume(&root, &root_meta, &request.volume_id, root_volume_binding)?;
     db.conn.execute(
         "UPDATE nodes SET object_key=?1 WHERE id=1",
         [root_meta.identity.clone()],
@@ -62,6 +68,10 @@ pub(super) fn scan(
     let abort = AtomicBool::new(false);
     let mut last = Instant::now();
     let mut first_file_reported = false;
+    let mut since_commit = 0_u32;
+    let mut committed = Instant::now();
+    let limit = || space().map_or(Ok(()), |bytes| db.limit_growth(bytes));
+    limit()?;
     progress(ScanProgress {
         volume_id: request.volume_id.clone(),
         snapshot_id: snapshot.id.clone(),
@@ -76,10 +86,11 @@ pub(super) fn scan(
             super::live::record_cancel(scheduling);
             break;
         }
-        db.conn.execute_batch("BEGIN IMMEDIATE")?;
+        if db.conn.is_autocommit() {
+            db.conn.execute_batch("BEGIN IMMEDIATE")?;
+        }
         let batch = super::live::select_batch(db, scheduling, request.options.concurrency)?;
         if batch.is_empty() {
-            db.conn.execute_batch("COMMIT")?;
             break;
         }
         let outcome = std::thread::scope(|scope| -> Result<()> {
@@ -114,7 +125,6 @@ pub(super) fn scan(
             }
             drop(tx);
             let mut failure = None;
-            let mut since_commit = 0_u32;
             for event in rx {
                 if failure.is_some() {
                     continue;
@@ -137,22 +147,25 @@ pub(super) fn scan(
                     failure = Some(error);
                 }
                 since_commit += 1;
-                if failure.is_none() && since_commit >= 128 {
+                let first_file = !first_file_reported && snapshot.files_scanned > 0;
+                if failure.is_none()
+                    && (first_file
+                        || since_commit >= COMMIT_EVENTS
+                        || committed.elapsed() >= COMMIT_AFTER)
+                {
                     let commit = db.save_snapshot(&snapshot).and_then(|_| {
-                        db.conn
-                            .execute_batch("COMMIT; BEGIN IMMEDIATE")
-                            .map_err(Into::into)
+                        db.conn.execute_batch("COMMIT; BEGIN IMMEDIATE")?;
+                        limit()
                     });
                     if let Err(error) = commit {
                         abort.store(true, Ordering::Release);
                         failure = Some(error);
                     }
                     since_commit = 0;
+                    committed = Instant::now();
                 }
-                if (!first_file_reported && snapshot.files_scanned > 0)
-                    || last.elapsed() >= Duration::from_millis(200)
-                {
-                    first_file_reported |= snapshot.files_scanned > 0;
+                if first_file || last.elapsed() >= Duration::from_millis(200) {
+                    first_file_reported |= first_file;
                     progress(ScanProgress {
                         volume_id: request.volume_id.clone(),
                         snapshot_id: snapshot.id.clone(),
@@ -175,12 +188,13 @@ pub(super) fn scan(
             }
         });
         if let Err(error) = outcome {
-            let _ = db.conn.execute_batch("ROLLBACK");
+            let _ = end_transaction(db, "ROLLBACK");
             return Err(error);
         }
-        db.save_snapshot(&snapshot)?;
-        db.conn.execute_batch("COMMIT")?;
     }
+    db.save_snapshot(&snapshot)?;
+    end_transaction(db, "COMMIT")?;
+    limit()?;
     if cancelled.load(Ordering::Acquire) {
         // The host drops a cancelled result, so its sums stay unknown.
         db.conn
@@ -206,6 +220,7 @@ pub(super) fn scan(
             "Some paths or allocations could not be verified; inspect node reasons",
         ));
     }
+    db.make_durable()?;
     db.save_snapshot(&snapshot)?;
     progress(ScanProgress {
         volume_id: request.volume_id.clone(),
@@ -215,6 +230,12 @@ pub(super) fn scan(
         known_allocated_bytes: db.known_total.get().to_string(),
         state: snapshot.state,
     });
+    Ok(())
+}
+fn end_transaction(db: &StorageIndex, how: &str) -> Result<()> {
+    if !db.conn.is_autocommit() {
+        db.conn.execute_batch(how)?;
+    }
     Ok(())
 }
 fn stopped(cancelled: &AtomicBool, abort: &AtomicBool) -> bool {
@@ -276,11 +297,12 @@ fn enumerate(id: i64, path: PathBuf, context: EnumerationContext<'_>, tx: SyncSe
         };
         let child = entry.path();
         // Exclude the whole private index directory including journals, temporary files and other jobs.
-        if child == excluded || child.starts_with(excluded) {
+        if child == excluded || child.starts_with(excluded) || native::repeats_volume(&child) {
             continue;
         }
         let meta = match native::metadata(&child, root, Some(volume)) {
             Ok(meta) => meta,
+            Err(_) if native::is_mount_point(&child) => continue,
             Err(error) => {
                 let _ = tx.send(Event::Issue(id, native::classify_error(&error)));
                 continue;
@@ -294,6 +316,7 @@ fn enumerate(id: i64, path: PathBuf, context: EnumerationContext<'_>, tx: SyncSe
             logical: if meta.directory { 0 } else { meta.logical },
             allocated: meta.allocated,
             identity: meta.identity,
+            one_path: meta.one_path,
             issue: meta.issue,
         };
         if tx.send(Event::Entry(observation)).is_err() {

@@ -42,7 +42,7 @@ describe("theme", () => {
       addEventListener: (_: string, run: typeof onStorage) => { onStorage = run; }, removeEventListener: () => {},
     });
     system.matches = false;
-    stop = ui.followTheme();
+    stop = ui.followOtherWindows();
   });
   afterEach(() => { stop(); Object.assign(window, { localStorage: { getItem: () => null }, matchMedia: () => ({ matches: false }) }); });
 
@@ -260,6 +260,25 @@ describe("drafts that survive a restart (#2839)", () => {
     }
   });
 
+  it("removes every draft of a deleted conversation, also what another window wrote", () => {
+    const storage = memory();
+    const original = window.localStorage;
+    Object.assign(window, { localStorage: storage });
+    try {
+      ui.setDraft("deleted-1", "mine");
+      ui.setDraft("kept-1", "stays");
+      const theirs = (id: string, key: string) => storage.setItem(`akra.draft-record:${id}`, JSON.stringify({ schemaVersion: 1, key, text: "theirs", attachments: [], revision: Date.now() + 1_000 }));
+      theirs("a", "deleted-1");
+      theirs("b", JSON.stringify(["file-draft-v1", "host", "/work", "deleted-1"]));
+      ui.forgetDrafts("deleted-1");
+      expect(ui.storedDrafts()).toEqual({ "kept-1": "stays" });
+      expect([...storage.values.values()].filter((value) => /mine|theirs/.test(value))).toEqual([]);
+      expect(ui.useUiStore.getState().drafts["deleted-1"]).toBe("");
+    } finally {
+      Object.assign(window, { localStorage: original });
+    }
+  });
+
   it("keeps the newest 50 drafts and skips a huge one", () => {
     const storage = memory();
     const original = window.localStorage;
@@ -369,6 +388,27 @@ describe("drafts that survive a restart (#2839)", () => {
     } finally { Object.assign(window, { localStorage: original }); }
   });
 
+  it("removes only what was sent and never writes this window's text over the other window's", async () => {
+    const storage = memory();
+    const original = window.localStorage;
+    Object.assign(window, { localStorage: storage });
+    try {
+      const comment = (attachmentId: string, included: boolean) => ({ schemaVersion: 1, attachmentId, included, draftRevision: 1, createdAt: "", repositoryId: "", worktreeId: "", snapshotId: "",
+        manifestId: "", fingerprint: "", origin: { hostId: "h", threadId: "t", worktree: "/w" }, side: "new", sourceKind: "index_worktree", filePath: "a.ts", startLine: 1, endLine: 1,
+        before: "", selected: "x", after: "", diffExcerpt: "", feedback: "", partial: false, truncated: false, useOriginal: false, turnId: null, oldPath: null, headOid: null, staleReason: null }) as const;
+      const [sent, added, excluded] = [comment("1", true), comment("2", true), comment("3", false)];
+      ui.setFileList("sent", [sent, added, excluded]);
+      ui.setDraft("sent", "typed after sending");
+      ui.clearSentDraft("sent", "typed after sending", [sent]);
+      expect(ui.useUiStore.getState().fileLists.sent).toEqual([added, excluded]);
+      expect((await import("./draftStorage")).storedDraftRecords()).toMatchObject([{ key: "sent", text: "typed after sending", attachments: [added, excluded] }]);
+      const mine = JSON.parse([...storage.values].at(-1)![1]);
+      storage.setItem("akra.draft-record:other-window", JSON.stringify({ ...mine, text: "typed in the other window", attachments: [], revision: mine.revision + 1 }));
+      ui.clearSentDraft("sent", "typed after sending", [added]);
+      expect(ui.storedDrafts()).toEqual({ sent: "typed in the other window" });
+    } finally { Object.assign(window, { localStorage: original }); }
+  });
+
   it("keeps a form in the same store and reads an unreadable record as no form", () => {
     const storage = memory();
     const original = window.localStorage;
@@ -432,6 +472,21 @@ describe("remote host writes (plan 37 A2)", () => {
     expect(ui.useUiStore.getState().remoteWriteHosts).toEqual([]);
     expect(ui.shownRemoteHosts(false, [], "cloud,chatgpt-poc")).toEqual([]);
     expect(ui.shownRemoteHosts(true, [], "cloud,chatgpt-poc")).toEqual(["cloud", "chatgpt-poc"]);
+  });
+
+  it("shows the Claude Code of this computer only after its own switch", () => {
+    expect(ui.shownRemoteHosts(true, [], "cloud,claude")).toEqual(["cloud"]);
+    expect(ui.shownRemoteHosts(true, ["claude"], "cloud,claude")).toEqual(["cloud", "claude"]);
+    expect(ui.shownRemoteHosts(false, ["claude"], "cloud,claude")).toEqual(["claude"]);
+    // 사이드바가 닫힌 동안 설정에서 켜고 꺼도 다시 권하지 않는다.
+    expect(ui.useUiStore.getState().claudeOfferDone).toBe(false);
+    const original = window.localStorage, stored = new Map<string, string>();
+    Object.assign(window, { localStorage: { setItem: (key: string, value: string) => stored.set(key, value) } });
+    ui.setRemoteHostWrites("claude", true);
+    ui.setRemoteHostWrites("claude", false);
+    Object.assign(window, { localStorage: original });
+    expect(ui.useUiStore.getState().claudeOfferDone).toBe(true);
+    expect(stored.get("akra.claudeOffer")).toBe("1");
   });
 
   it("shows only the allowed host while Dots is off and never allows the Dots cloud host", () => {

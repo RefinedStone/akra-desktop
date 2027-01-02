@@ -75,19 +75,14 @@ fn jira_pr_lookup_requires_native_human_confirmation_and_replays_the_exact_start
         preview
             .display
             .message
-            .contains("PR 유무를 확인할 수 없습니다")
+            .contains("cannot check in Jira if there is a linked PR")
     );
+    assert!(preview.display.detail.contains("no duplicate work"));
     assert!(
         preview
             .display
             .detail
-            .contains("중복 작업이 없는지 직접 확인")
-    );
-    assert!(
-        preview
-            .display
-            .detail
-            .contains("자동 시작이나 자동 통합을 허용하지")
+            .contains("does not permit an automatic start or an automatic merge")
     );
     assert!(
         h.decisions

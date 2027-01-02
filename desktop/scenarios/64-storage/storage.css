@@ -1,0 +1,49 @@
+/* plan 64 시안의 모양이다. 고른 뒤에 제품의 CSS 로 옮긴다. */
+.st { position: relative; display: flex; flex-direction: column; height: 100%; min-width: 0; overflow: hidden; font-size: var(--text-m); }
+.st :is(p, h3, ul) { margin: 0; }
+.st ul { padding: 0; list-style: none; }
+.st button { flex: none; padding: var(--space-1) var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--bg-elevated); color: var(--text); cursor: pointer; }
+.st button:hover { background: var(--bg-hover); }
+.st button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.st button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
+.st-line { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.st-wrap { flex-wrap: wrap; }
+.st-grow { flex: 1; min-width: 0; }
+.st-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-disk { display: grid; gap: var(--space-1-half); padding: var(--space-3); border-bottom: 1px solid var(--line); }
+.st-meter { height: 6px; border-radius: 3px; background: var(--bg-active); overflow: hidden; }
+.st-meter > span { display: block; height: 100%; background: var(--warn); }
+.st-empty { display: grid; justify-items: start; gap: var(--space-2); padding: var(--space-4) var(--space-3); }
+.st-empty p { color: var(--text-2); }
+.st-tabs { padding: var(--space-2) var(--space-3) 0; }
+.st .segmented button { padding: var(--space-half) var(--space-2); border: 0; background: none; box-shadow: none; }
+.st .segmented button[aria-pressed="true"] { background: var(--bg-segment); }
+.st-scroll { flex: 1; min-height: 0; padding-bottom: var(--space-3); overflow-y: auto; }
+.st-scroll h3 { padding: var(--space-3) var(--space-3) var(--space-1); font-size: var(--text-s); color: var(--text-2); }
+.st-scroll h3 > span { color: var(--text-3); font-weight: 400; }
+.st button.st-item { display: grid; gap: var(--space-half); width: 100%; padding: var(--space-1) var(--space-3); border: 0; border-radius: 0; background: none; text-align: left; }
+.st button.st-item:hover { background: var(--bg-hover); }
+.st-about { display: flex; justify-content: space-between; gap: var(--space-2); color: var(--text-3); font-size: var(--text-s); }
+.st-about .st-warn { flex: none; max-width: 60%; }
+.st-size { flex: none; font-variant-numeric: tabular-nums; }
+.st-warn { color: var(--warn); }
+.st-chip { margin-left: var(--space-1); color: var(--text-3); font-size: var(--text-s); }
+.st-chip.st-warn { color: var(--warn); }
+.st-note { padding: var(--space-3); font-size: var(--text-s); }
+.st-cover { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+.st-head { padding: var(--space-1-half) var(--space-3); border-bottom: 1px solid var(--line); }
+.st-facts { display: grid; gap: var(--space-2); padding: var(--space-3); font-size: var(--text-s); }
+.st-facts > .st-line:first-child { font-size: var(--text-m); }
+.st-facts > * { min-width: 0; }
+.st-path { overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-s); user-select: text; }
+.st-box { display: grid; gap: var(--space-1); padding: var(--space-2); border-radius: var(--radius-s); background: var(--bg-sunken); }
+.st-command { display: grid; gap: var(--space-1); }
+.st-command > .st-line { padding: var(--space-1-half) var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-s); }
+.st-said { color: var(--ok); }
+.st-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-half); padding: var(--space-2) var(--space-3); font-size: var(--text-s); }
+.st-crumbs > span { display: inline-flex; align-items: center; gap: var(--space-half); }
+.st .st-crumbs button { padding: 0 var(--space-half); border: 0; background: none; color: var(--text-2); }
+.st .st-crumbs button:hover { color: var(--text); text-decoration: underline; }
+.st-row, .st button.st-row { position: relative; isolation: isolate; display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: var(--space-1-half) var(--space-3); border: 0; border-radius: 0; background: none; text-align: left; }
+.st button.st-row:hover { background: var(--bg-hover); }
+.st-bar { position: absolute; z-index: -1; inset: 2px auto 2px 0; border-radius: 0 var(--radius-s) var(--radius-s) 0; background: var(--accent-bg); }

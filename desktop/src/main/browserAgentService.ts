@@ -3,6 +3,7 @@ import { askResultText, viewResultText } from "../shared/agentAnswer";
 import type { BrowserAgentState, BrowserAutomationTool, BrowserRegistration, BrowserToolResult, ToolBundle, UiRegistrationClaim } from "../shared/browserAgent";
 import { isBrowserToolName, isToolBundle } from "../shared/browserAgent";
 import { isUiToolName, type AgentUiThreadState, type UiCallAnswer, type UiCallRequest } from "../shared/agentUi";
+import { t } from "../shared/i18n";
 import type { BrowserAgentTransport, BrowserBrokerCall } from "./browserAgentTransport";
 import type { BrowserViewChange } from "./browserPanel";
 
@@ -175,7 +176,7 @@ export class BrowserAgentService {
   }
 
   async prepare(owner: number, bundles: readonly ToolBundle[] = ["browser"]): Promise<BrowserRegistration> {
-    if (this.preparing.has(owner)) throw new Error("브라우저 연결을 준비하고 있습니다.");
+    if (this.preparing.has(owner)) throw new Error(t("main.browserPreparing"));
     this.preparing.add(owner);
     try { return (await this.prepareRegistration(owner, bundles, true)).descriptor; }
     finally { this.preparing.delete(owner); }
@@ -183,19 +184,19 @@ export class BrowserAgentService {
 
   private async prepareRegistration(owner: number, bundles: readonly ToolBundle[], ownerAttached: boolean): Promise<Registration> {
     if (!bundles.length || !bundles.every((bundle, index) => isToolBundle(bundle) && bundles.indexOf(bundle) === index)) {
-      throw new Error("잘못된 도구 묶음입니다.");
+      throw new Error(t("main.toolSetInvalid"));
     }
     const browser = bundles.includes("browser");
     const view = this.host.view(owner);
-    if (this.closed || this.brokerStopped) throw new Error("화면 조작 연결이 종료됐습니다.");
-    if (browser && !view?.visible) throw new Error("브라우저 패널을 먼저 여세요.");
+    if (this.closed || this.brokerStopped) throw new Error(t("main.screenEnded"));
+    if (browser && !view?.visible) throw new Error(t("main.openBrowserFirst"));
     const generation = this.ownerGeneration.get(owner) ?? 0;
     await this.broker.start();
     const prepared = await this.broker.prepare(bundles);
     if (this.closed || this.brokerStopped || generation !== (this.ownerGeneration.get(owner) ?? 0) ||
         (browser && (this.host.view(owner)?.generation !== view?.generation || !this.host.view(owner)?.visible))) {
       await this.broker.revoke(prepared.registrationId);
-      throw new Error("브라우저 보기가 바뀌었습니다. 다시 연결하세요.");
+      throw new Error(t("main.browserViewChanged"));
     }
     const descriptor: BrowserRegistration = { ...prepared, bundles: [...bundles], command: this.host.command, args: this.host.args };
     const registration: Registration = {
@@ -218,17 +219,17 @@ export class BrowserAgentService {
   }
 
   async bind(owner: number, id: string, thread: string): Promise<void> {
-    if (!thread.trim() || thread.length > 256) throw new Error("잘못된 브라우저 대화입니다.");
+    if (!thread.trim() || thread.length > 256) throw new Error(t("main.browserThreadInvalid"));
     await this.inThread(thread, () => this.bindRegistration(this.owned(owner, id), thread));
   }
 
   private async bindRegistration(registration: Registration, thread: string): Promise<void> {
-    if (registration.thread !== null && registration.thread !== thread) throw new Error("잘못된 브라우저 대화입니다.");
+    if (registration.thread !== null && registration.thread !== thread) throw new Error(t("main.browserThreadInvalid"));
     if ([...this.registrations.values()].some((entry) => entry.id !== registration.id && entry.thread === thread)) {
-      throw new Error("다른 창이 이 브라우저 대화를 사용 중입니다.");
+      throw new Error(t("main.browserThreadBusy"));
     }
     await this.broker.bind(registration.id, thread);
-    if (this.registrations.get(registration.id) !== registration) throw new Error("브라우저 연결이 취소됐습니다.");
+    if (this.registrations.get(registration.id) !== registration) throw new Error(t("main.browserCancelled"));
     registration.thread = thread;
     if (registration.bundles.includes("ui")) {
       registration.uiDisabled = this.uiOptOutThreads.has(thread);
@@ -239,13 +240,13 @@ export class BrowserAgentService {
 
   /** 같은 대화의 창들은 session file 하나를 공유하고, 각 resume은 별도의 임시 claim을 가진다. */
   async claimUi(owner: number, thread: string): Promise<UiRegistrationClaim | null> {
-    if (!thread.trim() || thread.length > 256) throw new Error("잘못된 화면 조작 대화입니다.");
+    if (!thread.trim() || thread.length > 256) throw new Error(t("main.screenThreadInvalid"));
     const generation = this.uiClaimGeneration;
     const ownerGeneration = this.ownerGeneration.get(owner) ?? 0;
     const current = () => !this.closed && !this.brokerStopped && generation === this.uiClaimGeneration &&
       ownerGeneration === (this.ownerGeneration.get(owner) ?? 0);
     return this.inThread(thread, async () => {
-      if (!current()) throw new Error("화면 조작 등록이 취소됐습니다.");
+      if (!current()) throw new Error(t("main.screenCancelled"));
       if (this.uiOptOutThreads.has(thread)) return null;
       let registration = [...this.registrations.values()].find(entry => entry.thread === thread);
       // 기존 browser-only 등록의 묶음과 소유자는 바꾸지 않는다.
@@ -259,7 +260,7 @@ export class BrowserAgentService {
           created = true;
           await this.bindRegistration(registration, thread);
         }
-        if (!current()) throw new Error("화면 조작 등록이 취소됐습니다.");
+        if (!current()) throw new Error(t("main.screenCancelled"));
         const claimId = randomUUID();
         registration.claims.add(claimId);
         this.uiClaims.set(claimId, { owner, registration, generation, uiEpoch: registration.uiEpoch, committed: false });
@@ -274,7 +275,7 @@ export class BrowserAgentService {
   async commitUiClaim(owner: number, claimId: string): Promise<boolean> {
     const claim = this.uiClaims.get(claimId);
     if (!claim) return false;
-    if (claim.owner !== owner) throw new Error("이 창의 화면 조작 등록이 아닙니다.");
+    if (claim.owner !== owner) throw new Error(t("main.screenNotHere"));
     if (this.closed || this.brokerStopped || claim.generation !== this.uiClaimGeneration ||
         this.registrations.get(claim.registration.id) !== claim.registration || claim.registration.uiDisabled ||
         claim.uiEpoch !== claim.registration.uiEpoch) {
@@ -288,7 +289,7 @@ export class BrowserAgentService {
   async releaseUiClaim(owner: number, claimId: string): Promise<void> {
     const claim = this.uiClaims.get(claimId);
     if (!claim) return;
-    if (claim.owner !== owner) throw new Error("이 창의 화면 조작 등록이 아닙니다.");
+    if (claim.owner !== owner) throw new Error(t("main.screenNotHere"));
     this.uiClaims.delete(claimId);
     claim.registration.claims.delete(claimId);
     await this.collectUnused(claim.registration);
@@ -311,7 +312,7 @@ export class BrowserAgentService {
 
   setUiEnabled(thread: string, enabled: boolean): AgentUiThreadState {
     const registration = this.uiRegistration(thread);
-    if (!registration && !this.uiOptOutThreads.has(thread)) throw new Error("이 대화에는 AI 화면 조작이 등록되지 않았습니다.");
+    if (!registration && !this.uiOptOutThreads.has(thread)) throw new Error(t("main.screenNotRegistered"));
     if (enabled) this.uiOptOutThreads.delete(thread);
     else this.uiOptOutThreads.add(thread);
     if (registration) {
@@ -396,7 +397,7 @@ export class BrowserAgentService {
 
   resume(owner: number): void {
     const registration = this.current(owner);
-    if (!registration) throw new Error("연결된 브라우저 대화가 없습니다.");
+    if (!registration) throw new Error(t("main.browserThreadNone"));
     this.resumeRegistration(registration);
     registration.pending?.resume?.();
   }
@@ -420,7 +421,7 @@ export class BrowserAgentService {
 
   private owned(owner: number, id: string): Registration {
     const registration = this.registrations.get(id);
-    if (!registration || registration.owner !== owner || !registration.ownerAttached) throw new Error("이 창의 브라우저 연결이 아닙니다.");
+    if (!registration || registration.owner !== owner || !registration.ownerAttached) throw new Error(t("main.browserNotHere"));
     return registration;
   }
 
@@ -439,8 +440,8 @@ export class BrowserAgentService {
 
   private resumeRegistration(registration: Registration): void {
     const view = this.host.view(registration.owner);
-    if (!view?.visible || !registration.thread || this.selected.get(registration.owner) !== registration.thread) throw new Error("해당 대화와 브라우저 패널을 열어 주세요.");
-    if (registration.phase === "unavailable") throw new Error("브라우저 연결이 종료됐습니다. 새 브라우저 대화를 시작하세요.");
+    if (!view?.visible || !registration.thread || this.selected.get(registration.owner) !== registration.thread) throw new Error(t("main.openThreadAndBrowser"));
+    if (registration.phase === "unavailable") throw new Error(t("main.browserEnded"));
     registration.engine?.dispose();
     registration.engine = this.host.automation(registration.owner, (reason) => this.suspend(registration, reason));
     registration.generation = view.generation;

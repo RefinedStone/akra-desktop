@@ -1,6 +1,7 @@
 // 모델이 채운 칸 옆의 "AI 입력" 표시와 되돌리기이다 (plan 36 §5.4). 칸이 사라지거나, 값이 모델이 넣은 값과 달라지거나,
 // 편집기가 다른 대상(`AgentElement.target`)을 열면 표시도 지운다.
 import { useEffect } from "react";
+import { t } from "../../shared/i18n";
 import { checkFillMark, clearFillMark, undoFill, useAgentFills } from "./fill";
 
 export function AgentFillMark({ name }: { name: string }) {
@@ -11,8 +12,8 @@ export function AgentFillMark({ name }: { name: string }) {
   if (!marked) return null;
   return (
     <span className="agent-fill-mark" data-testid="agent-fill-mark" data-name={name}>
-      AI 입력
-      <button type="button" aria-label={`AI 입력 되돌리기: ${name}`} onClick={() => undoFill(name)}>되돌리기</button>
+      {t("agentUi.filled")}
+      <button type="button" aria-label={t("agentUi.undoFill", { name })} onClick={() => undoFill(name)}>{t("common.undo")}</button>
     </span>
   );
 }

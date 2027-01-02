@@ -361,17 +361,22 @@ fn native_delivery_preview_displays_the_exact_immutable_range_and_review() {
         preview
             .display
             .detail
-            .contains(&format!("기준 커밋: {}", "a".repeat(40)))
+            .contains(&format!("Base commit: {}", "a".repeat(40)))
     );
     assert!(
         preview
             .display
             .detail
-            .contains(&format!("전달 커밋: {}", "b".repeat(40)))
+            .contains(&format!("Delivery commit: {}", "b".repeat(40)))
     );
-    assert!(preview.display.detail.contains("변경 파일: 1"));
-    assert!(preview.display.detail.contains("변경 줄: 2"));
-    assert!(preview.display.detail.contains("검토 사유: 보호 경로 변경"));
+    assert!(preview.display.detail.contains("Changed files: 1"));
+    assert!(preview.display.detail.contains("Changed lines: 2"));
+    assert!(
+        preview
+            .display
+            .detail
+            .contains("Review reasons: change of a protected path")
+    );
     let _changed = save_assessment(&service, work, "c", 2);
     let old_preview = service
         .prepare_confirmation(requested.record.request.id().as_str(), "allow")

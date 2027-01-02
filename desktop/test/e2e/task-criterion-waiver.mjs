@@ -86,7 +86,8 @@ try {
   await page.getByTestId("thread-entry").first().click();
   await clickTool(page, "kernel-toggle");
   const evidence = page.locator('[data-testid="task-evidence"][data-task-id="task-1"]');
-  await evidence.locator("summary").first().click();
+  const toggle = page.locator('[data-testid="kernel-panel"] [data-task-id="task-1"]').getByTestId("task-criteria-toggle");
+  await toggle.click();
   await evidence.getByTestId("task-evidence-criterion").locator("summary").first().click();
   let form = evidence.getByTestId("task-criterion-waiver");
   await form.locator("summary").first().click();
@@ -107,7 +108,7 @@ try {
   await page.getByTitle("패널 닫기").click();
   await evidence.waitFor({ state: "detached" });
   await clickTool(page, "kernel-toggle");
-  await evidence.locator("summary").first().click();
+  await toggle.click();
   await evidence.getByTestId("task-evidence-criterion").locator("summary").first().click();
   await form.locator("summary").first().click();
   assert.equal(await form.getByTestId("task-waiver-reason").inputValue(), "첫 면제 사유");

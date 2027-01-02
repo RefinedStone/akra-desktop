@@ -1,4 +1,5 @@
 import type { AkraBridge, GitBranchSummary, ReturnToBaseResult } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
 import { turnInWorktree, useTurnInWorktree } from "../session/turnInWorktree";
 import type { WorkingTree } from "./WorkingTreePanel";
 
@@ -17,15 +18,14 @@ export async function returnToBase(git: Pick<AkraBridge, "gitFetch" | "gitReturn
   const fetched = await git.gitFetch(cwd);
   if (!fetched.ok) throw new Error(fetched.message);
   // 가져오는 데 몇 분이 걸릴 수 있다. 그동안 새 턴을 시작했으면 에이전트 아래에서 파일을 바꾸지 않는다.
-  if (turnInWorktree(cwd, [{ path: base.root }])) throw new Error("이 저장소에서 턴이 시작되어 브랜치를 떠나지 않았습니다. 턴이 끝난 뒤에 다시 하세요.");
+  if (await turnInWorktree(cwd, [{ path: base.root }])) throw new Error(t("conversation.returnTurnStarted"));
   const result = await git.gitReturnToBase(cwd, { from, headOid, base: base.name });
   if (!result.ok) throw new Error(result.message);
   return returnedMessage(from, base.name, result);
 }
 
 function returnedMessage(from: string, base: string, { updated, warning }: Extract<ReturnToBaseResult, { ok: true }>): string {
-  const done = updated ? `폴더를 최신 ${base} 브랜치로 되돌렸습니다.`
-    : `폴더를 ${base} 브랜치로 되돌렸습니다. 이 PC 에만 있는 커밋이 있어서 원격의 새 커밋은 받지 않았습니다.`;
-  const left = `${done} 남은 ${from} 브랜치는 그래프의 "브랜치 정리"에서 지울 수 있습니다.`;
-  return warning ? `${left} git 의 경고: ${warning}` : left;
+  const done = updated ? t("conversation.returned", { base })
+    : t("conversation.returnedNoPull", { base });
+  return [done, t("conversation.branchLeft", { branch: from }), warning && t("conversation.gitWarning", { warning })].filter(Boolean).join(" ");
 }

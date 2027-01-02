@@ -187,6 +187,7 @@ function Invoke-WindowsPortableChecks {
         "private_fs::shared_directory_tests::",
         "adapter::outbound::issue_code_validator::windows::",
         "sqlite_issue_automation_restart_registry::tests::",
+        "adapter::outbound::text_embedder::",
         "application::service::issue_coordinator::tests::autonomy::",
         "composition::issue_collection::restart_registry_tests::",
         "composition::repository_kernel::restart_tests::",

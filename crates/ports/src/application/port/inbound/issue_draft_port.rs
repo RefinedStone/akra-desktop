@@ -234,6 +234,8 @@ pub struct IssueDraftReadinessAssessment {
 pub struct IssueDraftExpectedGate {
     pub gate: IssueAutomationGate,
     pub action: IssueAutomationGateAction,
+    /// 정책이 이 관문의 동작을 껐다. 이슈 닫기에만 있다.
+    pub off: bool,
     pub summary: &'static str,
     pub action_summary: &'static str,
 }

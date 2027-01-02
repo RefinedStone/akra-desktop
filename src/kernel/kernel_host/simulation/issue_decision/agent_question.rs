@@ -175,7 +175,7 @@ fn ask_command(question: &str) -> serde_json::Value {
         "type": "ask_issue_decision",
         "branch": BRANCH,
         "question": question,
-        "options": [{"id": "a", "label": "A 유지"}, {"id": "b", "label": "B 로 옮김"}],
+        "options": [{"id": "a", "label": "시작"}, {"id": "b", "label": "B 로 옮김"}],
         "recommended": "a",
     })
 }
@@ -354,6 +354,12 @@ fn kernel_simulation_agent_question_opens_a_card_rejects_misuse_and_answers_the_
         .definition()
         .clone();
     assert_eq!(card.options.len(), 2);
+    // The agent's own label stays as written, also when it equals a text of the kernel.
+    let preview = services
+        .decisions
+        .prepare_confirmation(&decision_id, "a")
+        .unwrap();
+    assert_eq!(preview.display.confirm_label, "시작");
     assert_eq!(card.asked_by, "akra-cli");
     assert!(
         live_decisions(&events)

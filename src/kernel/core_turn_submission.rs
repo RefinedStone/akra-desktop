@@ -685,6 +685,38 @@ mod tests {
         TurnSubmissionCorrelation::new(7)
     }
 
+    #[test]
+    fn explicit_start_commit_reaches_slot_validation_through_kernel_launch() {
+        use crate::application::port::outbound::github_automation_port::{
+            GithubAutomationCapabilities, GithubAutomationPort,
+        };
+        struct NoNetworkGithub;
+        impl GithubAutomationPort for NoNetworkGithub {
+            fn inspect_capabilities(&self, _: &str) -> GithubAutomationCapabilities {
+                panic!("invalid start must be rejected before any GitHub access")
+            }
+        }
+        let service = ParallelModeTurnService::new(
+            crate::application::service::parallel_mode::ParallelModeService::new(
+                std::sync::Arc::new(crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter::new()),
+                std::sync::Arc::new(NoNetworkGithub),
+                std::sync::Arc::new(crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter::new()),
+            ),
+        );
+        let mut request = sample_request();
+        request.slot_lease_handoff = Some(
+            crate::domain::planning::ParallelTurnHandoff::new("task", "Task")
+                .with_start_commit_sha("HEAD"),
+        );
+        let error = resolve_stream_launch_request(&service, request)
+            .expect_err("kernel launch must not erase an explicit invalid start");
+        assert!(
+            error.contains("full 40- or 64-character hexadecimal SHA"),
+            "{error}"
+        );
+        assert!(error.contains("fallback is not allowed"), "{error}");
+    }
+
     /*
      * Regression for PR #2126 review (P1): plain conversation turns pass
      * through prepare_stream_launch unchanged, so their operator image

@@ -4,6 +4,7 @@
 //! 안정 ID 는 GraphQL 의 node ID 이다. 답의 종류, 이슈 ID, 저장소 ID 가 요청과 다르면 (PR, 옮겨진 이슈) 오류이다.
 
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -154,10 +155,50 @@ fn graphql_input(arguments: &[String]) -> Result<Option<Vec<u8>>> {
     Ok(Some(serde_json::to_vec(&request)?))
 }
 
+/// A trusted gh executable and a usable login are distinct prerequisites.
+/// Never propagate stderr. It may name private repositories or accounts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GithubApiAccessError {
+    CliUnavailable,
+    LoginRequired,
+}
+
+impl std::fmt::Display for GithubApiAccessError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::CliUnavailable => "gh is not available",
+            Self::LoginRequired => "gh requires authentication",
+        })
+    }
+}
+
+impl std::error::Error for GithubApiAccessError {}
+
+fn api_failure(code: Option<i32>, stderr: &[u8]) -> anyhow::Error {
+    // gh documents exit status 4 for missing authentication. A rejected
+    // token can instead be a normal API error carrying HTTP status 401.
+    let detail = String::from_utf8_lossy(stderr);
+    if code == Some(4)
+        || detail.lines().any(|line| {
+            let line = line.trim();
+            line.ends_with("(HTTP 401)")
+                || line == "To get started with GitHub CLI, please run:  gh auth login"
+                || line == "To get started with GitHub CLI, please run: gh auth login"
+        })
+    {
+        GithubApiAccessError::LoginRequired.into()
+    } else {
+        anyhow!("gh could not read the issue")
+    }
+}
+
 pub(super) fn run_gh_api(working_directory: &Path, arguments: &[String]) -> Result<Vec<u8>> {
     let gh = crate::trusted_executable::resolve_native_from_current_path("gh", working_directory)
-        .context("gh is not available")?;
-    let mut command = gh_api_command(working_directory, &gh)?;
+        .map_err(|_| GithubApiAccessError::CliUnavailable)?;
+    run_gh_command(gh_api_command(working_directory, &gh)?, arguments)
+}
+
+pub(super) fn run_gh_command(mut command: Command, arguments: &[String]) -> Result<Vec<u8>> {
     let label = "gh api issue snapshot";
     let output = match graphql_input(arguments)? {
         Some(input) => {
@@ -170,14 +211,25 @@ pub(super) fn run_gh_api(working_directory: &Path, arguments: &[String]) -> Resu
             )
         }
         None => {
-            command.args(arguments);
-            subprocess::command_output_with_timeout(&mut command, label, SNAPSHOT_REQUEST_TIMEOUT)
+            // The repository lookup is REST. Distinguish an OS refusal to
+            // start gh from a failure to finish an already running request.
+            command
+                .args(arguments)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let child = subprocess::spawn(&mut command)
+                .map_err(|_| GithubApiAccessError::CliUnavailable)?;
+            akra_native::subprocess::wait_with_output_timeout(
+                child,
+                label,
+                SNAPSHOT_REQUEST_TIMEOUT,
+            )
         }
     }
     .context("gh did not answer")?;
     if !output.status.success() {
         // stderr 에는 저장소 이름과 계정이 들어갈 수 있다. 남기지 않는다.
-        bail!("gh could not read the issue")
+        return Err(api_failure(output.status.code(), &output.stderr));
     }
     Ok(output.stdout)
 }
@@ -565,5 +617,56 @@ mod tests {
             .map(|argument| argument.to_string_lossy().into_owned())
             .collect();
         assert_eq!(arguments, ["api", "--hostname", "github.com"]);
+    }
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::*;
+
+    #[test]
+    fn a_rest_command_that_cannot_start_is_not_a_network_error() {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        // An ordinary file cannot be a working directory, even as root.
+        command.current_dir(std::env::current_exe().unwrap());
+        let err = run_gh_command(command, &["repos/sample/booking".into()]).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<GithubApiAccessError>(),
+            Some(&GithubApiAccessError::CliUnavailable)
+        );
+    }
+
+    #[test]
+    fn auth_errors_are_typed_and_do_not_disclose_the_server_response() {
+        for (status, message) in [
+            (4, "private account"),
+            (1, "gh: Bad credentials (HTTP 401)\nprivate account"),
+            (
+                1,
+                "To get started with GitHub CLI, please run:  gh auth login\r\n",
+            ),
+        ] {
+            let err = api_failure(Some(status), message.as_bytes()).context("repository read");
+            assert_eq!(
+                err.downcast_ref::<GithubApiAccessError>(),
+                Some(&GithubApiAccessError::LoginRequired)
+            );
+            assert!(!format!("{err:#}").contains("private account"));
+        }
+    }
+
+    #[test]
+    fn inaccessible_repositories_network_failures_and_permissions_are_not_login_errors() {
+        for text in [
+            "gh: Not Found (HTTP 404)",
+            "gh: limit exceeded (HTTP 403)",
+            "could not connect",
+            "private account",
+            "gh: gh auth login (HTTP 404)",
+        ] {
+            let err = api_failure(Some(1), text.as_bytes());
+            assert!(!err.is::<GithubApiAccessError>());
+            assert!(!format!("{err:#}").contains(text));
+        }
     }
 }

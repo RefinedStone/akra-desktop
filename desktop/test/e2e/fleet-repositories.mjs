@@ -109,7 +109,7 @@ try {
   await page.getByRole("button",{name:"새로 고침",exact:true}).click();
   await total.getByText("할 일 2개").waitFor();
   await nextDemand();
-  await page.getByText("다른 할 일이 없습니다.").waitFor();
+  await page.getByText("다른 할 일이나 새 답이 없습니다.").waitFor();
   // 저장소를 옮기는 동안 떠난 저장소는 다시 읽히지 않는다. 마지막으로 확인한 목록이 남아야 한다.
   aSilent = true;
   await other.getByRole("button",{name:"작업 열기"}).click();

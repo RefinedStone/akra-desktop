@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../../shared/i18n";
 import { AgentFillMark } from "../agentUi/AgentFillMark";
 import { Icon } from "../design/icons";
+import { T } from "../design/T";
 import type { TaskAcceptanceChannel, TaskAcceptanceCriterion } from "./protocol";
 import "./taskCriteria.css";
 import { isTaskVerificationRecipe } from "./taskVerificationRecipe";
 
 const CHANNEL_LABEL: Record<TaskAcceptanceChannel, string> = {
-  command: "명령으로 확인", data: "데이터로 확인", http: "HTTP 로 확인", screen: "화면으로 확인",
+  command: t("kernel.byCommand"), data: t("kernel.byData"), http: t("kernel.byHttp"), screen: t("kernel.byScreen"),
 };
 
 export interface TaskCriteriaEditorProps {
@@ -35,34 +37,34 @@ export function TaskCriteriaEditor({ value, onChange, disabled = false, idPrefix
     setAdded(false);
   }, [added]);
   return (
-    <fieldset className="task-criteria" disabled={disabled} aria-label="완료 기준">
-      <h3>완료 기준 <span className="muted">{value.length}</span></h3>
+    <fieldset className="task-criteria" disabled={disabled} aria-label={t("kernel.criteria")}>
+      <h3><T k="kernel.criteriaTitle" values={{ count: <span className="muted">{value.length}</span> }} /></h3>
       {value.map((criterion, index) => (
-        <div className="task-criterion" key={criterion.id} data-testid="task-criterion" title={"기준 ID: " + criterion.id} {...(agentSurface ? { "data-agent-key": criterion.id } : {})}>
-          <textarea id={idPrefix + "-scenario-" + index} aria-label={"기준 " + (index + 1)} value={criterion.scenario} rows={1} placeholder="무엇이 되면 끝인가?"
+        <div className="task-criterion" key={criterion.id} data-testid="task-criterion" title={t("kernel.criterionId", { id: criterion.id })} {...(agentSurface ? { "data-agent-key": criterion.id } : {})}>
+          <textarea id={idPrefix + "-scenario-" + index} aria-label={t("kernel.criterionNumber", { number: index + 1 })} value={criterion.scenario} rows={1} placeholder={t("kernel.criterionPlaceholder")}
             ref={index === value.length - 1 ? last : undefined}
             onChange={(event) => update(index, { scenario: event.target.value })} required {...agentField("scenario")} />
-          <button type="button" className="icon-button" aria-label={"기준 " + (index + 1) + " 지우기"} title="기준 지우기"
+          <button type="button" className="icon-button" aria-label={t("kernel.criterionRemove", { number: index + 1 })} title={t("kernel.removeCriterion")}
             onClick={() => onChange(value.filter((_, at) => at !== index))}><Icon name="close" size={13} /></button>
           <div className="task-criterion-options">
             {agentMark("scenario", criterion.id)}
-            <select aria-label={"기준 " + (index + 1) + " 확인 방법"} value={criterion.channel} onChange={(event) => update(index, {
+            <select aria-label={t("kernel.criterionMethod", { number: index + 1 })} value={criterion.channel} onChange={(event) => update(index, {
               channel: event.target.value as TaskAcceptanceChannel,
               verification_recipe: null,
             })}>
               {Object.entries(CHANNEL_LABEL).map(([channel, label]) => <option value={channel} key={channel}>{label}</option>)}
             </select>
-            {criterion.channel === "command" && <select aria-label={"기준 " + (index + 1) + " 호스트 검증"} value={criterion.verification_recipe ?? ""} {...agentField("recipe")}
+            {criterion.channel === "command" && <select aria-label={t("kernel.criterionHost", { number: index + 1 })} value={criterion.verification_recipe ?? ""} {...agentField("recipe")}
               onChange={(event) => update(index, { verification_recipe: isTaskVerificationRecipe(event.target.value) ? event.target.value : null })}>
-              <option value="">Akra 가 직접 확인하지 않음</option>
-              <option value="git_diff_check_v1">Akra 가 diff 의 공백·충돌 표시를 확인</option>
-              <option value="repo_snapshot_test_v1">Akra 가 기대 파일과 결과를 비교 (매번 승인)</option>
-              <option value="repo_git_grep_v1">Akra 가 저장소가 정한 문자열을 확인 (매번 승인)</option>
-              <option value="repo_declared_command_v1">Akra 가 저장소가 정한 명령을 실행 (매번 승인)</option>
+              <option value="">{t("kernel.recipeNone")}</option>
+              <option value="git_diff_check_v1">{t("kernel.recipeDiff")}</option>
+              <option value="repo_snapshot_test_v1">{t("kernel.recipeSnapshot")}</option>
+              <option value="repo_git_grep_v1">{t("kernel.recipeGrep")}</option>
+              <option value="repo_declared_command_v1">{t("kernel.recipeCommand")}</option>
             </select>}
             {criterion.channel === "command" && agentMark("recipe", criterion.id)}
             <label><input type="checkbox" checked={criterion.essential} {...agentField("essential")}
-              onChange={(event) => update(index, { essential: event.target.checked })} />필수</label>
+              onChange={(event) => update(index, { essential: event.target.checked })} />{t("kernel.required")}</label>
             {agentMark("essential", criterion.id)}
           </div>
         </div>
@@ -70,7 +72,7 @@ export function TaskCriteriaEditor({ value, onChange, disabled = false, idPrefix
       <button type="button" className="button" data-testid="task-criterion-add" onClick={() => {
         onChange([...value, { id: "criterion-" + crypto.randomUUID(), scenario: "", channel: "command", essential: true }]);
         setAdded(true);
-      }}><Icon name="plus" size={13} />기준 더하기</button>
+      }}><Icon name="plus" size={13} />{t("kernel.addCriterion")}</button>
     </fieldset>
   );
 }

@@ -6,12 +6,11 @@ use crate::application::port::outbound::goal_port::VerifyGoalAttempt;
 pub(super) fn link(
     executor: &dyn GoalExecutorPort,
     g: &mut Goal,
-    params: &Value,
+    link: &PullLink,
     now: i64,
 ) -> Result<()> {
     ensure!(
-        params["confirmed"] == true
-            && g.approved
+        g.approved
             && !g.stop_requested
             && !g.handoff_pending()
             && !g.opening_room
@@ -22,33 +21,12 @@ pub(super) fn link(
             ),
         "PR 검증 대상 단계를 확인하세요"
     );
-    let link: PullLink = serde_json::from_value(params["link"].clone())?;
     let task = g
         .tasks
         .get(g.index)
         .ok_or_else(|| anyhow!("현재 단계 없음"))?;
     ensure!(
-        link.valid()
-            && task.acceptance_criteria.iter().enumerate().all(|(i, c)| {
-                if let Some(n) = c.strip_prefix("pr-review:") {
-                    return Some(i) == link.review_index && n == link.number.to_string();
-                }
-                if let Some(n) = c.strip_prefix("pr-merge:") {
-                    return i == link.merge_index && n == link.number.to_string();
-                }
-                true
-            })
-            && [Some(link.merge_index), link.review_index]
-                .into_iter()
-                .flatten()
-                .all(|i| task.acceptance_criteria.get(i).is_some_and(|s| ![
-                    "file:",
-                    "contains:",
-                    "host-check:",
-                    "ci-check:"
-                ]
-                .iter()
-                .any(|prefix| s.starts_with(prefix)))),
+        link.valid_for(task),
         "저장소·PR·브랜치·head SHA와 완료 조건 번호를 확인하세요"
     );
     backend_matches(executor, g)?;
@@ -97,14 +75,14 @@ pub(super) fn link(
         }
     }
     if let Some(old) = g.pull.take() {
-        if old.link == link {
+        if &old.link == link {
             g.pull = Some(old);
             return Ok(());
         }
         g.push_pull_history(old);
     }
     g.pull = Some(GoalPull {
-        link,
+        link: link.clone(),
         task_id,
         plan_version: g.plan_version,
         attempt: g.sequence,
@@ -125,6 +103,39 @@ pub(super) fn link(
         g.change(Phase::Blocked, "GitHub 원본 확인 대기", now);
     }
     Ok(())
+}
+
+fn host_start(executor: &dyn GoalExecutorPort, g: &Goal, now: i64) -> Option<i64> {
+    let task = g.tasks.get(g.index)?;
+    let intent = g.last_step_execution()?;
+    if !task
+        .acceptance_criteria
+        .iter()
+        .any(|text| CriterionSource::for_criterion(text) == CriterionSource::HostVerification)
+    {
+        return None;
+    }
+    let sample = executor.sample(&intent.thread, &intent.request, now);
+    let Outcome::Complete {
+        answer,
+        exact: true,
+    } = sample.state
+    else {
+        return None;
+    };
+    let a = sample.activity;
+    if a.running
+        || a.pending
+        || a.approval
+        || a.terminal_write_failed
+        || a.identity_unconfirmed
+        || a.account_match != AccountMatch::Match
+        || a.room_match != Some(true)
+        || !g.current_report(&answer)?.processes_finished
+    {
+        return None;
+    }
+    a.send_started_at.filter(|at| *at > 0 && *at <= now)
 }
 
 pub(super) fn reconcile(
@@ -154,8 +165,15 @@ pub(super) fn reconcile(
         || task.id != binding.task_id
         || binding.plan_version != g.plan_version
         || binding.attempt != g.sequence
-        || !binding.link.valid()
     {
+        return;
+    }
+    if !binding.link.valid_for(task) {
+        g.change(
+            Phase::Blocked,
+            "저장소·PR·브랜치·head SHA와 완료 조건 번호를 확인하세요",
+            now,
+        );
         return;
     }
     let Ok(room) = executor.room(&g.thread_id) else {
@@ -205,97 +223,80 @@ pub(super) fn reconcile(
     }
     let link = binding.link.clone();
     binding.receipt = Some(receipt.clone());
+    let changes = super::changes::check(service.verifier.as_ref(), task, g.changes.as_ref(), &room);
     let facts = service.verifier.verify(
         &room,
         task,
         VerifyGoalAttempt {
             request_id: g.last.as_deref().unwrap_or(&g.id),
             plan_version: g.plan_version,
-            send_started_at: None,
-            expected_source: None,
+            send_started_at: host_start(executor, g, now),
+            expected_source: g
+                .verification
+                .as_ref()
+                .and_then(|record| record.source.as_ref()),
             now,
             accept_user_review: false,
-            changes: super::changes::check(
-                service.verifier.as_ref(),
-                task,
-                g.changes.as_ref(),
-                &room,
-            ),
+            changes: changes.clone(),
         },
         "",
     );
-    let ci = format!("ci-check:{}:", link.number);
-    let criteria: Vec<_> = task
-        .acceptance_criteria
+    let criteria = receipt.criteria(&link, task, &facts.criteria);
+    let status = if criteria
         .iter()
-        .enumerate()
-        .map(|(index, text)| {
-            let passed = if index == link.merge_index {
-                true
-            } else if Some(index) == link.review_index {
-                receipt.reviewer.is_some()
-                    && receipt
-                        .reviewed_at
-                        .is_some_and(|at| at <= receipt.merged_at)
-            } else if let Some(name) = text.strip_prefix(&ci) {
-                if receipt.failed_checks.iter().any(|check| check == name) {
-                    return CriterionVerification {
-                        index,
-                        source: CriterionSource::GithubCheck,
-                        status: CriterionStatus::Failed,
-                    };
-                }
-                receipt.checks.iter().any(|check| check == name)
-            } else if let Some(row) = facts
-                .criteria
-                .iter()
-                .find(|r| r.index == index && r.source == CriterionSource::WorkspaceFile)
-            {
-                return row.clone();
-            } else {
-                return CriterionVerification {
-                    index,
-                    source: CriterionSource::UserReview,
-                    status: CriterionStatus::Unavailable,
-                };
-            };
-            CriterionVerification {
-                index,
-                source: CriterionSource::GithubCheck,
-                status: if passed {
-                    CriterionStatus::Passed
-                } else {
-                    CriterionStatus::Unavailable
-                },
-            }
-        })
-        .collect();
-    let passed =
-        !criteria.is_empty() && criteria.iter().all(|r| r.status == CriterionStatus::Passed);
-    if !passed {
-        binding.next_check_at = now.saturating_add(300_000);
+        .any(|row| row.status == CriterionStatus::Failed)
+    {
+        CriterionStatus::Failed
+    } else if criteria
+        .iter()
+        .any(|row| row.status == CriterionStatus::Pending)
+    {
+        CriterionStatus::Pending
+    } else if criteria
+        .iter()
+        .all(|row| row.status == CriterionStatus::Passed)
+    {
+        CriterionStatus::Passed
+    } else {
+        CriterionStatus::Unavailable
+    };
+    let passed = status == CriterionStatus::Passed;
+    let next_check_at = (!passed).then(|| now.saturating_add(300_000));
+    if let (Some(at), Some(binding)) = (next_check_at, &mut g.pull) {
+        binding.next_check_at = at;
     }
-    let needs_review = link.review_index.is_some() && receipt.reviewer.is_none();
+    let needs_review = link.review_index.is_some() && !receipt.approved_before_merge();
     g.verification = Some(GoalVerificationRecord {
+        unresolved_failures: vec![],
         plan_version: g.plan_version,
         task_id: task.id.clone(),
         attempt: g.sequence,
-        status: if passed {
-            CriterionStatus::Passed
-        } else {
-            CriterionStatus::Unavailable
-        },
+        status,
         criteria,
-        source: None,
+        source: facts.source,
         artifact_digest: service.verifier.artifact_digest(&room, task),
-        next_check_at: (!passed).then_some(binding.next_check_at),
+        next_check_at,
     });
+    if let Evidence::Fail(reason) = changes
+        && g.events
+            .iter()
+            .rfind(|e| e.kind == EventKind::Verification)
+            .is_none_or(|e| e.message != reason)
+    {
+        g.record_event(EventKind::Verification, &reason, now);
+    }
     if passed && super::reconciliation::may_continue(executor, g) {
         g.report = Some(format!(
             "GitHub {}#{} · {} → {} · {}",
             link.repository, link.number, link.head, link.base, receipt.merge_commit
         ));
-        super::handoff::finish_step(service.verifier.as_ref(), g, &room, now);
+        super::handoff::finish_step(
+            service.verifier.as_ref(),
+            g,
+            &room,
+            StepCompletion::MergedPull,
+            now,
+        );
     } else {
         g.change(
             Phase::Blocked,

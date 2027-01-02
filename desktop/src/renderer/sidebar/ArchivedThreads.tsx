@@ -1,6 +1,8 @@
-// 사이드바 맨 아래의 "보관한 스레드" 이다. 펼칠 때 읽는다. 보관 알림을 닫은 뒤에도 여기서 되돌린다.
+// 사이드바 맨 아래의 "보관한 스레드" 이다. 펼칠 때 읽는다. 보관 알림을 닫은 뒤에도 여기서 되돌리고, 여기서만 지운다.
 import { useEffect, useRef, useState } from "react";
 
+import { t } from "../../shared/i18n";
+import { askConfirm } from "../design/askConfirm";
 import { Icon } from "../design/icons";
 import { toast, useUiStore } from "../session/uiStore";
 import type { ThreadActions } from "./ThreadMenu";
@@ -53,9 +55,22 @@ export function ArchivedThreads({ actions, listed, onOpenThread }: { actions: Th
       setThreads((shown) => shown?.filter((other) => other.id !== thread.id) ?? null);
       // 기다리는 동안 다른 화면으로 옮겼으면 끌고 오지 않는다.
       if (useUiStore.getState().navigationRevision === revision) onOpenThread(thread.id);
-      else toast(`‘${thread.title}’ 을(를) 목록에 되돌렸습니다.`);
+      else toast(t("sidebar.unarchived", { title: thread.title }));
     } catch (cause) {
-      toast(`보관을 되돌리지 못했습니다: ${failure(cause)}`);
+      toast(t("sidebar.unarchiveFailedBecause", { reason: failure(cause) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (thread: ListedThread) => {
+    if (!await askConfirm(t("sidebar.askDelete", { title: thread.title }), t("sidebar.delete"))) return;
+    setBusy(true);
+    try {
+      await actions.remove(thread.id);
+      setThreads((shown) => shown?.filter((other) => other.id !== thread.id) ?? null);
+    } catch (cause) {
+      toast(t("sidebar.deleteFailedBecause", { reason: failure(cause) }));
     } finally {
       setBusy(false);
     }
@@ -67,13 +82,13 @@ export function ArchivedThreads({ actions, listed, onOpenThread }: { actions: Th
         <button type="button" className="project-name" onClick={() => setOpen(!open)} aria-expanded={open} data-testid="archived-toggle">
           <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
           <Icon name="stack" size={14} />
-          <span>보관한 스레드</span>
+          <span>{t("sidebar.archivedThreads")}</span>
         </button>
       </header>
-      {open && error && <p className="empty-row error" role="alert">보관한 스레드를 읽지 못했습니다: {error.text}{" "}
-        <button type="button" className="subtle-button" onClick={() => void read(error.from)}>다시 시도</button></p>}
-      {open && !error && !threads && <p className="empty-row" role="status">읽는 중…</p>}
-      {open && threads?.length === 0 && !cursor && <p className="empty-row">보관한 스레드가 없습니다.</p>}
+      {open && error && <p className="empty-row error" role="alert">{t("sidebar.archivedReadFailed", { reason: error.text })}{" "}
+        <button type="button" className="subtle-button" onClick={() => void read(error.from)}>{t("common.retry")}</button></p>}
+      {open && !error && !threads && <p className="empty-row" role="status">{t("common.loading")}</p>}
+      {open && threads?.length === 0 && !cursor && <p className="empty-row">{t("sidebar.archivedEmpty")}</p>}
       {open && threads && threads.length > 0 && <ul>
         {threads.map((thread) => (
           <li key={thread.id} className="thread-row archived-row" data-testid="archived-thread">
@@ -82,11 +97,12 @@ export function ArchivedThreads({ actions, listed, onOpenThread }: { actions: Th
               <span className="thread-title" title={thread.title}>{thread.title}</span>
               <span className="thread-sub" title={thread.cwd}>{placeName(thread.cwd, parents)} · {relativeAge(thread.updatedAt, Date.now())}</span>
             </span>
-            <button type="button" className="button" disabled={busy} title="목록에 되돌리고 엽니다" aria-label={`‘${thread.title}’ 되돌리기`} onClick={() => void restore(thread)}>되돌리기</button>
+            <button type="button" className="icon-button" disabled={busy} title={t("sidebar.unarchiveAndOpen")} aria-label={t("sidebar.unarchiveNamed", { title: thread.title })} onClick={() => void restore(thread)}><Icon name="undo" size={14} /></button>
+            <button type="button" className="icon-button" disabled={busy} title={t("sidebar.delete")} aria-label={t("sidebar.deleteNamed", { title: thread.title })} onClick={() => void remove(thread)}><Icon name="trash" size={14} /></button>
           </li>
         ))}
       </ul>}
-      {open && threads && cursor && !error && <button type="button" className="empty-row subtle-button" disabled={busy} onClick={() => void read(cursor)} data-testid="archived-more">{busy ? "읽는 중…" : "더 보기"}</button>}
+      {open && threads && cursor && !error && <button type="button" className="empty-row subtle-button" disabled={busy} onClick={() => void read(cursor)} data-testid="archived-more">{busy ? t("common.loading") : t("common.showMore")}</button>}
     </section>
   );
 }

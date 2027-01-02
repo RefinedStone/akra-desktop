@@ -57,6 +57,9 @@ service, adapter, composition, core를 참조하지 않는다 (plan 50 Q-50-1). 
   컴파일러가 막지 못한다. `tests/architecture_boundaries/gateway_surfaces.rs`가 한 곳으로 고정한다.
 - 계층 crate의 `test-support` feature는 다른 crate의 시험이 쓰는 항목을 더하기만 한다. 동작을 바꾸지
   않는다. 제품 함수 안의 hook은 시험이 값을 넣을 때만 일한다. 값은 thread, 경로, service 필드 중 하나로 구분한다. root는 dev-dependency에서만 켠다.
+- 단위 시험은 사용자의 Akra 홈을 고르지 못한다. `AKRA_HOME`이 없거나 사용자의 홈이면 `akra_home_dir`는 임시 폴더의
+  시험용 홈을 준다. 위치를 정하지 않은 시험은 그 자리에서 오류를 받는다. `cargo test`가 함께 만든 실행 파일은
+  실제 위치를 정하므로 바뀌지 않는다.
 - 의존 crate에서는 `cfg(test)`가 꺼진다. root의 단위시험에만 필요한 규칙은 root의 `cfg(test)`가 고른다
   (`src/git_subprocess.rs`). feature로 고르지 않는다.
 - 제품 버전은 root `Cargo.toml`의 `[workspace.package]`가 정한다. root와 계층 crate는

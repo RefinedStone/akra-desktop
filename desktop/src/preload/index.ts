@@ -48,6 +48,7 @@ const bridge: AkraBridge = {
     discard: (id) => invoke(IPC_CHANNELS.diagnosticsDiscard, id),
   },
   revealStoragePath: (request) => invoke(IPC_CHANNELS.storageReveal, request),
+  restartGateway: () => invoke(IPC_CHANNELS.gatewayRestart),
   send(text: string): void {
     ipcRenderer.send(IPC_CHANNELS.send, text);
   },
@@ -64,6 +65,7 @@ const bridge: AkraBridge = {
   ready(): void {
     ipcRenderer.send(IPC_CHANNELS.ready);
   },
+  newWindow: () => ipcRenderer.send(IPC_CHANNELS.newWindow),
   remote: {
     open: (host) => ipcRenderer.send(IPC_CHANNELS.remoteOpen, host),
     close: (host) => ipcRenderer.send(IPC_CHANNELS.remoteClose, host),
@@ -71,6 +73,7 @@ const bridge: AkraBridge = {
     onMessage: (listener) => listen<[string, string]>(IPC_CHANNELS.remoteMessage, listener),
     onConnectionState: (listener) => listen<[string, ConnectionState]>(IPC_CHANNELS.remoteState, listener),
   },
+  freeSpace: (path) => invoke(IPC_CHANNELS.freeSpace, path),
   async folderExists(path: string): Promise<boolean> {
     return (await invoke(IPC_CHANNELS.folderExists, path)) === true;
   },
@@ -92,6 +95,9 @@ const bridge: AkraBridge = {
   },
   gitRoots(paths: readonly string[]): Promise<(string | null)[]> {
     return invoke(IPC_CHANNELS.gitRoots, paths) as Promise<(string | null)[]>;
+  },
+  realFolders(folders: readonly string[]): Promise<string[]> {
+    return invoke(IPC_CHANNELS.realFolders, folders) as Promise<string[]>;
   },
   gitStatus(cwd: string, localOnly?: boolean): Promise<GitStatusResult> {
     return invoke(IPC_CHANNELS.gitStatus, cwd, localOnly) as Promise<GitStatusResult>;
@@ -287,14 +293,24 @@ const bridge: AkraBridge = {
     onChanged: (listener) => listen<[ZoomFactors, ZoomScope, boolean]>(IPC_CHANNELS.zoomChanged, listener),
     onCommand: (listener) => listen<[ZoomDirection]>(IPC_CHANNELS.zoomCommand, listener),
   },
+  searchModel: {
+    get: () => invoke(IPC_CHANNELS.searchModelGet),
+    download: () => ipcRenderer.send(IPC_CHANNELS.searchModelDownload),
+    stop: () => ipcRenderer.send(IPC_CHANNELS.searchModelStop),
+    discard: () => invoke(IPC_CHANNELS.searchModelDiscard),
+    remove: () => invoke(IPC_CHANNELS.searchModelRemove),
+    onChanged: (listener) => listen(IPC_CHANNELS.searchModelChanged, listener),
+  },
   settings: {
     get: () => invoke(IPC_CHANNELS.settingsGet),
     set: (settings) => invoke(IPC_CHANNELS.settingsSet, settings),
+    editors: () => invoke(IPC_CHANNELS.settingsEditors),
     onChanged: (listener) => listen(IPC_CHANNELS.settingsChanged, listener),
     onOpen: (listener) => listen(IPC_CHANNELS.settingsOpen, listener),
     reportWorking: (working, threads, elsewhere) => ipcRenderer.send(IPC_CHANNELS.reportWorking, working, threads, elsewhere),
-    reportUnsaved: unsaved => ipcRenderer.send(IPC_CHANNELS.reportUnsaved, unsaved),
-    reportReservations: count => ipcRenderer.send(IPC_CHANNELS.reportReservations, count),
+    reportTheme: (choice, background) => ipcRenderer.send(IPC_CHANNELS.reportTheme, choice, background),
+    reportUnsaved: texts => ipcRenderer.send(IPC_CHANNELS.reportUnsaved, texts),
+    reportReservations: (count, commands) => ipcRenderer.send(IPC_CHANNELS.reportReservations, count, commands),
     reportAttention: (kernel, count) => ipcRenderer.send(IPC_CHANNELS.reportAttention, kernel, count),
   },
   openEvidencePreview: (target, review) => invoke(IPC_CHANNELS.evidencePreview, target, review),
@@ -336,6 +352,10 @@ const bridge: AkraBridge = {
     list: (request) => invoke(IPC_CHANNELS.skillsList, request),
     link: (identity, source) => invoke(IPC_CHANNELS.skillsLink, identity, source),
     check: (identity) => invoke(IPC_CHANNELS.skillsCheck, identity),
+    linkAll: (links) => invoke(IPC_CHANNELS.skillsLinkAll, links),
+    checkAll: (identities) => invoke(IPC_CHANNELS.skillsCheckAll, identities),
+    read: (identity) => invoke(IPC_CHANNELS.skillsRead, identity),
+    find: (repository) => invoke(IPC_CHANNELS.skillsFind, repository),
     preview: (identity) => invoke(IPC_CHANNELS.skillsPreview, identity),
     apply: (identity, approval) => invoke(IPC_CHANNELS.skillsApply, identity, approval),
     rollback: (identity, localHash) => invoke(IPC_CHANNELS.skillsRollback, identity, localHash),

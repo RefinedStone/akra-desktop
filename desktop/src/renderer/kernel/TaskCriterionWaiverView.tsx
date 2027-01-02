@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { t } from "../../shared/i18n";
 import { setDraft, useUiStore } from "../session/uiStore";
 import type { PlanningEvidenceFreshness } from "./kernelConnection";
 import type { PlanningCriterionEvidenceState, PlanningState, TaskEvidenceTaskState } from "./protocol";
@@ -28,22 +29,22 @@ export function TaskCriterionWaiverView({ task, entry, snapshot, freshness, waiv
   const tooLong = reason.trim() !== "" && !waiverReasonValid(reason);
   return (
     <details className="task-evidence-record" data-testid="task-criterion-waiver">
-      <summary>이 기준 면제하기</summary>
-      <p className="muted">확인하지 않고 넘어갑니다. 작업자의 보고와 Akra 의 확인 결과는 그대로 남습니다.</p>
-      <label>면제 사유
+      <summary>{t("kernel.waiveThis")}</summary>
+      <p className="muted">{t("kernel.waiveHint")}</p>
+      <label>{t("kernel.waiveReason")}
         <textarea data-testid="task-waiver-reason" value={reason} disabled={disabled || unknown} rows={3}
           onChange={(event) => { setDraft(draftKey, event.target.value); setNotice(null); }} />
       </label>
-      <p className={tooLong ? "warning" : "muted"}>{tooLong ? "사유가 너무 깁니다. 최대 4,096바이트입니다." : "저장한 뒤에는 이 화면에서 사유의 원문을 볼 수 없습니다."}</p>
+      <p className={tooLong ? "warning" : "muted"}>{tooLong ? t("kernel.waiveTooLong") : t("kernel.waiveNotShown")}</p>
       <button type="button" className="button" data-testid="task-waiver-confirm" disabled={disabled || (!unknown && !waiverReasonValid(reason))}
         title={blocked ?? undefined} onClick={() => {
           setNotice(null);
           void onWaiveCriterion(target, reason).then((outcome) => {
-            if (outcome === "cancelled") setNotice("면제를 취소했습니다. 완료 기준은 바뀌지 않았습니다.");
+            if (outcome === "cancelled") setNotice(t("kernel.waiveCancelled"));
             if (outcome === "accepted") setDraft(draftKey, "");
           });
         }}>
-        {confirming ? "시스템 확인 중…" : unknown ? "같은 면제 요청 확인" : "면제하기…"}
+        {confirming ? t("kernel.systemChecking") : unknown ? t("kernel.waiveCheckSame") : t("kernel.waive")}
       </button>
       {blocked && <p className="muted">{blocked}</p>}
       {(request || notice) && <p role="status" data-testid="task-waiver-notice"

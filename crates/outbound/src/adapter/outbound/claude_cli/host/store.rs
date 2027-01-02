@@ -1,5 +1,6 @@
 //! Claude host 의 JSONL 저장소이다 (plan 17 R7 §9 의 2). 한 줄이 기록 하나이다. 같은 id 는 마지막 줄이 이긴다.
 //! 이 host 가 실행하고 stream-json 으로 받은 턴만 둔다. 터미널의 턴은 `super::records` 가 Claude 의 기록에서 읽는다.
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -64,18 +65,28 @@ pub(super) enum StoreRecord {
 pub(super) struct StoredTurn {
     pub record: TurnRecord,
     pub items: Vec<Value>,
+    /// 아이템의 id 가 있는 자리이다. 한 턴의 아이템은 수천 개일 수 있다.
+    places: HashMap<String, usize>,
 }
 
 impl StoredTurn {
+    pub(super) fn new(record: TurnRecord) -> Self {
+        Self {
+            record,
+            items: Vec::new(),
+            places: HashMap::new(),
+        }
+    }
+
     /// 같은 id 의 아이템은 제자리에서 바꾼다.
     pub(super) fn put_item(&mut self, item: Value) {
-        match self
-            .items
-            .iter_mut()
-            .find(|known| known["id"] == item["id"])
-        {
-            Some(known) => *known = item,
-            None => self.items.push(item),
+        let id = item["id"].as_str().unwrap_or_default();
+        match self.places.get(id) {
+            Some(&at) => self.items[at] = item,
+            None => {
+                self.places.insert(id.to_string(), self.items.len());
+                self.items.push(item);
+            }
         }
     }
 }
@@ -181,10 +192,7 @@ impl ClaudeHostStore {
                     .find(|turn| turn.record.id == record.id)
                 {
                     Some(turn) => turn.record = record,
-                    None => thread.turns.push(StoredTurn {
-                        record,
-                        items: Vec::new(),
-                    }),
+                    None => thread.turns.push(StoredTurn::new(record)),
                 }
             }
             StoreRecord::Item {

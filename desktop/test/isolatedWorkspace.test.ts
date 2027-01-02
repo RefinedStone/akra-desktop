@@ -24,7 +24,7 @@ describe("isolated conversation workspace", () => {
     });
     await expect(starter.start("/repo", open)).rejects.toThrow("response lost");
     await expect(starter.start("/repo", open)).rejects.toThrow("start response lost");
-    await expect(starter.start("/repo", open)).rejects.toThrow("스레드 생성 결과가 불명");
+    await expect(starter.start("/repo", open)).rejects.toThrow("대화 생성 결과가 불명");
     expect(prepares).toBe(1);
     expect(open).toHaveBeenCalledExactlyOnceWith(record, expect.any(Function));
   });
@@ -39,7 +39,7 @@ describe("isolated conversation workspace", () => {
     });
     await expect(starter.start("/repo", open)).rejects.toThrow(JsonRpcError);
     await expect(starter.start("/repo", open)).rejects.toThrow(UnconfirmedWorkspaceThread);
-    await expect(starter.start("/repo", open)).rejects.toThrow("스레드 생성 결과가 불명");
+    await expect(starter.start("/repo", open)).rejects.toThrow("대화 생성 결과가 불명");
     expect(open).toHaveBeenCalledTimes(2);
     expect(open).toHaveBeenLastCalledWith(record, expect.any(Function));
   });

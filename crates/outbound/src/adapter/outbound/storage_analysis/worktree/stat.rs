@@ -1,7 +1,7 @@
 //! Compare cached index stat fields with attributes, without opening working file contents.
 use super::super::index::StorageIndex;
-use super::{evidence, git, git_metadata};
-use crate::domain::storage_analysis::StorageEvidence;
+use super::{coded, git, git_metadata};
+use crate::domain::storage_analysis::{StorageEvidence, StorageEvidenceCode};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs::Metadata,
@@ -52,9 +52,10 @@ pub(super) fn observe(
     .map(|entries| inspect(db, path, &entries, cancelled));
     match result {
         Ok(summary) => reasons(summary),
-        Err(_) => vec![evidence(
+        Err(_) => vec![coded(
             "worktree_stat_unknown",
-            "Git 인덱스의 stat 필드를 읽지 못했거나 조회 한도·지원 형식에 맞지 않습니다. 작업 파일 내용의 변경 여부는 비교하지 않았습니다.",
+            StorageEvidenceCode::StatUnread,
+            &[],
         )],
     }
 }
@@ -157,29 +158,29 @@ fn executable_changed(_: u32, _: &Metadata) -> bool {
 }
 
 fn reasons(summary: Summary) -> Vec<StorageEvidence> {
-    let mut reasons = vec![evidence(
+    let mut reasons = vec![coded(
         "worktree_stat_observed",
-        format!(
-            "추적 파일 {}개의 메타데이터를 인덱스와 대조했습니다. 파일 내용을 비교하지 않았으며 같은 stat도 내용 동일성이나 삭제 가능 여부를 증명하지 않습니다.",
-            summary.checked
-        ),
+        StorageEvidenceCode::StatChecked,
+        &[&summary.checked],
     )];
     if summary.changed > 0 {
-        reasons.push(evidence(
+        reasons.push(coded(
             "worktree_stat_changes",
-            format!(
-                "추적 경로 {}개에서 검토할 차이가 있습니다: 없음 {}, 크기 {}, 파일 유형·실행 권한 {}, 수정·생성 시각 {}. 한 경로에 여러 차이가 있을 수 있으며 stat 차이는 본문 변경 확정이 아닙니다.",
-                summary.changed, summary.missing, summary.size, summary.mode, summary.time
-            ),
+            StorageEvidenceCode::StatDiffers,
+            &[
+                &summary.changed,
+                &summary.missing,
+                &summary.size,
+                &summary.mode,
+                &summary.time,
+            ],
         ));
     }
     if summary.unknown > 0 {
-        reasons.push(evidence(
+        reasons.push(coded(
             "worktree_stat_unknown",
-            format!(
-                "추적 경로 {}개는 외부·변경된 부모, 링크·placeholder, 접근 실패, 특수 인덱스 항목 또는 조회 한도로 메타데이터를 대조하지 못했습니다. 확인한 보호 사유는 유지됩니다.",
-                summary.unknown
-            ),
+            StorageEvidenceCode::StatNotCompared,
+            &[&summary.unknown],
         ));
     }
     reasons

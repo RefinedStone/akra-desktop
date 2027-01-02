@@ -233,6 +233,7 @@ describe("git file actions", () => {
     expect(editorUrl("C:\\work\\my app\\한글.ts")).toBe("vscode://file/C:/work/my%20app/%ED%95%9C%EA%B8%80.ts");
     expect(editorUrl("/home/me/a#b.ts")).toBe("vscode://file//home/me/a%23b.ts");
     expect(editorUrl("C:\\work\\a.ts", 12)).toBe("vscode://file/C:/work/a.ts:12");
+    expect(editorUrl("\\\\server.example\\share\\a.ts", 12, "cursor")).toBe("cursor://file///server.example/share/a.ts:12");
   });
 
   it("stages, unstages and discards one file and leaves the other files alone", async () => {
@@ -619,8 +620,13 @@ describe("git status in a real repository", () => {
   it("reports a folder that is not a git repository", async () => {
     const plain = mkdtempSync(join(tmpdir(), "akra-plain-"));
     try {
-      const status = await readGitStatus(plain);
-      expect(status.ok).toBe(false);
+      expect(await readGitStatus(plain)).toEqual({ ok: false, message: "이 폴더는 Git 저장소가 아닙니다.", outsideRepository: true });
+      // 저장소가 있는데 읽지 못한 것은 저장소가 없는 것과 다르다.
+      writeFileSync(join(plain, ".git"), "gitdir: lost-worktree");
+      const broken = await readGitStatus(plain);
+      // git 의 판에 따라 잃은 경로를 적지 않기도 한다.
+      expect(broken).toMatchObject({ ok: false, message: expect.stringContaining("fatal:") });
+      expect(broken).not.toHaveProperty("outsideRepository");
     } finally {
       rmSync(plain, { recursive: true, force: true, maxRetries: 5 });
     }

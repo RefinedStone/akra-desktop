@@ -8,8 +8,11 @@ import { UI_TOOL_NAMES } from "../src/shared/agentUi";
 import { EMPTY_KERNEL_VIEW } from "../src/renderer/kernel/kernelConnection";
 import { DesktopSession, FORK_RESPONSE_TIMEOUT_MS, forkBlockReason } from "../src/renderer/session/desktopSession";
 import { ForkOutcomeJournal } from "../src/renderer/session/forkOutcomeJournal";
+import type { IsolatedWorkspaceStarter } from "../src/renderer/session/isolatedWorkspace";
 import { type DesktopState, mergeWorkspaceFolders, moveWorkspaceThread, removeWorkspaceThread, renameWorkspaceThread, type SessionStore } from "../src/renderer/session/desktopStore";
 import type { Transcript } from "../src/renderer/conversation/transcript";
+import { JsonRpcError } from "../src/renderer/rpc/jsonRpcClient";
+import { setRunningCommands, useRunningCommands } from "../src/renderer/session/runningCommand";
 
 interface Sent {
   id?: number | string;
@@ -28,6 +31,8 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     diagnostics: { preview: async () => { throw new Error("not used"); }, save: async () => ({ status: "cancelled" }), discard: async () => undefined },
     confirmTaskCriterionWaiver: async () => ({ cancelled: true }),
     revealStoragePath: async () => undefined,
+    restartGateway: async () => "restarted",
+    newWindow: () => undefined,
     tunnel: {
       toolHosts: async () => ({ status: "missing", version: null, defaultToolHost: null, hosts: [] }),
       observe: async () => { throw new Error("not used"); }, images: async () => ({ jobs: [], skipped: 0 }),
@@ -51,6 +56,8 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     },
     chooseFolder: async () => null,
     folderExists: async () => false,
+    freeSpace: async () => null,
+    realFolders: async (folders) => [...folders],
     filePath: async () => "",
     openFolder: async () => false,
     codexAppKnows: async () => false,
@@ -150,13 +157,18 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     notion: { openExternal: () => undefined },
     dots: { getEnabled: () => Promise.resolve(false), setEnabled: () => Promise.resolve(false), openWindow: () => Promise.resolve(true), takeDraft: () => Promise.resolve(null), reportSeen: () => undefined, onSeen: () => () => undefined, hasWindow: () => Promise.resolve(false), dock: () => undefined, onDock: () => () => undefined, isSendAllowed: () => Promise.resolve(false), allowSend: () => undefined },
     remote: { open: () => undefined, close: () => undefined, send: () => undefined, onMessage: () => () => undefined, onConnectionState: () => () => undefined },
+    searchModel: { get: () => Promise.resolve({ state: "absent", received: 0, total: 0, needed: 0, failure: null }), download: () => undefined, stop: () => undefined, discard: () => Promise.resolve(), remove: () => Promise.resolve(), onChanged: () => () => undefined },
     zoom: { get: () => Promise.resolve({}), step: () => undefined, onChanged: () => () => undefined, onCommand: () => () => undefined },
     isAppFocused: () => Promise.resolve(false),
-    settings: { get: () => Promise.resolve(DEFAULT_SETTINGS), set: () => Promise.resolve(DEFAULT_SETTINGS), onChanged: () => () => undefined, onOpen: () => () => undefined, reportWorking: () => undefined, reportReservations: () => undefined, reportUnsaved: () => undefined, reportAttention: () => undefined },
+    settings: { get: () => Promise.resolve(DEFAULT_SETTINGS), set: () => Promise.resolve(DEFAULT_SETTINGS), editors: () => Promise.resolve([]), onChanged: () => () => undefined, onOpen: () => () => undefined, reportWorking: () => undefined, reportTheme: () => undefined, reportReservations: () => undefined, reportUnsaved: () => undefined, reportAttention: () => undefined },
     skills: {
       list: () => Promise.resolve([]),
       link: () => Promise.resolve({ ok: true }),
       check: () => Promise.resolve({ ok: true }),
+      linkAll: () => Promise.resolve([]),
+      checkAll: () => Promise.resolve([]),
+      read: () => Promise.resolve({ ok: false, message: "" }),
+      find: () => Promise.resolve({ ok: false, message: "" }),
       preview: () => Promise.resolve({ ok: false, message: "" }),
       apply: () => Promise.resolve({ ok: true }),
       rollback: () => Promise.resolve({ ok: true }),
@@ -169,7 +181,10 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     clearBlock: () => undefined,
     setSession: (session) => Object.assign(state, session),
     setSessionError: () => undefined,
-    setThreadActive: () => undefined,
+    setThreadActive: (threadId, active) => {
+      const others = (state.activeThreadIds ?? []).filter((id) => id !== threadId);
+      state.activeThreadIds = active ? [...others, threadId] : others;
+    },
     setThreadFailed: () => undefined,
     updateQuestions: () => undefined,
     shareUnread: () => undefined,
@@ -184,6 +199,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     setTranscript: (transcript, transcriptError = null) => Object.assign(state, { transcript, transcriptError }),
     setWriterElsewhere: (writerElsewhere) => Object.assign(state, { writerElsewhere }),
     setLockedElsewhere: (lockedElsewhere) => Object.assign(state, { lockedElsewhere }),
+    setLeftover: (leftover) => Object.assign(state, { leftover }),
     updateTranscript: (update) => {
       if (state.transcript) state.transcript = update(state.transcript);
     },
@@ -217,6 +233,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     getActiveThreadIds: () => state.activeThreadIds ?? [],
     getElsewhereThreadIds: () => state.elsewhereThreadIds ?? [],
     getTranscript: () => state.transcript ?? null,
+    getLeftover: () => state.leftover ?? null,
     setKernel: (kernel) => Object.assign(state, { kernel }),
     setDots: (dots) => Object.assign(state, { dots }),
     setChats: (chats, chatsProblem) => Object.assign(state, { chats, chatsProblem }),
@@ -280,9 +297,8 @@ describe("model settings on session input", () => {
     expect(Object.keys(h.sent.at(-1)!.params!).sort()).toEqual(["effort", "input", "model", "threadId"]);
     h.replyTo("turn/start", { turn: { id: "new-turn" } }); await sending;
     expect(h.session.nextTurnSettings.snapshot("t1").draft).toEqual({ model: null, effort: null });
-    expect(h.session.nextTurnSettings.snapshot("t1").current).toBeNull();
-    h.receive({ method: "thread/settings/updated", params: { threadId: "t1", threadSettings: { model: "model-a", effort: "high" } } });
-    expect(h.session.nextTurnSettings.snapshot("t1").current?.effort).toBe("high");
+    // Codex 는 창의 접속에 설정 알림을 보내지 않는다. 받아들여진 값이 지금 값이다.
+    expect(h.session.nextTurnSettings.snapshot("t1").current).toEqual({ model: "model-a", effort: "high" });
     h.session.stop();
   });
 
@@ -350,6 +366,50 @@ describe("model settings on session input", () => {
 });
 
 describe("queued session input", () => {
+  it("sends the settings of the moment of sending when they change while plan mode is set", async () => {
+    const h = harness(); h.emitState("connected"); h.replyTo("initialize", {}); await Promise.resolve();
+    h.openWith(transcript("completed"));
+    let applied = () => undefined as void;
+    h.session.history = () => ({ ready: async () => true, search: async () => [], request: () => new Promise<never>((done) => { applied = () => done({} as never); }) });
+    const settings = h.session.nextTurnSettings;
+    settings.observeSnapshot("t1", "model-a", "low", undefined, { approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } });
+    settings.setPolicy("t1", "mode", "plan");
+    settings.setPolicy("t1", "sandbox", "readOnly");
+    const sending = h.session.sendMessage("plan it");
+    await vi.waitFor(() => { applied(); settings.setPolicy("t1", "sandbox", "workspaceWrite"); expect(h.sent.at(-1)!.method).toBe("turn/start"); });
+    expect(h.sent.at(-1)!.params).toMatchObject({ sandboxPolicy: { type: "readOnly" } });
+    h.replyTo("turn/start", { turn: { id: "planned" } }); await sending;
+    // 기다리는 동안 고른 것은 다음 턴의 것이다.
+    expect(settings.snapshot("t1").policyDraft.sandbox).toBe("workspaceWrite");
+    expect(settings.snapshot("t1").currentPolicy).toMatchObject({ mode: "plan", sandbox: { type: "readOnly" } });
+    h.session.stop();
+  });
+
+  it("keeps a reservation when plan mode cannot change", async () => {
+    const h = harness(); h.emitState("connected"); h.replyTo("initialize", {}); await Promise.resolve();
+    h.openWith(transcript("completed"));
+    const asked: unknown[] = [];
+    let failure: Error = new JsonRpcError(-32603, "no such method");
+    h.session.history = () => ({ ready: async () => true, search: async () => [], request: async (_method, params) => { asked.push(params); throw failure; } });
+    h.session.nextTurnSettings.observeSnapshot("t1", "model-a", "low", undefined, { collaborationMode: { mode: "default" } });
+    h.session.nextTurnSettings.setPolicy("t1", "mode", "plan");
+    h.session.queueMessage("plan the next task");
+    await vi.waitFor(() => expect(h.session.nextTurnQueue.snapshot("t1").paused).toContain("no such method"));
+    expect(h.session.nextTurnQueue.snapshot("t1").items).toMatchObject([{ state: "queued" }]);
+    expect(h.session.nextTurnSettings.snapshot("t1").currentPolicy.mode).toBe("default");
+    // 답이 오지 않으면 서버가 늦게 바꿀 수 있다. 전의 방식을 골라도 다시 보낸다.
+    failure = new Error("timeout");
+    h.session.resumeQueuedMessages();
+    await vi.waitFor(() => expect(h.session.nextTurnQueue.snapshot("t1").paused).toContain("timeout"));
+    expect(h.session.nextTurnSettings.snapshot("t1").currentPolicy.mode).toBeNull();
+    h.session.nextTurnSettings.setPolicy("t1", "mode", "default");
+    h.session.resumeQueuedMessages();
+    await vi.waitFor(() => expect(asked).toHaveLength(3));
+    expect(asked.at(-1)).toMatchObject({ collaborationMode: { mode: "default" } });
+    expect(h.sent.some((message) => message.method === "turn/start")).toBe(false);
+    h.session.stop();
+  });
+
   it("resumes a paused reservation between the terminal notification and its transcript frame", async () => {
     const frames: Array<() => void> = [];
     const h = harness(false, (callback) => frames.push(callback));
@@ -441,6 +501,112 @@ describe("queued session input", () => {
     session.stop();
   });
 
+  describe("a reservation of a conversation that the person left", () => {
+    const attachment = { scope: "s", prepare: () => new Promise<never>(() => {}) };
+    function left(reserve: (session: ReturnType<typeof harness>["session"]) => void) {
+      const h = harness();
+      h.emitState("connected");
+      h.openWith(transcript("inProgress"));
+      const stopped: [string, string][] = [];
+      h.session.onQueueStopped = (threadId, reason) => stopped.push([threadId, reason]);
+      reserve(h.session);
+      void h.session.openThread("t2");
+      const starts = () => h.sent.filter((message) => message.method === "turn/start").map(({ params }) => params as { threadId: string; input: { text: string }[] });
+      const finish = async (id: string, status = "completed") => {
+        h.receive({ method: "turn/completed", params: { threadId: "t1", turn: { id, status, items: [], error: null } } });
+        await flush();
+      };
+      return { ...h, stopped, starts, finish };
+    }
+
+    it("goes one by one after each turn, and the open conversation stays", async () => {
+      const { session, state, stopped, starts, finish, replyTo, sent } = left((session) => { session.queueMessage("first"); session.queueMessage("second"); });
+      expect(starts()).toHaveLength(0);
+      await finish("turn-1");
+      expect(starts().map(({ threadId, input }) => [threadId, input[0]?.text])).toEqual([["t1", "first"]]);
+      replyTo("turn/start", { turn: { id: "turn-2" } });
+      await flush();
+      expect(starts()).toHaveLength(1);
+      await finish("turn-2");
+      expect(starts().map(({ input }) => input[0]?.text)).toEqual(["first", "second"]);
+      expect(state.openThreadId).toBe("t2");
+      expect(stopped).toEqual([]);
+      expect(sent.some((message) => message.method === "thread/unsubscribe")).toBe(false);
+      session.stop();
+    });
+
+    it("waits while the person opens it again, and goes when it is read", async () => {
+      const { session, starts, finish, replyTo } = left((session) => session.queueMessage("after the reading"));
+      const back = session.openThread("t1");
+      await finish("turn-1");
+      expect(starts()).toHaveLength(0);
+      replyTo("thread/resume", { thread: { id: "t1", name: "t", preview: "", cwd: "/work/example-app", status: { type: "idle" },
+        turns: [{ id: "turn-1", status: "completed", items: [], error: null }] } });
+      await back;
+      expect(starts()).toHaveLength(1);
+      session.stop();
+    });
+
+    it("goes when the person leaves again before it is read", async () => {
+      const { session, starts, finish, sent } = left((session) => session.queueMessage("still goes"));
+      void session.openThread("t1");
+      await finish("turn-1");
+      void session.openThread("t2");
+      expect(starts().map(({ threadId }) => threadId)).toEqual(["t1"]);
+      expect(sent.filter((message) => message.method === "thread/unsubscribe" && (message.params as { threadId: string }).threadId === "t1")).toEqual([]);
+      session.stop();
+    });
+
+    it("stops and tells why when the turn fails", async () => {
+      const { session, stopped, starts, finish } = left((session) => session.queueMessage("not after a failure"));
+      await finish("turn-1", "failed");
+      expect(starts()).toHaveLength(0);
+      expect(stopped).toEqual([["t1", expect.stringContaining("턴이 중단되거나 실패해")]]);
+      session.stop();
+    });
+
+    it("waits for the person when it has attachments, and after a lost connection", async () => {
+      const files = left((session) => session.queueMessage("look at the file", attachment));
+      await files.finish("turn-1");
+      expect(files.starts()).toHaveLength(0);
+      expect(files.session.nextTurnQueue.snapshot("t1").paused).toContain("첨부");
+      expect(files.stopped).toEqual([["t1", expect.stringContaining("첨부")]]);
+      files.session.stop();
+      const cut = left((session) => session.queueMessage("not after a cut"));
+      for (let times = 0; times < 2; times += 1) { cut.emitState("disconnected"); cut.emitState("connected"); }
+      await cut.finish("turn-1");
+      expect(cut.starts()).toHaveLength(0);
+      expect(cut.session.nextTurnQueue.snapshot("t1").paused).toContain("연결이 끊겨");
+      expect(cut.stopped).toEqual([["t1", expect.stringContaining("연결이 끊겨")]]);
+      cut.session.stop();
+    });
+
+    it("tells that it waits when the turn belonged to a goal", async () => {
+      const { session, stopped, starts, receive } = left((session) => session.queueMessage("after the goal"));
+      receive({ method: "turn/completed", params: { threadId: "t1", akraGoalManaged: true, turn: { id: "turn-1", status: "completed", items: [], error: null } } });
+      await flush();
+      expect(starts()).toHaveLength(0);
+      expect(stopped).toEqual([["t1", expect.stringContaining("목표 작업이 끝난 뒤")]]);
+      session.stop();
+    });
+
+    it("stays reserved when the isolated workspace was not checked before the person left again", async () => {
+      const { session, stopped, starts, finish } = left((session) => {
+        const { isolatedWorkspace } = session as unknown as { isolatedWorkspace: IsolatedWorkspaceStarter };
+        isolatedWorkspace.bind({ id: "t1", cwd: "/work/example-app" }, { requestId: "r", repositoryDir: "/work", workspaceDir: "/work/example-app", branch: "b", baseCommit: "c", state: "prepared", reason: null });
+        session.queueMessage("only in the checked folder");
+      });
+      void session.openThread("t1");
+      await finish("turn-1");
+      void session.openThread("t2");
+      await flush();
+      expect(starts()).toHaveLength(0);
+      expect(session.nextTurnQueue.snapshot("t1").items).toMatchObject([{ state: "queued" }]);
+      expect(stopped).toEqual([["t1", expect.stringContaining("격리")]]);
+      session.stop();
+    });
+  });
+
   it("pauses reservations before interrupt and does not dispatch on the cancelled turn", async () => {
     const { session, sent, receive, replyTo, openWith, emitState } = harness();
     emitState("connected");
@@ -448,6 +614,8 @@ describe("queued session input", () => {
     session.queueMessage("not after cancel");
     const stopping = session.interrupt();
     replyTo("turn/interrupt", {});
+    await flush();
+    replyTo("thread/goal/get", { goal: null });
     await stopping;
     receive({ method: "turn/completed", params: { threadId: "t1", turn: { id: "turn-1", status: "completed", items: [], error: null } } });
     expect(sent.filter((message) => message.method === "turn/start")).toHaveLength(0);
@@ -487,22 +655,49 @@ describe("sending input", () => {
 
     openWith(transcript("inProgress"));
     const pending = session.interrupt();
-    reply({});
-    await pending;
     expect(sent.at(-1)).toMatchObject({ method: "turn/interrupt", params: { threadId: "t1", turnId: "turn-1" } });
+    reply({});
+    await flush();
+    expect(sent.at(-1)).toMatchObject({ method: "thread/goal/get", params: { threadId: "t1" } });
+    reply({ goal: null });
+    await pending;
   });
 
-  it("retries isolated creation after navigation cancels before thread/start", async () => {
+  it("does not restore a deleted goal when it cannot tell whether a newer one exists", async () => {
+    const { session, sent, receive, openWith } = harness();
+    openWith(transcript("completed"));
+    const restoring = session.restoreCodexGoal({ threadId: "t1", objective: "old", tokenBudget: null } as Parameters<typeof session.restoreCodexGoal>[0]);
+    receive({ jsonrpc: "2.0", id: sent.at(-1)?.id, error: { code: -32603, message: "database is locked" } });
+    await expect(restoring).rejects.toThrow("database is locked");
+    expect(sent.some(({ method }) => method === "thread/goal/set")).toBe(false);
+  });
+
+  it("pauses the goal of the stopped conversation even when another one is open by then", async () => {
+    const { session, sent, reply, openWith } = harness();
+    openWith(transcript("inProgress"));
+    const pending = session.interrupt();
+    openWith({ ...transcript("completed"), threadId: "t2" });
+    reply({});
+    await flush();
+    reply({ goal: { threadId: "t1", status: "active" } });
+    await flush();
+    expect(sent.at(-1)).toMatchObject({ method: "thread/goal/set", params: { threadId: "t1", status: "paused", origin: "user" } });
+    reply({ goal: { threadId: "t1", status: "paused" } });
+    await pending;
+  });
+
+  it("retries isolated creation after the person cancels before thread/start", async () => {
     const h = harness();
     const cwd = "/work/example-app";
     const head = "a".repeat(40);
     const getting = h.nextRequest("akra/conversationWorkspace/get");
-    const first = h.session.startIsolatedThread(cwd);
+    let wanted = true;
+    const first = h.session.startIsolatedThread(cwd, undefined, () => wanted);
     h.replyTo("akra/git/graph", { repository: true, stale: false, head, refs: [], rows: [] });
     const query = await getting;
     const workspace = { requestId: query.params!.requestId, repositoryDir: cwd, workspaceDir: cwd + "-worktree",
       branch: "akra-work", baseCommit: head, state: "prepared", reason: null };
-    await h.session.openThread("other-thread");
+    wanted = false;
     h.replyTo("akra/conversationWorkspace/get", workspace);
     await expect(first).rejects.toThrow("대화 위치가 바뀌었습니다");
     expect(h.sent.filter(message => message.method === "thread/start")).toHaveLength(0);
@@ -519,6 +714,30 @@ describe("sending input", () => {
     expect(h.sent.filter(message => message.method === "akra/git/graph")).toHaveLength(1);
     expect(h.sent.filter(message => message.method === "akra/conversationWorkspace/prepare")).toHaveLength(0);
     expect(h.sent.filter(message => message.method === "thread/start")).toHaveLength(1);
+    h.session.stop();
+  });
+
+  it("makes the isolated thread when the person looks at another one, and does not refuse the next start after a late cancel", async () => {
+    const h = harness();
+    const cwd = "/work/example-app";
+    const head = "a".repeat(40);
+    let wanted = true;
+    const start = async (id: string, act: () => unknown) => {
+      const getting = h.nextRequest("akra/conversationWorkspace/get"), starting = h.nextRequest("thread/start");
+      const made = h.session.startIsolatedThread(cwd, head, () => wanted, () => false);
+      const { requestId } = (await getting).params as { requestId: string };
+      const workspace = { requestId, repositoryDir: cwd, workspaceDir: `${cwd}-${id}`, branch: `akra-${id}`, baseCommit: head, state: "prepared", reason: null };
+      h.replyTo("akra/conversationWorkspace/get", workspace);
+      await starting;
+      await act();
+      h.replyTo("thread/start", { thread: { id, cwd: workspace.workspaceDir, gitInfo: { branch: workspace.branch }, name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 } });
+      return made;
+    };
+    await expect(start("one", () => void h.session.openThread("other-thread"))).resolves.toBe("one");
+    expect(h.state.openThreadId).toBe("other-thread");
+    await expect(start("two", () => { wanted = false; })).resolves.toBe("two");
+    wanted = true;
+    await expect(start("three", () => undefined)).resolves.toBe("three");
     h.session.stop();
   });
 
@@ -964,6 +1183,17 @@ describe("optional next prompt on a live turn (#2914)", () => {
     h.replyTo("turn/start", {turn:{id:"live-turn",status:"inProgress",items:[]}});
     await sending;
   }
+  it("stays when a reservation of another conversation goes meanwhile", async () => {
+    const h = await setup();
+    h.session.nextTurnQueue.enqueue("background", "later", "running-turn");
+    await send(h);
+    h.receive({ jsonrpc:"2.0", method:"turn/completed", params:{ threadId:"background", turn:{ id:"running-turn", status:"completed", items:[], error:null } } });
+    expect(h.sent.at(-1)).toMatchObject({ method:"turn/start", params:{ threadId:"background" } });
+    terminal(h);
+    expect(h.session.nextPrompt.snapshot()).toMatchObject({ phase:"offered", source:{ threadId:"prediction-thread" } });
+    h.unsubscribe(); h.session.stop();
+  });
+
   it("offers only the accepted live completed turn once and sends minimal context, not a new turn", async () => {
     const h = await setup();
     await send(h);
@@ -1055,8 +1285,9 @@ describe("optional next prompt on a live turn (#2914)", () => {
 });
 
 describe("review follow-ups", () => {
-  it("asks main to connect only after its listeners are registered", () => {
+  it("asks main to connect only after its listeners are registered", async () => {
     const { readyCalls } = harness();
+    await flush();
     expect(readyCalls()).toBe(1);
   });
 
@@ -1473,7 +1704,8 @@ describe("subscription of the thread that the window leaves", () => {
       await flush();
       expect(h.sent.at(-1)).toMatchObject({ method: "thread/resume", params: { threadId: "b" } });
       expect(unsubscribed(h)).toEqual([]);
-      if (!acknowledged) { h.replyTo("turn/start", { turn: { id: "new-turn" } }); await sending; }
+      if (!acknowledged) { h.replyTo("turn/start", { turn: { id: "new-turn" } }); await sending; await flush(); }
+      expect(unsubscribed(h)).toEqual([]);
       h.session.stop();
     }
   });
@@ -1483,7 +1715,7 @@ describe("subscription of the thread that the window leaves", () => {
     const plain = harness(); plain.emitState("connected"); plain.openWith(transcript("completed"));
     const starting = plain.session.startThread("/work/example-app");
     expect(unsubscribed(plain)).toEqual([]);
-    plain.replyTo("thread/start", { thread }); await starting;
+    plain.replyTo("thread/start", { thread }); await starting; await flush();
     expect(unsubscribed(plain)).toEqual(["t1"]);
     plain.session.stop();
 
@@ -1493,9 +1725,147 @@ describe("subscription of the thread that the window leaves", () => {
     browser.replyTo("thread/start", { thread }); await flush();
     browser.replyTo("mcpServerStatus/list", { data: [{ name: "akra_desktop", runtimeStatus: "connected", toolsError: null,
       tools: Object.fromEntries(BROWSER_TOOL_NAMES.map((name) => [name, { name }])) }], nextCursor: null });
-    await startingBrowser;
+    await startingBrowser; await flush();
     expect(unsubscribed(browser)).toEqual(["t1"]);
     browser.session.stop();
+  });
+
+  const command = { itemId: "server", processId: "7", command: "npm run dev", cwd: "/work/example-app" };
+  const goal = { threadId: "t1", objective: "finish", status: "active" };
+  /** 도는 명령과 Codex 의 남은 일을 답하는 실험 접속이다. */
+  const withHistory = (h: ReturnType<typeof harness>, answers: { commands: object[] | Error; goal: object | Error | null; ready?: boolean }) => {
+    h.session.history = () => ({ ready: async () => answers.ready ?? true, request: async (method: string) => {
+      const answer = method === "thread/backgroundTerminals/list" ? answers.commands : method === "thread/goal/get" ? answers.goal : [];
+      if (answer instanceof Error) throw answer;
+      return (method === "thread/goal/get" ? { goal: answer } : { data: answer }) as never;
+    } });
+    return answers;
+  };
+  const leave = async (h: ReturnType<typeof harness>, to = "b") => { void h.session.openThread(to); await flush(); await flush(); };
+  const ended = async (h: ReturnType<typeof harness>, method: string, params: object) => { h.receive({ method, params: { threadId: "t1", ...params } }); await flush(); await flush(); };
+
+  it("ends it when the turn that ran while the person left has ended", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("inProgress"));
+    h.receive({ method: "thread/status/changed", params: { threadId: "t1", status: { type: "active", activeFlags: [] } } });
+    await leave(h);
+    await ended(h, "turn/completed", { turn: { id: "turn-1", status: "completed", items: [], error: null } });
+    expect(unsubscribed(h)).toEqual([]);
+    await ended(h, "thread/status/changed", { status: { type: "idle" } });
+    expect(unsubscribed(h)).toEqual(["t1"]);
+    h.session.stop();
+  });
+
+  it("keeps it while a command of the agent runs, because Codex ends the command of a conversation that nobody has", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+    const answers = withHistory(h, { commands: [command], goal: null });
+    const known = () => useRunningCommands.getState().byThread.t1?.length ?? 0;
+    setRunningCommands("t1", [command, command]);
+    vi.useFakeTimers();
+    try {
+      void h.session.openThread("b");
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(unsubscribed(h)).toEqual([]);
+      expect(known()).toBe(1);
+      // 확인하지 못한 것은 없는 것이 아니다.
+      const unsure = [{ commands: new Error("no answer") }, { commands: new JsonRpcError(-32603, "internal") }, { commands: [], goal: new Error("no answer") }, { goal: null, ready: false }];
+      for (const each of unsure) {
+        Object.assign(answers, each);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(unsubscribed(h)).toEqual([]);
+      }
+      expect(known()).toBe(0); // 셋째에서 없다고 확인했다.
+      answers.ready = true;
+      // 다른 대화의 소식이 다시 볼 때를 미루지 않는다.
+      h.receive({ method: "thread/status/changed", params: { threadId: "t1", status: { type: "active", activeFlags: [] } } });
+      await vi.advanceTimersByTimeAsync(30_000);
+      h.receive({ method: "thread/status/changed", params: { threadId: "t1", status: { type: "idle" } } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(unsubscribed(h)).toEqual(["t1"]);
+      h.session.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("forgets the commands of a conversation whose subscription ended", () => {
+    const after = (end: (h: ReturnType<typeof harness>) => void) => {
+      const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+      setRunningCommands("t1", [command]);
+      end(h);
+      h.session.stop();
+      return Object.keys(useRunningCommands.getState().byThread);
+    };
+    expect(after((h) => h.receive({ method: "thread/archived", params: { threadId: "t1" } }))).toEqual([]);
+    expect(after((h) => { h.emitState("disconnected"); void h.session.openThread("b"); })).toEqual([]);
+    expect(after((h) => void h.session.openThread("b"))).toEqual(["t1"]);
+    setRunningCommands("t1", []);
+  });
+
+  it("looks again after a minute although another left conversation keeps the window busy", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+    const answers = withHistory(h, { commands: [command], goal: null });
+    vi.useFakeTimers();
+    try {
+      void h.session.openThread("b"); await vi.advanceTimersByTimeAsync(0);
+      void h.session.openThread("c"); await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(40_000);
+      h.receive({ method: "thread/status/changed", params: { threadId: "b", status: { type: "idle" } } });
+      await vi.advanceTimersByTimeAsync(0);
+      answers.commands = [];
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(unsubscribed(h)).toContain("t1");
+      h.session.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends it when the answer to the start comes after the end of the turn", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+    const sending = h.session.sendMessage("short");
+    await leave(h);
+    await ended(h, "turn/completed", { turn: { id: "new-turn", status: "completed", items: [], error: null } });
+    await ended(h, "thread/status/changed", { status: { type: "idle" } });
+    expect(unsubscribed(h)).toEqual([]);
+    h.replyTo("turn/start", { turn: { id: "new-turn" } }); await sending; await flush();
+    expect(unsubscribed(h)).toEqual(["t1"]);
+    h.session.stop();
+  });
+
+  it("keeps it while a Codex goal goes on, and ends it when this Codex does not know such requests", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+    const answers = withHistory(h, { commands: [], goal });
+    await leave(h);
+    expect(unsubscribed(h)).toEqual([]);
+    answers.commands = new JsonRpcError(-32601, "unknown"); answers.goal = null;
+    await ended(h, "thread/status/changed", { status: { type: "idle" } });
+    expect(unsubscribed(h)).toEqual(["t1"]);
+    h.session.stop();
+  });
+
+  it("does not end it for a conversation that the person opened again, and ends it after they leave once more", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+    const answers = withHistory(h, { commands: [command], goal: null });
+    await leave(h);
+    answers.commands = [];
+    await leave(h, "t1");
+    await ended(h, "thread/status/changed", { status: { type: "idle" } });
+    expect(unsubscribed(h)).not.toContain("t1");
+    await leave(h);
+    expect(unsubscribed(h)).toContain("t1");
+    h.session.stop();
+  });
+
+  it("leaves the subscription of a ChatGPT conversation whose turn ran, because it holds the right to approve", async () => {
+    const h = harness(true); h.session.allowLimitedWrites(); h.emitState("connected"); h.openWith(transcript("inProgress"));
+    await leave(h);
+    await ended(h, "turn/completed", { turn: { id: "turn-1", status: "completed", items: [], error: null } });
+    expect(unsubscribed(h)).toEqual([]);
+    h.openWith(transcript("completed"));
+    await leave(h);
+    expect(unsubscribed(h)).toEqual(["t1"]);
+    h.session.stop();
   });
 });
 
@@ -1732,19 +2102,146 @@ describe("a thread that no one has open", () => {
     expect(state).toMatchObject({ writerElsewhere: false, lockedElsewhere: false });
   });
 
-  it("gives the lock back when the person left before the subscription, and does not send there", async () => {
+  it("gives the lock back when the person only typed and left before the subscription", async () => {
     const { session, sent, receive, asked } = await viewed();
-    const sending = session.sendMessage("계속해 줘");
-    sending.catch(() => undefined);
+    const typing = session.hold();
+    typing.catch(() => undefined);
     await flush();
     void session.openThread("other");
     expect(asked("thread/unsubscribe")).toBe(0);
-    const resume = sent.find((message) => message.method === "thread/resume" && (message.params as { threadId: string }).threadId === "old");
-    expect(resume).toBeDefined();
-    receive({ jsonrpc: "2.0", id: resume?.id, result: { thread: thread(5, "idle") } });
-    await expect(sending).rejects.toThrow("대화를 옮겨서");
+    receive({ jsonrpc: "2.0", id: sent.find((message) => message.method === "thread/resume")?.id, result: { thread: thread(5, "idle") } });
+    await expect(typing).rejects.toThrow("대화를 옮겨서");
     expect(sent.find((message) => message.method === "thread/unsubscribe")?.params).toEqual({ threadId: "old" });
-    expect(asked("turn/start")).toBe(0);
+  });
+
+  describe("when the person sends and leaves before the subscription", () => {
+    async function left(beforeSend?: (id: number) => void) {
+      const h = await viewed();
+      const sending = h.session.sendMessage("계속해 줘", [], beforeSend);
+      sending.catch(() => undefined);
+      await flush();
+      void h.session.openThread("other");
+      const resumes = () => h.sent.filter((message) => message.method === "thread/resume" && (message.params as { threadId: string }).threadId === "old");
+      const answer = async (result: object) => { h.receive({ jsonrpc: "2.0", id: resumes().at(-1)?.id, ...result }); await flush(); };
+      return { ...h, sending, resumes, answer };
+    }
+
+    it("sends the text there and leaves the open conversation alone", async () => {
+      const { sending, sent, state, answer, replyTo, asked, resumes, receive } = await left();
+      await answer({ result: { thread: thread(5, "idle") } });
+      expect(resumes()).toHaveLength(1); // 나중에 다시 구독하면 Gateway 가 이 창의 대화를 떠난 대화로 안다.
+      expect(sent.find((message) => message.method === "turn/start")?.params).toMatchObject({ threadId: "old", input: [{ type: "text", text: "계속해 줘" }] });
+      replyTo("turn/start", { turn: { id: "t2", items: [], status: "inProgress" } });
+      await expect(sending).resolves.toBe("t2");
+      expect(state.openThreadId).toBe("other");
+      expect(asked("turn/start")).toBe(1);
+      expect(asked("thread/unsubscribe")).toBe(0); // 도는 턴의 구독은 떠난 대화처럼 남긴다.
+      receive({ method: "turn/completed", params: { threadId: "old", turn: { id: "t2", items: [], status: "completed", error: null } } });
+      await flush();
+      expect(sent.find((message) => message.method === "thread/unsubscribe")?.params).toEqual({ threadId: "old" });
+    });
+
+    it("sends one time after a return to the conversation", async () => {
+      const { session, sending, state, answer, replyTo, asked } = await left();
+      const back = session.openThread("old");
+      await answer({ result: { thread: thread(5, "idle") } });
+      replyTo("thread/read", { thread: thread(5) });
+      await flush();
+      replyTo("thread/turns/list", page([turn("t1")]));
+      await back;
+      await flush();
+      await answer({ result: { thread: thread(5, "idle") } });
+      replyTo("thread/turns/list", page([turn("t1")]));
+      await flush();
+      replyTo("turn/start", { turn: { id: "t2", items: [], status: "inProgress" } });
+      await expect(sending).resolves.toBe("t2");
+      expect(state.openThreadId).toBe("old");
+      expect(asked("turn/start")).toBe(1);
+    });
+
+    /** 처음 읽기가 끝나기 전에 보내고 떠난다. 그래서 떠난 뒤에 구독을 요청한다. */
+    async function leftEarly(otherStatus: "idle" | "notLoaded") {
+      const h = await viewed();
+      const last = (method: string, threadId: string) => h.sent.filter((message) => message.method === method && (message.params as { threadId?: string }).threadId === threadId).at(-1)!;
+      const answer = async (method: string, threadId: string, result: object) => { h.receive({ jsonrpc: "2.0", id: last(method, threadId).id, result }); await flush(); };
+      void h.session.reopenThread();
+      const sending = h.session.sendMessage("계속해 줘");
+      sending.catch(() => undefined);
+      h.receive({ jsonrpc: "2.0", method: "thread/status/changed", params: { threadId: "other", status: { type: otherStatus } } });
+      void h.session.openThread("other");
+      await answer("thread/read", "old", { thread: thread(5) });
+      const resumed = () => h.sent.filter((message) => message.method === "thread/resume").map(({ params }) => (params as { threadId: string }).threadId);
+      return { ...h, sending, answer, resumed };
+    }
+
+    it("also sends when the person left before the first read ended", async () => {
+      const { sending, answer, resumed, asked } = await leftEarly("notLoaded");
+      await answer("thread/read", "other", { thread: { ...thread(5), id: "other" } });
+      expect(resumed()).toEqual([]); // 지금 화면의 대화를 먼저 연다.
+      await answer("thread/turns/list", "other", page([turn("t9")]));
+      expect(resumed()).toEqual(["old"]);
+      await answer("thread/resume", "old", { thread: thread(5, "idle") });
+      await answer("turn/start", "old", { turn: { id: "t2", items: [], status: "inProgress" } });
+      await expect(sending).resolves.toBe("t2");
+      expect(asked("turn/start")).toBe(1);
+    });
+
+    it("does not subscribe there after the conversation on the screen, which the Gateway then forgets", async () => {
+      const { sending, answer, resumed, asked } = await leftEarly("idle");
+      await answer("thread/resume", "other", { thread: { ...thread(5, "idle"), id: "other" } });
+      await answer("thread/turns/list", "other", page([turn("t9")]));
+      await expect(sending).rejects.toThrow("대화를 옮겨서");
+      expect(resumed()).toEqual(["other"]);
+      expect(asked("turn/start")).toBe(0);
+    });
+
+    it("keeps a reservation that waited for the subscription", async () => {
+      const h = await viewed();
+      h.session.nextTurnQueue.enqueue("old", "아직 보내지 않은 예약", null);
+      await flush();
+      expect(h.asked("thread/resume")).toBe(1);
+      void h.session.openThread("other");
+      h.receive({ jsonrpc: "2.0", id: h.sent.find((message) => message.method === "thread/resume")?.id, result: { thread: thread(5, "idle") } });
+      await flush();
+      expect(h.asked("turn/start")).toBe(0);
+      expect(h.session.nextTurnQueue.snapshot("old")).toMatchObject({ items: [{ state: "queued" }], paused: expect.stringContaining("대화를 옮겨서") });
+    });
+
+    it("does not take a lost connection for a move", async () => {
+      const h = await viewed();
+      const sending = h.session.sendMessage("계속해 줘");
+      sending.catch(() => undefined);
+      await flush();
+      expect(h.asked("thread/resume")).toBe(1);
+      h.emitState("disconnected");
+      await expect(sending).rejects.toThrow();
+      expect(h.asked("turn/start")).toBe(0);
+      expect(h.state.openThreadId).toBe("old");
+    });
+
+    it("does not send when another app has the lock", async () => {
+      const { sending, answer, replyTo, asked } = await left();
+      await answer({ error: { code: -32600, message: "thread old already has an active writer" } });
+      replyTo("thread/read", { thread: thread(5) });
+      await expect(sending).rejects.toThrow("다른 Codex 앱");
+      expect(asked("turn/start")).toBe(0);
+    });
+
+    it("gives the lock back when the server refuses the turn", async () => {
+      const { sending, sent, answer, refuse } = await left();
+      await answer({ result: { thread: thread(5, "idle") } });
+      refuse("turn/start", "no model");
+      await expect(sending).rejects.toThrow("no model");
+      expect(sent.find((message) => message.method === "thread/unsubscribe")?.params).toEqual({ threadId: "old" });
+    });
+
+    it("does not send attached files, which belong to the screen of that conversation", async () => {
+      const { sending, sent, answer, asked } = await left(() => undefined);
+      await answer({ result: { thread: thread(5, "idle") } });
+      await expect(sending).rejects.toThrow("대화를 옮겨서");
+      expect(asked("turn/start")).toBe(0);
+      expect(sent.find((message) => message.method === "thread/unsubscribe")?.params).toEqual({ threadId: "old" });
+    });
   });
 
   it("keeps a turn that ended while the history was read, and sends only after that", async () => {
@@ -1892,7 +2389,7 @@ describe("status changes while listing threads", () => {
 
 describe("thread lifecycle notifications from other windows", () => {
   it("adds started threads, renames, removes archived or deleted threads, and restores unarchived ones without a new list", async () => {
-    const { state, receive, replyTo, emitState, sent } = harness();
+    const { session, state, receive, replyTo, emitState, sent } = harness();
     emitState("connected");
     await flush();
     replyTo("initialize", {});
@@ -1913,11 +2410,15 @@ describe("thread lifecycle notifications from other windows", () => {
     notify("thread/name/updated", { threadId: "a", threadName: "Renamed" });
     expect(listed()).toEqual([["/new", ["c:c"]], ["/w", ["a:Renamed", "b:b"]]]);
 
+    // 보관한 대화의 예약은 되돌리면 이어 간다. 지운 대화의 예약은 없앤다.
+    for (const id of ["b", "c"]) session.nextTurnQueue.enqueue(id, "later", "active");
     notify("thread/archived", { threadId: "b" });
     notify("thread/deleted", { threadId: "c" });
     expect(listed()).toEqual([["/w", ["a:Renamed"]]]);
+    expect(["b", "c"].map((id) => session.nextTurnQueue.snapshot(id).items.length)).toEqual([1, 0]);
 
     notify("thread/unarchived", { threadId: "b" });
+    await expect(session.deleteThread("b")).rejects.toThrow("되돌린 대화");
     await flush();
     expect(sent.at(-1)).toMatchObject({ method: "thread/read", params: { threadId: "b", includeTurns: false } });
     replyTo("thread/read", { thread: thread("b", "/w", 1) });
@@ -2095,7 +2596,7 @@ describe("forking a conversation (#2625)", () => {
     expect(h.state.folders?.flatMap((folder) => folder.threads).find((item) => item.id === "child")?.forkedFromId).toBe("locked");
     // The source gets only reads; the fork is already subscribed, so it gets no resume.
     expect(sentFor(h.sent, "locked")).toEqual(["thread/read", "thread/turns/list", "thread/fork"]);
-    expect(sentFor(h.sent, "child")).toEqual(["thread/turns/list"]);
+    expect(sentFor(h.sent, "child")).toEqual(["thread/turns/list", "thread/goal/get"]);
 
     // A duplicate thread/started notification does not add the fork twice.
     h.receive({ jsonrpc: "2.0", method: "thread/started", params: { thread: thread("child", { forkedFromId: "locked" }) } });
@@ -2427,6 +2928,20 @@ describe("manual compaction and session input exclusion", () => {
     expect(h.sent.at(-1)?.method).toBe("turn/start");
     h.replyTo("turn/start", { turn: { id: "fresh-turn" } }); await sending;
     expect(h.sent.filter(message => message.method === "thread/compact/start")).toHaveLength(1);
+    h.session.stop();
+  });
+
+  it("hears the end of a compaction whose conversation was left before its turn started", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+    h.session.compaction.start("t1");
+    const moved = h.session.openThread("other"); await flush();
+    h.replyTo("thread/resume", resumed("other")); await moved;
+    expect(h.sent.some((message) => message.method === "thread/unsubscribe")).toBe(false);
+    h.replyTo("thread/compact/start", {}); await flush();
+    h.receive({ method: "turn/started", params: { threadId: "t1", turn: { ...compactTurn, status: "inProgress", items: [] } } });
+    h.receive({ method: "item/completed", params: { threadId: "t1", turnId: compactTurn.id, item: compactItem } });
+    h.receive({ method: "turn/completed", params: { threadId: "t1", turn: compactTurn } });
+    expect(h.session.compaction.snapshot("t1").phase).toBe("completed");
     h.session.stop();
   });
 

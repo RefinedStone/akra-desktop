@@ -1,6 +1,8 @@
 // 업무 패널의 목록이다. 읽는 데 몇 초가 걸리므로, 다시 읽는 동안과 패널을 다시 열었을 때 마지막으로 읽은 것을 그 자리에서 보인다.
 // 이슈를 고치고 돌아올 때도 목록이 처음부터 시작하지 않는다. 앱을 끄면 잊는다.
 import { type RefCallback, type UIEvent, useCallback, useEffect, useRef, useState } from "react";
+import { GH_LOGIN } from "../../shared/githubHandoff";
+import { whenTerminalSettles } from "../terminal/terminalSettled";
 
 interface Kept { value: unknown; read: number; top: number }
 
@@ -32,6 +34,17 @@ export function useLastRead<T>(key: string | null, read: () => Promise<T>) {
     refresh();
     return () => { latest.current = 0; };
   }, [key]);
+  // 앱은 토큰을 다루지 않으므로 사람이 앱 안의 터미널에서 gh 에 로그인한다. 터미널이 잠잠해질 때마다 다시 읽는다.
+  // 새 읽기는 도는 읽기를 버린다. 읽는 중에 온 알림은 그 읽기가 끝난 뒤 한 번으로 합친다.
+  const signIn = failure?.key === key && failure.text.includes(GH_LOGIN);
+  const settled = useRef(false);
+  useEffect(() => {
+    if (!reading && settled.current) {
+      settled.current = false;
+      if (signIn) return refresh();
+    }
+    return signIn ? whenTerminalSettles(() => { if (reading) settled.current = true; else refresh(); }) : undefined;
+  }, [signIn, reading, key]);
   const ref: RefCallback<HTMLElement> = useCallback((box) => { if (box && key !== null) box.scrollTop = kept.get(key)?.top ?? 0; }, [key]);
   const onScroll = (event: UIEvent<HTMLElement>) => {
     const last = key !== null && kept.get(key);

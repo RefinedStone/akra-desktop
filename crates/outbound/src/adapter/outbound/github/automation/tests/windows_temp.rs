@@ -47,3 +47,42 @@ fn concurrent_git_only_contexts_keep_the_shared_temp_boundary_private() {
         }
     });
 }
+
+#[test]
+fn isolated_github_commands_restore_only_the_os_system_root_for_windows_dns() {
+    let fixture = GitFixture::new("windows-dns");
+    let _cleanup = OwnedRoot(fixture.repo.parent().unwrap().to_path_buf());
+    let tools =
+        super::super::TrustedGithubExecutables::resolve_for_git(path_str(&fixture.repo)).unwrap();
+    let mut command = std::process::Command::new(&tools.git);
+    command.env_clear().env("SystemRoot", &fixture.repo);
+    tools.configure_minimal_environment(&mut command);
+    let vars: std::collections::HashMap<_, _> = command
+        .get_envs()
+        .filter_map(|(key, value)| value.map(|value| (key, value)))
+        .collect();
+    let root = PathBuf::from(vars[std::ffi::OsStr::new("SystemRoot")]);
+    assert!(root.join("System32").join("kernel32.dll").is_file());
+    assert_ne!(root, fixture.repo);
+    assert!(!vars.contains_key(std::ffi::OsStr::new("GIT_CONFIG_GLOBAL")));
+}
+
+#[test]
+fn dedicated_python_checks_the_path_and_native_format_before_use() {
+    use super::super::windows_python::checked_path;
+    let fixture = GitFixture::new("dedicated-python");
+    let _cleanup = OwnedRoot(fixture.repo.parent().unwrap().to_path_buf());
+    let path = fixture.repo.join("python.exe");
+    assert_eq!(checked_path(&path, &fixture.repo).unwrap(), None);
+    fs::write(&path, b"not an interpreter").unwrap();
+    assert!(checked_path(&path, &fixture.repo).is_err());
+
+    // Use an existing trusted native executable to exercise the successful path on
+    // Windows CI without installing Python. No process is started.
+    let tools =
+        super::super::TrustedGithubExecutables::resolve_for_git(path_str(&fixture.repo)).unwrap();
+    let native = PathBuf::from(
+        crate::trusted_executable::windows_process_argument_path(&tools.git).unwrap(),
+    );
+    assert_eq!(checked_path(&native, &fixture.repo).unwrap(), Some(native));
+}

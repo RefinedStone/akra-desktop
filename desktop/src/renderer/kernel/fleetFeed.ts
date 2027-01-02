@@ -5,6 +5,7 @@ import { create } from "zustand";
 import { useDesktopStore, type WorkspaceFolder } from "../session/desktopStore";
 import { useGoalFeed } from "../session/goalFeed";
 import { currentPcThreads, usePcThreads } from "../sidebar/pcThreads";
+import { allThreads, threadMark } from "../sidebar/threadStatus";
 import type { GatewayRequest } from "../work/notionHub";
 import type { AttentionItem } from "../../shared/kernel-protocol/generated";
 import { isAttentionPreferenceEvent, readAttentionPreference } from "./attentionPreferences";
@@ -147,14 +148,15 @@ function toRow(demand: FleetDemand): FleetRow {
   return { demand, pinned, snoozed: snoozedUntil !== null && snoozedUntil > Date.now() };
 }
 
-/** 지금의 할 일이다. 화면 밖에서 (단축키) 쓴다. `complete` 가 아니면 할 일이 없다고 말하지 않는다. */
-export function currentFleet(): { rows: FleetRow[]; complete: boolean } {
+/** 지금의 할 일과, 끝났지만 읽지 않은 대화이다 (최근 것이 앞). 화면 밖에서 (단축키) 쓴다. `complete` 가 아니면 할 일이 없다고 말하지 않는다. */
+export function currentFleet(): { rows: FleetRow[]; unread: string[]; complete: boolean } {
   const state = useDesktopStore.getState();
   const { reads, reading } = useFleetFeed.getState();
   const repositories = readRepositories(state.kernel.workspace, state.folders, reads);
   const threads = currentPcThreads();
   return {
     rows: fleetDemands({ ...threads, goals: useGoalFeed.getState().goals ?? [], repositories }).map(toRow),
+    unread: allThreads(threads.folders).filter((thread) => threadMark(thread, threads.marks) === "unread").map(({ id }) => id),
     complete: connected(state) && !threads.claudeUnknown && !reading && [state.kernel.workspace, ...paths(state.folders)].every((path) => !path || reads.get(path)),
   };
 }

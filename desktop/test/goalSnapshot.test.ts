@@ -31,7 +31,7 @@ it("shows the approved budget only when the host sends both limits", () => {
   expect(budgetLabel(view({}))).toBeNull();
   expect(budgetLabel(view({ remaining: { ...sample.remaining, requests: 4 } }))).toBeNull();
   expect(budgetLabel(view({ remaining: { ...sample.remaining, requests: 0, until } })))
-    .toBe(`승인한 예산 · 새 요청 0회 남음 · ${new Date(until).toLocaleString()}까지`);
+    .toBe(`승인한 예산 · 새 요청 0회 남음 · ${new Date(until).toLocaleString("ko-KR")}까지`);
   expect(() => view({ remaining: { ...sample.remaining, requests: -1, until } })).toThrow();
 });
 
@@ -63,8 +63,8 @@ it("keeps merge history separate from review evidence and preserves user-only co
     receipt: { mergeCommit: "b".repeat(40), mergedAt: 5, mergedBy: "person", observedAt: 6, reviewer: null },
   };
   const verify = (source: string) => view({
-    phase: "verify", pullHistory: [pull],
-    verification: { taskId: "T1", attempt: 1, status: "unavailable", criteria: [{ index: 0, source, status: "unavailable" }] },
+    phase: "verify", sequence: 1, planVersion: 2, pullHistory: [pull],
+    verification: { taskId: "T1", planVersion: 2, attempt: 1, status: "unavailable", criteria: [{ index: 0, source, status: "unavailable" }] },
   });
   expect(verify("githubCheck").pullHistory).toEqual([pull]);
   expect(canConfirmVerification(verify("githubCheck"))).toBe(false);
@@ -118,4 +118,14 @@ it("rejects malformed or unfamiliar state as one bad snapshot without copying pr
       { pullHistory: [{ link: null }] }, { available: null }, { toolReceipt: { state: "new" } },
     ].map(patch => ({ goals: [{ ...sample, ...patch }] })),
   ]) expect(() => parseGoalSnapshot(input)).toThrow(/^목표 상태를 읽을 수 없습니다\.$/);
+});
+
+it("decodes the Rust user-confirmation projection without exposing the journal evidence", () => {
+  const contract = JSON.parse(readFileSync(new URL("../../tests/fixtures/goal_unavailable_confirmation_v1.json", import.meta.url), "utf8"));
+  const shown = view({ ...contract, verifiedSteps: [{ secret: "not exposed" }] });
+  expect(shown.userConfirmedFiles).toEqual(contract.userConfirmedFiles);
+  expect(shown).not.toHaveProperty("verifiedSteps");
+  expect(view({}).userConfirmedFiles).toBeUndefined();
+  for (const bad of [{ taskId: "", confirmedAt: 41, criteria: [] }, { taskId: "T1", confirmedAt: "41", criteria: [] },
+    { taskId: "T1", confirmedAt: 41, criteria: [5] }]) expect(() => view({ userConfirmedFiles: [bad] })).toThrow();
 });

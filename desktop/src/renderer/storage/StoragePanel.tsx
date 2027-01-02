@@ -1,295 +1,201 @@
+import { locale, t } from "../../shared/i18n";
 import "./storage.css";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import type { ExtensionCall } from "../extensions/repositoryExtensions";
 import type { RegisteredPanelProps } from "../extensions/registry";
-import { threadDraftKey } from "../conversation/threadDraftKey";
-import { setDraft, toast, useUiStore } from "../session/uiStore";
+import { useUiStore } from "../session/uiStore";
+import { StorageCleanupList } from "./StorageCleanup";
 import { clearStorageEvidence, useStorageEvidence } from "./storageEvidence";
-import { formatBytes, formatRatio } from "./storageNumbers";
-import { storageErrorText } from "./storageReasons";
-import { completenessLabels, isActiveJob, jobLabels, type SharePreview, type StorageEvidence, type StorageGrant, type StorageHotspot, type StorageNode, type StoragePage } from "./storageTypes";
-import { sameSnapshot, useStorageExplorer } from "./useStorageExplorer";
-import { StorageTree } from "./StorageTree";
+import { StorageFolderView } from "./StorageFolderView";
 import { StorageLiveTree } from "./StorageLiveTree";
-import { StorageTreemap } from "./StorageTreemap";
-import { StorageProtections } from "./StorageProtection";
-import { prepareStorageNavigation, type StorageNavigation } from "./storageNavigation";
+import { isTotal } from "./storageNavigation";
+import { bytes, formatBytes } from "./storageNumbers";
+import { storageErrorText } from "./storageReasons";
+import { isActiveJob, issueText, jobLabels, type StorageCleanup, type StorageEvidence, type StorageNode, type StorageSnapshot, type StorageVolume } from "./storageTypes";
+import { sameSnapshot, useStorageExplorer } from "./useStorageExplorer";
+import { useStorageShare } from "./useStorageShare";
 
-/** 분석기는 폴더의 이름과 옆의 파일만 보고 종류를 짐작한다. 안의 내용은 보지 않는다. 그 한계를 같은 줄에 적는다. */
-function classificationText(kind: string): string {
-  const guess = kind === "candidate_target" ? "Cargo 의 빌드 결과" : kind === "candidate_node_modules" ? "npm 이 설치한 패키지"
-    : kind === "candidate_library" ? "Unity 의 캐시" : null;
-  if (guess) return `${guess}일 수 있습니다. 이름과 옆의 파일로 짐작했습니다. 안의 내용과 지워도 되는지는 확인하지 않았습니다.`;
-  return kind === "unclassified" ? "이름은 빌드 폴더와 같지만, 어떤 프로젝트의 것인지 확인하지 못했습니다." : kind;
+const MAC = navigator.userAgent.includes("Mac");
+
+/** 디스크 전체에서 비울지 볼 폴더를 모은다. 옛 버전이 만든 결과에는 이 목록이 없다. */
+function useCleanup(call: ExtensionCall, snapshot: StorageSnapshot | null): { cleanup: StorageCleanup | null; failure: string } {
+  const [state, setState] = useState<{ cleanup: StorageCleanup | null; failure: string }>({ cleanup: null, failure: "" });
+  useEffect(() => {
+    let current = true;
+    setState({ cleanup: null, failure: "" });
+    if (snapshot) void call<StorageCleanup>("cleanup_candidates", { snapshot_id: snapshot.id, limit: 100 }).then(
+      cleanup => { if (current && sameSnapshot(cleanup, snapshot)) setState({ cleanup, failure: "" }); },
+      error => { if (current) setState({ cleanup: null, failure: storageErrorText(error) }); });
+    return () => { current = false; };
+  }, [call, snapshot]);
+  return state;
+}
+
+function ago(value: string | number | null): string {
+  const time = value === null ? NaN : new Date(value).getTime(), minutes = Math.floor((Date.now() - time) / 60_000);
+  if (Number.isNaN(minutes)) return t("storage.timeUnknown");
+  if (minutes < 1) return t("storage.analyzedNow");
+  const [amount, unit] = minutes < 60 ? [minutes, "minute"] as const : minutes < 48 * 60 ? [Math.floor(minutes / 60), "hour"] as const : [Math.floor(minutes / 1440), "day"] as const;
+  return t("storage.analyzedAt", { time: new Intl.RelativeTimeFormat(locale()).format(-amount, unit) });
+}
+
+/** 디스크의 남은 공간이다. 모르면 0 이 아니라 모른다고 말한다. */
+function Space({ volume }: { volume: StorageVolume | undefined }) {
+  if (!volume?.capacity_bytes || !volume.available_bytes || bytes(volume.capacity_bytes) === 0n) return <span className="storage-grow muted">{t("storage.spaceUnknown")}</span>;
+  return <span className="storage-grow">{t("storage.free", { size: formatBytes(volume.available_bytes) })} <span className="muted">/ {formatBytes(volume.capacity_bytes)}</span></span>;
+}
+function Meter({ volume }: { volume: StorageVolume | undefined }) {
+  if (!volume?.capacity_bytes || !volume.available_bytes || bytes(volume.capacity_bytes) === 0n) return null;
+  const capacity = bytes(volume.capacity_bytes), used = Number((capacity - bytes(volume.available_bytes)) * 1000n / capacity) / 10;
+  return <div className="storage-meter" role="img" aria-label={t("storage.usedShare", { percent: used })}><span style={{ width: `${used}%` }} /></div>;
+}
+
+/** 분석이 지금까지 센 양이다. 읽지 못하는 파일이 있어서 끝까지 차지 않을 수 있으므로 남은 시간은 말하지 않는다. */
+function ReadSoFar({ volume, read }: { volume: StorageVolume | undefined; read: string | undefined }) {
+  if (!read || !volume?.capacity_bytes || !volume.available_bytes) return null;
+  const used = bytes(volume.capacity_bytes) - bytes(volume.available_bytes);
+  if (used <= 0n) return null;
+  const share = Math.min(100, Number(bytes(read) * 1000n / used) / 10);
+  return <div className="storage-read" data-testid="storage-read">
+    <p>{t("storage.readSoFar", { read: formatBytes(read), used: formatBytes(used.toString()) })}</p>
+    <div className="storage-meter reading"><span style={{ width: `${share}%` }} /></div>
+  </div>;
+}
+
+/** 디스크가 쓰는 양과 분석이 센 양의 차이이다. 까닭은 여러 가지이므로 하나로 말하지 않는다. */
+function Difference({ volume, root }: { volume: StorageVolume | undefined; root: StorageNode }) {
+  if (!volume?.capacity_bytes || !volume.available_bytes) return null;
+  const missing = bytes(volume.capacity_bytes) - bytes(volume.available_bytes) - bytes(root.known_allocated_bytes);
+  return <p className="storage-note muted">{missing >= 0n ? t("storage.usesMore", { size: formatBytes(missing.toString()) }) : t("storage.usesLess", { size: formatBytes((-missing).toString()) })}</p>;
 }
 
 export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled }: RegisteredPanelProps) {
   const model = useStorageExplorer(call, epoch, scopeKey, enabled);
-  const selected = model.selectedId ? model.nodes.get(model.selectedId) ?? null : null;
-  const aggregate = selected?.kind === "direct_files" || selected?.kind === "shared_files";
-  const aggregateOwner = aggregate && selected?.parent_id ? model.nodes.get(selected.parent_id) : undefined;
-  const scanVolumeAvailable = model.volumes.some(volume => volume.id === model.volumeId && volume.supported);
-  const job = model.jobs[0] ?? null;
-  const progress = job?.progress && typeof job.progress === "object" ? job.progress as { files_scanned?: number; directories_scanned?: number; volume_id?: string } : null;
-  const [mode, setMode] = useState<"tree" | "summary">("tree");
-  const [showMap, setShowMap] = useState(false);
-  const [files, setFiles] = useState<StoragePage | null>(null);
-  const [summary, setSummary] = useState<StoragePage<StorageHotspot> | null>(null);
-  const [nameFilter, setNameFilter] = useState("");
-  const [extensionFilter, setExtensionFilter] = useState("");
-  const [recursive, setRecursive] = useState(false);
-  const [preview, setPreview] = useState<SharePreview | null>(null);
-  const [grant, setGrant] = useState<StorageGrant | null>(null);
-  const [sharing, setSharing] = useState(false);
-  const [focusRequest, setFocusRequest] = useState(0);
+  const { snapshot, root, volumes, volumeId, setError } = model;
+  const [view, setView] = useState<"free" | "folders">("free");
+  /** 누른 폴더이다. 다른 분석 결과로 바뀌면 맨 위 폴더로 돌아간다. */
+  const [picked, setPicked] = useState<{ snapshotId: string; nodeId: string; opened: boolean } | null>(null);
+  const place = snapshot && picked?.snapshotId === snapshot.id ? picked : null;
+  const job = model.jobs[0] ?? null, active = isActiveJob(job);
+  const reading = volumes === null ? model.loading : !!job?.result && !snapshot && model.loading;
+  const shown = snapshot && root && snapshot.volume_id === volumeId && !active && !reading ? { snapshot, root } : null;
+  /** 목록을 덮은 폴더이다. 덮을 목록이 없으면 이것도 없다. */
+  const opened = shown !== null && view === "free" && place?.opened === true;
+  const nodeId = place?.nodeId ?? snapshot?.root_node_id ?? null;
+  const { cleanup, failure } = useCleanup(call, snapshot);
+  const share = useStorageShare({ call, scopeKey, threadId, snapshot, nodeId: view === "folders" || opened ? nodeId : null, onError: setError });
+  const wantFocus = useRef(false);
   const evidence = useStorageEvidence();
   const handledEvidence = useRef(0);
-  const navigationRequest = useRef(0);
-  const navigationRevision = useUiStore(state => state.navigationRevision);
-  const snapshotKey = model.snapshot ? model.snapshot.id + ":" + model.snapshot.revision : "";
-  const shareLifetime = useRef({ scopeKey, threadId, selectedId: model.selectedId, snapshotKey, navigationRevision });
-  if (shareLifetime.current.scopeKey !== scopeKey || shareLifetime.current.threadId !== threadId || shareLifetime.current.selectedId !== model.selectedId
-    || shareLifetime.current.snapshotKey !== snapshotKey || shareLifetime.current.navigationRevision !== navigationRevision) {
-    shareLifetime.current = { scopeKey, threadId, selectedId: model.selectedId, snapshotKey, navigationRevision };
-  }
-  useEffect(() => () => { shareLifetime.current = { ...shareLifetime.current }; }, []);
-  const fileSequence = useRef(0);
-  const summarySequence = useRef(0);
+  const latest = useRef({ threadId, scopeKey });
+  latest.current = { threadId, scopeKey };
 
-  useEffect(() => { setPreview(null); setSharing(false); }, [scopeKey, threadId, model.selectedId, snapshotKey, navigationRevision]);
-  useEffect(() => { setGrant(null); }, [scopeKey, threadId]);
-  useEffect(() => {
-    if (!selected || !model.snapshot || selected.kind !== "directory") { setFiles(null); return; }
-    const sequence = ++fileSequence.current, basis = model.snapshot, life = model.scope.current;
-    setFiles(null);
-    void call<StoragePage>("list_files", { snapshot_id: basis.id, node_id: selected.id, limit: 100, sort: "allocated_desc", name_filter: nameFilter || null, extension_filter: extensionFilter || null, recursive }).then(page => {
-      if (sequence === fileSequence.current && model.scope.current === life && sameSnapshot(page, basis)) setFiles(page);
-    }).catch(error => { if (sequence === fileSequence.current && model.scope.current === life) model.setError(storageErrorText(error)); });
-    return () => { fileSequence.current++; };
-  }, [call, model.snapshot, selected?.id, nameFilter, extensionFilter, recursive]);
-  useEffect(() => {
-    if (selected?.kind === "directory" && !model.pages.has(selected.id)) void model.loadChildren(selected.id);
-  }, [selected?.id, model.snapshot, model.loadChildren]);
-  useEffect(() => {
-    if (mode !== "summary" || !model.snapshot) return;
-    const sequence = ++summarySequence.current, basis = model.snapshot, life = model.scope.current;
-    setSummary(null);
-    void call<StoragePage<StorageHotspot>>("find_hotspots", { snapshot_id: basis.id, node_id: basis.root_node_id, limit: 100,
-      thresholds: { absolute_bytes: "1073741824", relative_min_bytes: "268435456", parent_percent: 20 } }).then(page => {
-      if (sequence === summarySequence.current && model.scope.current === life && sameSnapshot(page, basis)) setSummary(page);
-    }).catch(error => { if (sequence === summarySequence.current && model.scope.current === life) model.setError(storageErrorText(error)); });
-    return () => { summarySequence.current++; };
-  }, [mode, model.snapshot, call]);
-
-  const moreFiles = async () => {
-    const basis = model.snapshot, life = model.scope.current, current = files, id = selected?.id, sequence = fileSequence.current;
-    if (!basis || !current?.next_cursor || !id) return;
-    try {
-      const page = await call<StoragePage>("list_files", { snapshot_id: basis.id, node_id: id, cursor: current.next_cursor, limit: 100, sort: "allocated_desc", name_filter: nameFilter || null, extension_filter: extensionFilter || null, recursive });
-      if (sequence === fileSequence.current && model.scope.current === life && sameSnapshot(page, basis)) setFiles(previous => previous?.next_cursor === current.next_cursor ? { ...page, items: [...current.items, ...page.items.filter(item => !current.items.some(old => old.id === item.id))] } : previous);
-    } catch (error) { if (sequence === fileSequence.current && model.scope.current === life) model.setError(storageErrorText(error)); }
-  };
-  const moreSummary = async () => {
-    const basis = model.snapshot, life = model.scope.current, current = summary, sequence = summarySequence.current;
-    if (!basis || !current?.next_cursor) return;
-    try {
-      const page = await call<StoragePage<StorageHotspot>>("find_hotspots", { snapshot_id: basis.id, node_id: basis.root_node_id, cursor: current.next_cursor, limit: 100,
-        thresholds: { absolute_bytes: "1073741824", relative_min_bytes: "268435456", parent_percent: 20 } });
-      if (sequence === summarySequence.current && model.scope.current === life && sameSnapshot(page, basis)) setSummary(previous => previous?.next_cursor === current.next_cursor ? { ...page, items: [...current.items, ...page.items.filter(item => !current.items.some(old => old.node.id === item.node.id && old.role === item.role))] } : previous);
-    } catch (error) { if (sequence === summarySequence.current && model.scope.current === life) model.setError(storageErrorText(error)); }
-  };
-
-  const applyNavigation = ({ chain, pages }: StorageNavigation) => {
-    model.setNodes(previous => {
-      const next = new Map(previous);
-      for (const node of chain) next.set(node.id, node);
-      for (const page of pages.values()) for (const node of page.items) next.set(node.id, node);
-      return next;
-    });
-    model.setPages(previous => {
-      const next = new Map(previous);
-      for (const [id, page] of pages) {
-        const old = next.get(id);
-        const extra = old?.snapshot_id === page.snapshot_id && old.revision === page.revision ? old.items.filter(node => !page.items.some(item => item.id === node.id)) : [];
-        next.set(id, { ...page, items: [...page.items, ...extra], next_cursor: extra.length ? old!.next_cursor : page.next_cursor });
-      }
-      return next;
-    });
-    model.setRevealedPath(chain.map(node => node.id));
-    model.setExpanded(previous => new Set([...previous, ...chain.filter(node => node.kind === "directory").map(node => node.id)]));
-    model.setSelectedId(chain.at(-1)!.id);
-    setMode("tree"); setFocusRequest(value => value + 1); model.setError("");
-  };
-  const selectNode = async (node: StorageNode) => {
-    const basis = model.snapshot, life = model.scope.current;
-    if (!basis || !sameSnapshot(node, basis)) return;
-    const request = ++navigationRequest.current, interaction = ++model.interaction.current;
-    const valid = () => navigationRequest.current === request && model.scope.current === life && model.interaction.current === interaction
-      && model.currentSnapshot.current?.id === basis.id && model.currentSnapshot.current.revision === basis.revision;
-    try {
-      const navigation = await prepareStorageNavigation(call, basis, node.id, valid);
-      if (navigation && valid()) applyNavigation(navigation);
-    } catch (error) { if (valid()) model.setError(storageErrorText(error)); }
-  };
-
-  const previewShare = async () => {
-    const life = shareLifetime.current, basis = model.snapshot;
-    if (!selected || !threadId || !basis) return;
-    setSharing(true); model.setError("");
-    try {
-      const value = await call<SharePreview>("share_preview", { snapshot_id: basis.id, node_id: selected.id, thread_id: threadId });
-      if (shareLifetime.current === life && value.thread_id === threadId && value.node_id === selected.id && sameSnapshot(value, basis)) setPreview(value);
-    } catch (error) { if (shareLifetime.current === life) model.setError(storageErrorText(error)); }
-    finally { if (shareLifetime.current === life) setSharing(false); }
-  };
-  const createShare = async () => {
-    const life = shareLifetime.current;
-    if (!preview || !threadId || preview.thread_id !== threadId) return;
-    const draftKey = threadDraftKey(threadId);
-    // 대화를 읽기 전에는 입력창의 초안 키를 모른다. 넣어도 보이지 않는다.
-    if (draftKey === threadId) { toast("대화를 다 읽은 뒤에 공유하세요."); return; }
-    setSharing(true);
-    try {
-      const value = await call<StorageGrant>("share_create", { preview_id: preview.id, thread_id: threadId });
-      if (shareLifetime.current !== life || value.thread_id !== threadId || threadDraftKey(threadId) !== draftKey) {
-        void call("share_revoke", { grant_id: value.id }).catch(() => undefined);
-        return;
-      }
-      const existing = useUiStore.getState().drafts[draftKey] ?? "";
-      setDraft(draftKey, `${existing}${existing ? "\n\n" : ""}${value.prompt}`);
-      setGrant(value); setPreview(null);
-      toast("선택한 대화의 입력창에 공유 참조를 넣었습니다. 내용을 확인하고 보내세요.");
-    } catch (error) { if (shareLifetime.current === life) model.setError(storageErrorText(error)); }
-    finally { if (shareLifetime.current === life) setSharing(false); }
-  };
-  const revokeShare = async () => {
-    const current = grant, life = shareLifetime.current;
-    if (!current) return;
-    setSharing(true);
-    try { await call("share_revoke", { grant_id: current.id }); if (shareLifetime.current === life) { setGrant(null); toast("이 참조의 새 조회를 막았습니다. 이미 보낸 대화는 유지됩니다."); } }
-    catch (error) { if (shareLifetime.current === life) model.setError(storageErrorText(error)); }
-    finally { if (shareLifetime.current === life) setSharing(false); }
-  };
+  const go = useCallback((next: StorageNode, to: "cover" | "folders") => {
+    model.interaction.current++;
+    wantFocus.current = true;
+    setError("");
+    setPicked({ snapshotId: next.snapshot_id, nodeId: next.id, opened: to === "cover" });
+    if (to === "folders") setView("folders");
+  }, [model.interaction, setError]);
+  const show = (next: "free" | "folders") => { model.interaction.current++; setView(next); setPicked(old => old?.opened ? null : old); };
 
   useEffect(() => {
-    if (!evidence || evidence.id === handledEvidence.current || !model.snapshot && model.loading) return;
+    if (!evidence || evidence.id === handledEvidence.current || !snapshot && model.loading) return;
     handledEvidence.current = evidence.id;
     clearStorageEvidence(evidence.id);
-    const request = ++navigationRequest.current;
-    const life = model.scope.current, interaction = model.interaction.current, basis = model.snapshot;
-    const valid = () => navigationRequest.current === request && handledEvidence.current === evidence.id && model.scope.current === life && model.interaction.current === interaction
-      && (basis ? model.currentSnapshot.current?.id === basis.id && model.currentSnapshot.current.revision === basis.revision : model.currentSnapshot.current === null)
+    const life = model.scope.current, interaction = model.interaction.current;
+    const valid = () => handledEvidence.current === evidence.id && model.scope.current === life && model.interaction.current === interaction
+      && model.currentSnapshot.current?.id === snapshot?.id && model.currentSnapshot.current?.revision === snapshot?.revision
       && useUiStore.getState().navigationRevision === evidence.navigationRevision
-      && shareLifetime.current.threadId === evidence.threadId && shareLifetime.current.scopeKey === scopeKey;
-    if (threadId !== evidence.threadId || !valid()) return;
+      && latest.current.threadId === evidence.threadId && latest.current.scopeKey === scopeKey;
+    if (!valid()) return;
     void (async () => {
-      const result = await call<StorageEvidence>("resolve_evidence", { reference: evidence.reference, thread_id: threadId });
+      const { node, ...result } = await call<StorageEvidence>("resolve_evidence", { reference: evidence.reference, thread_id: evidence.threadId });
       if (!valid()) return;
-      if (!basis) throw new Error("현재 표시할 분석 결과가 없어 이 근거를 열 수 없습니다.");
-      if (!sameSnapshot(result, basis)) throw new Error("이 근거는 이전 분석 결과입니다. 현재 결과를 다시 공유하세요.");
-      const navigation = await prepareStorageNavigation(call, basis, result.node_id, valid);
-      if (!navigation || !valid()) return;
-      // 준비하는 동안 철회되었거나 참조의 근거가 바뀌었으면 선택을 옮기지 않는다.
-      const checked = await call<StorageEvidence>("resolve_evidence", { reference: evidence.reference, thread_id: threadId });
-      if (!valid()) return;
-      if (!sameSnapshot(checked, basis) || checked.node_id !== result.node_id) throw new Error("근거의 분석 결과가 바뀌었습니다.");
-      applyNavigation(navigation);
-    })().catch(error => { if (valid()) model.setError(storageErrorText(error)); });
-  }, [evidence, model.snapshot, model.loading, call, scopeKey, threadId]);
+      if (!snapshot) throw new Error(t("storage.evidenceNone"));
+      if (!sameSnapshot(result, snapshot)) throw new Error(t("storage.evidenceOld"));
+      model.setVolumeId(snapshot.volume_id);
+      go(isTotal(node) && node.parent_id ? { ...node, id: node.parent_id } : node, "folders");
+    })().catch(error => { if (valid()) setError(storageErrorText(error)); });
+  }, [evidence, snapshot, model.loading, call, scopeKey, threadId]);
 
-  const reveal = async () => {
-    const life = shareLifetime.current, basis = model.snapshot;
-    if (!selected || !basis) return;
-    try {
-      const result = await call<{ path: string; host_id: string; snapshot_id: string; node_id: string }>("reveal_path", { snapshot_id: basis.id, node_id: selected.id });
-      if (shareLifetime.current !== life) return;
-      if (result.snapshot_id !== basis.id || result.node_id !== selected.id) throw new Error("탐색기로 열 항목이 현재 선택과 다릅니다.");
-      await window.akra.revealStoragePath({ path: result.path, host: "local" });
-    } catch (error) { if (shareLifetime.current === life) model.setError(storageErrorText(error)); }
-  };
+  const progress = job?.progress && typeof job.progress === "object" ? job.progress as { files_scanned?: number; directories_scanned?: number; known_allocated_bytes?: string; volume_id?: string } : null;
+  const volume = volumes?.find(each => each.id === volumeId), missing = volumeId !== "" && volumes !== null && !volume;
+  const locked = !enabled || model.busy || model.restoring || active;
+  const scanButton = (label: string, primary: boolean) => <button type="button" className={primary ? "primary" : undefined} onClick={() => void model.scan()} disabled={locked || !volume?.supported} data-testid="storage-scan">
+    {model.busy ? t("common.checking") : label}</button>;
+  const page = (at: string, crumbs: boolean) => snapshot && <StorageFolderView call={call} snapshot={snapshot} nodeId={at} crumbs={crumbs} wantFocus={wantFocus} share={share} canShare={enabled && threadId !== null}
+    rootPath={volume?.root_path ?? null} listed={cleanup ? [...cleanup.rebuildable.items, ...cleanup.worktrees.items].find(({ node }) => node.id === at) : undefined}
+    onOpen={node => go(node, "folders")} onError={setError} />;
 
-  return <section className="storage-panel" aria-label="저장 공간 분석기">
-    {!enabled && <p role="status">확장이 꺼졌거나 끄는 중입니다. 설정에서 현재 상태를 확인하세요.</p>}
-    {model.error && <div className="storage-error" role="alert">{model.error}<button type="button" onClick={() => { model.setError(""); void model.refresh(); }}>상태 새로 고침</button></div>}
-    <div className="storage-controls">
-      <select aria-label="분석할 드라이브" value={model.volumeId} onChange={event => { model.interaction.current++; model.setVolumeId(event.target.value); }} disabled={!enabled || model.busy || model.restoring || isActiveJob(job)}>
-        {!model.volumes.length && <option value="">드라이브 확인 중</option>}
-        {model.volumeId && !model.volumes.some(volume => volume.id === model.volumeId) && <option value={model.volumeId} disabled>선택한 드라이브 · 현재 목록에 없음</option>}
-        {model.volumes.map(volume => <option key={volume.id} value={volume.id} disabled={!volume.supported}>{volume.label} · {volume.root_path}{!volume.supported ? " · 지원 안 함" : ""}</option>)}
-      </select>
-      <button type="button" onClick={() => void model.scan()} disabled={!enabled || model.busy || model.restoring || !scanVolumeAvailable || isActiveJob(job)}>{model.busy || model.restoring ? "확인 중…" : model.snapshot ? "다시 분석" : "분석"}</button>
-      {isActiveJob(job) && <button type="button" disabled={model.busy || job?.state === "cancelling"} onClick={() => void model.cancel()}>공유 분석 취소</button>}
+  const partlyKnown = shown?.root.protection.some(({ code }) => code === "runtime_candidates_partial");
+  // 연 폴더가 목록을 덮으므로, 오류와 공유 해제와 분석 전체의 한계는 덮은 화면에도 보인다.
+  const notices = <>
+    {model.error && <div className="storage-error" role="alert">{model.error}<button type="button" onClick={() => { setError(""); void model.refresh(); }}>{t("storage.refreshState")}</button></div>}
+    {share.grant && <p className="storage-note" role="status">{t("storage.shareReady")} <button type="button" disabled={share.sharing} onClick={() => void share.revoke()}>{t("storage.stopSharing")}</button></p>}
+    {partlyKnown && <p className="storage-note muted" title={t("storage.akraPartlyNote")} data-testid="storage-partly-known">{t("storage.akraPartly")}</p>}
+  </>;
+  const soFar = t("storage.totalsSoFar", { files: (progress?.files_scanned ?? 0).toLocaleString(locale()), folders: (progress?.directories_scanned ?? 0).toLocaleString(locale()) });
+  let body: ReactNode;
+  if (active) body = <div className="storage-scroll">
+    <div className="storage-empty">
+      <strong>{jobLabels[job!.state]}</strong>
+      <ReadSoFar volume={volume} read={progress?.known_allocated_bytes} />
+      <p>{soFar}</p>
+      <p className="muted">{t("storage.sharedHint")}</p>
+      <button type="button" disabled={model.busy || job!.state === "cancelling"} onClick={() => void model.cancel()} data-testid="storage-cancel">{t("storage.cancelShared")}</button>
     </div>
-    <div className="storage-progress" aria-live="polite" role="status">
-      <strong>{job ? jobLabels[job.state] : "분석을 누르면 시작합니다."}</strong>
-      {!model.snapshot && !job && <span className="muted"> 이 PC 의 폴더 크기를 읽기만 합니다. 파일은 바꾸지 않습니다.</span>}
-      {model.snapshot && <span className="muted">{model.snapshot.state !== "complete" && ` · ${completenessLabels[model.snapshot.state]}`} · 파일 {model.snapshot.files_scanned.toLocaleString()}개 · 폴더 {model.snapshot.directories_scanned.toLocaleString()}개</span>}
-      {!model.snapshot && progress && <span> · 확인한 파일 {progress.files_scanned ?? 0}개 · 폴더 {progress.directories_scanned ?? 0}개</span>}
-      {job?.error && <p>{storageErrorText(job.error)}</p>}
-      {job?.state === "interrupted" && <p>이전 분석이 중단됐습니다. 다시 분석을 눌러 새 작업을 시작할 수 있습니다.</p>}
-      {isActiveJob(job) && <p className="muted">다른 창도 같은 분석을 봅니다. 패널을 닫아도 분석은 계속되며, 취소하면 모든 창에 적용됩니다.</p>}
-      {model.snapshot?.issues.map(issue => <p key={issue.code} className="muted">{issue.message} · {issue.count}개</p>)}
-    </div>
-    {!model.snapshot && job && isActiveJob(job) && <div className="storage-list"><StorageLiveTree key={scopeKey + ":" + job.id} call={call} epoch={epoch} jobId={job.id}
-      rootName={model.volumes.find(volume => volume.id === progress?.volume_id)?.label ?? "분석 중인 드라이브"} /></div>}
-    {model.snapshot && <>
-      <nav className="segmented" aria-label="저장 공간 보기">
-        <button type="button" className={mode === "tree" ? "selected" : undefined} aria-pressed={mode === "tree"} onClick={() => { model.interaction.current++; setMode("tree"); }}>폴더 트리</button>
-        <button type="button" className={mode === "summary" ? "selected" : undefined} aria-pressed={mode === "summary"} onClick={() => { model.interaction.current++; setMode("summary"); }}>큰 폴더 요약</button>
-      </nav>
-      <div className="storage-list">{mode === "tree" ? <StorageTree model={model} focusRequest={focusRequest} /> : <div aria-label="큰 폴더 요약">
-        {summary?.items.map((item, index) => <button type="button" key={`${item.node.id}:${item.role}:${index}`} className="storage-summary-row" onClick={() => void selectNode(item.node)}>
-          <span>{item.node.name}{item.role === "remainder" ? " · 이 폴더의 나머지" : ""}</span><strong>{formatBytes(item.included_bytes)}{item.provisional ? " · 잠정" : ""}</strong><small>{item.reason}</small>
-        </button>)}
-        {summary?.next_cursor && <button type="button" onClick={() => void moreSummary()}>요약 다음 항목</button>}
-      </div>}</div>
-      {selected && <section key={selected.id} className="storage-details" aria-label="선택 항목 상세">
-        <div className="storage-details-head">
-          <h3>{selected.name}</h3>
-          {!aggregate && <div className="storage-actions">
-            <button type="button" onClick={() => void reveal()} disabled={!enabled}>탐색기에서 보기</button>
-            <button type="button" onClick={() => void previewShare()} disabled={!enabled || !threadId || sharing || selected.kind === "file"}>이 폴더를 AI에 묻기</button>
-          </div>}
-        </div>
-        <p className="muted" title={`확인한 크기 ${selected.known_allocated_bytes} B · 파일 내용의 크기 ${selected.logical_bytes} B`}>{[
-          formatBytes(selected.known_allocated_bytes) + (selected.state === "complete" ? "" : " (일부만 확인)"),
-          selected.ratio.reason !== "root" && `상위 폴더의 ${formatRatio(selected.ratio)}`,
-          formatBytes(selected.logical_bytes) !== formatBytes(selected.known_allocated_bytes) && `파일 내용의 크기 ${formatBytes(selected.logical_bytes)}`,
-          !aggregate && !threadId && "대화를 열면 AI 에 물을 수 있습니다",
-        ].filter(Boolean).join(" · ")}</p>
-        {selected.issues.map(issue => <p key={issue.code}>{issue.message} · {issue.count}개</p>)}
-        {selected.classification.map((item, index) => <p key={index} title={item.evidence}>{classificationText(item.kind)}</p>)}
-        <StorageProtections reasons={selected.protection} />
-        {aggregate && <div role="note" aria-label="파일 집계 행">
-          <p>{selected.kind === "direct_files" ? "이 폴더에서 단일 경로로 관측한 파일의 합계입니다." : "여러 경로에서 관측한 같은 파일 객체의 할당량을 공통 상위 폴더에 한 번 귀속한 합계입니다."}</p>
-          <p>파일 탐색과 공유는 집계 소유 폴더에서 계속할 수 있습니다.</p>
-          {aggregateOwner?.kind === "directory"
-            ? <button type="button" onClick={() => void selectNode(aggregateOwner)}>집계 소유 폴더로 이동</button>
-            : <p className="muted">집계 소유 폴더의 경로를 확인할 수 없습니다.</p>}
-        </div>}
-        {!aggregate && preview && <section className="storage-share" aria-label="폴더 공유 미리보기">
-          <h4>대화 초안에 넣을 근거</h4><p>지금 연 대화의 입력창에 넣습니다. 보내기는 직접 합니다.</p><p>{preview.root.name} 아래의 이름과 아래 항목을 공유합니다. 상위 경로와 파일 본문은 보내지 않습니다.</p>
-          <ul>{preview.shared_fields.map(field => <li key={field}>{field}</li>)}</ul>
-          <details><summary>전송할 폴더 정보 전체 확인</summary><pre>{JSON.stringify(preview.root, null, 2)}</pre></details>
-          <p className="muted">공유를 해제하면 새 조회를 막습니다. 이미 보낸 대화 내용은 회수되지 않습니다.</p>
-          <button type="button" disabled={sharing} onClick={() => void createShare()}>대화 입력창에 공유</button>
-          <button type="button" disabled={sharing} onClick={() => setPreview(null)}>취소</button>
-        </section>}
-        {grant && <p role="status">대화 입력창에 공유 참조를 넣었습니다. <button type="button" disabled={sharing} onClick={() => void revokeShare()}>공유 해제</button></p>}
-        {selected.kind === "directory" && <>
-          {showMap && <StorageTreemap parent={selected} nodes={model.pages.get(selected.id)?.items ?? []} selectedId={model.selectedId} onSelect={node => void selectNode(node)} />}
-          <div className="storage-filters">
-            <input placeholder="파일 이름" value={nameFilter} onChange={event => { model.interaction.current++; setNameFilter(event.target.value); }} aria-label="파일 이름 필터" />
-            <input placeholder="확장자" value={extensionFilter} onChange={event => { model.interaction.current++; setExtensionFilter(event.target.value); }} aria-label="파일 확장자 필터" />
-            <label><input type="checkbox" checked={recursive} onChange={event => { model.interaction.current++; setRecursive(event.target.checked); }} />하위 파일 포함</label>
-            <label><input type="checkbox" checked={showMap} onChange={event => setShowMap(event.target.checked)} aria-label="선택 폴더 트리맵 표시" />트리맵</label>
-          </div>
-          <table className="storage-files"><caption>이 폴더의 파일 {files?.total_count === null || files === null ? "(개수를 모름)" : `${files.total_count}개`}</caption>
-            <thead><tr><th>이름</th><th>크기</th><th>파일 내용의 크기</th></tr></thead>
-            <tbody>{files?.items.map(node => <tr key={node.id}><td><button type="button" onClick={() => void selectNode(node)}>{node.name}</button></td><td>{formatBytes(node.allocated_bytes)}</td><td>{formatBytes(node.logical_bytes)}</td></tr>)}</tbody>
-          </table>
-          {files?.next_cursor && <button type="button" onClick={() => void moreFiles()}>파일 다음 항목</button>}
-        </>}
-      </section>}
-    </>}
+    <StorageLiveTree key={scopeKey + ":" + job!.id} call={call} epoch={epoch} jobId={job!.id} rootName={volumes?.find(each => each.id === progress?.volume_id)?.label ?? t("storage.driveInAnalysis")} />
+  </div>;
+  else if (reading) body = <p className="storage-note muted" role="status">{t("common.loading")}</p>;
+  else if (shown) body = <>
+    <div className="storage-tabs"><div className="segmented" role="group" aria-label={t("storage.viewMode")}>
+      <button type="button" className={view === "free" ? "selected" : undefined} aria-pressed={view === "free"} onClick={() => show("free")} data-testid="storage-view-free">{t("storage.viewFree")}</button>
+      <button type="button" className={view === "folders" ? "selected" : undefined} aria-pressed={view === "folders"} onClick={() => show("folders")} data-testid="storage-view-folders">{t("storage.viewFolders")}</button></div></div>
+    {view === "folders" ? page(nodeId!, true) : <div className="storage-scroll" data-testid="storage-free">
+      {cleanup ? <StorageCleanupList cleanup={cleanup} onOpen={node => go(node, "cover")} /> : <p className="storage-note muted" role={failure ? "alert" : "status"}>{failure || t("common.loading")}</p>}
+      {shown.snapshot.state !== "complete" && <p className="storage-note muted">{t("storage.partlyRead")}{MAC && ` ${t("storage.macNotOpened")}`}</p>}
+      <Difference volume={volume} root={shown.root} />
+      <p className="storage-note muted">{t("storage.totals", { files: shown.snapshot.files_scanned.toLocaleString(locale()), folders: shown.snapshot.directories_scanned.toLocaleString(locale()) })}</p>
+    </div>}
+    {opened && <div className="storage-cover">
+      <div className="storage-line storage-cover-head"><button type="button" onClick={() => show("free")} data-testid="storage-back">{t("storage.backToList")}</button></div>
+      {notices}
+      {page(nodeId!, false)}
+    </div>}
+  </>;
+  else if (volumes?.length === 0 && !snapshot) body = <div className="storage-empty">
+    <strong>{t("storage.noDrive")}</strong><p>{t("storage.noDriveHint")}</p>
+    <button type="button" onClick={() => void model.refresh()} disabled={model.loading}>{t("common.checkAgain")}</button>
+  </div>;
+  else if (volumes !== null) body = <div className="storage-empty">
+    {job && job.state !== "completed" && <p>{jobLabels[job.state]}{job.error && ` · ${storageErrorText(job.error)}`}</p>}
+    {job?.state === "interrupted" && <p>{t("storage.interruptedHint")}</p>}
+    <strong>{t("storage.startHint")}</strong><p>{t("storage.readOnlyHint")}</p>
+    {MAC && <p>{t("storage.macAsks")}</p>}
+    {snapshot && <p>{t("storage.otherResult", { name: volumes.find(({ id }) => id === snapshot.volume_id)?.label ?? t("storage.driveMissing") })}</p>}
+    {missing ? <p>{t("storage.errorVolumeMissing")}</p> : volume && !volume.supported ? <p>{t("storage.unsupported")}</p> : scanButton(t("storage.analyze"), true)}
+  </div>;
+
+  return <section className="storage-panel" data-testid="storage-panel" aria-label={t("storage.analyzer")}>
+    {/* 화면 읽기 프로그램은 먼저 있던 요소의 바뀐 글만 읽으므로, 분석의 상태를 알리는 요소는 늘 둔다. 파일 수는 계속 바뀌므로 넣지 않는다. */}
+    <p className="visually-hidden" role="status">{job && jobLabels[job.state]}</p>
+    {(volumes?.length ?? 0) > 0 && <header className="storage-disk">
+      <div className="storage-line">
+        {volumes!.length === 1 && !missing ? <strong className="storage-ellipsis" title={volume?.root_path}>{volume?.label}</strong>
+          : <select aria-label={t("storage.driveToAnalyze")} value={volumeId} onChange={event => { model.interaction.current++; model.setVolumeId(event.target.value); }} disabled={locked}>
+            {missing && <option value={volumeId} disabled>{t("storage.driveMissing")}</option>}
+            {volumes!.map(each => <option key={each.id} value={each.id} disabled={!each.supported}>{each.label !== each.root_path && `${each.label} · `}{each.root_path}{!each.supported ? ` · ${t("storage.unsupported")}` : ""}</option>)}
+          </select>}
+        <Space volume={volume} />
+      </div>
+      <Meter volume={volume} />
+      {shown && <div className="storage-line"><span className="storage-grow muted" title={shown.snapshot.finished_at === null ? undefined : new Date(shown.snapshot.finished_at).toLocaleString(locale())}>{ago(shown.snapshot.finished_at)}</span>
+        {!missing && scanButton(t("storage.analyzeAgain"), false)}</div>}
+    </header>}
+    {!enabled && <p className="storage-note" role="status">{t("storage.extensionOff")}</p>}
+    {shown?.snapshot.issues.filter(({ code }) => code !== "partial_observation").map(issue => <p key={issue.code} className="storage-note muted">{t("storage.issueCount", { message: issueText(issue), number: issue.count })}</p>)}
+    {!opened && notices}
+    {body}
   </section>;
 }

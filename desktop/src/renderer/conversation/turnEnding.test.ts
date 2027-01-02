@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fileMessage } from "./fileAttachment";
 import { appendText } from "./quote";
 import { applyNotification, type Transcript } from "./transcript";
-import { turnImages, turnInput, turnProblem } from "./turnEnding";
+import { chatgptProblem, serverMessage, turnImages, turnInput, turnProblem } from "./turnEnding";
 
 const transcript: Transcript = {
   threadId: "t", title: "", cwd: "", status: null, olderTurnsCursor: null, tokenUsage: null,
@@ -25,6 +25,47 @@ describe("turn ending", () => {
     expect(turnProblem({ responseStreamDisconnected: { httpStatusCode: 502 } })).toContain("서버에 오류가 났습니다");
     expect(turnProblem({ httpConnectionFailed: { httpStatusCode: 403 } })).toBeNull();
     for (const unknown of ["other", "toString", { futureError: {} }, {}, null, undefined]) expect(turnProblem(unknown)).toBeNull();
+  });
+
+  it("reads the text and the meaning of an error that the server sent as JSON", () => {
+    const model = '{"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The \'gpt-x\' model is not supported when using Codex with a ChatGPT account."}}';
+    expect(serverMessage(model)).toBe("The 'gpt-x' model is not supported when using Codex with a ChatGPT account.");
+    expect(serverMessage("Error running remote compact task: " + model)).toBe("Error running remote compact task: The 'gpt-x' model is not supported when using Codex with a ChatGPT account.");
+    expect(serverMessage(JSON.stringify({ error: { message: 'Provider error 400: {"error":"no such option"}' } }))).toBe("Provider error 400: no such option");
+    expect(serverMessage('{"detail":"Bad Request"}')).toBe("Bad Request");
+    expect(serverMessage('{"error":"invalid_request","message":"Pick a model."}')).toBe("Pick a model.");
+    for (const same of ["stream disconnected", "unexpected {token", '{"code":1}', "{}"]) expect(serverMessage(same)).toBe(same);
+    expect(turnProblem("other", null, model)).toContain("다른 모델을 고르세요");
+    expect(turnProblem("other", null, "The 'gpt-x' model requires a newer version of Codex.")).toContain("업데이트");
+    expect(turnProblem("other", null, "The encrypted content for item rs_1 could not be verified.")).toContain("새 대화");
+    expect(turnProblem("other", null, "something else")).toBeNull();
+    // 보이는 글로만 뜻을 안다.
+    expect(turnProblem("other", null, JSON.stringify({ hint: "model is not supported when using Codex", message: "Bad Request" }))).toBeNull();
+    for (const policy of ["cyberPolicy", "bioPolicy"] as const) expect(turnProblem(policy)).toContain("안전 정책");
+  });
+
+  // 글은 Gateway 의 `chatgpt_shim/turn.rs` 가 만드는 것과 같다.
+  it("says whether ChatGPT got the message, and why it did not", () => {
+    expect(chatgptProblem("the ChatGPT page did not send the message (chat_model_unavailable)")).toEqual({ unsent: true, text: "ChatGPT 에 보내지 않았습니다. 고른 모델이 ChatGPT 의 모델 목록에 없습니다. 입력창에서 다른 모델을 고르세요." });
+    expect(chatgptProblem("the ChatGPT page did not send the message (chat_rate_limited); retry after 2026-12-28T09:00:00+00:00")?.text).toContain("사용 한도에 닿았습니다");
+    expect(chatgptProblem("the delegated ChatGPT page is not ready (chat_host_busy). Nothing was sent.")).toMatchObject({ unsent: true, text: expect.stringContaining("다른 일을 하는 중") });
+    expect(chatgptProblem("no local Desktop connection: the ChatGPT page driver lives on the local host connection. Connect Desktop to the local host and send again. Nothing was sent.")).toMatchObject({ unsent: true, text: expect.stringContaining("Gateway 에 연결되어 있지 않았습니다") });
+    expect(chatgptProblem("the delegated ChatGPT page is signed in to another account, so this conversation is not continued. Nothing was sent.")).toMatchObject({ unsent: true, text: expect.stringContaining("계정") });
+    // 모르는 이유는 뜻을 지어내지 않는다.
+    for (const reason of ["", " (chat_new_reason)", " (toString)"]) expect(chatgptProblem("the ChatGPT page did not send the message" + reason)).toEqual({ unsent: true, text: "ChatGPT 에 보내지 않았습니다." });
+    // 모델을 고르지 못한 것은 보내기 전이다. Gateway 는 화면의 실패를 먼저 보므로 다른 글로 적을 수 있다.
+    expect(chatgptProblem("the ChatGPT page reported a failure (chat_model_unavailable)")).toEqual(chatgptProblem("the ChatGPT page did not send the message (chat_model_unavailable)"));
+    // 글이 갔을 수 있으면 이유만 말하고, 이유의 할 일("다시 보내세요")은 말하지 않는다.
+    const check = "글은 갔을 수 있습니다. 다시 보내기 전에 ChatGPT 에서 확인하세요.";
+    expect(chatgptProblem("the ChatGPT page could not be recovered")).toEqual({ unsent: false, text: "답을 끝까지 읽지 못했습니다. " + check });
+    expect(chatgptProblem("the ChatGPT page could not be recovered (chat_login_required)")).toEqual({ unsent: false, text: "답을 끝까지 읽지 못했습니다. ChatGPT 로그인이 풀렸습니다. " + check });
+    for (const reason of ["rate_limited", "manual_action", "cloudflare", "message_too_long", "response_error"]) {
+      const said = chatgptProblem(`the ChatGPT page reported a failure (chat_${reason})`)!;
+      expect(said.unsent).toBe(false);
+      expect(said.text).toMatch(/^ChatGPT 가 답을 마치지 못했습니다\. .*글은 갔을 수 있습니다\. 다시 보내기 전에 ChatGPT 에서 확인하세요\.$/);
+      expect(said.text).not.toContain("다시 보내세요");
+    }
+    for (const other of [null, "stream disconnected before completion", "관찰 시간 초과 · 기존 요청의 외부 실행 종료 미확인"]) expect(chatgptProblem(other)).toBeNull();
   });
 
   it("gives back only the text the person wrote", () => {

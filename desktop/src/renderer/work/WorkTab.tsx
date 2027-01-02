@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { t } from "../../shared/i18n";
 import { useDesktopStore } from "../session/desktopStore";
 import { useShownFolder } from "../session/localConversation";
 import type { GitHubPullRequest } from "../../shared/bridge";
@@ -71,7 +72,7 @@ async function handOffPullRequest(pull: GitHubPullRequest, shown: string | null,
   if (thread) {
     openThread(thread.id);
     openReview();
-    toast("이 PR 의 브랜치를 쓰는 스레드를 열었습니다.");
+    toast(t("work.threadOpened"));
     return;
   }
   const start = pullRequestStart(handoff, cwd);
@@ -124,7 +125,7 @@ export function WorkTab({ reviewJobs, request, onHandOff, onLinearHandOff, onOpe
   const createIssue = (repository: string) => openLatest(async () => {
     const cwd = await folderForRepository(repository, workFolder);
     const target = cwd ? issueCreationTarget(cwd, repository) : null;
-    if (!target) throw new Error("이 저장소의 작업 폴더가 없습니다. 그 저장소의 폴더를 사이드바에 추가하세요.");
+    if (!target) throw new Error(t("work.noFolderForRepository"));
     return target;
   }, setCreating);
   if (creating) return <Slot name="issue-create"><IssueCreationPanel request={request} target={creating} onClose={() => setCreating(null)} openExternal={(url) => window.akra.github.openExternal(url)} /></Slot>;
@@ -140,7 +141,8 @@ export function WorkTab({ reviewJobs, request, onHandOff, onLinearHandOff, onOpe
       </div>
       {source === "GitHub" && <GitHubPanel github={window.akra.github} currentRepository={currentRepository}
         onCreate={async () => { if (currentRepository) await createIssue(currentRepository); }}
-        onHandOff={(pull) => handOffPullRequest(pull, workFolder, onOpenThread)} />}
+        onHandOff={(pull) => handOffPullRequest(pull, workFolder, onOpenThread)}
+        onReview={(pull) => handOffToRepository(pull.repository, workFolder, async () => t("work.draftReview", { url: pull.url, number: pull.number, repository: pull.repository }))} />}
       {source === "Projects" && (
         <GitHubProjectPanel
           github={window.akra.github}
@@ -156,7 +158,7 @@ export function WorkTab({ reviewJobs, request, onHandOff, onLinearHandOff, onOpe
             await openLatest(async () => {
               const cwd = await folderForRepository(repository, workFolder);
               const target = cwd ? issueDraftTarget(cwd, repository, number) : null;
-              if (!target) throw new Error("이 저장소의 작업 폴더가 없습니다. 그 저장소의 폴더를 사이드바에 추가하세요.");
+              if (!target) throw new Error(t("work.noFolderForRepository"));
               return target;
             }, setEditing);
           }}

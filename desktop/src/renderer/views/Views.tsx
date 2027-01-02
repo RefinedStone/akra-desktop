@@ -1,4 +1,5 @@
 // 대화 밖의 화면이다 (R10): 새 스레드(홈), 현황판, 검색과 명령, 단축키 목록, 알림.
+import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { dismissToast, useUiStore } from "../session/uiStore";
 
@@ -25,7 +26,7 @@ export function Toasts() {
         <div key={item.id} className="toast" onMouseDown={(event) => { if ((event.target as Element).closest("button")) event.preventDefault(); }}>
           <span>{item.text}</span>
           {item.action && <button type="button" className="button" data-testid="toast-action" onClick={() => { dismissToast(item.id); item.action!.run(); }}>{item.action.label}</button>}
-          <button type="button" className="icon-button" title="알림 닫기" onClick={() => dismissToast(item.id)}><Icon name="close" size={12} /></button>
+          <button type="button" className="icon-button" title={t("views.closeNotice")} onClick={() => dismissToast(item.id)}><Icon name="close" size={12} /></button>
         </div>
       ))}
     </div>

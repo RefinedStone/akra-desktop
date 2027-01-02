@@ -1,11 +1,13 @@
 // 열린 스레드의 대화 기록이다. 긴 대화는 보이는 턴만 그린다 (P3 §7, 가상 스크롤).
 // 도구 호출은 한 줄 요약으로 접고, 계획은 체크 목록으로, 변경은 요약 카드로 보여 준다 (R10).
 // 사용자가 맨 아래를 보고 있으면 새 내용이 올 때 맨 아래를 따라간다. 위로 올려 읽는 중이면 따라가지 않는다.
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { turnErrorText } from "../session/goalText";
+import { measureElement, useVirtualizer, type VirtualItem, type Virtualizer } from "@tanstack/react-virtual";
 import { createContext, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 
+import { t } from "../../shared/i18n";
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 import type { Turn as ProtocolTurn } from "../../shared/protocol/generated/v2/Turn";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
@@ -13,12 +15,14 @@ import { Icon, type IconName } from "../design/icons";
 import { useReturnFocus } from "../design/useReturnFocus";
 import type { TaskDraftSource } from "../kernel/TaskEditor";
 import { limitReleaseLabel, useAccountLimits } from "../session/accountLimits";
+import { LimitResetButton } from "../views/LimitResetButton";
 import { loginStep, useCodexLogin } from "../session/codexLogin";
 import { terminalOfOpenThread } from "../session/claudeTerminals";
 import type { ThreadImageRef } from "../session/turnPages";
-import { ConversationStoreContext, useConversationStore } from "../session/desktopStore";
+import { ConversationStoreContext, openThreadTitle, useConversationStore } from "../session/desktopStore";
+import { useRunningCommands } from "../session/runningCommand";
 import { useSettings } from "../session/settingsStore";
-import { openReview, useUiStore } from "../session/uiStore";
+import { openReview, progressToast, toast, useUiStore } from "../session/uiStore";
 import { AgentAnswerContext, AgentAskCard } from "./AgentAskCard";
 import { type AnswerFiles, AnswerFilesContext } from "./answerFile";
 import { AnswerMemory } from "./AnswerMemory";
@@ -31,8 +35,10 @@ import { answeredAgentIds, answeredAskIds } from "./agentAsk";
 import { AgentViewCard } from "./AgentViewCard";
 import { latestViewId } from "./agentView";
 import { ConversationMenu, conversationMenuTarget, type ConversationMenuTarget } from "./ConversationMenu";
+import { conversationMarkdown } from "./conversationMarkdown";
 import { copyText } from "./copyText";
 import { QuestionBar } from "./QuestionBar";
+import { questionAt, questionsOf, STEP_QUESTION } from "./questionNav";
 import { memoryOnLeave, newContentTurnId, restoreStep } from "./newContent";
 import { diffFileFromChange } from "./diff";
 import { DiffFileList } from "./DiffView";
@@ -48,8 +54,10 @@ import { Markdown } from "./Markdown";
 import { ReadImageContext } from "./SavedImage";
 import { waitingSteers } from "./steers";
 import { type TurnView, turnMoment, turnsWithOtherWriter, turnsWithTerminal } from "./transcript";
-import { CONTINUE_PROMPT, isUnauthorized, turnImages, turnInput, turnProblem } from "./turnEnding";
-import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPage, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, webResults, writtenText } from "./turnBlocks";
+import { type ReadingPlace, readingPlaceOf, rectOfPlace } from "./readingPlace";
+import { dayBefore, endedAt } from "./turnTime";
+import { chatgptProblem, CONTINUE_PROMPT, isUnauthorized, serverMessage, turnImages, turnInput, turnProblem } from "./turnEnding";
+import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, type GeneratedImageItem, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPage, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, webResults, writtenText } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
 const BOTTOM_THRESHOLD_PX = 64;
@@ -61,9 +69,9 @@ const QUESTION_MARGIN_PX = 16;
 const TOP_LINE_PX = 24;
 
 const STEP_ICON: Record<StepKind, IconName> = { read: "file", search: "search", edit: "pencil", command: "terminal", tool: "bolt", web: "globe", image: "eye", wait: "clock", agent: "stack" };
-const STEP_VERB: Record<StepKind, string> = { read: "읽음", search: "검색", edit: "수정", command: "실행", tool: "도구", web: "웹 검색", image: "그림", wait: "기다림", agent: "하위 작업" };
+const STEP_VERB: Record<StepKind, string> = { read: t("common.read"), search: t("conversation.verbSearch"), edit: t("conversation.edit"), command: t("conversation.verbRun"), tool: t("conversation.verbTool"), web: t("conversation.verbWeb"), image: t("conversation.picture"), wait: t("conversation.verbWait"), agent: t("conversation.verbAgent") };
 
-const REQUEST_VERB: Partial<Record<StepKind, string>> = { command: "명령", edit: "파일 변경", tool: "도구" };
+const REQUEST_VERB: Partial<Record<StepKind, string>> = { command: t("conversation.verbCommand"), edit: t("conversation.verbFiles"), tool: t("conversation.verbTool") };
 
 /** 모델이 본 그림이다. 읽지 못하면 아래의 경로만 남는다. */
 function ViewedImage({ path }: { path: string }) {
@@ -108,10 +116,12 @@ function StepText({ text, atEnd = false, command = false, className, testId }: {
       // 펴면 상자에서 보던 줄을 제자리에 둔다. 대화 목록이 새 높이를 잰 다음이어야 한다. 먼저 옮기면 목록이 한 번 더 옮긴다.
       const measured = new ResizeObserver(() => {
         measured.disconnect();
-        pre.closest(".conversation")!.scrollTop += above;
+        // 그 사이에 이 줄이 화면을 떠났으면 옮길 것이 없다.
+        const list = pre.closest(".conversation");
+        if (list) list.scrollTop += above;
       });
       measured.observe(pre);
-    }}>{whole ? "접기" : `모두 보기 · ${lines > 1 ? `${lines.toLocaleString()}줄` : `${text.length.toLocaleString()}자`}`}</button>}
+    }}>{whole ? t("common.collapse") : t("conversation.showAll", { size: lines > 1 ? t("conversation.lineCount", { count: lines }) : t("conversation.characterCount", { count: text.length }) })}</button>}
   </>;
 }
 
@@ -144,22 +154,28 @@ function AgentAnswer({ threadId, read }: { threadId: string; read: ReadLastTurn 
     load();
     return () => { latest.current += 1; };
   }, [load]);
-  if (!shown) return <p className="step-note" role="status">하위 작업의 답을 읽는 중…</p>;
-  const again = <button type="button" className="ghost step-more" onClick={load} data-testid="agent-answer-again">다시 읽기</button>;
-  if ("failed" in shown) return <><p className="step-error">하위 작업의 답을 읽지 못했습니다: {shown.failed}</p>{again}</>;
+  if (!shown) return <p className="step-note" role="status">{t("conversation.readingAgent")}</p>;
+  const again = <button type="button" className="ghost step-more" onClick={load} data-testid="agent-answer-again">{t("conversation.readAgain")}</button>;
+  if ("failed" in shown) return <><p className="step-error">{t("conversation.agentUnreadable", { reason: shown.failed })}</p>{again}</>;
   const { turn } = shown;
   const text = turn ? answerText(turn.items) : "";
   const running = turn?.status === "inProgress";
   return <>
     {/* 같은 하위 작업의 줄이 여러 개이면 앞의 줄도 가장 새 글을 보인다. 그때의 답으로 읽지 않게 말한다. */}
-    {(running || text) && <p className="step-note">{running ? `아직 일하는 중입니다.${text && " 지금까지의 마지막 글입니다."}` : "이 하위 작업이 가장 나중에 쓴 글입니다."}</p>}
-    {turn?.error && <p className="step-error">{turn.error.message}</p>}
-    {text ? <StepText text={text} testId="agent-answer" /> : !running && !turn?.error && <p className="step-note">하위 작업이 답을 남기지 않았습니다.</p>}
+    {(running || text) && <p className="step-note">{running ? (text ? t("conversation.agentWorkingText") : t("conversation.agentWorking")) : t("conversation.agentLatest")}</p>}
+    {turn?.error && <p className="step-error">{turnErrorText(turn.error)}</p>}
+    {text ? <StepText text={text} testId="agent-answer" /> : !running && !turn?.error && <p className="step-note">{t("conversation.agentNoAnswer")}</p>}
     {running && again}
   </>;
 }
 
 /** 보존된 실행 출력과 오류를 보여 준다. */
+/** 끝을 모르는 단계의 표시이다. 턴보다 오래 도는 명령이면 그렇게 적는다. */
+function StepUnended({ id, children }: { id: string; children: ReactNode }) {
+  const running = useRunningCommands((state) => Object.values(state.byThread).some((commands) => commands.some((command) => command.itemId === id)));
+  return <span className={running ? "badge" : "badge badge-warn"}>{running ? t("conversation.stillRunning") : children}</span>;
+}
+
 const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }: { step: StepItem; turnStatus: TurnStatus; defaultOpen: boolean; onTouch(id: string): void }) {
   const status = stepStatus(step, turnStatus);
   // 자세히 보기는 모든 줄을 편다. 하위 작업의 줄은 펼 때마다 서버에 묻고, 한 턴에 수백 줄일 수 있다. 그래서 사람이 펼 때만 읽는다.
@@ -198,13 +214,14 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
         <Icon name={STEP_ICON[kind]} size={13} />
         <span className="step-verb">{unverified ? REQUEST_VERB[kind] ?? STEP_VERB[kind] : STEP_VERB[kind]}</span>
         <code>{line}</code>
-        {status === "running" && <span className="spinner" role="img" aria-label="실행 중" />}
+        {status === "running" && <span className="spinner" role="img" aria-label={t("common.runningNow")} />}
         {/* 성공은 표시하지 않는다. 단계의 96% 가 성공이어서, 표시하면 실패가 묻히고 명령이 먼저 잘린다. */}
-        {status === "failed" && <span className="badge badge-bad">{"status" in step && step.status === "declined" ? "거부" : "실패"}</span>}
-        {status === "interrupted" && <span className="badge badge-warn">중단</span>}
-        {status === "unknown" && !advisory && <span className="badge badge-warn">{unverified ? "실행 미확인" : "확인 못 함"}</span>}
+        {status === "failed" && <span className="badge badge-bad">{"status" in step && step.status === "declined" ? t("conversation.declined") : t("common.failed")}</span>}
+        {(status === "interrupted" || (status === "unknown" && !advisory)) && <StepUnended id={step.id}>
+          {status === "interrupted" ? t("conversation.interrupted") : unverified ? t("conversation.runUnconfirmed") : t("conversation.notConfirmed")}
+        </StepUnended>}
         {/* Tunnel 의 같은 사용자 기록이다. 확인된 결과로 보이지 않게 "참고" 를 붙인다 (plan 37 D1 결정 가). */}
-        {advisory && <span className="badge badge-warn" data-testid="step-advisory" title="Tunnel 기록입니다. 검증되지 않았습니다.">참고: {advisory.label}</span>}
+        {advisory && <span className="badge badge-warn" data-testid="step-advisory" title={t("conversation.tunnelUnverified")}>{t("conversation.reference", { label: advisory.label })}</span>}
         {durationMs !== null && <span className="step-duration">{formatDuration(durationMs)}</span>}
         {hasDetail && <Icon name={expanded ? "chevronDown" : "chevronRight"} size={12} />}
       </button>
@@ -213,8 +230,8 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
       {expanded && step.type === "imageView" && <ViewedImage path={step.path} />}
       {expanded && step.type === "subAgentActivity" && readAgent && <AgentAnswer threadId={step.agentThreadId} read={readAgent} />}
       {expanded && code && <StepText text={code} testId="step-code" />}
-      {expanded && pictures.length > 0 && <div className="step-image">{pictures.map((url, index) => <Picture key={index} url={url} alt="도구가 돌려준 그림" testId="step-picture" />)}</div>}
-      {expanded && browserPage && <div className="step-image"><Picture url={browserPage.picture} alt={["이때의 페이지", browserPage.url].filter(Boolean).join(" · ")} testId="step-browser-page" /></div>}
+      {expanded && pictures.length > 0 && <div className="step-image">{pictures.map((url, index) => <Picture key={index} url={url} alt={t("conversation.toolPicture")} testId="step-picture" />)}</div>}
+      {expanded && browserPage && <div className="step-image"><Picture url={browserPage.picture} alt={[t("conversation.pageThen"), browserPage.url].filter(Boolean).join(" · ")} testId="step-browser-page" /></div>}
       {expanded && detail.command && <StepText text={detail.command} command />}
       {expanded && detail.request && <StepText text={detail.request} className="step-request" testId="step-request" />}
       {expanded && detail.output && <StepText text={detail.output} atEnd={detail.command !== undefined && (status === "failed" || status === "running")} />}
@@ -226,7 +243,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
         <>
           <button type="button" className="ghost step-arguments-toggle" aria-expanded={requestArgumentsVisible}
             onClick={() => setRevealedRequest(requestArgumentsVisible ? null : step)}>
-            {requestArgumentsVisible ? "요청 인자 숨기기" : "요청 인자 보기"}
+            {requestArgumentsVisible ? t("conversation.hideArguments") : t("conversation.showArguments")}
           </button>
           {requestArgumentsVisible && <pre className="step-output" data-testid="step-request-arguments">
             {JSON.stringify(step.arguments, null, 2)}
@@ -237,7 +254,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
         <>
           <DiffFileList files={step.changes.map(diffFileFromChange)} defaultOpen oneLine />
           {reviewable && <button type="button" className="ghost step-review" onClick={() => openReview()}>
-            변경 검토 열기
+            {t("conversation.openReview")}
           </button>}
         </>
       )}
@@ -273,7 +290,7 @@ function Activity({ steps, turnStatus, current }: { steps: StepItem[]; turnStatu
         }} aria-expanded={all}>
           <Icon name={all ? "chevronDown" : "chevronRight"} size={12} />
           <span>{activitySummary(steps)}</span>
-          {failed > 0 && <span className="badge badge-bad">실패 {failed}</span>}
+          {failed > 0 && <span className="badge badge-bad">{t("conversation.failedCount", { count: failed })}</span>}
         </button>
       </SeenPictures>
       {shown.length > 0 && (
@@ -319,7 +336,7 @@ function sameBlock(previous: BlockProps, next: BlockProps): boolean {
     return b.type === "activity" && previous.turnStatus === next.turnStatus && a.steps.length === b.steps.length && a.steps.every((step, index) => step === b.steps[index]);
   }
   if (a.type === "pictures") {
-    return b.type === "pictures" && previous.turnStatus === next.turnStatus && a.items.length === b.items.length && a.items.every((item, index) => item === b.items[index]);
+    return b.type === "pictures" && a.gathered === b.gathered && previous.turnStatus === next.turnStatus && a.items.length === b.items.length && a.items.every((item, index) => item === b.items[index]);
   }
   if (a.type === "other" || a.type === "ask" || a.type === "asked" || a.type === "view") {
     return b.type === a.type && a.item === (b as typeof a).item;
@@ -332,8 +349,8 @@ function sameBlock(previous: BlockProps, next: BlockProps): boolean {
 /** 메시지 하나를 복사하는 단추이다 (plan 26 R2). 메시지에 마우스를 올리면 보인다. */
 function MessageCopy({ text }: { text: string }) {
   return (
-    <button type="button" className="ghost message-copy" onClick={() => copyText(text, "메시지를 복사했습니다")}>
-      복사
+    <button type="button" className="ghost message-copy" onClick={() => copyText(text, t("conversation.messageCopied"))}>
+      {t("common.copy")}
     </button>
   );
 }
@@ -350,7 +367,7 @@ function MessageTools({ block }: { block: Extract<TurnBlock, { type: "user" }> }
   return text && (
     <div className="message-tools">
       {question?.messageId === block.id && <button type="button" className="ghost message-edit" data-testid="message-edit" onClick={question.edit}
-        title="이 질문 앞까지의 대화로 새 갈래를 만들고, 질문을 입력창에 넣습니다. 보내지는 않습니다.">고쳐서 갈래</button>}
+        title={t("conversation.editAndForkHint")}>{t("conversation.editAndFork")}</button>}
       <MessageCopy text={text} />
     </div>
   );
@@ -361,7 +378,7 @@ const LONG_THOUGHT = 300;
 /** 모델이 한 생각의 요약이다. 대부분 한 줄이라서 바로 보인다. 긴 생각은 앞부분만 보이고, 누르면 모두 보인다. */
 function Thought({ text }: { text: string }) {
   const line = text.replaceAll("\n", " · ");
-  const shown = (words: string) => <><Icon name="sparkle" size={13} /><span><span className="visually-hidden">생각: </span>{words}</span></>;
+  const shown = (words: string) => <><Icon name="sparkle" size={13} /><span><span className="visually-hidden">{t("conversation.thinking")} </span>{words}</span></>;
   if (line.length <= LONG_THOUGHT) return <p className="thought" data-testid="item-thought">{shown(line)}</p>;
   return (
     <details className="reasoning" data-testid="item-thought">
@@ -387,7 +404,7 @@ function SentText({ text, maxLines = LONG_LINES, maxCharacters = LONG_CHARACTERS
         const message = event.currentTarget.parentElement!;
         flushSync(() => setOpen(!open));
         if (open) message.scrollIntoView({ block: "nearest" });
-      }}>{open ? "접기" : `모두 보기 · ${lines > maxLines ? `${lines.toLocaleString()}줄` : `${text.length.toLocaleString()}자`}`}</button>
+      }}>{open ? t("common.collapse") : t("conversation.showAll", { size: lines > maxLines ? t("conversation.lineCount", { count: lines }) : t("conversation.characterCount", { count: text.length }) })}</button>
     </>
   );
 }
@@ -399,14 +416,14 @@ const Block = memo(function Block({ block, turnStatus, current = false }: BlockP
         <div className="user-message" data-testid="item-user">
           {block.attachments.some((attachment) => !("pasted" in attachment)) && <div className="sent-attachments">
             {block.attachments.map((attachment, index) => "pasted" in attachment ? null : "image" in attachment
-              ? <Picture key={index} url={attachment.image} alt="보낸 이미지" testId="sent-image" />
+              ? <Picture key={index} url={attachment.image} alt={t("conversation.sentImage")} testId="sent-image" />
               : <span key={index} className={attachment.note ? "sent-attachment noted" : "sent-attachment"}>
                 <span className="chip" title={attachment.detail}>{attachment.label}</span>{" "}
                 {attachment.note && <span className="sent-note">{attachment.note}</span>}
               </span>)}
           </div>}
           {block.attachments.map((attachment, index) => "pasted" in attachment && (
-            <blockquote key={index} className="sent-paste" aria-label="붙여넣은 글" data-testid="sent-paste">
+            <blockquote key={index} className="sent-paste" aria-label={t("conversation.pastedText")} data-testid="sent-paste">
               <SentText text={attachment.pasted} maxLines={6} maxCharacters={400} />
             </blockquote>
           ))}
@@ -416,11 +433,12 @@ const Block = memo(function Block({ block, turnStatus, current = false }: BlockP
       );
     case "agent":
       return (
-        <div className="agent-message" data-testid="item-agent">
+        <div className={block.plan ? "agent-message proposed-plan" : "agent-message"} data-testid={block.plan ? "item-plan" : "item-agent"}>
+          {block.plan && <span className="tool-label">{t("conversation.plan")}</span>}
           <Markdown text={block.text} />
           <MessageCopy text={block.text} />
           {block.approvals?.map((note) => (
-            <div key={note} className="chatgpt-approval-note" data-testid="chatgpt-approval-note">ChatGPT 도구 승인 카드: {note}</div>
+            <div key={note} className="chatgpt-approval-note" data-testid="chatgpt-approval-note">{t("conversation.chatgptApproval", { note })}</div>
           ))}
         </div>
       );
@@ -432,12 +450,12 @@ const Block = memo(function Block({ block, turnStatus, current = false }: BlockP
       return <AgentAskCard item={block.item} />;
     case "asked":
       return (
-        <section className="agent-ask settled" role="group" aria-label="Claude 가 물음" data-testid="claude-asked">
-          <header className="agent-ask-head">Claude 가 물음 {stepStatus(block.item, turnStatus) === "failed" && <span className="badge badge-bad">실패</span>}</header>
+        <section className="agent-ask settled" role="group" aria-label={t("conversation.claudeAsks")} data-testid="claude-asked">
+          <header className="agent-ask-head">{t("conversation.claudeAsks")} {stepStatus(block.item, turnStatus) === "failed" && <span className="badge badge-bad">{t("common.failed")}</span>}</header>
           {block.questions.map(({ question, answer }) => (
             <div key={question}>
               <p className="agent-ask-message">{question}</p>
-              {answer === null ? !block.unread && <p className="muted agent-ask-message">답이 없습니다.</p> : <p className="agent-ask-message"><span className="muted">답</span> <strong>{answer}</strong></p>}
+              {answer === null ? !block.unread && <p className="muted agent-ask-message">{t("conversation.noAnswer")}</p> : <p className="agent-ask-message"><span className="muted">{t("conversation.answer")}</span> <strong>{answer}</strong></p>}
             </div>
           ))}
           {block.unread && <p className="muted agent-ask-message">{block.unread}</p>}
@@ -446,14 +464,39 @@ const Block = memo(function Block({ block, turnStatus, current = false }: BlockP
     case "view":
       return <AgentViewCard item={block.item} />;
     case "pictures":
-      return <div className="turn-pictures" data-testid="item-pictures">{block.items.map((item) => <GeneratedImage key={item.id} item={item} turnStatus={turnStatus} />)}</div>;
+      return <Pictures items={block.items} turnStatus={turnStatus} most={block.gathered ? GATHERED_PICTURES : Infinity} />;
     case "other":
       return <ItemView item={block.item} />;
   }
 }, sameBlock);
 
+const GATHERED_PICTURES = 24;
+
+/** 모델이 만든 그림들이다. `most` 보다 많으면 마지막 것들만 먼저 보인다. */
+function Pictures({ items, turnStatus, most }: { items: readonly GeneratedImageItem[]; turnStatus: TurnStatus; most: number }) {
+  const [all, setAll] = useState(false);
+  const earlier = all ? 0 : Math.max(0, items.length - most);
+  const box = useRef<HTMLDivElement>(null);
+  // 보던 그림은 제자리에 있고 앞의 그림이 위로 붙는다.
+  const showAll = () => {
+    const first = box.current!.firstElementChild!, top = first.getBoundingClientRect().top;
+    flushSync(() => setAll(true));
+    const scroller = first.closest(".conversation")!;
+    scroller.scrollTop += (first.getBoundingClientRect().top - top) / scroller.currentCSSZoom;
+  };
+  return (
+    <>
+      {earlier > 0 && <button type="button" className="subtle-button" onClick={showAll} data-testid="pictures-earlier">{t("conversation.earlierPictures", { count: earlier })}</button>}
+      <div ref={box} className="turn-pictures" data-testid="item-pictures">{items.slice(earlier).map((item) => <GeneratedImage key={item.id} item={item} turnStatus={turnStatus} />)}</div>
+    </>
+  );
+}
+
 /** 맨 아래를 보고 있는지이다. */
 const FollowBottomContext = createContext<{ readonly current: boolean }>({ current: true });
+
+/** 턴이 끝날 때 접고 모아도 되는지이다. 위의 글을 읽거나 그림을 크게 보는 중이면 그대로 둔다. 보던 것이 사라지면 안 된다. */
+const mayFold = (followBottom: { readonly current: boolean }) => followBottom.current && !document.querySelector(".picture-view");
 
 /** 답에 이르는 과정을 한 줄로 접는다 (plan 58). `fold` 가 거짓이면 묶지 않은 것과 같게 보인다. */
 function Work({ block, turnStatus, fold, children }: { block: WorkBlock; turnStatus: TurnStatus; fold: boolean; children: ReactNode }) {
@@ -464,12 +507,11 @@ function Work({ block, turnStatus, fold, children }: { block: WorkBlock; turnSta
     || (workNeedle !== "" && each.type === "activity" && each.steps.some((step) => stepText(step).includes(workNeedle))));
   const [opened, forgetOpened] = useLastFound(needle, found);
   const [chosen, setChosen] = useState<{ detailed: boolean; open: boolean } | null>(null);
-  // 위의 글을 읽는 중에 턴이 끝나면 편 채로 둔다. 읽던 글이 사라지면 안 된다.
   const followBottom = useContext(FollowBottomContext);
   const [watched, setWatched] = useState(!fold);
   if (watched && fold) {
     setWatched(false);
-    if (!followBottom.current) setChosen({ detailed, open: true });
+    if (!mayFold(followBottom)) setChosen({ detailed, open: true });
   }
   const open = !fold || opened || (chosen?.detailed === detailed ? chosen.open : detailed);
   const steps = useMemo(() => block.blocks.flatMap((each) => (each.type === "activity" ? each.steps : [])), [block]);
@@ -480,7 +522,7 @@ function Work({ block, turnStatus, fold, children }: { block: WorkBlock; turnSta
         <SeenPictures steps={steps}>
           <button type="button" className="activity-summary" aria-expanded={open} disabled={found} onClick={() => { forgetOpened(); setChosen({ detailed, open: !open }); }} data-testid="turn-work">
             <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
-            <span>{["작업 과정", activitySummary(steps), failed > 0 && `실패 ${failed}`].filter(Boolean).join(" · ")}</span>
+            <span>{[t("conversation.steps"), activitySummary(steps), failed > 0 && t("conversation.failedCount", { count: failed })].filter(Boolean).join(" · ")}</span>
           </button>
         </SeenPictures>
       )}
@@ -499,13 +541,13 @@ function useElapsed(startedAtSeconds: number | null): string | null {
 }
 
 function workingLabel(turn: TurnView, waiting: "approval" | "question" | undefined): string {
-  if (waiting === "approval") return "승인을 기다리는 중";
-  if (waiting === "question") return "답을 기다리는 중";
-  if (turn.retrying) return "서버에 다시 연결하는 중";
+  if (waiting === "approval") return t("conversation.waitsApproval");
+  if (waiting === "question") return t("conversation.waitsAnswer");
+  if (turn.retrying) return t("conversation.reconnecting");
   const last = turn.items.at(-1);
-  if (last?.type === "commandExecution" && last.status === "inProgress") return "명령을 실행하는 중";
-  if (last?.type === "agentMessage") return "답을 쓰는 중";
-  return "생각하는 중";
+  if (last?.type === "commandExecution" && last.status === "inProgress") return t("conversation.runsCommand");
+  if (last?.type === "agentMessage" || last?.type === "plan") return t("conversation.writesAnswer");
+  return t("conversation.thinks");
 }
 
 function Working({ turn }: { turn: TurnView }) {
@@ -527,28 +569,41 @@ function Working({ turn }: { turn: TurnView }) {
 }
 
 function copyAnswer(turn: TurnView): void {
-  copyText(answerText(turn.items), "답을 복사했습니다");
+  copyText(answerText(turn.items), t("conversation.answerCopied"));
 }
 
 /** 답 없이 끝난 턴이다. 까닭과 다음 할 일을 말한다. 마지막 턴이면 초안에 넣는 단추를 둔다. 보내지는 않는다. */
-function TurnEnding({ turn, onDraft, onLogin }: { turn: TurnView; onDraft?: DraftAgain | undefined; onLogin?: (() => void) | undefined }) {
+function TurnEnding({ turn, onDraft, onLogin, onTerminal }: { turn: TurnView; onDraft?: DraftAgain | undefined; onLogin?: (() => void) | undefined; onTerminal?: (() => Promise<boolean>) | undefined }) {
   const last = useConversationStore((state) => state.transcript?.turns.at(-1)?.id === turn.id);
   // 사용 한도는 이 PC 의 Codex 계정 것이다.
   const ownAccount = useConversationStore((state) => state.sourceHost === null);
   const release = useAccountLimits((state) => last && ownAccount ? limitReleaseLabel(state.snapshot) : null);
   const login = useCodexLogin();
   const step = last && onLogin && isUnauthorized(turn.errorInfo) ? loginStep(login, turn) : null;
-  const problem = step?.text ?? turnProblem(turn.errorInfo, release);
+  const chatgpt = chatgptProblem(turn.errorMessage);
+  const problem = step?.text ?? turnProblem(turn.errorInfo, release, turn.errorMessage) ?? chatgpt?.text;
   const input = turnInput(turn);
   const images = turnImages(turn);
+  const [moving, setMoving] = useState(false);
+  const restored = useRef(false);
+  const move = async () => {
+    setMoving(true);
+    // 글을 되돌리지 못하면 (이미지가 너무 많다) 터미널도 열지 않는다. 터미널만 열지 못했으면 다시 누를 때 글을 또 넣지 않는다.
+    restored.current ||= onDraft!(input, images);
+    if (!restored.current || !(await onTerminal!())) setMoving(false);
+  };
   return (
     <div className={turn.status === "failed" ? "turn-ending failed" : "turn-ending"} data-testid="turn-ending">
-      <p>{turn.status === "failed" ? "실패했습니다." : "중단했습니다."}{problem && ` ${problem}`}</p>
-      {turn.errorMessage && <p className="turn-ending-detail">{turn.errorMessage}</p>}
-      {last && onDraft && <div className="turn-ending-actions">
+      <p>{turn.status === "failed" ? t("conversation.turnFailed") : t("conversation.turnStopped")}{problem && ` ${problem}`}</p>
+      {turn.errorMessage && <p className="turn-ending-detail">{serverMessage(turn.errorMessage)}</p>}
+      {/* 여기서는 다시 보내도 실행되지 않는다. */}
+      {last && onDraft && onTerminal && turn.errorInfo === "sandboxError" ? <div className="turn-ending-actions">
+        <button type="button" className="button primary" disabled={moving} data-testid="turn-terminal" title={t("conversation.toTerminalHint")} onClick={() => void move()}>{t("app.claudeContinue")}</button>
+      </div> : last && onDraft && <div className="turn-ending-actions">
+        {ownAccount && turn.errorInfo === "usageLimitExceeded" && <LimitResetButton className="button primary" />}
         {step?.button && <button type="button" className="button primary" data-testid="turn-login" onClick={onLogin}>{step.button}</button>}
-        <button type="button" className="button" title="입력창에 글을 넣습니다. 보내지는 않습니다." onClick={() => onDraft(CONTINUE_PROMPT)}>이어서 하기</button>
-        {(input || images.length > 0) && <button type="button" className="button" title="이 턴에 쓴 글과 이미지를 입력창에 넣습니다. 파일은 다시 붙이세요." onClick={() => onDraft(input, images)}>입력 다시 쓰기</button>}
+        {!chatgpt?.unsent && <button type="button" className="button" title={t("conversation.continueHint")} onClick={() => onDraft(CONTINUE_PROMPT)}>{t("conversation.continue")}</button>}
+        {(input || images.length > 0) && <button type="button" className="button" title={t("conversation.reuseHint")} onClick={() => onDraft(input, images)}>{t("conversation.reuse")}</button>}
       </div>}
     </div>
   );
@@ -565,24 +620,45 @@ function WaitingSteers({ turn, onDraft }: { turn: TurnView; onDraft?: DraftAgain
     return (
       <div key={item.id} className="steer-waiting" data-testid="steer-waiting">
         {turnBlocks([item]).map((block) => <Block key={block.id} block={block} turnStatus={turn.status} />)}
-        {!running && <p>모델이 읽기 전에 턴이 끝났습니다.</p>}
-        {running && index === steers.length - 1 && <p>보냈습니다. 모델이 다음 단계에서 읽습니다.</p>}
+        {!running && <p>{t("conversation.steerUnread")}</p>}
+        {running && index === steers.length - 1 && <p>{t("conversation.steerSent")}</p>}
         {!running && onDraft && (input || images.length > 0) && (
-          <button type="button" className="button" title="입력창에 글과 이미지를 넣습니다. 보내지는 않습니다. 파일은 다시 붙이세요."
-            onClick={() => { if (onDraft(input, images)) remove(item.id); }}>입력 다시 쓰기</button>
+          <button type="button" className="button" title={t("conversation.steerReuseHint")}
+            onClick={() => { if (onDraft(input, images)) remove(item.id); }}>{t("conversation.reuse")}</button>
         )}
       </div>
     );
   });
 }
 
-const Turn = memo(function Turn({ turn, onDraft, onLogin, onEditQuestion }: { turn: TurnView; onDraft?: DraftAgain | undefined; onLogin?: (() => void) | undefined; onEditQuestion?: ((turnId: string) => void) | undefined }) {
+/** 계획 모드를 끄고 구현을 부탁하는 글을 초안에 넣는다. 그렇게 할 수 없는 대화이면 null 이다. */
+export const ImplementPlanContext = createContext<(() => void) | null>(null);
+
+/** 계획으로 끝난 마지막 턴의 다음 할 일이다. */
+function ImplementPlan({ turn }: { turn: TurnView }) {
+  const implement = useContext(ImplementPlanContext);
+  const last = useConversationStore((state) => state.transcript?.turns.at(-1)?.id === turn.id);
+  if (!implement || !last || !turn.items.some((item) => item.type === "plan")) return null;
+  return (
+    <div className="turn-ending-actions">
+      <button type="button" className="button primary" title={t("conversation.implementPlanHint")} onClick={implement} data-testid="implement-plan">{t("conversation.implementPlan")}</button>
+    </div>
+  );
+}
+
+const Turn = memo(function Turn({ turn, onDraft, onLogin, onTerminal, onEditQuestion }: { turn: TurnView; onDraft?: DraftAgain | undefined; onLogin?: (() => void) | undefined; onTerminal?: (() => Promise<boolean>) | undefined; onEditQuestion?: ((turnId: string) => void) | undefined }) {
   const question = useMemo(() => {
     const message = onEditQuestion && turnInput(turn) && turn.items.find((item) => item.type === "userMessage");
     return message ? { messageId: message.id, edit: () => onEditQuestion!(turn.id) } : null;
   }, [turn, onEditQuestion]);
-  const blocks = useMemo(() => groupWork(turnBlocks(turn.items)), [turn.items]);
+  const ended = endedAt(turn);
   const fold = foldsWork(turn);
+  const detailed = useSettings((state) => state.conversationDetail === "detailed");
+  const followBottom = useContext(FollowBottomContext);
+  const [folded, setFolded] = useState({ fold, gather: fold });
+  if (folded.fold !== fold) setFolded({ fold, gather: fold && mayFold(followBottom) });
+  const gather = folded.gather && !detailed;
+  const blocks = useMemo(() => groupWork(turnBlocks(turn.items), gather), [turn.items, gather]);
   const last = blocks.at(-1);
   const current = turn.status !== "inProgress" ? undefined : last?.type === "work" ? last.blocks.at(-1) : last;
   const draw = (block: TurnBlock) => <Block key={block.id} block={block} turnStatus={turn.status} current={block === current} />;
@@ -599,7 +675,7 @@ const Turn = memo(function Turn({ turn, onDraft, onLogin, onEditQuestion }: { tu
         <div className="plan-card">
           <header>
             <Icon name="check" size={13} />
-            계획 · {turn.plan.filter((step) => step.status === "completed").length}/{turn.plan.length}
+            {t("conversation.planHead", { done: turn.plan.filter((step) => step.status === "completed").length, total: turn.plan.length })}
           </header>
           <PlanList steps={turn.plan} />
         </div>
@@ -608,19 +684,30 @@ const Turn = memo(function Turn({ turn, onDraft, onLogin, onEditQuestion }: { tu
       <TurnChanges turn={turn} />
       <WaitingSteers turn={turn} onDraft={onDraft} />
       {turn.status === "inProgress" && <Working turn={turn} />}
-      {(turn.status === "interrupted" || turn.status === "failed") && <TurnEnding turn={turn} onDraft={onDraft} onLogin={onLogin} />}
+      {(turn.status === "interrupted" || turn.status === "failed") && <TurnEnding turn={turn} onDraft={onDraft} onLogin={onLogin} onTerminal={onTerminal} />}
+      {turn.status === "completed" && <ImplementPlan turn={turn} />}
       {turn.status === "completed" && (
         <footer className="turn-footer">
-          {turn.durationMs !== null && <span>{formatDuration(turn.durationMs)}</span>}
-          <button type="button" className="ghost" onClick={() => copyAnswer(turn)}>
-            복사
-          </button>
+          {turn.durationMs !== null && <span>{formatDuration(turn.durationMs)}{ended && <> · <time dateTime={ended.iso} title={ended.full} data-testid="turn-ended-at">{ended.label}</time></>}</span>}
+          {answerText(turn.items) && <button type="button" className="ghost" onClick={() => copyAnswer(turn)}>
+            {t("common.copy")}
+          </button>}
           <AnswerMemory items={turn.items} />
         </footer>
       )}
     </article>
   );
 });
+
+/** 여기서 날이 바뀐다. `keep` 이면 날짜가 없어도 줄의 자리를 남긴다. */
+function DayLine({ day, keep = false }: { day: string | null; keep?: boolean }) {
+  if (!day) return keep && <div className="day-divider" aria-hidden="true">{"\u00a0"}</div>;
+  return <div className="day-divider" role="separator" aria-label={day} data-testid="day-divider">{day}</div>;
+}
+
+/** 패널이 대화를 가리면 턴의 높이가 0 이 된다. 돌아올 때 자리가 남도록 마지막에 잰 높이를 쓴다. */
+const measureShown = (element: Element, entry: ResizeObserverEntry | undefined, list: Virtualizer<HTMLElement, Element>) =>
+  (element.getClientRects().length === 0 ? list.itemSizeCache.get(list.options.getItemKey(list.indexFromElement(element))) : undefined) ?? measureElement(element, entry, list);
 
 /** 읽은 턴의 처음이 이 거리 안에 오면 이전 턴을 미리 읽는다. */
 const OLDER_READ_DISTANCE_PX = 400;
@@ -631,17 +718,28 @@ const MESSAGES = ".user-message, .agent-message";
 const STEPS = ".step-line > code, .step > .step-command, .step > .step-request, .step > [data-testid=step-code]";
 /** 찾은 글자의 자리가 멈추기를 기다리는 최대 프레임이다 (약 0.5초). */
 const REVEAL_FRAMES = 30;
+/** 스크롤이 이만큼 멈추면 읽던 자리를 잰다. */
+const READING_REST_MS = 120;
+/** 맞출 턴을 그릴 때까지 기다리는 횟수이다. */
+const FIT_WAITS = 20;
 
 /**
  * 스레드별로 이 창이 기억하는 것이다 (#2843). 창의 메모리에만 있다.
- * - position: 보던 자리(그 턴 안의 위치). 맨 아래를 보고 있었으면 null 이고, 다시 열면 맨 아래로 간다.
+ * - position: 읽던 문단. 맨 아래를 보고 있었으면 null 이고, 다시 열면 맨 아래로 간다.
  * - lastSeenTurnId: 이 스레드를 떠날 때의 마지막 턴. 다시 열 때 그 뒤의 턴 앞에 "새 내용" 구분선을 둔다.
  */
 interface ThreadViewMemory {
-  position: { turnId: string; offset: number } | null;
+  position: ReadingPlace | null;
   lastSeenTurnId: string | null;
+  /** 읽던 자리가 아니라 사람이 찾아온 자리이다. 끝난 답보다 먼저이고, 이전 턴을 끝까지 읽어서 찾는다. */
+  sought?: boolean;
 }
 const threadViewMemory = new Map<string, ThreadViewMemory>();
+
+/** 다음에 이 대화를 열 때 그 턴에서 시작한다. 대화를 열기 바로 전에 부른다. */
+export function openNextAtTurn(threadId: string, turnId: string): void {
+  threadViewMemory.set(threadId, { position: { turnId, block: null, text: "", top: 0 }, lastSeenTurnId: null, sought: true });
+}
 
 /** 스레드마다 새로 만든다. 스크롤 자리와 "이전 턴" 읽기의 상태(읽는 중, 오류)가 다른 스레드로 넘어가지 않는다. */
 /** 분기의 경계인 턴과, 새 대화의 초안이다. */
@@ -664,6 +762,8 @@ interface ConversationViewProps {
   onDraft?: DraftAgain | undefined;
   /** 이 PC 의 Codex 에 로그인한다. 다른 곳에서 실행하는 대화에는 주지 않는다. */
   onLogin?: (() => void) | undefined;
+  /** 이 대화를 앱 안의 터미널에서 잇는다. 열었으면 참이다. Claude 대화에만 준다. */
+  onTerminal?(): Promise<boolean>;
   /** 이 대화를 분기한다 (#2625). `from` 이 없으면 마지막으로 끝난 턴까지이다. 분기할 수 없는 대화에는 주지 않는다. */
   onFork?(from?: ForkFrom): void;
   /** 하위 작업의 마지막 턴을 읽는다. 읽을 수 없는 대화(원격)에는 주지 않는다. */
@@ -684,19 +784,19 @@ function OpenError({ reason, onReopen }: { reason: string; onReopen(): Promise<v
   };
   return (
     <div role="alert" className="column empty open-error" data-testid="thread-open-error">
-      <strong>이 대화를 열지 못했습니다.</strong>
+      <strong>{t("conversation.openFailed")}</strong>
       <p className="muted">{reason}</p>
-      <button type="button" className="button" onClick={reopen} disabled={reopening} data-testid="thread-reopen">{reopening ? "여는 중…" : "다시 시도"}</button>
+      <button type="button" className="button" onClick={reopen} disabled={reopening} data-testid="thread-reopen">{reopening ? t("conversation.openingNow") : t("common.retry")}</button>
     </div>
   );
 }
 
-export function ConversationView({ onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onFork, onReadAgent, onReadImage, onAnswer, answerFiles }: ConversationViewProps) {
+export function ConversationView({ onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onTerminal, onFork, onReadAgent, onReadImage, onAnswer, answerFiles }: ConversationViewProps) {
   const openThreadId = useConversationStore((state) => state.openThreadId);
   if (!openThreadId) {
-    return <p className="muted empty">왼쪽에서 스레드를 고르세요.</p>;
+    return <p className="muted empty">{t("conversation.chooseThread")}</p>;
   }
-  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onReadWhole={onReadWhole} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onLogin={onLogin} onFork={onFork} onReadAgent={onReadAgent} onReadImage={onReadImage} onAnswer={onAnswer} answerFiles={answerFiles} />;
+  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onReadWhole={onReadWhole} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onLogin={onLogin} onTerminal={onTerminal} onFork={onFork} onReadAgent={onReadAgent} onReadImage={onReadImage} onAnswer={onAnswer} answerFiles={answerFiles} />;
 }
 
 // Only message bodies contribute to a task. A DOM selection can span controls,
@@ -742,7 +842,7 @@ function selectedTaskSource(root: HTMLElement, threadId: string, selection: Sele
   return pieces.length ? { text: pieces.join("\n\n"), threadId, turnIds: [...turnIds] } : null;
 }
 
-function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onFork, onReadAgent, onReadImage, onAnswer, answerFiles }: ConversationViewProps & { threadId: string }) {
+function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onTerminal, onFork, onReadAgent, onReadImage, onAnswer, answerFiles }: ConversationViewProps & { threadId: string }) {
   const readImage = useMemo(() => onReadImage && ((image: ThreadImageRef) => onReadImage(threadId, image)), [onReadImage, threadId]);
   const [menu, setMenu] = useState<(ConversationMenuTarget & { taskEpoch?: number }) | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -757,7 +857,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   const steers = useConversationStore((state) => state.steers);
   const localFolder = useConversationStore((state) => isRemoteExecution(state.transcript?.execution) ? null : state.transcript?.cwd ?? null);
   const moment = useConversationStore((state) => turnMoment(state.transcript));
-  const localFiles = useMemo(() => answerFiles && localFolder ? { folder: localFolder, files: answerFiles, moment } : null, [answerFiles, localFolder, moment]);
+  const localFiles = useMemo(() => answerFiles && localFolder ? { folder: localFolder, files: answerFiles, moment, commits: true as const } : null, [answerFiles, localFolder, moment]);
   const scrollRef = useRef<HTMLElement>(null);
   const taskEpoch = useRef(0);
   // A disconnect/reconnect can be batched into one React render. Invalidate
@@ -809,7 +909,23 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     // 켜면 맨 아래에서 접힌 항목을 펼 때 누른 줄이 위로 밀려난다.
     anchorTo: "end",
     scrollEndThreshold: -1,
+    measureElement: measureShown,
   });
+  /** 스크롤 상자의 처음에서 목록까지의 거리이다. 목록 앞에는 여백과 "이전 턴 더 보기" 와 날짜가 있다. 턴의 자리는 목록에서 재므로 스크롤과 견줄 때 뺀다. */
+  const listStart = () => {
+    const view = scrollRef.current, list = view?.querySelector<HTMLElement>(".turn-list");
+    return view && list ? list.offsetTop - view.offsetTop : 0;
+  };
+  // 보던 곳보다 위에 있는 턴의 높이가 변하면 그만큼 스크롤을 옮긴다. 처음 잰 턴은 처음이 위에 있으면 된다: 어림한 높이가 모두 위에 있었다.
+  // 목록의 기본값은 위로 올리는 동안 다시 잰 턴을 옮기지 않는다. 그러면 늦게 읽은 그림이 읽던 글을 밀어낸다.
+  // shortcut: 화면의 위쪽 끝에 걸친 턴은 어디가 자랐는지 몰라서 옮기지 않는다. 그림이 이때 오는 일이 잦으면 그림의 크기를 먼저 읽어 자리를 잡는다.
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item: VirtualItem, _delta: number, list: Virtualizer<HTMLElement, Element>) => {
+    // 맞추는 동안에는 문단의 자리만 본다.
+    if (fitting.current) return false;
+    const top = (list.scrollOffset ?? 0) - listStart();
+    if (!list.itemSizeCache.has(item.key)) return item.start < top;
+    return !followBottom.current && item.end <= top;
+  };
 
   const findRequest = useUiStore((state) => state.findRequest);
   // 다시 연 스레드의 기억이다. 열 때 한 번 읽는다 (#2843).
@@ -818,15 +934,17 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   /** 보던 턴을 찾으려고 읽은 이전 페이지 수와, 읽기를 부탁할 때의 첫 턴이다. 같은 첫 턴에서 두 번 부탁하지 않는다. */
   const restorePages = useRef(0);
   const restoreRequestedAt = useRef<string | null>(null);
-  const position = useRef<ThreadViewMemory["position"]>(null);
   const dividerTurnId = useMemo(
     () => newContentTurnId(turns.map((turn) => turn.id), remembered.current?.lastSeenTurnId),
     [turns],
   );
   const latestTurnId = useRef<string | null>(null);
   latestTurnId.current = turns.at(-1)?.id ?? null;
-  useEffect(() => () => {
-    const memory = memoryOnLeave(threadViewMemory.get(threadId), restored.current, { position: position.current, lastSeenTurnId: latestTurnId.current });
+  // 화면이 아직 있을 때 잰다. 패널이 대화를 가렸으면 가리기 전에 잰 자리를 쓴다.
+  useLayoutEffect(() => () => {
+    const box = scrollRef.current;
+    const position = followBottom.current ? null : fitting.current ?? (box && box.clientHeight > 0 ? readingPlaceOf(box) : reading.current);
+    const memory = memoryOnLeave(threadViewMemory.get(threadId), restored.current, { position, lastSeenTurnId: latestTurnId.current });
     if (memory) threadViewMemory.set(threadId, memory);
   }, [threadId]);
 
@@ -836,30 +954,28 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     // 명령 창에서 찾은 자리로 갈 때는 보던 자리를 되살리지 않는다.
     if (!restored.current && findRequest === null && turns.length > 0 && restoreRequestedAt.current !== turns[0]?.id) {
       // 새 내용이 있으면 그 앞에서, 아니면 보던 자리에서 시작한다. 둘 다 없으면 맨 아래이다.
-      const startTurn = dividerTurnId ?? (showAnswer ? null : remembered.current?.position?.turnId) ?? null;
-      const step = restoreStep(turns.map((turn) => turn.id), startTurn, Boolean(transcript?.olderTurnsCursor), restorePages.current);
+      const sought = remembered.current?.sought ?? false;
+      const startTurn = dividerTurnId ?? (showAnswer && !sought ? null : remembered.current?.position?.turnId) ?? null;
+      const step = restoreStep(turns.map((turn) => turn.id), startTurn, Boolean(transcript?.olderTurnsCursor), sought ? 0 : restorePages.current);
       if (step.kind === "loadOlder") {
         // 보던 턴이 아직 읽히지 않았다. 한 페이지 더 읽고, 붙은 뒤 다시 고른다. 그동안은 맨 아래를 보인다.
         const firstTurnId = turns[0]?.id ?? null;
         restorePages.current += 1;
         restoreRequestedAt.current = firstTurnId;
         const giveUpIfUnchanged = () => {
-          if (conversationStore.getState().transcript?.turns[0]?.id === firstTurnId) restored.current = true;
+          if (conversationStore.getState().transcript?.turns[0]?.id !== firstTurnId) return;
+          restored.current = true;
+          if (sought) toast(t("akra.context.openFailed"));
         };
         void onLoadOlder().then(giveUpIfUnchanged, giveUpIfUnchanged);
       } else {
         restored.current = true;
+        if (sought && step.kind === "bottom") toast(t("akra.context.sourceMissing"));
       }
       if (step.kind === "scroll") {
-        const index = step.index;
         followBottom.current = false;
         setAtBottom(false);
-        const offset = dividerTurnId ? 0 : (remembered.current?.position?.offset ?? 0);
-        virtualizer.scrollToIndex(index, { align: "start" });
-        requestAnimationFrame(() => {
-          const item = virtualizer.getVirtualItems().find((row) => row.key === startTurn);
-          if (item && offset > 0) virtualizer.scrollToOffset(item.start + offset);
-        });
+        fit(dividerTurnId ? { turnId: dividerTurnId, block: null, text: "", top: 0 } : remembered.current!.position!);
         return;
       }
     }
@@ -898,26 +1014,62 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   const reveals = useRef(0);
   /** 찾은 자리로 옮기는 중이다. 이때의 스크롤은 사람이 위로 올린 것이 아니므로 이전 턴을 읽지 않는다. */
   const revealing = useRef(false);
+  /** 가는 중인 질문이다. 키를 빨리 이어서 누르면 화면의 질문이 아니라 여기에서 센다. */
+  const aimed = useRef<string | null>(null);
+  const stepRef = useRef<(step: -1 | 1) => void>(() => {});
+  useEffect(() => {
+    const listener = (event: Event) => {
+      if (!scrollRef.current?.checkVisibility()) return;
+      event.preventDefault();
+      stepRef.current((event as CustomEvent<-1 | 1>).detail);
+    };
+    window.addEventListener(STEP_QUESTION, listener);
+    return () => window.removeEventListener(STEP_QUESTION, listener);
+  }, []);
   /** 답의 시작을 보이려고 연 뒤에 아직 맨 아래에 있다. 늦게 온 그림이 답을 키우면 다시 맞춘다. 맨 아래를 떠나면 끝난다. */
   const answerFirst = useRef(false);
+  /** 읽던 자리이다. 스크롤하는 동안에는 없고, 멈추면 잰다. */
+  const reading = useRef<ReadingPlace | null>(null);
+  const readingTimer = useRef(0);
+  /** 마지막으로 맞춘 대화 상자의 크기이다. */
+  const fittedSize = useRef({ width: 0, height: 0 });
+  /** 대화를 다시 열었거나 너비가 바뀌어서 맞추고 있는 자리이다. */
+  const fitting = useRef<ReadingPlace | null>(null);
+  /** 맞추면서 마지막으로 쓴 스크롤이다. 이것과 다른 스크롤은 사람이 한 것이다. */
+  const fittedTop = useRef(0);
+  const readReading = () => {
+    const box = scrollRef.current;
+    if (box && box.clientHeight > 0 && !revealing.current) reading.current = readingPlaceOf(box);
+  };
+  const noteReading = () => {
+    reading.current = null;
+    window.clearTimeout(readingTimer.current);
+    readingTimer.current = window.setTimeout(readReading, READING_REST_MS);
+  };
+  useEffect(() => () => window.clearTimeout(readingTimer.current), []);
   const measureBottom = () => {
     const element = scrollRef.current;
-    if (!element) return;
-    followBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < BOTTOM_THRESHOLD_PX;
+    if (!element || element.clientHeight === 0) return;
+    // 입력창이 자라거나 터미널을 연 프레임에는 높이가 먼저 바뀌어 있다. 스크롤이 일어난 때의 높이로 견준다.
+    followBottom.current = element.scrollHeight - element.scrollTop - (fittedSize.current.height || element.clientHeight) < BOTTOM_THRESHOLD_PX;
     setAtBottom(followBottom.current);
     if (!followBottom.current) answerFirst.current = false;
   };
   /** 턴으로 옮긴 뒤 그 안의 자리로 더 옮긴다. 턴의 높이를 재는 동안에는 자리가 바뀌므로, 두 프레임이 같을 때까지 기다린다. */
   const reveal = (rectOf: () => DOMRect | undefined, distance: (rect: DOMRect, view: DOMRect) => number) => {
     const turn = ++reveals.current;
+    aimed.current = null;
     let last = Number.NaN;
     let frames = REVEAL_FRAMES;
     revealing.current = true;
+    fitting.current = null;
+    noteReading();
     // 마지막으로 옮긴 자리의 스크롤 이벤트는 다음 프레임에 온다. 이미 그 자리에 있었으면 이벤트가 없으므로 여기서 잰다.
     const finish = () => requestAnimationFrame(() => requestAnimationFrame(() => {
       if (turn !== reveals.current) return;
       revealing.current = false;
       measureBottom();
+      noteReading();
     }));
     const step = () => {
       const root = scrollRef.current;
@@ -948,7 +1100,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     followBottom.current = true;
     setAtBottom(true);
     virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
-    reveal(() => [...scrollRef.current?.querySelectorAll(`.turn-row[data-index="${turns.length - 1}"] > .turn > [data-testid="item-agent"]`) ?? []].at(-1)?.getBoundingClientRect(),
+    reveal(() => [...scrollRef.current?.querySelectorAll(`.turn-row[data-index="${turns.length - 1}"] > .turn > .agent-message`) ?? []].at(-1)?.getBoundingClientRect(),
       (rect, view) => Math.min(0, rect.top - view.top - ANSWER_MARGIN_PX));
   };
 
@@ -961,19 +1113,70 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     if (answerFirst.current) revealAnswer();
     else virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
   };
-  useLayoutEffect(stayAtBottom, [totalSize]);
+  /** 읽던 문단이 있던 자리에서 벗어난 거리이다. 그 턴을 그리지 않았으면 null 이다. */
+  const strayed = (place: ReadingPlace) => {
+    const box = scrollRef.current, rect = box && rectOfPlace(box, place);
+    return rect ? (rect.top - box.getBoundingClientRect().top - place.top) / box.currentCSSZoom : null;
+  };
+  /** 읽던 문단을 있던 자리로 옮긴다. */
+  const alignReading = (place: ReadingPlace) => {
+    const distance = strayed(place);
+    if (distance) scrollToTop(scrollRef.current!.scrollTop + distance);
+    return distance !== null;
+  };
+  const scrollToTop = (top: number) => {
+    virtualizer.scrollToOffset(top);
+    fittedTop.current = scrollRef.current!.scrollTop;
+  };
+  useLayoutEffect(() => {
+    // 다시 잰 높이로 그린 바로 뒤이다. 어긋난 화면이 한 번도 보이지 않는다. 멈춰서 읽는 동안 늦은 그림이 오거나 과정이 접히고 펴져도 같다.
+    if (fitting.current) aim(fitting.current);
+    else if (reading.current && !followBottom.current) alignReading(reading.current);
+    stayAtBottom();
+  }, [totalSize]);
   // 여러 줄을 쓰거나 터미널을 열면 대화의 자리가 아래에서부터 줄어든다. 맨 아래를 보고 있었으면 답의 끝이 가려지지 않게 따라간다.
-  const stay = useRef(stayAtBottom);
-  stay.current = stayAtBottom;
+  // 너비가 바뀌면 글이 다시 접힌다. 위를 읽고 있었으면 읽던 문단을 있던 자리에 둔다.
+  const stayAtReading = () => {
+    const place = fitting.current ?? reading.current;
+    if (place && !followBottom.current) fit(place);
+  };
+  /** 문단을 그 자리로 옮긴다. 턴을 아직 그리지 않았으면 어림한 자리로 간다. 그 자리의 턴을 재면 높이가 바뀌어 다시 겨눈다. */
+  const aim = (place: ReadingPlace) => {
+    const start = virtualizer.measurementsCache[turns.findIndex(({ id }) => id === place.turnId)]?.start;
+    if (!alignReading(place) && start !== undefined) scrollToTop(listStart() + start);
+  };
+  /** 문단을 그 자리에 두고, 높이를 다 잴 때까지 맞춘다. */
+  const fit = (place: ReadingPlace, waits = FIT_WAITS) => {
+    fitting.current = place;
+    fittedTop.current = scrollRef.current?.scrollTop ?? 0;
+    aim(place);
+    window.clearTimeout(readingTimer.current);
+    readingTimer.current = window.setTimeout(() => {
+      // 창이 가려져 있으면 프레임이 늦게 온다.
+      if (strayed(place) === null && waits > 0) { fit(place, waits - 1); return; }
+      fitting.current = null;
+      measureBottom();
+      // 여러 번 열고 닫아도 조금씩 밀리지 않도록 처음에 잰 자리를 계속 쓴다. 맞추는 동안 사람이 스크롤했으면 다시 잰다.
+      if (Math.abs(strayed(place) ?? Infinity) < 2) reading.current = place;
+      else noteReading();
+    }, READING_REST_MS);
+  };
+  const stay = useRef({ stayAtBottom, stayAtReading });
+  stay.current = { stayAtBottom, stayAtReading };
   const ready = transcript !== null;
   useEffect(() => {
     const box = scrollRef.current;
     if (!box) return;
-    let height = box.clientHeight;
+    let hidden = false;
+    fittedSize.current = { width: box.clientWidth, height: box.clientHeight };
     const observer = new ResizeObserver(() => {
-      if (box.clientHeight === height) return;
-      height = box.clientHeight;
-      stay.current();
+      // 패널이 대화를 가렸다.
+      if (box.clientHeight === 0) { hidden = true; return; }
+      const { width, height } = fittedSize.current;
+      if (box.clientWidth !== width) stay.current.stayAtReading();
+      if (hidden || box.clientHeight !== height) stay.current.stayAtBottom();
+      hidden = false;
+      fittedSize.current = { width: box.clientWidth, height: box.clientHeight };
     });
     observer.observe(box);
     return () => observer.disconnect();
@@ -1023,7 +1226,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     opened.current = true;
     if (!showAnswer) return;
     conversationStore.setState({ showAnswer: false });
-    if (!startsAtDivider && !useUiStore.getState().findOpen && turns.at(-1)?.status === "completed") revealAnswer();
+    if (!startsAtDivider && !remembered.current?.sought && !useUiStore.getState().findOpen && turns.at(-1)?.status === "completed") revealAnswer();
   }, [hasTurns, showAnswer]);
   // 찾는 글을 바꾸면 처음 찾은 턴으로 간다.
   useEffect(() => {
@@ -1124,12 +1327,33 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   };
   findInOlderRef.current = findInOlder;
 
-  const readTopTurn = () => {
-    const view = scrollRef.current, list = view?.querySelector<HTMLElement>(".turn-list");
-    // 목록 앞에는 여백과 "이전 턴 더 보기" 가 있다.
-    const top = view && list && virtualizer.getVirtualItemForOffset(view.scrollTop + view.offsetTop - list.offsetTop + TOP_LINE_PX);
-    setTopTurnId(top ? String(top.key) : null);
+  /**
+   * 질문과 답을 모두 복사한다. 이전 턴을 다 읽지 못했으면 일부만 복사하지 않고 그렇다고 말한다.
+   * shortcut: 작업 단계까지 읽는다. 큰 대화에서 느리면 질문과 답만 주는 `itemsView: "summary"` 로 바꾼다. 그 요청은 턴 중간에 보낸 글을 뺀다.
+   */
+  const copyAll = async () => {
+    const read = () => { const state = conversationStore.getState(); return state.transcript?.threadId === threadId ? state : null; };
+    const done = read()?.transcript?.olderTurnsCursor ? progressToast(t("conversation.copyAllReading")) : undefined;
+    for (let cursor = read()?.transcript?.olderTurnsCursor; cursor;) {
+      await loadOlder();
+      const next = read()?.transcript?.olderTurnsCursor;
+      if (next === cursor) break;
+      cursor = next;
+    }
+    done?.();
+    const state = read();
+    if (!state?.transcript || state.transcript.olderTurnsCursor) { toast(t("conversation.copyAllUnread")); return; }
+    const whole = turnsWithTerminal(state.transcript.turns, terminalOfOpenThread(state));
+    // 너무 커서 요약만 읽은 대화는 다시 읽어도 끊긴다. 읽은 것을 복사하고, 빠진 것을 말한다.
+    copyText(conversationMarkdown(openThreadTitle(state), whole), t(state.transcript.summaryOnly ? "conversation.summaryCopied" : "conversation.allCopied", { count: whole.length }));
   };
+
+  const topTurn = () => {
+    const view = scrollRef.current;
+    const top = view && virtualizer.getVirtualItemForOffset(view.scrollTop - listStart() + TOP_LINE_PX);
+    return top ? String(top.key) : null;
+  };
+  const readTopTurn = () => setTopTurnId(topTurn());
   // 스크롤이 없는 짧은 대화이거나 턴의 높이를 다시 재면, 스크롤 이벤트 없이 맨 위의 턴이 정해진다.
   useLayoutEffect(readTopTurn);
 
@@ -1137,30 +1361,52 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     return <OpenError reason={transcriptError} onReopen={onReopen} />;
   }
   if (!transcript) {
-    return <div className="empty"><p className="muted column">불러오는 중…</p></div>;
+    return <div className="empty"><p className="muted column">{t("conversation.loadingMore")}</p></div>;
   }
 
+  const toBottom = () => {
+    // 아직 가는 중인 질문이 화면을 되돌리지 않게 한다.
+    reveals.current += 1;
+    revealing.current = false;
+    followBottom.current = true;
+    setAtBottom(true);
+    virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
+  };
   const goToQuestion = (turnId: string) => {
     followBottom.current = false;
     virtualizer.scrollToIndex(turns.findIndex(({ id }) => id === turnId), { align: "start" });
     // 가는 동안 이전 턴이 앞에 붙으면 순번이 바뀌므로 그릴 때마다 찾는다.
     reveal(() => scrollRef.current?.querySelector(`.turn-row[data-index="${virtualizer.getVirtualItems().find(({ key }) => key === turnId)?.index}"] .user-message`)?.getBoundingClientRect(),
       (rect, view) => rect.top - view.top - QUESTION_MARGIN_PX);
+    aimed.current = turnId;
   };
+  const stepQuestion = (step: -1 | 1) => {
+    const view = scrollRef.current, questions = questionsOf(turns), aim = revealing.current ? aimed.current : null;
+    const from = questionAt(questions, turns.findIndex(({ id }) => id === (aim ?? topTurn())));
+    if (!view || !from) return;
+    const row = view.querySelector(`.turn-row[data-index="${from.index}"]`), asked = row?.querySelector(".user-message") ?? row;
+    // 답을 읽는 중이면 먼저 그 답의 질문으로 간다.
+    const inAnswer = aim === null && (!asked || asked.getBoundingClientRect().top < view.getBoundingClientRect().top - 1);
+    const next = questions[questions.indexOf(from) + (step < 0 && inAnswer ? 0 : step)];
+    if (next) goToQuestion(turns[next.index]!.id);
+    else if (step > 0) toBottom();
+    else if (transcript.olderTurnsCursor) void loadOlder();
+  };
+  stepRef.current = stepQuestion;
   const unreadOlder = query.trim() !== "" && transcript.olderTurnsCursor !== null;
   if (transcript.olderTurnsCursor) hadOlder.current = true;
 
   const onScroll = () => {
     const element = scrollRef.current;
-    if (element) {
-      measureBottom();
+    // 패널이 대화를 가리거나 너비가 바뀌어서 옮겨진 것은 사람의 스크롤이 아니다. 자리는 크기를 보는 쪽이 맞춘다.
+    if (element && element.clientHeight > 0 && element.clientWidth === fittedSize.current.width) {
+      if (Math.abs(element.scrollTop - fittedTop.current) > 1) fitting.current = null;
+      if (!fitting.current) measureBottom();
+      if (!revealing.current && !fitting.current) noteReading();
       // 위로 올려 읽은 턴의 처음에 가까워지면 이전 턴을 읽는다. 읽기에 실패하면 단추로만 다시 읽는다.
       const upward = element.scrollTop < lastScrollTop.current;
       lastScrollTop.current = element.scrollTop;
-      if (upward && !revealing.current && element.scrollTop < OLDER_READ_DISTANCE_PX && transcript.olderTurnsCursor && !olderError) void loadOlder();
-      // 보던 자리를 기억한다: 화면 맨 위에 걸친 턴과 그 안의 위치이다. 목록의 `scrollOffset` 은 이 처리기보다 늦게 바뀌므로 쓰지 않는다.
-      const top = virtualizer.getVirtualItemForOffset(element.scrollTop);
-      position.current = followBottom.current || !top ? null : { turnId: String(top.key), offset: element.scrollTop - top.start };
+      if (upward && !revealing.current && !fitting.current && element.scrollTop < OLDER_READ_DISTANCE_PX && transcript.olderTurnsCursor && !olderError) void loadOlder();
       readTopTurn();
     }
   };
@@ -1171,16 +1417,16 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     <Slot name="conversation-top" />
     {transcript.summaryOnly && (
       <div className="banner" data-testid="summary-only">
-        <span>기록을 읽다가 접속이 끊겨서, 턴마다 부탁과 답만 읽었습니다. 기록이 너무 큰 대화일 수 있습니다.</span>
-        <button type="button" className="button" title="기록이 너무 크면 다시 끊겼다가 이 화면으로 돌아옵니다." disabled={readingWhole}
+        <span>{t("conversation.onlyAnswers")}</span>
+        <button type="button" className="button" title={t("conversation.readAllHint")} disabled={readingWhole}
           onClick={() => { setReadingWhole(true); void onReadWhole().finally(() => setReadingWhole(false)); }}>
-          {readingWhole ? "읽는 중…" : "모두 읽기"}
+          {readingWhole ? t("common.loading") : t("conversation.readAll")}
         </button>
       </div>
     )}
     <Slot name="question-nav">
-      <QuestionBar turns={turns} topTurnId={topTurnId} onGoTo={goToQuestion} older={transcript.olderTurnsCursor ? {
-        label: loadingOlder ? "불러오는 중…" : olderError ? "이전 질문을 읽지 못함 · 다시 시도" : "이전 질문 더 보기", load: () => void loadOlder(),
+      <QuestionBar turns={turns} topTurnId={topTurnId} onGoTo={goToQuestion} onStep={stepQuestion} older={transcript.olderTurnsCursor ? {
+        label: loadingOlder ? t("conversation.loadingMore") : olderError ? t("conversation.olderFailed") : t("conversation.olderQuestions"), load: () => void loadOlder(),
       } : null} />
     </Slot>
     <div className="conversation-wrap">
@@ -1190,7 +1436,8 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
             autoFocus
             data-find-input
             value={query}
-            placeholder="대화에서 찾기"
+            placeholder={t("conversation.findPlaceholder")}
+            aria-label={t("conversation.findPlaceholder")}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {
@@ -1202,35 +1449,35 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
             }}
             data-testid="find-input"
           />
-          <span className="find-count" data-testid="find-count" title={matches.length > 0 && hits > 1 ? `이 턴에 ${hits}개가 있습니다` : undefined}>
-            {matches.length > 0 ? `턴 ${matchAt + 1}/${matches.length}${hits > 1 ? ` · ${hitAt + 1}/${hits}` : ""}` : unreadOlder ? `최근 ${turns.length}턴에 없음` : query.trim() ? (work.length > 0 ? "답에 없음" : "없음") : ""}
+          <span className="find-count" data-testid="find-count" title={matches.length > 0 && hits > 1 ? t("conversation.hitsInTurn", { count: hits }) : undefined}>
+            {matches.length > 0 ? t("conversation.findPlace", { at: matchAt + 1, total: matches.length, more: hits > 1 ? ` · ${hitAt + 1}/${hits}` : "" }) : unreadOlder ? t("conversation.notInRecent", { count: turns.length }) : query.trim() ? (work.length > 0 ? t("conversation.notInAnswers") : t("conversation.none")) : ""}
           </span>
           {(work.length > 0 || (findInWork && query.trim())) && (
-            <button type="button" className="ghost" aria-pressed={findInWork} title="명령, 바꾼 파일, 도구 이름에서도 찾습니다. 출력에서는 찾지 않습니다." data-testid="find-work"
+            <button type="button" className="ghost" aria-pressed={findInWork} title={t("conversation.findWorkHint")} data-testid="find-work"
               onClick={(event) => {
                 event.currentTarget.parentElement?.querySelector("input")?.focus();
                 setFindInWork(!findInWork);
               }}>
-              작업 과정 {work.length}턴
+              {t("conversation.stepTurns", { count: work.length })}
             </button>
           )}
           {unreadOlder && (
-            <button type="button" className="ghost" title={olderError ?? "아직 읽지 않은 이전 턴을 읽으며 찾습니다"} disabled={findingOlder} data-testid="find-older"
+            <button type="button" className="ghost" title={olderError ?? t("conversation.findOlderHint")} disabled={findingOlder} data-testid="find-older"
               onClick={(event) => {
                 // 다 읽으면 이 단추가 사라지므로 포커스를 입력에 둔다.
                 event.currentTarget.parentElement?.querySelector("input")?.focus();
                 void findInOlder();
               }}>
-              {findingOlder ? "이전 턴에서 찾는 중…" : olderError ? "읽지 못함 · 다시 시도" : "이전 턴에서 찾기"}
+              {findingOlder ? t("conversation.findingOlder") : olderError ? t("conversation.findFailed") : t("conversation.findOlder")}
             </button>
           )}
-          <button type="button" className="ghost" title="이전 (⇧⏎)" onClick={() => goToHit(-1)} disabled={matches.length === 0}>
-            이전
+          <button type="button" className="ghost" title={t("conversation.previousKey")} onClick={() => goToHit(-1)} data-find-step="-1" disabled={matches.length === 0}>
+            {t("conversation.previous")}
           </button>
-          <button type="button" className="ghost" title="다음 (⏎)" onClick={() => goToHit(1)} disabled={matches.length === 0}>
-            다음
+          <button type="button" className="ghost" title={t("conversation.nextKey")} onClick={() => goToHit(1)} data-find-step="1" disabled={matches.length === 0}>
+            {t("conversation.next")}
           </button>
-          <button type="button" className="icon-button" title="닫기 (esc)" onClick={() => useUiStore.setState({ findOpen: false })}>
+          <button type="button" className="icon-button" title={t("conversation.closeKey")} onClick={() => useUiStore.setState({ findOpen: false })}>
             <Icon name="close" />
           </button>
         </div>
@@ -1243,6 +1490,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
           scrollRef.current?.focus({ preventScroll: true });
           onDraftTask(source);
         })}
+        onCopyAll={() => void copyAll()}
         onFind={() => {
           useUiStore.setState({ findOpen: true, overlay: null });
           requestAnimationFrame(() => document.querySelector<HTMLInputElement>("[data-find-input]")?.select());
@@ -1252,6 +1500,8 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
         onClick={(event) => {
           if (!(event.target as Element).closest("[aria-expanded], [aria-pressed], summary")) return;
           followBottom.current = false;
+          // 누른 줄이 제자리에 있고 그 아래가 밀린다.
+          reading.current = null;
           requestAnimationFrame(onScroll);
         }}
         onContextMenu={(event) => {
@@ -1276,13 +1526,15 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
             <div className="load-older">
               {transcript.olderTurnsCursor ? (
                 <button type="button" className="button" onClick={() => void loadOlder()} disabled={loadingOlder} data-testid="load-older">
-                  {loadingOlder ? "불러오는 중…" : "이전 턴 더 보기"}
+                  {loadingOlder ? t("conversation.loadingMore") : t("conversation.olderTurns")}
                 </button>
-              ) : <span className="muted">대화의 처음입니다.</span>}
+              ) : <span className="muted">{t("conversation.start")}</span>}
               {olderError && <span className="error">{olderError}</span>}
             </div>
           )}
-          {turns.length === 0 && <p className="muted">아직 메시지가 없습니다.</p>}
+          {turns.length === 0 && <p className="muted">{t("conversation.empty")}</p>}
+          {/* 읽은 첫 턴의 날짜이다. 이전 턴이 앞에 붙으면 바뀌거나 없어지므로 목록 밖에 두고 자리를 남긴다: 읽던 턴의 높이가 변하면 보던 글이 밀린다. */}
+          <DayLine day={dayBefore(turns, 0)} keep={hadOlder.current} />
           <FindNeedleContext.Provider value={findOpen ? findNeedle(query) : ""}>
           <FindWorkContext.Provider value={findOpen && findInWork ? findNeedle(query) : ""}>
           <FollowBottomContext.Provider value={followBottom}>
@@ -1295,8 +1547,9 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
               const turn = turns[row.index];
               return turn ? (
                 <div key={row.key} data-index={row.index} ref={virtualizer.measureElement} className="turn-row" style={{ transform: `translateY(${row.start}px)` }}>
-                  {turn.id === dividerTurnId && <div className="new-content-divider" role="separator" data-testid="new-content-divider"><span>새 내용</span></div>}
-                  <Turn turn={turn} onDraft={onDraft} onLogin={onLogin} onEditQuestion={onFork && row.index > 0 ? editQuestion : undefined} />
+                  {turn.id === dividerTurnId && <div className="new-content-divider" role="separator" data-testid="new-content-divider"><span>{t("conversation.newContent")}</span></div>}
+                  <Turn turn={turn} onDraft={onDraft} onLogin={onLogin} onTerminal={onTerminal} onEditQuestion={onFork && row.index > 0 ? editQuestion : undefined} />
+                  <DayLine day={dayBefore(turns, row.index + 1)} />
                 </div>
               ) : null;
             })}
@@ -1315,12 +1568,8 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
         <button
           type="button"
           className="jump-bottom"
-          title="맨 아래로"
-          onClick={() => {
-            followBottom.current = true;
-            setAtBottom(true);
-            virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
-          }}
+          title={t("common.toBottom")}
+          onClick={toBottom}
         >
           <Icon name="chevronDown" />
         </button>

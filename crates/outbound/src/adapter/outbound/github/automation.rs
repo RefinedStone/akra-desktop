@@ -760,6 +760,16 @@ impl GithubAutomationPort for GithubAutomationAdapter {
         )
     }
 
+    fn fetch_commit_for_delivery_target(
+        &self,
+        repo_root: &str,
+        _push_remote: &str,
+        credential_redacted_push_url: &str,
+        commit_sha: &str,
+    ) -> Result<String> {
+        fetch_commit_oid_isolated(repo_root, credential_redacted_push_url, commit_sha)
+    }
+
     fn delete_branch_if_unchanged_for_delivery_target(
         &self,
         repo_root: &str,
@@ -827,7 +837,27 @@ fn parse_frozen_remote_branch_names(output: &str, branch_prefix: &str) -> Result
     Ok(branch_names.into_iter().collect())
 }
 
+#[cfg(windows)]
+fn windows_system_root() -> Result<OsString> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+
+    let mut buffer = [0u16; 32768];
+    // SAFETY: the API writes at most the supplied number of UTF-16 units.
+    let length =
+        unsafe { GetSystemWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if length == 0 || length >= buffer.len() {
+        bail!("Windows system directory is unavailable for GitHub commands");
+    }
+    Ok(OsString::from_wide(&buffer[..length]))
+}
+
+#[cfg(windows)]
+mod windows_python;
+
 struct TrustedGithubExecutables {
+    #[cfg(windows)]
+    system_root: OsString,
     git: PathBuf,
     gh: Option<PathBuf>,
     path: OsString,
@@ -857,10 +887,12 @@ impl TrustedGithubExecutables {
             gh,
             path,
             source_repo_root: PathBuf::from(repo_root),
+            #[cfg(windows)]
+            system_root: windows_system_root()?,
         })
     }
 
-    fn require_helper_dependencies(&self) -> Result<PathBuf> {
+    fn require_helper_dependencies(&self) -> Result<(PathBuf, Option<PathBuf>)> {
         let directories = std::env::split_paths(&self.path).collect::<Vec<_>>();
         let repo_root = self
             .source_repo_root
@@ -870,15 +902,25 @@ impl TrustedGithubExecutables {
         // A Git-only context is never itself proof that the embedded helper is available.
         let bash = resolve_trusted_executable(&directories, "bash", repo_root)
             .context("trusted bash interpreter is unavailable")?;
+        #[cfg(windows)]
+        let python = windows_python::resolve(&self.source_repo_root)?;
+        #[cfg(not(windows))]
+        let python: Option<PathBuf> = None;
         for tool in REQUIRED_GITHUB_HELPER_TOOLS {
+            if *tool == "python3" && python.is_some() {
+                continue;
+            }
             resolve_trusted_executable(&directories, tool, repo_root).with_context(|| {
                 format!("trusted GitHub helper dependency `{tool}` is unavailable")
             })?;
         }
-        Ok(bash)
+        Ok((bash, python))
     }
 
     fn configure_minimal_environment(&self, command: &mut Command) {
+        // Git for Windows needs SystemRoot for DNS after env_clear().
+        #[cfg(windows)]
+        command.env("SystemRoot", &self.system_root);
         command
             .env("PATH", &self.path)
             .env_remove("BASH_ENV")
@@ -1033,7 +1075,7 @@ fn run_github_script_command_in_network_context(
     args: &[&str],
     command_label: &str,
 ) -> Result<String> {
-    let bash = network_context.executables.require_helper_dependencies()?;
+    let (bash, python) = network_context.executables.require_helper_dependencies()?;
     let mut command = Command::new(bash);
     command.env_clear();
     network_context.configure_command(&mut command)?;
@@ -1047,9 +1089,14 @@ fn run_github_script_command_in_network_context(
         .args(["--noprofile", "--norc", "-s", "--"])
         .args(args)
         .env(AKRA_GITHUB_PUSH_REMOTE_ENV_VAR, FROZEN_GITHUB_REMOTE_NAME);
-    let output =
-        subprocess::command_output_with_input(&mut command, command_label, github_helper_source())
-            .with_context(|| format!("failed to run `{command_label}` for frozen GitHub target"))?;
+    let mut source = Vec::new();
+    if let Some(python) = python {
+        command.env("AKRA_HELPER_PYTHON", python);
+        source.extend_from_slice(b"python3() { \"$AKRA_HELPER_PYTHON\" -I -S -X utf8 \"$@\"; }\n");
+    }
+    source.extend_from_slice(github_helper_source());
+    let output = subprocess::command_output_with_input(&mut command, command_label, &source)
+        .with_context(|| format!("failed to run `{command_label}` for frozen GitHub target"))?;
     if !output.status.success() {
         bail!(
             "{command_label} failed for frozen GitHub target: {}",
@@ -1955,6 +2002,51 @@ fn fetch_branch_to_tracking_ref_isolated(
     Ok(commit_sha)
 }
 
+fn fetch_commit_oid_isolated(
+    repo_root: &str,
+    credential_redacted_push_url: &str,
+    commit_sha: &str,
+) -> Result<String> {
+    if !matches!(commit_sha.len(), 40 | 64)
+        || !commit_sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        bail!("start commit must be a full 40- or 64-character hexadecimal SHA");
+    }
+    let network_context =
+        IsolatedGithubNetworkContext::for_git(repo_root, credential_redacted_push_url)?;
+    // Otherwise Git may accept a local-only object without asking whether the frozen
+    // remote can supply it. An explicit start must be verified remotely even if cached.
+    let output = run_git_command_in_network_context(
+        &network_context,
+        &[
+            "fetch",
+            "--refetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-recurse-submodules",
+            FROZEN_GITHUB_REMOTE_NAME,
+            commit_sha,
+        ],
+    )?;
+    if !output.status.success() {
+        bail!(
+            "exact start commit fetch failed: {}",
+            command_error_detail(&output)
+        );
+    }
+    let commit_ref = format!("{commit_sha}^{{commit}}");
+    let output = run_git_command_in_network_context(
+        &network_context,
+        &["rev-parse", "--verify", &commit_ref],
+    )?;
+    let fetched = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !output.status.success() || !fetched.eq_ignore_ascii_case(commit_sha) {
+        bail!("exact start commit fetch did not produce the requested commit");
+    }
+    Ok(fetched)
+}
+
 fn fetch_branch_oid_isolated(
     repo_root: &str,
     credential_redacted_push_url: &str,
@@ -2226,6 +2318,7 @@ fn parse_pull_request_number_from_url(output: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     mod frozen_integration;
+    mod start_commit;
     #[cfg(windows)]
     mod windows_temp;
 
@@ -2843,7 +2936,12 @@ printf '%s\n' 'trusted-helper-executed'
         git(&repo, &["branch", "-M", "main"]);
         git(
             &repo,
-            &["remote", "add", "origin", "/tmp/akra-missing-origin.git"],
+            &[
+                "remote",
+                "add",
+                "origin",
+                path_str(&repo.join("missing-origin.git")),
+            ],
         );
 
         let capability = GithubAutomationAdapter::inspect_push_remote(path_str(&repo));

@@ -1,5 +1,6 @@
 //! 실제 `claude` 를 부르지 않는다. Gateway 와 같은 방법(`open_session` 위의 WebSocket)으로 붙고, 응답과 알림은
 //! Codex v2 스키마로 검사한다.
+use crate::domain::host_text::HostText;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::WebSocketStream;
@@ -717,7 +718,9 @@ async fn a_missing_sandbox_is_said_in_the_words_of_akra() {
     let notifications = until_turn_ends(&mut client).await;
     let turn = ended_turn(&notifications);
     assert_eq!(turn["status"], "failed");
-    assert_eq!(turn["error"]["message"], super::super::NO_SANDBOX);
+    assert_eq!(turn["error"]["message"], HostText::NoSandbox.english());
+    assert_eq!(turn["error"]["hostText"], json!({"code": "no_sandbox"}));
+    assert_eq!(turn["error"]["codexErrorInfo"], "sandboxError");
 }
 
 #[tokio::test]
@@ -779,7 +782,7 @@ async fn a_turn_that_a_dead_gateway_left_open_is_failed_after_the_restart() {
             turn["error"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("다시 시작")
+                .contains("started again")
         );
     }
 }
@@ -1296,7 +1299,10 @@ async fn a_conversation_that_is_open_in_a_terminal_refuses_a_turn() {
     );
     let refused = request(&mut client, "turn/start", text_turn(&thread_id, "hi")).await;
     let message = refused["error"]["message"].as_str().unwrap();
-    assert!(message.contains("열려 있습니다"), "{message}");
+    assert!(message.contains("open in another Claude Code"), "{message}");
+    let text = &refused["error"]["data"]["hostText"];
+    assert_eq!(text["code"], "open_elsewhere");
+    assert!(message.contains(text["values"][0].as_str().unwrap()));
     assert!(!host.upstream.has_pending_work());
     let read = json!({ "threadId": thread_id });
     let opened = request(&mut client, "thread/read", read.clone()).await;
@@ -1397,6 +1403,8 @@ async fn a_permission_request_waits_for_the_user_in_every_window() {
     let hook = run_permission_hook(&args, "/w", "Bash", curl.clone());
     let asked = approval_request(&mut client).await;
     assert_eq!(asked["method"], "item/commandExecution/requestApproval");
+    assert_eq!(asked["params"]["reason"], HostText::Unsandboxed.english());
+    assert_eq!(asked["params"]["hostText"], json!({"code": "unsandboxed"}));
     assert_eq!(asked["params"]["command"], "curl example.com");
     assert_eq!(asked["params"]["turnId"], turn_id.as_str());
     assert_eq!(asked["params"]["itemId"], "t1");

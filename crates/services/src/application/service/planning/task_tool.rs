@@ -1,3 +1,4 @@
+use super::shared::handed_work::remove_handed_work;
 use super::task_mutation::{
     PlanningTaskCreateInput, PlanningTaskMutationCommand, PlanningTaskMutationRequest,
     PlanningTaskMutationService, PlanningTaskMutationSource, PlanningTaskUpdateInput,
@@ -49,8 +50,17 @@ impl PlanningTaskToolService {
         match request {
             PlanningTaskToolRequest::ListTasks(request) => {
                 validate_version(request.version)?;
-                self.list_tasks(workspace_directory, request)
+                self.list_tasks(workspace_directory, request, false)
             }
+            PlanningTaskToolRequest::ListTasksForPerson => self.list_tasks(
+                workspace_directory,
+                PlanningTaskToolListRequest {
+                    version: 1,
+                    status: Vec::new(),
+                    limit: None,
+                },
+                true,
+            ),
             PlanningTaskToolRequest::CreateTask(request) => {
                 validate_version(request.version)?;
                 self.create_task(workspace_directory, request)
@@ -65,8 +75,9 @@ impl PlanningTaskToolService {
         &self,
         workspace_directory: &str,
         request: PlanningTaskToolListRequest,
+        for_person: bool,
     ) -> Result<PlanningTaskToolResponse> {
-        let snapshot = self
+        let mut snapshot = self
             .planning_task_repository_port
             .load_task_authority_snapshot(workspace_directory)?
             .ok_or_else(|| anyhow!("planning task authority is unavailable"))?;
@@ -77,6 +88,10 @@ impl PlanningTaskToolService {
                 "unsupported task authority version {}",
                 snapshot.task_authority.version
             ));
+        }
+        if !for_person {
+            let repository = self.planning_task_repository_port.as_ref();
+            remove_handed_work(repository, workspace_directory, &mut snapshot)?;
         }
         let mut tasks = snapshot.task_authority.tasks;
         // list_tasks는 persisted authority state와 최신 queue projection을 읽지만 mutation service를
@@ -143,7 +158,7 @@ impl PlanningTaskToolService {
                     request.input.into(),
                 )],
             })?;
-        Ok(response_from_mutation("create_task", mutation))
+        Ok(self.response_from_mutation(workspace_directory, "create_task", mutation))
     }
     fn update_task(
         &self,
@@ -175,7 +190,22 @@ impl PlanningTaskToolService {
                     request.input.into(),
                 )],
             })?;
-        Ok(response_from_mutation("update_task", mutation))
+        Ok(self.response_from_mutation(workspace_directory, "update_task", mutation))
+    }
+
+    /// 줄의 맨 앞이 맡긴 일이거나 그런지 모르면 맨 앞을 말하지 않는다. 바꾼 것은 이미 저장되었으므로 오류로 만들지 않는다.
+    fn response_from_mutation(
+        &self,
+        workspace_directory: &str,
+        operation: &str,
+        mut mutation: super::task_mutation::PlanningTaskMutationCommitResult,
+    ) -> PlanningTaskToolResponse {
+        let repository = self.planning_task_repository_port.as_ref();
+        mutation.queue_head = mutation.queue_head.filter(|head| {
+            let handed = repository.handed_task_ids(workspace_directory);
+            handed.is_ok_and(|handed| !handed.contains(&head.task_id))
+        });
+        response_from_mutation(operation, mutation)
     }
 }
 impl From<PlanningTaskCreatePayload> for PlanningTaskCreateInput {
@@ -507,6 +537,53 @@ mod tests {
         .expect("flat create request should parse");
 
         assert!(matches!(request, PlanningTaskToolRequest::CreateTask(_)));
+    }
+
+    /// 계획 작업자의 글은 이 도구로 장부를 먼저 읽으라고 한다. 맡긴 일은 여기서도 보이지 않는다 (#4713).
+    #[test]
+    fn a_bot_does_not_see_handed_work_and_a_person_does() {
+        let repo = repo();
+        let workspace = workspace("handed");
+        let ready = |id| task(id, id, TaskStatus::Ready, "2026-05-01T00:00:00Z");
+        let mut handed = ready("handed");
+        handed.description = "borrowed text".to_string();
+        let ordinary = ready("ordinary");
+        let tasks = vec![handed.clone(), ordinary.clone()];
+        let head = Some(queue_task(&handed, 1));
+        seed(repo.as_ref(), &workspace, tasks.clone(), head);
+        repo.set_handed_task_ids(&workspace, Some(&["handed"]));
+        let service = service(repo.clone());
+        let ask = |request| {
+            let request = serde_json::from_str(request).unwrap();
+            service.handle_request(&workspace, request)
+        };
+        let bot = || ask(r#"{"version":1,"op":"list_tasks"}"#);
+        let person = || {
+            let request = PlanningTaskToolRequest::ListTasksForPerson;
+            service.handle_request(&workspace, request).unwrap().tasks
+        };
+
+        let listed = bot().unwrap();
+        assert_eq!(listed.tasks, [ordinary]);
+        assert_eq!(listed.queue_head, None);
+        assert_eq!(person(), tasks);
+
+        // 맡긴 일인지 모르면 봇에게는 아무것도 주지 않는다. 화면은 그대로이다.
+        repo.set_handed_task_ids(&workspace, None);
+        assert!(bot().is_err());
+        assert_eq!(person(), tasks);
+
+        // 바꾼 뒤의 답에도 줄의 맨 앞이 있다. 새 작업보다 앞서는 맡긴 일은 말하지 않는다.
+        let create = r#"{"version":1,"op":"create_task","apply":true,"title":"New","direction_relation_note":"n","status":"proposed"}"#;
+        let head = || ask(create).unwrap().queue_head.map(|head| head.task_id);
+        assert_eq!(head(), None);
+        repo.set_handed_task_ids(&workspace, Some(&["handed"]));
+        assert_eq!(head(), None);
+        repo.set_handed_task_ids(&workspace, Some(&[]));
+        assert_eq!(head().as_deref(), Some("handed"));
+
+        let asked = r#"{"version":1,"op":"list_tasks_for_person"}"#;
+        assert!(serde_json::from_str::<PlanningTaskToolRequest>(asked).is_err());
     }
 
     #[test]

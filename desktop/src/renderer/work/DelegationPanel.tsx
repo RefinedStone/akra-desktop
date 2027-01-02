@@ -1,12 +1,13 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { CHAT_CONVERSATION, type DelegatedChatSession } from "../../shared/delegatedChat";
+import { locale, t } from "../../shared/i18n";
 import { copyText } from "../conversation/copyText";
 import { Markdown } from "../conversation/Markdown";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { setFormDraft, useFormDraft, useUiStore } from "../session/uiStore";
 import { useAction } from "./useAction";
-import { delegationWord } from "./delegationHints";
+import { type AccountStatus, delegationWord } from "./delegationHints";
 
 export interface DelegationSummary {
   id: string;
@@ -48,7 +49,7 @@ export interface DelegationActions {
   /** Gateway 가 Codex 를 띄워 확인한다. 느리므로 패널을 열 때, 사람이 새로 고칠 때, 로그인 창을 닫을 때만 부른다. */
   backends(): Promise<readonly DelegationBackend[]>;
   onManualClosed(listener: () => void): () => void;
-  accountStatus(): Promise<string>;
+  accountStatus(): Promise<AccountStatus>;
   detail(id: string): Promise<DelegationDetail>;
   submit(text: string, session: DelegatedChatSession, key: string): Promise<string>;
   cancel(id: string): Promise<void>;
@@ -73,8 +74,9 @@ function readError(cause: unknown): Extract<ReadState<never>, { phase: "failed" 
  * `version` 이 바뀔 때마다 읽는다. 읽는 중에 여러 번 바뀌면 끝난 뒤 한 번만 더 읽는다. Gateway 는 한 연결의 요청을 차례로
  * 처리하므로, 밀린 읽기가 사람의 취소를 늦추지 않게 한다. 다시 읽는 동안 앞의 값을 그대로 둔다.
  */
-function useRead<T>(read: () => Promise<T>, enabled: boolean, version: string): ReadState<T> {
+function useRead<T>(read: () => Promise<T>, enabled: boolean, version: string): ReadState<T> & { reading: boolean } {
   const [state, setState] = useState<ReadState<T>>({ phase: "loading" });
+  const [reading, setReading] = useState(false);
   const [finished, setFinished] = useState(0);
   const running = useRef(false);
   const readVersion = useRef<string | null>(null);
@@ -82,16 +84,18 @@ function useRead<T>(read: () => Promise<T>, enabled: boolean, version: string): 
     if (!enabled) readVersion.current = null;
     if (!enabled || running.current || readVersion.current === version) return;
     running.current = true;
+    setReading(true);
     readVersion.current = version;
     void read().then(
       (value) => setState({ phase: "ready", value }),
       (cause: unknown) => setState(readError(cause)),
     ).finally(() => {
       running.current = false;
+      setReading(false);
       setFinished((count) => count + 1);
     });
   }, [read, enabled, version, finished]);
-  return state;
+  return { ...state, reading };
 }
 
 function DelegationDetailView({
@@ -100,6 +104,7 @@ function DelegationDetailView({
   version,
   reload,
   refresh,
+  refreshing,
   openLogin,
   select,
   onQuote,
@@ -111,6 +116,7 @@ function DelegationDetailView({
   reload(): void;
   /** 장부와 백엔드의 상태를 다시 읽는다. */
   refresh(): void;
+  refreshing: boolean;
   openLogin(): Promise<void>;
   select(id: string): void;
   onQuote?: ((text: string) => void) | undefined;
@@ -120,28 +126,28 @@ function DelegationDetailView({
   const login = useAction();
   const retry = useRef<string | null>(null);
 
-  if (state.phase === "loading") return <p className="muted work-section" role="status">상세 읽는 중…</p>;
+  if (state.phase === "loading") return <p className="muted work-section" role="status">{t("work.readingDetail")}</p>;
   if (state.phase === "failed") return <p className="error work-section" role="alert">{state.message}</p>;
   const task = state.value;
   const trace = [
-    { title: "시도", lines: task.attempts ?? [] },
-    { title: "대체 이력", lines: task.fallbacks ?? [] },
+    { title: t("work.attempts"), lines: task.attempts ?? [] },
+    { title: t("work.fallbacks"), lines: task.fallbacks ?? [] },
   ].filter(({ lines }) => lines.length > 0);
   return (
     <section className="work-section" data-testid="delegation-detail">
       <p className="delegation-text delegation-instruction">{task.label}</p>
-      <div className="work-meta muted">{task.status} · {task.backend} · {new Date(task.updatedAt).toLocaleString()}</div>
+      <div className="work-meta muted">{task.status} · {task.backend} · {new Date(task.updatedAt).toLocaleString(locale())}</div>
       {task.reason && <p className="muted">{task.reason}</p>}
       {task.hint && <p className="warning" data-testid="delegation-hint">{task.hint}</p>}
       <div className="delegation-actions">
         {task.loginRequired && <>
-          <button type="button" disabled={login.busy} onClick={() => void login.run(openLogin)}>이 위임의 계정 확인</button>
-          <button type="button" onClick={refresh}>같은 위임 다시 확인</button>
+          <button type="button" disabled={login.busy} onClick={() => void login.run(openLogin)}>{t("work.checkAccount")}</button>
+          <button type="button" disabled={refreshing} onClick={refresh}>{refreshing ? t("common.checking") : t("work.checkSame")}</button>
         </>}
         {task.conversationUrl && (
           <button type="button" disabled={cancelAction.busy} onClick={() => void cancelAction.run(
             () => actions.openLogin(task.conversationUrl),
-          )}>ChatGPT 대화 열기</button>
+          )}>{t("work.openChat")}</button>
         )}
         {task.canRetry && (
           <button type="button" disabled={cancelAction.busy} onClick={() => void cancelAction.run(async () => {
@@ -149,40 +155,40 @@ function DelegationDetailView({
             select(await actions.retry(id, retry.current));
             retry.current = null;
             reload();
-          })}>위임 다시 내기</button>
+          })}>{t("work.delegateAgain")}</button>
         )}
         {task.canCancel && (
           <button type="button" disabled={cancelAction.busy} onClick={() => void cancelAction.run(async () => {
             await actions.cancel(id);
             reload();
-          })}>{cancelAction.busy ? "취소 중…" : "위임 취소"}</button>
+          })}>{cancelAction.busy ? t("work.cancelling") : t("work.cancelDelegation")}</button>
         )}
       </div>
       {login.error && <p role="alert" className="error">{login.error}</p>}
       {cancelAction.error && <p className="error" role="alert">{cancelAction.error}</p>}
       {task.result != null && (
         <>
-          <h3>결과</h3>
+          <h3>{t("work.result")}</h3>
           <div data-testid="delegation-result"><Markdown text={task.result} images={false} internalLinks={false} /></div>
           <div className="delegation-actions">
-            {onQuote && <button type="button" onClick={() => onQuote(task.result!)}>대화에 인용</button>}
-            <button type="button" onClick={() => copyText(task.result!, "결과를 복사했습니다")}>결과 복사</button>
+            {onQuote && <button type="button" onClick={() => onQuote(task.result!)}>{t("work.quote")}</button>}
+            <button type="button" onClick={() => copyText(task.result!, t("work.resultCopied"))}>{t("work.copyResult")}</button>
           </div>
         </>
       )}
       <details data-testid="delegation-trace">
-        <summary className="muted">기록 정보</summary>
-        <p className="muted delegation-text">위임 id {task.id}</p>
+        <summary className="muted">{t("work.record")}</summary>
+        <p className="muted delegation-text">{t("work.delegationId", { id: task.id })}</p>
         {trace.map(({ title, lines }) => <div key={title}>
           <h3>{title}</h3>
           <ul>{lines.map((line, index) => <li key={index}>{line}</li>)}</ul>
         </div>)}
         {!!task.evidence?.length && (
           <>
-            <h3>진행 근거</h3>
+            <h3>{t("work.evidence")}</h3>
             <ul>{task.evidence.map((item, index) => (
               <li key={index} className="work-item">
-                <div className="work-meta muted">{item.source} · <time dateTime={item.observedAt}>{new Date(item.observedAt).toLocaleString()}</time></div>
+                <div className="work-meta muted">{item.source} · <time dateTime={item.observedAt}>{new Date(item.observedAt).toLocaleString(locale())}</time></div>
                 {item.text && <p className="delegation-text">{item.text}</p>}
               </li>
             ))}</ul>
@@ -270,19 +276,19 @@ export function DelegationPanel({ workspace, actions, changes, ready, message, r
   const backends = status.phase === "ready" ? status.value : [];
   const others = jobs.filter(({ id }) => !waiting.some((item) => item.id === id));
   return (
-    <section className="work-panel" aria-label="ChatGPT 위임" data-testid="delegation-panel">
+    <section className="work-panel" aria-label={t("work.chatgptDelegation")} data-testid="delegation-panel">
       <div className="work-header">
-        <strong>ChatGPT 위임</strong>
+        <strong>{t("work.chatgptDelegation")}</strong>
         <div className="work-actions">
-          {selected && <button type="button" onClick={() => setSelected(null)}>새 위임</button>}
-          {retry ? <button type="button" onClick={retry}>다시 시도</button>
-            : <button type="button" disabled={!ready || list.phase === "loading"} onClick={refresh}>새로 고침</button>}
+          {selected && <button type="button" onClick={() => setSelected(null)}>{t("work.newDelegation")}</button>}
+          {retry ? <button type="button" onClick={retry}>{t("common.retry")}</button>
+            : <button type="button" disabled={!ready || list.phase === "loading" || status.reading} onClick={refresh}>{status.reading ? t("common.loading") : t("common.refresh")}</button>}
         </div>
       </div>
       {!ready && <p className="muted work-section" role="status">{message}</p>}
       {ready && !unsupported && (
         <details className="work-section delegation-backends" data-testid="delegation-backends" open={backends.some(({ needsLogin, hint }) => needsLogin || hint)}>
-          <summary>{status.phase === "loading" ? "ChatGPT 와 Codex 의 상태를 확인하는 중…" : status.phase === "failed" ? `상태를 확인하지 못했습니다. ${status.message}`
+          <summary>{status.phase === "loading" ? t("work.checkingBoth") : status.phase === "failed" ? t("work.stateUnknown", { reason: status.message })
             : backends.map((backend) => `${backend.name} ${backend.status}`).join(" · ")}</summary>
           <ul>{backends.map((backend) => (backend.details.length > 0 || backend.hint) && (
             <li key={backend.name}>
@@ -291,50 +297,50 @@ export function DelegationPanel({ workspace, actions, changes, ready, message, r
             </li>
           ))}</ul>
           <button type="button" disabled={loginAction.busy} onClick={() => void loginAction.run(openLogin)}>
-            {loginAction.busy ? "여는 중…" : "ChatGPT 로그인 열기"}
+            {loginAction.busy ? t("work.opening") : t("work.openLogin")}
           </button>
           {loginAction.error && <p className="error" role="alert">{loginAction.error}</p>}
         </details>
       )}
       {ready && <div className="delegation-list">
-        {list.phase === "loading" && <p className="muted" role="status">목록 읽는 중…</p>}
+        {list.phase === "loading" && <p className="muted" role="status">{t("work.readingList")}</p>}
         {list.phase === "failed" && (
-          <p className="error" role="alert">{unsupported ? "이 Gateway 는 위임을 지원하지 않습니다." : list.message}</p>
+          <p className="error" role="alert">{unsupported ? t("work.delegationUnsupported") : list.message}</p>
         )}
         {waiting.length > 0 && <section data-testid="delegation-my-turn">
-          <h3>내 차례 {waiting.length}</h3>
+          <h3>{t("work.myTurn", { count: waiting.length })}</h3>
           <ul>{waiting.map(({ id, reason }) => (
-            <DelegationRow key={id} selected={selected === id} select={setSelected} note={reason === "login_required" ? "ChatGPT 계정 확인 필요" : delegationWord(reason)}
-              task={jobs.find((job) => job.id === id) ?? { id, label: `위임 ${id.slice(0, 12)}`, status: "", backend: "", updatedAt: 0 }} />
+            <DelegationRow key={id} selected={selected === id} select={setSelected} note={reason === "login_required" ? t("work.accountCheckNeeded") : delegationWord(reason)}
+              task={jobs.find((job) => job.id === id) ?? { id, label: t("work.delegationLabel", { id: id.slice(0, 12) }), status: "", backend: "", updatedAt: 0 }} />
           ))}</ul>
         </section>}
         {list.phase === "ready" && (others.length > 0 || waiting.length === 0) && <section>
-          {waiting.length > 0 && <h3>그 밖의 위임</h3>}
-          {others.length === 0 ? <p className="muted">아직 맡긴 일이 없습니다. 아래에 지시를 쓰면 ChatGPT 가 따로 일합니다.</p>
+          {waiting.length > 0 && <h3>{t("work.otherDelegations")}</h3>}
+          {others.length === 0 ? <p className="muted">{t("work.noDelegations")}</p>
             : <ul>{others.map((task) => <DelegationRow key={task.id} task={task} selected={selected === task.id} select={setSelected} />)}</ul>}
         </section>}
       </div>}
       <div className="delegation-lower" key={selected}>
-        {ready && selected ? <DelegationDetailView key={selected} actions={actions} id={selected} version={version} reload={reload} refresh={refresh} openLogin={openLogin} select={setSelected} onQuote={onQuote} />
+        {ready && selected ? <DelegationDetailView key={selected} actions={actions} id={selected} version={version} reload={reload} refresh={refresh} refreshing={status.reading} openLogin={openLogin} select={setSelected} onQuote={onQuote} />
           : <form className="work-section work-form delegation-form" onSubmit={submit}>
             <label>
-              위임 지시
+              {t("work.instruction")}
               <textarea value={draft} rows={4} disabled={submitAction.busy || unsupported} onChange={(event) => edit({ text: event.target.value })} />
             </label>
             <label>
-              대상 대화
+              {t("work.targetChat")}
               <select value={mode} disabled={submitAction.busy || unsupported} onChange={(event) => edit({ mode: event.target.value === "continue" ? "continue" : "new" })}>
-                <option value="new">새 ChatGPT 대화</option>
-                <option value="continue">기존 ChatGPT 대화</option>
+                <option value="new">{t("work.newChat")}</option>
+                <option value="continue">{t("work.existingChat")}</option>
               </select>
             </label>
             {mode === "continue" && <label>
-              ChatGPT 대화 주소
+              {t("work.chatAddress")}
               <input type="url" value={chatUrl} disabled={submitAction.busy || unsupported} onChange={(event) => edit({ chatUrl: event.target.value })} required />
-              <span className="muted">대화 주소를 지정하세요. 계정이 확인되어야 전송됩니다.</span>
+              <span className="muted">{t("work.chatAddressHint")}</span>
             </label>}
             <button type="submit" disabled={!ready || !validTarget || !draft.trim() || submitAction.busy || list.phase !== "ready"}>
-              {submitAction.busy ? "접수 중…" : "텍스트 위임"}
+              {submitAction.busy ? t("work.submitting") : t("work.delegateText")}
             </button>
             {submitAction.error && <p className="error" role="alert">{submitAction.error}</p>}
           </form>}

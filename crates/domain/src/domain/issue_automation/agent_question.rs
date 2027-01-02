@@ -8,8 +8,6 @@ use super::execution::{IssueExecutionQuestion, IssueExecutionRecord, IssueExecut
 pub const MAX_OPEN_AGENT_QUESTIONS_PER_ISSUE: usize = 1;
 /// 질문 글의 상한이다. 선택지와 설명을 더한 답 글이 결정 글의 상한(8 KiB) 안에 들어간다.
 pub const MAX_AGENT_QUESTION_BYTES: usize = 2048;
-/// 에이전트 질문의 선택지마다 붙는 고정 효과 글이다. 에이전트가 효과를 정하지 못한다.
-pub const AGENT_QUESTION_OPTION_EFFECT: &str = "같은 작업 대화에 이 선택을 한 번 전달합니다.";
 /// IA4-1의 awaiting_user 질문이 받는 유일한 선택지이다.
 pub const WORKER_REPLY_OPTION: &str = "reply";
 

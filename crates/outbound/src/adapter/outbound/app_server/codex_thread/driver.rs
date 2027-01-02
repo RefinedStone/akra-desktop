@@ -82,6 +82,7 @@ impl CodexThreadDriver {
         Self {
             backend: CodexThreadBackend {
                 fixture: Some(command),
+                ..CodexThreadBackend::default()
             },
             attempts: Mutex::new(HashMap::new()),
         }
@@ -132,7 +133,9 @@ impl CodexThreadDriver {
                     let timeout = request.timeout;
                     tokio::task::spawn_blocking(move || {
                         let request = CodexThreadRequest {
+                            effort: None,
                             model: model.as_deref(),
+                            bot: false,
                             developer_instructions: profile.map_or(
                                 "Use the read-only isolated environment. Return text only.",
                                 |profile| profile.developer_instructions,
@@ -148,6 +151,7 @@ impl CodexThreadDriver {
                             || {
                                 state.started.store(true, Ordering::Release);
                             },
+                            |_| {},
                         );
                         if let Some(profile) = profile
                             && let CodexThreadOutcome::Complete(reply) = &outcome
@@ -181,7 +185,7 @@ impl AgentBackendPort for CodexThreadDriver {
             let backend = self.backend.clone();
             let readiness = tokio::task::spawn_blocking(move || backend.readiness())
                 .await
-                .unwrap_or(Err(UNAVAILABLE));
+                .unwrap_or_else(|_| Err(UNAVAILABLE.into()));
             BackendHealth {
                 status: BackendStatus {
                     state: if readiness.is_ok() {
@@ -189,7 +193,7 @@ impl AgentBackendPort for CodexThreadDriver {
                     } else {
                         BackendState::Unavailable
                     },
-                    reason: readiness.err().map(str::to_owned),
+                    reason: readiness.err(),
                 },
                 retry_at: None,
                 name: None,

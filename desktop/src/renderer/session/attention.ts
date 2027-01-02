@@ -1,5 +1,6 @@
 // 사용자에게 알릴 일을 저장소의 앞뒤 값에서 찾는다 (plan 26 A1): 턴이 끝났다, 승인 요청이 왔다.
 // shortcut: 지금 있는 스레드 상태 값으로 계산한다. plan 23 의 주의 항목 목록이 생기면 그 목록을 읽게 바꾼다.
+import { t } from "../../shared/i18n";
 import { asksPermission } from "../conversation/approvals";
 import type { DesktopState } from "./desktopStore";
 import type { IssueDecisionAttention } from "../kernel/kernelConnection";
@@ -42,10 +43,10 @@ export function attentionEvents(previous: AttentionSource, next: AttentionSource
 }
 
 export const ATTENTION_TEXT: Record<AttentionKind, string> = {
-  finished: "턴이 끝났습니다.",
-  failed: "턴이 실패했습니다.",
-  approval: "승인을 기다립니다.",
-  question: "모델이 물었습니다.",
+  finished: t("session.turnFinished"),
+  failed: t("session.turnFailed"),
+  approval: t("session.waitsApproval"),
+  question: t("session.modelAsked"),
 };
 
 /** 새 요청·재알림·현재 조회로 확인한 중재 결과만 알린다. */

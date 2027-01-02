@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 describe("a turn in the same worktree", () => {
   // 화면 저장소는 시작할 때 창의 저장소를 읽는다.
-  beforeAll(() => { vi.stubGlobal("window", { localStorage: { getItem: () => null, setItem: () => undefined }, matchMedia: () => ({ matches: false }) }); });
+  beforeAll(() => { vi.stubGlobal("window", { akra: { realFolders: async (folders: string[]) => folders }, localStorage: { getItem: () => null, setItem: () => undefined }, matchMedia: () => ({ matches: false }) }); });
   afterAll(() => vi.unstubAllGlobals());
   const running = async (threadId: string | null, terminals = {}) => {
     const { useDesktopStore } = await import("./desktopStore");
@@ -14,7 +14,7 @@ describe("a turn in the same worktree", () => {
     const { turnInWorktree } = await import("./turnInWorktree");
     for (const [active, expected] of [["/repo", true], ["/repo/src", true], ["/repo/docs", true], ["/other", false], [null, false]] as const) {
       await running(active);
-      expect(turnInWorktree("/repo/src", [{ path: "/repo" }])).toBe(expected);
+      expect(await turnInWorktree("/repo/src", [{ path: "/repo" }])).toBe(expected);
     }
   });
 
@@ -22,8 +22,43 @@ describe("a turn in the same worktree", () => {
     const { turnInWorktree } = await import("./turnInWorktree");
     for (const [terminals, expected] of [[{ "/repo/docs": "running" }, true], [{ "/repo/docs": "approval" }, true], [{ "/repo/docs": "shell" }, false], [{ "/repo/docs": "open" }, false], [{ "/other": "running" }, false]] as const) {
       await running(null, terminals);
-      expect(turnInWorktree("/repo/src", [{ path: "/repo" }])).toBe(expected);
+      expect(await turnInWorktree("/repo/src", [{ path: "/repo" }])).toBe(expected);
     }
+  });
+
+  it("knows a folder that was opened through a link", async () => {
+    const { turnInWorktree } = await import("./turnInWorktree");
+    const { useDesktopStore } = await import("./desktopStore");
+    const realFolders = vi.fn(async (folders: string[]) => folders.map((folder) => folder.replace(/^\/link/, "/repo")));
+    Object.assign(window, { akra: { realFolders } });
+    const folders = ["/link/src", "/repo/docs", "/elsewhere"].map((cwd) => ({ cwd, threads: [{ id: cwd }] })) as never;
+    for (const [active, expected] of [["/link/src", true], ["/repo/docs", true], ["/elsewhere", false]] as const) {
+      useDesktopStore.setState({ folders, activeThreadIds: [active], terminals: {} });
+      expect(await turnInWorktree("/link", [{ path: "/repo" }])).toBe(expected);
+      expect(await turnInWorktree("/repo", [{ path: "/repo" }])).toBe(expected);
+    }
+    expect(realFolders).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds the folder while it does not know where a running turn is", async () => {
+    const { turnInWorktree } = await import("./turnInWorktree");
+    const { useDesktopStore } = await import("./desktopStore");
+    const show = (cwds: string[], active: string[]) => useDesktopStore.setState({ folders: cwds.map((cwd) => ({ cwd, threads: [{ id: cwd }] })) as never, activeThreadIds: active, terminals: {} });
+    const realFolders = vi.fn(async (folders: string[]) => folders);
+    Object.assign(window, { akra: { realFolders } });
+    // 묻는 동안 다른 폴더의 턴이 시작되었다.
+    show(["/held"], []);
+    realFolders.mockImplementationOnce(async (folders) => { show(["/held", "/late"], ["/late"]); return folders; });
+    expect(await turnInWorktree("/held", [{ path: "/held" }])).toBe(true);
+    expect(await turnInWorktree("/held", [{ path: "/held" }])).toBe(false);
+    // 묻지 못했다. 도는 턴이 없으면 막지 않는다. 다음에 다시 묻는다.
+    show(["/unread"], ["/unread"]);
+    realFolders.mockRejectedValueOnce(new Error("fixture"));
+    expect(await turnInWorktree("/held", [{ path: "/held" }])).toBe(true);
+    expect(await turnInWorktree("/held", [{ path: "/held" }])).toBe(false);
+    show(["/nowhere"], []);
+    realFolders.mockRejectedValueOnce(new Error("fixture"));
+    expect(await turnInWorktree("/held", [{ path: "/held" }])).toBe(false);
   });
 
   it("knows the turn of the open thread that another app or a terminal runs", async () => {

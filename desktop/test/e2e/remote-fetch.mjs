@@ -1,7 +1,7 @@
 // 화면 시험: 격리 공간의 기준을 고르는 곳에서 원격의 새 커밋을 가져온다. git 은 진짜이고 원격은 이 PC 의 임시 저장소이다. 모델은 부르지 않는다.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -20,7 +20,10 @@ git(base, "clone", "-q", origin, other);
 git(other, "checkout", "-q", "-b", "main");
 git(other, "commit", "-q", "--allow-empty", "-m", "first");
 git(other, "push", "-q", "origin", "main");
-git(base, "clone", "-q", origin, repository);
+// 사람이 링크를 거쳐 연 폴더이다. git 은 실제 경로(`cloned`)로 답한다.
+const cloned = join(base, "cloned");
+git(base, "clone", "-q", origin, cloned);
+await symlink(cloned, repository, "junction");
 git(repository, "fetch", "-q", "origin");
 const days = Date.now() / 1000 - 8 * 86_400 - 60;
 await utimes(join(repository, ".git", "FETCH_HEAD"), days, days);
@@ -121,7 +124,7 @@ try {
   console.log("PASS an isolated space starts from the commit that was just fetched");
 
   // 기존 폴더에서 시작하면 그 폴더의 브랜치에 받기까지 한다.
-  await page.getByRole("button", { name: "새 스레드로 돌아가기" }).click();
+  await page.getByRole("button", { name: "새 대화로 돌아가기" }).click();
   await page.getByLabel("작업 위치").selectOption("existing");
   const receive = line.getByRole("button", { name: "최신 커밋 받기" });
   await state.getByText("main · 원격에 새 커밋 1개", { exact: true }).waitFor();

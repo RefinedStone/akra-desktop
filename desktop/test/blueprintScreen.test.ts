@@ -8,7 +8,7 @@ import { activitySummary, advisoryResult, formatDuration, stepDetail, stepKind, 
 import { useDesktopStore, type WorkspaceThread } from "../src/renderer/session/desktopStore";
 import { turnInWorktree } from "../src/renderer/session/turnInWorktree";
 import { attentionThreads } from "../src/renderer/sidebar/threadAttention";
-import { allThreads, archiveBlocked, relativeAge, threadMark } from "../src/renderer/sidebar/threadStatus";
+import { allThreads, archiveBlocked, isJustNow, relativeAge, threadMark } from "../src/renderer/sidebar/threadStatus";
 import type { ThreadItem } from "../src/shared/protocol/generated/v2/ThreadItem";
 
 const item = (fields: Record<string, unknown>) => fields as unknown as ThreadItem;
@@ -27,7 +27,7 @@ describe("turnBlocks", () => {
       item({ type: "mcpToolCall", id: "m1", server: "notion", tool: "search", status: "failed" }),
       item({ type: "plan", id: "p1", text: "계획" }),
     ]);
-    expect(blocks.map((block) => block.type)).toEqual(["user", "reasoning", "activity", "agent", "activity", "other"]);
+    expect(blocks.map((block) => block.type)).toEqual(["user", "reasoning", "activity", "agent", "activity", "agent"]);
     expect(blocks[0]).toMatchObject({ text: "고쳐줘", attachments: [
       { image: "data:image/png;base64,AA==" }, { label: "이미지" }, { label: "이미지 · a.png", detail: "C:\\shots\\a.png" }, { label: "스킬 · deliver" },
     ] });
@@ -255,6 +255,7 @@ describe("thread marks", () => {
     const now = 1_000_000_000;
     const age = (secondsAgo: number) => relativeAge(now / 1000 - secondsAgo, now);
     expect([age(5), age(180), age(7200), age(3 * 86_400)]).toEqual(["방금", "3분", "2시간", "3일"]);
+    expect([0, 59, 60].map((secondsAgo) => isJustNow(now / 1000 - secondsAgo, now))).toEqual([true, true, false]);
   });
 });
 
@@ -296,16 +297,16 @@ describe("unread threads", () => {
 });
 
 describe("a thread that another app runs", () => {
-  it("is running in every list, blocks its folder and its archive, and says where", () => {
+  it("is running in every list, blocks its folder and its archive, and says where", async () => {
     useDesktopStore.setState({ activeThreadIds: [], elsewhereThreadIds: [], unreadThreadIds: [], openThreadId: null, transcript: null,
       folders: [{ cwd: "/w", threads: [{ id: "a", title: "a", updatedAt: 1 } as never] }] });
     const store = useDesktopStore.getState();
-    expect(turnInWorktree("/w", [{ path: "/w" }])).toBe(false);
+    expect(await turnInWorktree("/w", [{ path: "/w" }])).toBe(false);
     store.setElsewhere("a", true);
     store.setElsewhere("b", false);
     const state = useDesktopStore.getState();
     expect(attentionThreads(state.folders, state, [])).toMatchObject([{ mark: "running", group: "working", reason: "다른 앱에서 작업 중" }]);
-    expect(turnInWorktree("/w", [{ path: "/w" }])).toBe(true);
+    expect(await turnInWorktree("/w", [{ path: "/w" }])).toBe(true);
     expect(archiveBlocked("a", state)).toBe(true);
     store.setElsewhere("a", true);
     expect(useDesktopStore.getState().elsewhereThreadIds).toBe(state.elsewhereThreadIds);

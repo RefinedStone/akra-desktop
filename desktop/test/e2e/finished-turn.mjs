@@ -25,14 +25,18 @@ const quiet = [{ type: "sleep", id: "nap", durationMs: 45_000 }, agent("explorer
   { type: "collabAgentToolCall", id: "join", tool: "wait", status: "completed", senderThreadId: "finished", receiverThreadIds: [], prompt: null, model: null, reasoningEffort: null, agentsStates: {} },
   { type: "contextCompaction", id: "compact" }, say("browser", '::browser-complete{title="주문 확인"}', "commentary")];
 const done = (id, items) => ({ id, status: "completed", error: null, startedAt: 1, completedAt: 61, durationMs: 60_000, items });
+const picture = (id, result) => ({ type: "imageGeneration", id, status: "completed", revisedPrompt: null, failure: null, generationId: null, result });
+const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 /** 하위 작업의 마지막 턴이다. `explorer` 의 첫 읽기는 실패한다. */
 const agents = { explorer: done("e", [say("e-answer", "부르는 곳은 두 곳입니다", "final_answer")]), writer: { ...done("w", [say("w-note", "시험을 씁니다", "commentary")]), status: "inProgress" }, silent: done("s", []) };
 const agentReads = [];
-const running = { id: "live", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null, items: [ask("live-ask", "셋째 부탁"), ...work("live")] };
+const running = { id: "live", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null, items: [ask("live-ask", "셋째 부탁"), ...work("live"), picture("one", ""), run("between"), picture("two", PIXEL)] };
 const threads = {
-  finished: [done("marked", [ask("marked-ask", "둘째 부탁"), ...work("marked"), ...quiet, say("marked-answer", "둘째 답입니다", "final_answer")]),
+  // 둘째 턴은 이틀 뒤에 이어서 한 것이다.
+  finished: [{ ...done("marked", [ask("marked-ask", "둘째 부탁"), ...work("marked"), ...quiet, say("marked-answer", "둘째 답입니다", "final_answer")]), startedAt: 172_801, completedAt: 172_861 },
     done("unmarked", [ask("unmarked-ask", "첫째 부탁"), say("unmarked-say", "표시 없는 글", null), run("unmarked-run"), say("unmarked-answer", "첫째 답입니다", null)])],
   bottom: [running],
+  looking: [running],
   reading: [running],
 };
 const listing = Object.keys(threads).map((id, index) => ({ ...listed, id, name: id, updatedAt: 100 - index }));
@@ -63,6 +67,9 @@ try {
 
   await open("finished");
   await page.getByText("둘째 답입니다", { exact: true }).waitFor();
+  const day = (seconds) => new Date(seconds * 1000).toLocaleDateString("ko-KR", { year: "numeric", month: "long", day: "numeric", weekday: "long" });
+  assert.deepEqual(await page.getByTestId("day-divider").allInnerTexts(), [day(1), day(172_801)], "a line shows where the day changes");
+  assert.equal(await page.locator(".turn-footer").last().locator("span").innerText(), `1분 0초 · ${new Date(172_861_000).toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" })}`);
   assert.equal(await fold.innerText(), "작업 과정 · 명령 20개 실행 · 하위 작업 3회 · 기다림 2회 · 실패 1");
   assert.equal(await page.getByText("marked 단계 0 을 살핍니다").count(), 0);
   assert.equal(await page.getByText("표시 없는 글").count(), 1, "a turn without a marked answer hides nothing");
@@ -139,10 +146,25 @@ try {
   await page.getByText("live 단계 19 을 살핍니다").waitFor();
   await frames(4);
   assert.equal(await fold.count(), 0, "a running turn shows its work");
+  assert.equal(await page.getByTestId("item-pictures").count(), 2, "a running turn shows each picture where it was made");
   finish("bottom");
   await page.getByText("셋째 답입니다", { exact: true }).waitFor();
   await page.waitForFunction(() => document.querySelector("[data-testid=turn-work]")?.getAttribute("aria-expanded") === "false");
+  assert.equal(await page.getByTestId("item-pictures").count(), 1, "the pictures come together after the work");
   console.log("PASS a turn that ends while the person looks at the bottom folds its work");
+
+  await open("looking");
+  await page.getByText("live 단계 19 을 살핍니다").waitFor();
+  await frames(4);
+  await page.getByTestId("generated-image").evaluate((element) => element.click());
+  await page.getByTestId("picture-view").waitFor();
+  finish("looking");
+  await page.getByText("셋째 답입니다", { exact: true }).waitFor();
+  await frames(3);
+  assert.equal(await page.getByTestId("picture-view").count(), 1, "the large view stays open");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("picture-view").waitFor({ state: "detached" });
+  console.log("PASS a turn that ends while the person looks at a large picture keeps it");
 
   await open("reading");
   const line = page.getByText("live 단계 2 을 살핍니다");
@@ -164,6 +186,7 @@ try {
   await frames(3);
   assert.equal(await fold.getAttribute("aria-expanded"), "true", "the text that the person reads does not disappear");
   assert.equal(await page.getByText("output of live-run-1").count(), 1, "the opened output stays open");
+  assert.equal(await page.getByTestId("item-pictures").count(), 2, "the pictures stay in their places");
   // 접는 줄이 위에 생기므로 그 높이만큼은 밀릴 수 있다.
   assert.ok(Math.abs(await top() - before) <= 40, `the text stays near its place: moved ${await top() - before}px`);
   console.log("PASS a turn that ends while the person reads above stays open");

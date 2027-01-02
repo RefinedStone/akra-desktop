@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import type { WorkingTree } from "../conversation/WorkingTreePanel";
 
 /** 폴더에서 새 일을 시작하기 전에 알아야 할 것이다. 아직 읽는 중이면 빈 목록이고, git 저장소가 아니면 null 이다. */
@@ -8,10 +9,10 @@ export function folderState({ panel, branch }: Pick<WorkingTree, "panel" | "bran
   const summary = branch.phase === "loaded" && branch.summary.ok && branch.summary.branch === panel.result.branch ? branch.summary : null;
   const pr = summary?.pullRequest, ahead = summary?.remoteAhead;
   return [
-    panel.result.branch ?? "브랜치 없음",
-    ...(pr?.state === "MERGED" && pr.headOid === summary?.headOid ? [`PR #${pr.number} 병합됨`] : []),
-    ...(changed > 0 ? [`바뀐 파일 ${changed}개${truncated ? " 이상" : ""}`] : []),
-    ...(added > 0 ? [`새 파일 ${added}개${truncated ? " 이상" : ""}`] : []),
-    ...(ahead?.kind === "commits" && ahead.dropped === 0 ? [`원격에 새 커밋 ${ahead.count}개`] : []),
+    panel.result.branch ?? t("views.noBranch"),
+    ...(pr?.state === "MERGED" && pr.headOid === summary?.headOid ? [t("views.prMerged", { number: pr.number })] : []),
+    ...(changed > 0 ? [truncated ? t("views.changedFilesMore", { count: changed }) : t("views.changedFiles", { count: changed })] : []),
+    ...(added > 0 ? [truncated ? t("views.newFilesMore", { count: added }) : t("views.newFiles", { count: added })] : []),
+    ...(ahead?.kind === "commits" && ahead.dropped === 0 ? [t("views.remoteCommits", { count: ahead.count })] : []),
   ];
 }

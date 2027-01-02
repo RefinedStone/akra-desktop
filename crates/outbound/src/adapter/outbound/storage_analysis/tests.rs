@@ -1,6 +1,7 @@
 use super::index::{Observation, StorageIndex};
 use super::*;
 use crate::domain::storage_analysis::hotspots::should_expand;
+use rusqlite::Connection;
 use std::{fs, sync::atomic::Ordering};
 
 struct Fixture {
@@ -51,7 +52,7 @@ fn request(id: &str) -> ScanRequest {
         options: ScanOptions { concurrency: 2 },
     }
 }
-fn run(adapter: &NativeStorageAnalysisAdapter, id: &str) -> StorageSnapshot {
+pub(super) fn run(adapter: &NativeStorageAnalysisAdapter, id: &str) -> StorageSnapshot {
     adapter
         .scan(&request(id), &AtomicBool::new(false), &|_| {})
         .unwrap()
@@ -89,6 +90,23 @@ fn storage_analysis_real_metadata_hardlinks_and_no_reenumeration() {
             .iter()
             .any(|n| n.kind == StorageNodeKind::SharedFiles)
     );
+    // Only a file with a second path needs a place in the table of shared files.
+    let shared: i64 = Connection::open(fixture.index.join("fixture/index.sqlite3"))
+        .unwrap()
+        .query_row("SELECT count(*) FROM objects", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(shared, 1);
+    let mut all = query("fixture", "n1");
+    all.recursive = true;
+    let files = adapter.list_files(&all).unwrap().items;
+    let owner = |name: &str| {
+        let file = files.iter().find(|n| n.name == name).unwrap();
+        let folder = file.parent_id.clone().unwrap();
+        (file.allocation_owner_id.clone().unwrap(), folder)
+    };
+    let (alone, its_folder) = owner("b.bin");
+    assert_eq!(alone, its_folder);
+    assert_eq!(owner("link.bin").0, "n1");
     // Removing original content cannot affect frozen query results or cause a second traversal.
     fs::remove_dir_all(&fixture.source).unwrap();
     let again = adapter.list_children(&query("fixture", "n1")).unwrap();
@@ -98,6 +116,68 @@ fn storage_analysis_real_metadata_hardlinks_and_no_reenumeration() {
     assert_eq!(adapter.list_files(&files).unwrap().items.len(), 3);
     adapter.cleanup("fixture").unwrap();
     assert!(!fixture.index.join("fixture").exists());
+}
+
+#[test]
+fn storage_analysis_counts_a_file_that_moves_during_the_scan_once() {
+    let f = Fixture::new();
+    let mut db = synthetic(&f, "moved");
+    let seen = |parent, name: &str, bytes, identity: &str| {
+        db.record(Observation {
+            parent,
+            name: name.into(),
+            path: name.into(),
+            directory: false,
+            logical: bytes,
+            allocated: Some(bytes),
+            identity: Some(identity.into()),
+            one_path: true,
+            issue: None,
+        })
+        .unwrap();
+    };
+    let (from, to) = (directory(&db, 1, "from"), directory(&db, 1, "to"));
+    seen(from, "stays", 100, "stays");
+    seen(from, "old-name", 4096, "moves");
+    seen(to, "new-name", 4096, "moves");
+    seen(from, "small", 10, "grows");
+    seen(to, "large", 20, "grows");
+    finish(&mut db);
+    assert_eq!(db.known_total.get(), 4196);
+    let root = db.get_node("n1", None).unwrap();
+    assert_eq!(root.known_bytes(), 4196);
+    assert!(root.issues.iter().any(|i| i.code == "metadata_changed"));
+    let known = |id| db.get_node(&format!("n{id}"), None).unwrap().known_bytes();
+    assert_eq!((known(from), known(to)), (100, 0));
+}
+
+#[test]
+fn storage_analysis_stops_before_the_disk_is_full() {
+    static READS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let fixture = Fixture::new();
+    for name in 0..400 {
+        fs::write(fixture.source.join(format!("{name}.bin")), "").unwrap();
+    }
+    let mut adapter = fixture.adapter();
+    // Another program takes the space after the first file.
+    adapter.free_bytes = |_| match READS.fetch_add(1, Ordering::Relaxed) {
+        0 => Some(u64::MAX),
+        _ => Some(MIN_FREE_BYTES),
+    };
+    let error = adapter
+        .scan(&request("full"), &AtomicBool::new(false), &|_| {})
+        .unwrap_err();
+    assert_eq!(error.to_string(), "storage_low_space");
+    let written: i64 = Connection::open(fixture.index.join("full/index.sqlite3"))
+        .unwrap()
+        .query_row("SELECT count(*) FROM nodes WHERE kind='file'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(written < 400, "{written}");
+    // The host removes the index of a failed scan.
+    adapter.cleanup("full").unwrap();
+    assert!(!fixture.index.join("full").exists());
 }
 
 #[test]
@@ -165,6 +245,7 @@ fn directory(db: &StorageIndex, parent: i64, name: &str) -> i64 {
         logical: 0,
         allocated: Some(0),
         identity: Some(name.into()),
+        one_path: false,
         issue: None,
     })
     .unwrap()
@@ -178,6 +259,7 @@ fn file(db: &StorageIndex, parent: i64, name: &str, bytes: u64, identity: &str) 
         logical: bytes,
         allocated: Some(bytes),
         identity: Some(identity.into()),
+        one_path: false,
         issue: None,
     })
     .unwrap()
@@ -189,6 +271,8 @@ fn synthetic(fixture: &Fixture, id: &str) -> StorageIndex {
         &dir,
         id,
         &StorageVolume {
+            capacity_bytes: None,
+            available_bytes: None,
             id: "fixture-volume".into(),
             label: "fixture".into(),
             root_path: fixture.source.to_string_lossy().into_owned(),
@@ -323,6 +407,7 @@ fn storage_analysis_identity_unknown_is_not_a_known_unique_allocation() {
         logical: 8000,
         allocated: Some(8192),
         identity: None,
+        one_path: false,
         issue: Some(StorageIssue::one("identity_unknown", "Cannot deduplicate")),
     })
     .unwrap();
@@ -676,6 +761,7 @@ fn storage_analysis_git_observation_preserves_index_and_protection_reasons() {
             vec![StorageEvidence {
                 code: "active_slot".into(),
                 detail: "fixture running slot".into(),
+                text: None,
                 observed_at: "fixture".into(),
             }]
         }),
@@ -928,4 +1014,120 @@ fn storage_analysis_reparse_git_metadata_is_not_followed() {
         .unwrap();
     assert_eq!(count, 0);
     fs::remove_dir(junction).unwrap();
+}
+
+#[test]
+fn storage_analysis_cleanup_counts_each_folder_once_and_names_its_place() {
+    let f = Fixture::new();
+    let repository = f.source.join("shop");
+    let linked = f.source.join("shop-worktrees/coupon");
+    fs::create_dir_all(&repository).unwrap();
+    let git = |args: &[&str]| {
+        let mut command = crate::git_subprocess::command(["-C"]);
+        command.arg(&repository).args(args);
+        let output = crate::subprocess::command_output_with_timeout(
+            &mut command,
+            "storage fixture Git",
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        assert!(output.status.success());
+    };
+    git(&["init", "-q"]);
+    fs::write(repository.join("Cargo.toml"), "[package]\nname='shop'\n").unwrap();
+    fs::write(repository.join(".gitignore"), "target\n").unwrap();
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=Storage Fixture",
+        "-c",
+        "user.email=storage@example.invalid",
+        "commit",
+        "-qm",
+        "fixture",
+    ]);
+    git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "coupon",
+        linked.to_str().unwrap(),
+    ]);
+    // The packages in the build result belong to the build result.
+    let inner = repository.join("target/web/node_modules");
+    fs::create_dir_all(&inner).unwrap();
+    fs::write(repository.join("target/web/package.json"), "{}").unwrap();
+    fs::write(inner.join("package.bin"), vec![1; 300_000]).unwrap();
+    fs::create_dir(linked.join("target")).unwrap();
+    fs::write(linked.join("target/cache.bin"), vec![1; 200_000]).unwrap();
+    // A folder with the name only is not a build result.
+    fs::create_dir_all(f.source.join("photos/target")).unwrap();
+    fs::write(f.source.join("photos/target/a.jpg"), vec![1; 400_000]).unwrap();
+
+    let adapter = f.adapter();
+    run(&adapter, "cleanup");
+    let cleanup = adapter.cleanup_candidates("cleanup", 100).unwrap();
+    let bytes = |group: &StorageCleanupGroup| group.total_bytes.parse::<u64>().unwrap();
+    let paths = |group: &StorageCleanupGroup| {
+        group
+            .items
+            .iter()
+            .map(|item| PathBuf::from(&item.path))
+            .collect::<Vec<_>>()
+    };
+    let root = fs::canonicalize(&f.source).unwrap();
+    let place = |relative: &str| {
+        relative
+            .split('/')
+            .fold(root.clone(), |path, part| path.join(part))
+    };
+    assert_eq!(
+        paths(&cleanup.rebuildable),
+        [place("shop/target"), place("shop-worktrees/coupon/target")]
+    );
+    assert!(!cleanup.rebuildable.provisional);
+    let sizes: u64 = cleanup
+        .rebuildable
+        .items
+        .iter()
+        .map(|item| item.node.known_bytes())
+        .sum();
+    assert_eq!(bytes(&cleanup.rebuildable), sizes);
+    let worktree = &cleanup.worktrees.items[0];
+    assert_eq!(paths(&cleanup.worktrees), [place("shop-worktrees/coupon")]);
+    assert_eq!(
+        bytes(&cleanup.worktrees),
+        worktree.node.known_bytes() - cleanup.rebuildable.items[1].node.known_bytes(),
+        "a build result in a worktree is counted once"
+    );
+    let main = PathBuf::from(worktree.main_checkout.as_ref().unwrap());
+    assert_eq!(fs::canonicalize(main).unwrap(), place("shop"));
+    let repositories: Vec<_> = cleanup
+        .rebuildable
+        .items
+        .iter()
+        .map(|item| item.repository.as_ref().unwrap().name.as_str())
+        .collect();
+    assert_eq!(repositories, ["shop", "coupon"]);
+
+    let first = adapter.cleanup_candidates("cleanup", 1).unwrap();
+    assert_eq!(first.rebuildable.items.len(), 1);
+    assert_eq!(first.rebuildable.total_count, 2);
+    assert_eq!(
+        first.rebuildable.total_bytes,
+        cleanup.rebuildable.total_bytes
+    );
+
+    // An index of an earlier version has no such list. It must not look like an empty list.
+    let old = Connection::open(f.index.join("cleanup/index.sqlite3")).unwrap();
+    old.execute_batch("DROP TABLE cleanup_worktrees").unwrap();
+    drop(old);
+    assert_eq!(
+        adapter
+            .cleanup_candidates("cleanup", 1)
+            .unwrap_err()
+            .to_string(),
+        "storage_cleanup_unavailable"
+    );
 }

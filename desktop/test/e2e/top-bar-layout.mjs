@@ -72,6 +72,12 @@ try {
   const menu = page.getByRole("dialog", { name: "도구", exact: true });
   assert.equal(await header.getByTestId("work-toggle").count(), 0);
   await more.click();
+  await menu.getByRole("textbox").fill("깃허브");
+  await menu.getByRole("button", { name: "업무 고정", exact: true }).waitFor();
+  assert.deepEqual(await menu.locator(".tool-row .tool-launch").allTextContents(), ["업무"], "a tool is found by its other words");
+  await menu.getByRole("textbox").fill("이슈");
+  await menu.getByRole("button", { name: "업무 고정", exact: true }).waitFor({ state: "detached" });
+  assert.deepEqual(await menu.locator(".tool-row .tool-launch").allTextContents(), ["이슈"], "a tool with the typed name comes alone");
   await menu.getByRole("textbox").fill("업무");
   await menu.getByRole("button", { name: "업무 고정", exact: true }).click();
   await page.keyboard.press("Escape");
@@ -98,6 +104,8 @@ try {
   ]) {
     await targetWindow.evaluate((window, size) => window.setSize(...size), [width, height]);
     await assertHidden(`${name} resize`);
+    // 숨긴 창은 새 크기를 늦게 받는다. 패널이 좁은 창의 모양으로 바뀐 뒤에 잰다.
+    await page.waitForFunction(narrow => document.querySelector("[data-testid=right-panel]").dataset.maximized === String(narrow), width === 1000);
     if (await view.locator(`[data-diff-style="${mode}"]`).count() === 0) await pickView(page, "diff-style-toggle");
     await view.locator(`[data-diff-style="${mode}"]`).waitFor();
     await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
@@ -212,7 +220,7 @@ try {
       const header = document.querySelector(".top-bar"), item = document.createElement("div");
       header.style.zoom = String(zoom);
       item.className = "toast";
-      item.textContent = "스레드를 보관했습니다.";
+      item.textContent = "대화를 보관했습니다.";
       document.querySelector(".toasts").append(item);
       await Promise.all(item.getAnimations().map(animation => animation.finished));
       const box = item.getBoundingClientRect(), hit = document.elementFromPoint(box.x + 1, box.y + 1);

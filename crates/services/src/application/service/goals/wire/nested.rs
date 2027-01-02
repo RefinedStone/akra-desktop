@@ -236,6 +236,8 @@ struct GoalVerificationSourceFields {
 #[derive(Serialize)]
 #[serde(remote = "GoalVerificationRecord", rename_all = "camelCase")]
 struct GoalVerificationRecordFields {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unresolved_failures: Vec<usize>,
     plan_version: u64,
     task_id: String,
     attempt: u64,

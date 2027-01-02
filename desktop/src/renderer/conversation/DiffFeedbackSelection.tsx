@@ -3,13 +3,14 @@ import { createPortal } from "react-dom";
 import { create } from "zustand";
 import type { GitDiffSnapshot } from "../../shared/bridge";
 import type { GitDiffSide } from "../../shared/gitDiffContext";
+import { t } from "../../shared/i18n";
 import { setFileList, toast, useUiStore } from "../session/uiStore";
 import { openThreadCwd, useDesktopStore } from "../session/desktopStore";
 import { useShownFolder } from "../session/localConversation";
 import { addToDraft, focusComposer } from "./addToDraft";
 import { appendCode, quotedPath } from "./quote";
 import { currentFileTarget, readManifest, type ManifestRequest } from "./attachmentSource";
-import { ATTACHMENT_LIMIT, AttachmentError, captureAttachment, lineSpan, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
+import { ATTACHMENT_LIMIT, AttachmentError, captureAttachment, lineName, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
 import { splitPhysicalLines } from "./physicalLines";
 import { CONTEXT_REASON } from "./SnapshotContext";
 import { AgentArmedMark } from "../agentUi/AgentArmedMark";
@@ -65,8 +66,8 @@ export function DiffFeedbackAction({ view, cwd, snapshot, selection, coordinates
 }) {
   const threadView = useUiStore(s => s.view === "thread");
   // 다른 앱이 턴을 돌리는 동안에도 의견을 모은다. 보내는 것만 막힌다.
-  const blocked = useDesktopStore(s => s.connection?.phase !== "connected" ? "연결된 뒤에 의견을 쓸 수 있습니다"
-    : s.openThreadId === null || s.openThreadId !== s.transcript?.threadId || openThreadCwd(s) !== cwd ? "이 대화의 작업 폴더에 있는 변경에만 의견을 쓸 수 있습니다" : undefined);
+  const blocked = useDesktopStore(s => s.connection?.phase !== "connected" ? t("conversation.commentOffline")
+    : s.openThreadId === null || s.openThreadId !== s.transcript?.threadId || openThreadCwd(s) !== cwd ? t("conversation.commentFolder") : undefined);
   const own = useShownFolder();
   const button = useRef<HTMLButtonElement>(null);
   // 보이는 마지막 줄을 고르면 단추는 그 아래에 있다.
@@ -88,33 +89,33 @@ export function DiffFeedbackAction({ view, cwd, snapshot, selection, coordinates
   const valid = content?.status === "complete" && selection.startLine >= 1 && selection.endLine <= content.lineCount &&
     selection.endLine >= selection.startLine && selection.endLine - selection.startLine < ATTACHMENT_LIMIT.lines &&
     snapshot.contentStatus !== "binary" && snapshot.contentStatus !== "truncated";
-  const unreadable = valid ? undefined : `끝까지 읽은 글 파일에서 ${ATTACHMENT_LIMIT.lines}줄까지 고를 수 있습니다`;
+  const unreadable = valid ? undefined : t("conversation.commentLimit", { count: ATTACHMENT_LIMIT.lines });
   // Claude 대화의 초안은 파일 묶음을 받지 않는다. 위치와 고른 줄을 글로 넣는다.
   if (!threadView) return <><button type="button" className="button" disabled={!valid} title={unreadable} data-testid="diff-quote" onClick={() => {
     const lines = excerptLines(), partial = lines.length <= selection.endLine - selection.startLine;
-    addToDraft((draft, text) => appendCode(`${quotedPath(own, snapshot.worktreeId ?? cwd, snapshot.path)} ${lineSpan(selection.startLine, selection.endLine)}번째 줄 (변경 ${selection.side === "old" ? "전" : "후"}${partial ? ", diff 에 있는 줄만" : ""}):`, "diff", draft, text), lines.join("\n"));
-  }}>초안에 넣기</button>{children}</>;
-  return <><button ref={button} type="button" className="button" data-testid="diff-comment" disabled={!valid || !!blocked} title={unreadable ?? blocked} onClick={offer}>AI에게 피드백</button>{children}</>;
+    addToDraft((draft, text) => appendCode(`${quotedPath(own, snapshot.worktreeId ?? cwd, snapshot.path)} ${lineName(selection.startLine, selection.endLine)} (${selection.side === "old" ? t("conversation.old") : t("conversation.new")}${partial ? `, ${t("conversation.onlyDiffLines")}` : ""}):`, "diff", draft, text), lines.join("\n"));
+  }}>{t("conversation.putInDraft")}</button>{children}</>;
+  return <><button ref={button} type="button" className="button" data-testid="diff-comment" disabled={!valid || !!blocked} title={unreadable ?? blocked} onClick={offer}>{t("conversation.feedback")}</button>{children}</>;
 }
 
 async function readQuote(offer: Offer, request: ManifestRequest): Promise<FileAttachment> {
   const { range, snapshot, target } = offer;
   const content = snapshot.contents?.[range.side];
-  if (content?.status !== "complete") throw new AttachmentError("고른 줄의 코드를 읽지 못했습니다.");
+  if (content?.status !== "complete") throw new AttachmentError(t("conversation.codeUnreadable"));
   const first = Math.max(1, range.startLine - 1), last = Math.min(content.lineCount, range.endLine + 1);
   const [result, manifest] = await Promise.all([
     window.akra.gitDiffContext(target.worktree, { source: snapshot.source, snapshotId: snapshot.snapshotId,
       side: range.side, startLine: first, endLine: last }),
     readManifest(request, target, { path: snapshot.path }),
   ]);
-  if (result.status !== "available") throw new AttachmentError(`고른 줄의 코드를 읽지 못했습니다: ${CONTEXT_REASON[result.reason]}`);
+  if (result.status !== "available") throw new AttachmentError(t("conversation.codeUnreadableBecause", { reason: CONTEXT_REASON[result.reason] }));
   const lines = splitPhysicalLines(result.text);
   const selected = lines.slice(range.startLine - first, range.endLine - first + 1).join("");
   return captureAttachment(snapshot, { target, turnId: offer.turnId, manifestId: manifest.manifestLedger.id,
     manifestLedger: manifest.manifestLedger, draftRevision: Date.now() },
     { ...range, selected, before: first < range.startLine ? lines[0] ?? "" : "",
       after: last > range.endLine ? lines.at(-1) ?? "" : "", partial: range.startLine > 1 || range.endLine < content.lineCount,
-      diffExcerpt: offer.diffExcerpt, staleReason: result.current ? null : "고른 뒤에 파일이 바뀌었습니다." });
+      diffExcerpt: offer.diffExcerpt, staleReason: result.current ? null : t("conversation.fileChangedSince") });
 }
 
 export function DiffFeedbackEditor({ target, request, disabled }: {
@@ -164,24 +165,24 @@ function FeedbackForm({ offer, request, disabled, beside }: {
       close();
       if (!beside) focusComposer();
       // 좁은 창에서는 변경 패널이 입력창을 덮는다. 다른 앱이 턴을 돌리는 동안에는 입력창 대신 잠금 카드가 있다.
-      else if (!document.querySelector<HTMLElement>(".composer-area")?.offsetParent) toast("의견을 초안에 담았습니다.", focusComposer,
-        useDesktopStore.getState().writerElsewhere ? "대화로" : "입력창으로");
+      else if (!document.querySelector<HTMLElement>(".composer-area")?.offsetParent) toast(t("conversation.commentAdded"), focusComposer,
+        useDesktopStore.getState().writerElsewhere ? t("conversation.toConversation") : t("conversation.toComposer"));
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
   // plan 36 §5.3: 의견은 이 폼의 상태만 바꾼다. 초안에 담기는 다음 메시지의 첨부를 바꾸므로 commit 이다.
-  return <fieldset ref={form} className="diff-feedback-editor" aria-label="AI에게 피드백" disabled={disabled} data-agent-surface="diff-feedback"
+  return <fieldset ref={form} className="diff-feedback-editor" aria-label={t("conversation.feedback")} disabled={disabled} data-agent-surface="diff-feedback"
     data-agent-target={`${offer.snapshot.snapshotId}:${offer.range.side}:${offer.range.startLine}-${offer.range.endLine}`}>
-    {!beside && <><legend>AI에게 피드백</legend>
-      <p>{offer.snapshot.path} · 변경 {offer.range.side === "old" ? "전" : "후"} {lineSpan(offer.range.startLine, offer.range.endLine)}번째 줄</p></>}
-    {!item && !error && <p role="status">고른 줄을 읽는 중…</p>}
+    {!beside && <><legend>{t("conversation.feedback")}</legend>
+      <p>{offer.snapshot.path} · {offer.range.side === "old" ? t("conversation.old") : t("conversation.new")} {lineName(offer.range.startLine, offer.range.endLine)}</p></>}
+    {!item && !error && <p role="status">{t("conversation.readingLines")}</p>}
     {item && <>{!beside && <pre data-testid="feedback-selection">{item.selected}</pre>}
-      <label>AI에게 보낼 의견<textarea ref={field} value={feedback} data-agent-field="instruction" onChange={e => setFeedback(e.target.value)}
+      <label>{t("conversation.commentToAi")}<textarea ref={field} value={feedback} data-agent-field="instruction" onChange={e => setFeedback(e.target.value)}
         onKeyDown={event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && feedback.trim()) { event.preventDefault(); add(); } }} /></label>
       <AgentFillMark name="diff-feedback/instruction" /></>}
     {error && <p role="alert">{error}</p>}
     <button type="button" className={`button${addArmed ? " agent-armed" : ""}`} disabled={!item || !feedback.trim()} onClick={add}
-      data-agent-action="add" data-agent-class="commit">초안에 담기</button>
+      data-agent-action="add" data-agent-class="commit">{t("conversation.addComment")}</button>
     <AgentArmedMark name="diff-feedback/add" />
-    <button type="button" className="button" onClick={close}>취소</button>
+    <button type="button" className="button" onClick={close}>{t("common.cancel")}</button>
   </fieldset>;
 }

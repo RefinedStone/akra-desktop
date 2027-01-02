@@ -33,6 +33,8 @@ const KERNEL_QUERIES: Partial<Record<string, KernelQueryAnswer>> = {
 
 export const BASE_SCENARIO: ScenarioBase = {
   answer(method: string, params: unknown): GatewayAnswer | undefined {
+    // Ordinary scenarios simulate a Gateway without the optional Akra work host.
+    if (method === "akra/work/read") return { error: { code: -32601, message: "Work host unavailable" } };
     if (method === "akra/kernel/query") {
       const answer = KERNEL_QUERIES[String((params as { query?: { type?: unknown } } | null)?.query?.type)];
       return answer ? { result: answer } : undefined;
@@ -41,9 +43,14 @@ export const BASE_SCENARIO: ScenarioBase = {
   },
   bridge: {
     "settings.get": DEFAULT_SETTINGS,
+    "settings.editors": [{ id: "vscode", name: "VS Code" }],
     "zoom.get": {},
     isAppFocused: true,
+    realFolders: (folders) => [...folders],
+    folderExists: true,
+    freeSpace: null,
     "dots.getEnabled": false,
+    "searchModel.get": { state: "absent", received: 0, total: 135_390_915, needed: 335_390_915, failure: null },
     "delegatedChat.state": { enabled: false, active: false, reason: "disabled", revision: 0 },
     "delegatedChat.enabled": false,
     "browser.agent.setActiveThread": undefined,

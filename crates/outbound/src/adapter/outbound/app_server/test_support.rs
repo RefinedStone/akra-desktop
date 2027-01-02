@@ -263,7 +263,28 @@ for line in sys.stdin:
                 "nextCursor": None if scenario.startswith("continuation_") else "cursor-next",
             },
         })
+    elif method == "config/read" and scenario.startswith("continuation_implementation"):
+        send({"id":request_id, "result":{"config":{"model":"gpt-default","model_reasoning_effort":"low"}}})
     elif method == "model/list":
+        if scenario.startswith("continuation_implementation"):
+            if scenario == "continuation_implementation_catalog_error":
+                send_error(request_id, "catalog offline")
+                continue
+            if scenario == "continuation_implementation_race":
+                with open(log_path + ".catalog-pending", "w", encoding="utf-8") as handle:
+                    handle.write("pending response")
+                deadline = time.monotonic() + 10
+                while not os.path.exists(log_path + ".catalog-release"):
+                    if time.monotonic() > deadline:
+                        raise RuntimeError("test settings writer did not release catalog")
+                    time.sleep(0.01)
+            send({"id":request_id,"result":{"data":[
+                {"model":"gpt-default","hidden":False,"isDefault":True,"defaultReasoningEffort":"low",
+                 "supportedReasoningEfforts":[{"reasoningEffort":"low"}]},
+                {"model":"gpt-5.4","hidden":False,"isDefault":False,"defaultReasoningEffort":"medium",
+                 "supportedReasoningEfforts":[{"reasoningEffort":"medium"},{"reasoningEffort":"ultra"}]}
+            ],"nextCursor":None}})
+            continue
         if scenario.startswith("cli_empty_"):
             if scenario == "cli_empty_unsupported":
                 send_error(request_id, "sensitive catalog error")
@@ -289,6 +310,7 @@ for line in sys.stdin:
                 "data": [{
                     "model": model,
                     "isDefault": model == "gpt-featured",
+                    "hidden": False,
                     "supportedReasoningEfforts": [{"reasoningEffort": effort}],
                 }],
                 "nextCursor": next_cursor,
@@ -353,6 +375,16 @@ for line in sys.stdin:
             },
         })
     elif method == "thread/resume":
+        if scenario.startswith("continuation_implementation"):
+            # Each isolated connection is a new process. Preserve the thread's prior
+            # turn override on disk, as a real backend does across resume.
+            with open(log_path + ".effective", encoding="utf-8") as handle:
+                retained = json.load(handle)
+            result = runtime_envelope(params, retained["model"])
+            result["reasoningEffort"] = retained["effort"]
+            result["thread"] = thread_record(params["threadId"], params)
+            send({"id":request_id,"result":result})
+            continue
         if scenario == "pre_thread_response_settings":
             send_settings(params.get("threadId", "resumed-thread"), "stale-before-response", params.get("cwd") or "/repo")
         send({
@@ -368,6 +400,16 @@ for line in sys.stdin:
             continue
         thread_id = params.get("threadId", "started-thread")
         turn_id = "turn-" + str(request_id)
+        if scenario.startswith("continuation_implementation"):
+            effective = {"model":"gpt-default", "effort":"low"}
+            if os.path.exists(log_path + ".effective"):
+                with open(log_path + ".effective", encoding="utf-8") as handle:
+                    effective = json.load(handle)
+            for field in ("model", "effort"):
+                if params.get(field) is not None:
+                    effective[field] = params[field]
+            with open(log_path + ".effective", "w", encoding="utf-8") as handle:
+                json.dump(effective, handle)
         if scenario == "early_runtime_envelope":
             requested_model = params.get("model") or "gpt-applied"
             send({

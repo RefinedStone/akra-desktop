@@ -5,7 +5,9 @@ use super::super::{
 };
 use super::*;
 use crate::adapter::outbound::app_server::thread_transcript::confirmed_idle;
-use crate::application::port::inbound::goal_host_port::{GoalHostPort, GoalRequestError};
+use crate::application::port::inbound::goal_host_port::{
+    GoalHostPort, GoalRequest, GoalRequestError,
+};
 use crate::composition::production::acquire_repository_kernel_lock;
 use crate::composition::repository_kernel::{KERNEL_IDLE_UNLOAD_AFTER, RepositoryKernelRegistry};
 use crate::gateway_endpoint::{STOP_PATH, STOP_REQUEST};
@@ -13,9 +15,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
 
-struct LocalProcess {
+pub(super) struct LocalProcess {
     echo: Arc<EchoUpstream>,
-    status: Arc<Mutex<Value>>,
+    pub(super) status: Arc<Mutex<Value>>,
     probes: Arc<AtomicUsize>,
     stopped: AtomicBool,
 }
@@ -72,7 +74,7 @@ impl GatewayUpstreamPort for LocalProcess {
     }
 }
 
-fn local_process() -> Arc<LocalProcess> {
+pub(super) fn local_process() -> Arc<LocalProcess> {
     Arc::new(LocalProcess {
         echo: EchoUpstream::new(true),
         status: Arc::new(Mutex::new(json!({"type":"active","activeFlags":[]}))),
@@ -81,7 +83,7 @@ fn local_process() -> Arc<LocalProcess> {
     })
 }
 
-async fn connect(
+pub(super) async fn connect(
     endpoint: &str,
     path: &str,
 ) -> WebSocketStream<crate::private_ipc::PrivateIpcClientConnection> {
@@ -97,7 +99,7 @@ async fn connect(
         .0
 }
 
-async fn stop(endpoint: &str) -> bool {
+pub(super) async fn stop(endpoint: &str) -> bool {
     let mut socket = connect(endpoint, STOP_PATH).await;
     socket.send(Message::text(STOP_REQUEST)).await.unwrap();
     let frame = socket.next().await.unwrap().unwrap();
@@ -185,8 +187,7 @@ struct GoalsBetweenTurns(AtomicBool);
 impl GoalHostPort for GoalsBetweenTurns {
     fn request(
         self: Arc<Self>,
-        _: String,
-        _: Value,
+        _: GoalRequest,
     ) -> futures_util::future::BoxFuture<'static, Result<Value, GoalRequestError>> {
         panic!("the idle check only reads")
     }

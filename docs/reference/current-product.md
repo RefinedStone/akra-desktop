@@ -93,7 +93,8 @@ auto-follow; unsupported commands are rejected by the kernel contract.
 endpoint. It returns the endpoint and a reuse flag. The daemon keeps running after this
 CLI invocation exits. It does not stay in the start folder: its working directory is
 `$AKRA_HOME/run`, so a worktree that started it can be deleted. A relative `CODEX_HOME` or
-`AKRA_CHATS_CODEX_HOME` therefore starts at `$AKRA_HOME/run`; use an absolute path. If the
+`AKRA_CHATS_CODEX_HOME` therefore starts at `$AKRA_HOME/run`; use an absolute path. At start the daemon makes
+`$AKRA_HOME` private to the user when the configuration reader would refuse the folder. If the
 previous Gateway is still stopping, the command waits for it and then starts a new one. A failed start returns a
 JSON error with a code, such as `access_denied`, `launch_failed`, `daemon_exited`, or
 `startup_timeout`.
@@ -110,6 +111,11 @@ automatic and requested stops. For a live local Codex process, the Gateway check
 loaded thread status without resuming threads or requesting turns. Only confirmed
 idle threads allow shutdown. A supervised Web Host can restart its own profile's
 Gateway, never a different forwarded pipe or socket.
+Desktop has the same request as a button: Settings > Connections > "Akra Gateway" > "다시 시작". Desktop lets go of its
+own connections, runs `akra-gateway --stop` (the same request; it prints `stopped` or `busy`), starts the new daemon, and
+attaches again. Drafts, panels and the terminals in the app stay. When the answer is `busy`, the row says so and the same
+Gateway goes on. An app with `AKRA_GATEWAY_ENDPOINT` did not start its Gateway, so it does not stop it
+(`desktop/src/main/gatewayRestart.ts`).
 Extension Query/list calls never launch the daemon;
 only registered Command/Job calls can do so.
 
@@ -167,6 +173,9 @@ the fields of the task and `delete_task` needs `confirm: true`; both need
 change or parallel work holds the planning data. `akra kernel query planning` answers from the
 store when no kernel runs, so a client can read the current revision. An object field goes as
 JSON text: `akra kernel planning create_task --task '{"title":"..."}' --json`.
+
+`hand_over_work` and the `handed_work` query are the kernel side of plan 65 C5; see
+[Work that Akra hands over](#work-that-akra-hands-over).
 
 The direction commands follow the same rules. `create_direction` makes the id from the title.
 `update_direction` replaces the whole direction (a missing summary becomes the title and a
@@ -267,6 +276,8 @@ Deployments can opt down with `AKRA_APP_SERVER_APPROVAL_POLICY`,
 `CODEX_EXEC_LOOP_APP_SERVER_*` names stop startup with a rename message. When approvals are enabled, only the interactive main
 conversation can answer a reviewable command or bounded additional permission request. Use the
 Desktop approval controls or the matching approval request IDs in the supported CLI decision.
+When an approval or a question comes or goes, Desktop ignores mouse clicks on these cards for half a second, because the buttons
+move. A double click never answers the next request. The keyboard is not blocked.
 Timeout, interrupt, disconnect, invalid payloads, uninspectable file-change requests, and
 unattended workers fail closed. No session-wide grant is cached. On the shared Gateway app-server, the
 kernel answers only the requests of the turn that it runs, and it declines the approval requests of the
@@ -293,7 +304,11 @@ sub-agents that this turn started. It leaves every other request to the client t
   Kernel/admin mutation path applies planning revision CAS; worker task tools read criteria but cannot
   edit them. Legacy task documents remain readable. See [the acceptance contract](task-acceptance.md).
 - Desktop can turn selected conversation text into an editable task draft. Explicit confirmation saves
-  it as `awaiting_user`; opening or editing the draft does not start a model turn. The task window (plan 54) lists the tasks of the
+  it as `awaiting_user` unless the user chooses "실행 대기" (`ready`); opening or editing the draft does not start a model turn. The state
+  field of an open task also accepts a proposal, and finishes or cancels a task. It says before the save what will happen: parallel
+  mode or auto-follow takes a `ready` task, and a finished task cannot be opened again. "대화로 시작" puts the title, description and
+  criteria of a saved task that is not ready, running or finished in the draft of a new conversation in that repository. It sends nothing and
+  does not change or link the task. The press reads the task and its worker runs again, and refuses a task that a worker still holds. The task window (plan 54) lists the tasks of the
   attached repository: open tasks first those that wait for the user, and finished tasks in a second list.
   Search covers both by title and task ID. Editing and the save bar are beside the list. A new criterion
   starts as a `command` criterion. The window asks before it drops unsaved edits (close, another task,
@@ -306,12 +321,16 @@ sub-agents that this turn started. It leaves every other request to the client t
   task mutations record only task ID and planning revision. Recovery is read-only; missing, expired,
   legacy or interrupted records leave the outcome unresolved and never create another task.
   Criteria storage does not execute validation or change the existing delivery gates.
-- The Akra panel lists conversations with work left (approvals first), parallel execution, and the active tasks
-  (`desktop/src/renderer/kernel/KernelPanel.tsx`). A conversation title opens that conversation; a task title opens
-  that task in the task window. Failed and blocked workers come first. A task's closed line says how many criteria are
-  confirmed and how many failed. The panel and the result tab share one criteria list
+- The Akra panel starts with what waits for a person in this repository, then the running work, then the next tasks
+  (`desktop/src/renderer/kernel/KernelPanel.tsx`, `akraLooks.ts`). "확인할 것" joins the kernel's `attention` items with
+  pending approvals, a blocked or failed PR validation, and stopped workers. Each line opens the place where the person
+  acts. If the attention read fails, the panel says so and does not say that there is nothing to check. A task proposal
+  is not in this list; the panel shows only the number of proposals. `ParallelAgent.task_id` joins a worker to its
+  task, so that a task is on one line. Without the ID, the panel shows both lines. A line shows how many criteria are
+  confirmed or waived and how many failed, and opens them in place. The panel and the result tab share one criteria list
   (`desktop/src/renderer/kernel/TaskEvidenceView.tsx`): an open criterion has its actions (check by Akra, open
-  evidence, human verdict, waive), and IDs, SHAs and exact times are in "기록 정보".
+  evidence, human verdict, waive), and IDs, SHAs and exact times are in "기록 정보". The parallel run state and its
+  button stay in a bar at the bottom. The refresh button also reads the attention items again.
 - The result tab of the task window reads stored execution, delivery and PR results. It answers each
   acceptance criterion first and names who confirmed it: Akra, a person, or only the worker's report.
   IDs and commit SHAs are in closed details (`desktop/src/renderer/kernel/TaskResultView.tsx`).
@@ -765,6 +784,60 @@ implementation-plus-planning path has no global one-turn guarantee.
 - Human review is required by default. Public-repository or autonomous delivery requires an exact
   parent-process opt-in; repository configuration cannot grant either permission.
 
+### Work that Akra hands over
+
+`hand_over_work` gives one chunk of work to the parallel mode of a repository (plan 65 C5, #4450). No
+Desktop or Gateway host sends it yet; that is #4449.
+
+- The input is `attempt_id`, `title`, `task`, `base_branch`, and an optional `start_commit_sha` (a full SHA).
+  There is no model field: a worker uses the model of its parallel agent profile.
+- One `attempt_id` is one task and one run. The kernel keeps it as the id of a work order. The same id
+  returns the same task, also after a lost reply or a restart of the Gateway or the kernel. The first
+  input stays. To try again, send a new `attempt_id`.
+  A task that the `remediate` mode of the PR validation adds to the same work order does not run.
+- `base_branch` must be the integration branch of the repository. Another branch is rejected with
+  `base_branch_mismatch` and nothing is stored. The command needs a running kernel; without one it is
+  rejected with `kernel_unreachable`.
+- The work starts without another approval, but only while parallel mode is on and a slot is free.
+- `seen_projects` holds the projects that the writers of the task saw, and the projects whose name or folder is in the
+  text of a lent piece: the next attempt then hides a locked name. The kernel reads their locks before it
+  takes a slot and again before the first turn. When one of them is locked or forgotten, or when the locks
+  cannot be read, the attempt ends as `failed` with `project_locked` and nothing is sent; Akra then prepares a
+  new attempt. Work that already started is not stopped.
+- `granted_projects` holds the projects that can stay locked: the ones that the user allowed for this one time, and the
+  project of this repository when the task has its text. A project that the user forgot after that also ends the attempt.
+- The worker starts on a new `akra-agent/...` branch: at `start_commit_sha`, or at the tip of the integration
+  branch. A start commit that cannot be used ends the attempt. It never falls back to another commit.
+- The delivery pushes the branch and opens a new pull request. It does not merge that pull request, also not
+  with `AKRA_PARALLEL_AUTONOMOUS_DELIVERY=1`, because this work order has no `integrate` permit.
+  The kernel does not use the slot after that, so the next tick returns it to idle and the next work starts
+  while the pull request is still open. The delivery row shows `permit_missing: integrate` until then, and
+  `done` after it. The local `akra-agent/...` branch stays. The slot stays in use when the kernel cannot read
+  that the head of the pull request is the delivered commit, or when the slot has changes that are not in a
+  commit. The kernel tries again in each 5-minute window. Files that Git ignores are an exception: the return
+  deletes them, as it does for a slot whose work is merged.
+- Just before parallel mode opens any pull request, it reads the locks and hides the name, the aliases, and the folder of
+  each locked project in the title and the body, with the rules of the search answers. This includes a title that a
+  person wrote. The name of this repository, the branch name, the task ID, and the issue address stay. An open pull
+  request keeps its title. When the locks cannot be read, no pull request opens: the delivery row shows the reason, and
+  the kernel tries again with longer waits, at most eight times. Not hidden: a title that a bot wrote after it saw a
+  locked project and that does not say the name, the name of a forgotten project, and the commit messages and the code
+  that Codex writes.
+- Only the worker of this work reads the request, because the request can contain text from another project.
+  Auto-follow in the main conversation uses the next task that is not handed work, also after an attempt that
+  failed. The planning worker does not see this work in its prompt or in `akra planning-tool`. When the work
+  ends, the kernel records `done` itself: it does not call the planning worker, so the answer creates no new
+  task. If a person added an essential criterion to this work, the task stays open for that person.
+  If the kernel cannot read which tasks are handed work, neither of them gets a task at that time.
+- `handed_work` answers from the stored records: `not_known`, `waiting`, `running`, `pull` (number and head
+  commit), or `failed` with a reason. `pull` is the state when the pull request opened; it does not say
+  whether the pull request is merged or closed later. The caller reads that from GitHub. A blocked delivery
+  that the kernel tries again by itself is `running`. An attempt that failed does not run again. A missing
+  `work` means that the records cannot be read.
+- A kernel that stops during a run ends the attempt as `run_interrupted` when the next pool reconciliation
+  releases the slot. Where the end of the worker processes cannot be proven (see the macOS and Linux rule
+  above), the slot stays in use and the answer stays `running`.
+
 The local Admin graphic dashboard keeps those facts passive, but its harness controls are real
 application commands. CSRF-protected browser actions can enable the automation epoch, request the
 next accepted task, refresh the supervisor projection, or disable the loop through one persistent
@@ -832,9 +905,13 @@ Claude Code 2.1.259 or later; the npm `claude.cmd` shim on Windows is not suppor
 
 Desktop can hold a conversation with the same `claude` CLI on this computer. Codex conversations do not change.
 
-- Off by default. The Gateway adds the host `claude` (`/host/claude`) at startup when `AKRA_CLAUDE_HOST` is
-  `1`/`true` or the file `$AKRA_HOME/claude-host/enabled` exists. The user then turns on "Claude Code 대화 허용" in the
-  Desktop settings. The sidebar shows the section "Claude Code".
+- Off by default. On a computer with Claude Code conversations (the folder `projects` in its configuration folder), the
+  sidebar shows one line, "Claude Code 대화도 보기". It says what changes and turns the section "Claude Code" on. The line
+  does not come back after the user closes it or has turned the section on once; the switch "Claude Code 대화" in the
+  Desktop settings stays. Desktop does not connect to the host before that, and nothing reads the conversations. The
+  Dots switch does not show the section.
+- The Gateway decides at startup if it adds the host `claude` (`/host/claude`). `AKRA_CLAUDE_HOST` = `0`/`false` leaves it
+  out. `1`/`true` or the file `$AKRA_HOME/claude-host/enabled` adds it also without conversations.
 - A new conversation runs in the folder of the screen that is open; Desktop asks for a folder when there is none. The
   folder does not change later. The line above the conversation shows it, and its permission button tells what Claude
   may do without a question.
@@ -871,13 +948,16 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   commits in it, as for the turns of Desktop. Desktop keeps what it last saw of each terminal, so at the next start it marks the long turns that ended in an open terminal
   meanwhile, without a notification, and removes the mark of a conversation that the user answered there. The conversation on the screen follows its
   terminal: when its record changes, Desktop reads the last two turns and puts them behind the known ones. A turn that runs there
-  is drawn as running, and Desktop cannot stop it. After each read Desktop waits 10 times as long as the read took, and at least
-  5 seconds.
+  is drawn as running, and Desktop cannot stop it. A Claude that is not in a terminal (`claude -p`, an editor) is not followed:
+  choosing the open conversation again reads its new turns. After each read Desktop waits 10 times as long as the read took, and at least
+  5 seconds. The host reads a record from its start once and then only the lines that Claude Code added, because the record of a
+  conversation of several days can be hundreds of MB. It starts again when the user rewinds the conversation or the file is replaced.
 - What Claude asked in the terminal (`AskUserQuestion`) and the chosen answers are a card outside the folded work. The
   card takes no answer.
 - File edits in the folder run without a question. Shell commands run without a question in the Claude sandbox, which
   can write only in the folder and has no network. Where Claude cannot turn on its sandbox (native Windows, checked with
-  2.1.358), a turn does not start and the conversation says so.
+  2.1.358), a turn does not start and the conversation says so. "터미널에서 이어 가기" under that turn puts its text back in
+  the input and opens the conversation in the terminal; "쓰던 글을 터미널로" then takes the text there.
 - When this app opened that terminal, "터미널 보기" shows its tab, and closing the tab during a turn of Claude asks first.
 - While a terminal holds the conversation, "쓰던 글을 터미널로" above the input puts the draft in the input of the Claude Code that this
   app opened. The user presses Enter there. A question or a menu in the terminal gets no words. For another terminal the draft goes to
@@ -926,6 +1006,8 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   of Codex or Claude in the same worktree blocks the Git operations of the graph.
 - The Akra, issue, work, and skills panels, a new thread, and a browser conversation also use that folder, so Desktop attaches to
   the kernel of that repository. The delegation and tunnel panels stay with the last Codex conversation.
+- The Akra screen shows that folder beside its name and can change it, as the new-thread screen does. A new work is
+  written for the GitHub repository of the folder. Without one, Akra does not take the work.
 - Selected text of an answer, selected terminal output, selected lines of the change panel ("초안에 넣기"), and the
   prompt of a stopped turn go into the draft. Nothing is sent.
 - Claude cannot take more text while it works. The send button and Enter then add the text to the list for the next turn
@@ -998,8 +1080,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   same socket) before it starts its own.
 - Sessions: each client WebSocket gets its own `codex app-server proxy --sock …` child, so `initialize`,
   request ids, and thread subscriptions stay per connection. Frames pass through unchanged; only
-  `akra/*` requests are answered by the Gateway (`akra/mcp/*` is the MCP hub and `akra/context/*` is the
-  work context, see below;
+  `akra/*` requests are answered by the Gateway (`akra/mcp/*` is the MCP hub, `akra/context/*` is the
+  work context, and `akra/project/*` is the project context, see below;
   `akra/gateway/info` returns gateway and codex versions,
   start time, and upstream restarts). An upstream restart closes clients with WebSocket close `1012`;
   an unavailable upstream closes them with `1013`.
@@ -1030,7 +1112,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   Since plan 27 G2 a page also carries `refsDigest` (a digest of HEAD, the refs, and the worktrees) and,
   on the first page, `worktrees` (`path`, `head`, `branch` from `git worktree list`). `refs` includes
   backup refs (`refs/akra/backup/*`, kind `backup`), the log includes the commits they reach, and a row
-  reached only from a backup ref has `backupOnly: true`. Akra writes the backup refs before an operation that can drop commits.
+  reached only from a backup ref has `backupOnly: true`. The inner commits of a stash (its second and third parents) have no row and no lane. Akra writes the backup refs before an operation that can drop commits.
   `akra/git/refs` with `{ cwd }` returns `{ repository, refsDigest }` without reading commits. Since #2851
   it also returns `operationInProgress` (`merge`, `rebase`, `cherry-pick`, `revert`, or `bisect` in this
   worktree, from the marker files in its git folder, else `null`) and `conflictedFiles` (paths with
@@ -1154,6 +1236,98 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   conversation and names the reason under it. After a send that the service did not refuse, but that failed, Desktop says that
   the result is unknown and that a second send can make a duplicate, and it reads the room again. When the room answers 30 messages, the chat says that older ones are not shown
   (`desktop/src/renderer/views/DotChat.tsx`).
+- For Akra work on Windows, a Gateway started by Desktop looks for `AKRA_GITHUB_TOKEN`, `GH_TOKEN`, then
+  `GITHUB_TOKEN`. It asks a trusted `gh auth token --hostname github.com` next. If no login is available it reads
+  only the active GitHub CLI entry `gh:github.com:` in Windows Credential Manager. This works even when the
+  Gateway cannot trust `APPDATA`. The Gateway keeps the folder checks, ignores repository credential helpers
+  and requires a matching account before a PR write. A rejected API request never switches accounts.
+  If the CLI is unavailable the repository lookup uses the same trusted curl transport as PR review.
+  A manually started Gateway keeps the existing login paths.
+- Throw to a dot (plan 65, #4446): `akra/dots/throw` with `{ id, workspace, task }` sends one task to the dot that the
+  engine settings name, and answers `{ attempt, receipts }`. The work, the attempt, and the text are in
+  `akra-work/akra-work.db` of the Akra home before the message leaves. The dot gets the GitHub repository of the folder
+  (`owner/name`) and the base of its pull request: `parallel.integration_branch` when the user set it, or the default
+  branch on GitHub. The same `id` never sends again: it looks in the room for a message whose answer was lost, and
+  answers the stored record. An error means that this request sent nothing. A record whose first message has
+  `sent: null` is unknown, except in state `failed`, which was not sent. After a restart the Gateway only looks in the
+  room; it never resends an uncertain request. `akra/dots/throws` answers all records as `{ throws }`. `akra/dots/look`
+  with `{ id }` observes that throw and returns `{ attempt, receipts }`. These methods are unknown
+  (`-32601`) while the cloud host is off. `akra dots throw <task|-> [--workspace <path>] [--id <id>]` and
+  `akra dots throws`, and `akra dots look <id>` use them through the Gateway. The answer of `throw` has the `id` and `delivery`: `sent` (exit 0),
+  `not_sent`, or `unknown` (exit 1); repeat an unknown throw only with the same `--id`. The command
+  writes that `--id` on stderr before it sends. The dot chat shows
+  "Akra 가 보냄" on the messages that the records name. The person can write in the same room at any time. C2 (#4447)
+  observes at a new completed-turn/working-to-idle live signal, at 5/15/45 minutes, or on `look`. Missed deadlines are
+  consumed together on restart; there is no repeating read timer. A deadline whose result stays unknown is not used up:
+  the host looks again after 1, 2, and 4 seconds, counts these looks in the ledger, and then uses it up. After the last
+  one the ledger shows `deadlinesSeen: 3` with the `uncertain` receipt. A throw that used all its deadlines without a
+  linked PR no longer wakes on the live signal: an answer or a PR that comes after 45 minutes shows only after `look`.
+  A look reads the files and checks only of a PR that a reply, the branch name, or an earlier link names; the GitHub list
+  tells the other open PRs apart. The first message asks for one branch name that the code makes from the attempt id. A PR is linked by one proof: its head branch in the
+  same repository is exactly that name and no other PR has it, or native reply metadata of this throw names the PR. An
+  attempt thrown without a branch name needs the reply. The repository, base branch, opening time, and other links must
+  match too; an unreadable result stays uncertain. It records a receipt only when the result changed. It asks at most
+  once, with a durable request id, and only at one of these times: from 5 minutes when the dot said nothing, and from
+  15 minutes when the dot spoke but no PR is linked. Unlinked candidates do not make it earlier, except for an attempt
+  thrown without a branch name. A dot ends its turn within seconds and works after it, so a live signal or `look` only
+  reads. The receipt durably records the pending question before dispatch; the rate-limit wake is one-shot too, and a
+  reserved request is only settled, never resent. The host never reviews or merges a thrown task. A passed throw
+  stops automatic observations; `look` can explicitly recheck it. Up to three throws can wait for a result. A passed
+  throw, and one that used all its deadlines without a linked PR, do not count; a linked one and one under repair do
+  (`crates/services/src/application/service/akra_work/`, `src/composition/akra_work.rs`).
+- Work cycle (plan 65 C4, #4449), off by default: the Gateway takes a work that already has chunks to its end: it
+  throws a chunk to the dot, hands it to Codex in the repository kernel when the dot cannot do it, asks for repairs, reviews the PR with a
+  separate read-only Codex thread, merges it into the base branch of the work, starts the next chunk, and reviews the
+  merged result. Planning (below) writes these chunks, and `akra dots throw` never enters the cycle. The one
+  switch is the file `akra-work/cycle-enabled` in the Akra home. The Gateway makes that private folder at its first
+  start and reads the file only when it starts. Without the file the host only observes, as above. With it, the cycle
+  runs after each observation, after the person speaks or answers, at the start, at the time that the last step named,
+  and at the end of the budget. When the Gateway was off at that end, the next start tells it. It does not poll the ledger. Each work has one runner, so a review of up to 10 minutes
+  does not stop another work. The host reads the repository of the folder again before each throw, hand-over, review
+  and merge, and the account again before it reviews or merges the PR of a dot. When one of them changed, it stops and
+  writes a question in the ledger. A step that fails is tried again after 1 minute three times and then after 5 minutes;
+  after 13 failures it waits for the next event, and the third failure is told as a question.
+  A dot that asks instead of working is answered: from the first deadline (5 minutes), a read-only Codex thread reads
+  what the dot said for this throw after the last read, once for each new last message and at most every ten
+  minutes. When the plan already has the answer, code adds those decisions to the ones that the chunk keeps and sends
+  them to the room. When it does not, the chunk is dropped, the dot is told to stop, and the question goes back to
+  planning, which can ask the person; the third such question of a work goes to the person at once. The words of the
+  dot are not stored
+  (`crates/services/src/application/service/akra_work/host/cycle.rs`, `cycle.rs`, `cycle/question.rs`,
+  `dot_throw/words.rs`).
+- The bots of Akra, the read-only Codex delegation, and the issue arbiter need Codex 0.145.0 or later. An older Codex can
+  send the names of the user's own agents (#4658). With an older Codex, Akra does not call them, and the screen shows the
+  installed version and asks for an update. Speech, plans and builds wait and use no calls or attempts, but the time
+  limit of a build still passes. "다시 시도", new speech, or a Gateway start goes on after the update. An issue decision
+  then waits for a person. When the version cannot be read, the call goes on, and an older Codex refuses the settings
+  that Akra sends. Ordinary conversations have no such minimum.
+- The bots of Akra do not get the user's global `AGENTS.md` or `AGENTS.override.md`, or `instructions` and
+  `model_instructions_file` of the Codex config. When one of the four is set, or Akra cannot tell, the bots start
+  isolated: they get the base text that the installed Codex has for the answering model (`codex debug models`) and
+  today's local date. If Akra cannot read that text, it sends its own short one. Isolated bots can ask the person more
+  questions in planning (#4691). When none of the four is set, the request stays as it is. Codex can leave out the two
+  global files from 0.179.0. With an older Codex and such a file that is not empty, the bots wait, and the screen asks
+  for 0.179.0. The read-only delegation and the issue arbiter still get the global files.
+- Listening (#4752): Akra can ask what to plan, and the user can answer only "yes". When the last message before the
+  first new one is an answer of Akra without a work, in the same folder, the listening bot also gets that answer (up to
+  500 characters) and what the user said there (up to 1,000). New messages come first when the input is too long. The bot
+  says if the new message goes on from them. If so, the goal of a plan starts with all of those words of the user, also
+  when Akra asked twice. The answer of Akra is left out while a project that the bot saw for it is locked or forgotten,
+  and when Akra cannot read that. The names of other locked projects are hidden in it, as on the screen. The words of
+  the user are still given.
+  Limit: what the bot saw is only in memory. After the Gateway starts again, the bot gets only the words of the user that
+  the last answer heard: not the answer of Akra, and not the words from before an earlier question.
+- Planning (plan 65 C6, #4451): a work that the listener starts from speech is planned by Codex. It only reads, so it
+  runs when Codex is on in the engine settings and needs no `cycle-enabled` file. The plan writes the decisions, the
+  questions and the sheet. What the code can answer is explored in the base branch of the work, also while a question
+  waits; only what the person must decide is asked. When nothing is open, the split writes the chunks. Every decision
+  needs a chunk that keeps it. Four or more chunks are reviewed first; a split that is sent back twice becomes a
+  question. A small work gets one chunk without a split. Then the cycle takes the work. Without `cycle-enabled`
+  nothing is thrown, and Akra says that building is off and did not start. When a decision changes, only the chunks
+  that keep it, and the chunks that need those, are dropped and split again; a merged chunk gets a correcting chunk.
+  Such a work may make 60 calls in 7 days. When that is spent, the choice "이어서 하기" of the question renews it. A saved
+  engine setting and the end of the Gateway stop a planning call; it starts again when Codex is on
+  (`crates/services/src/application/service/akra_work/plan.rs`, `host/plan.rs`).
 - Dot live state (D-19): `akra/dots/watch` with `{ roomId }` starts a watch for that connection and
   answers `{ watching: true }`; `akra/dots/unwatch` stops it; a connection watches at most 8 rooms and
   its watches end with it. The Gateway then sends `akra/dots/live` notifications with `roomId`,
@@ -1182,11 +1356,22 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   (`desktop/src/renderer/views/DotDock.tsx`, `desktop/src/renderer/session/uiStore.ts`).
 - Desktop side columns: in a window of 1152 px or less, the sidebar hides while the right panel or a side chat takes
   its place, and comes back when that column closes or the window grows. The sidebar button or `Ctrl+B` shows it again,
-  and it then stays until the column closes. The right panel leaves 440 px for the conversation first, or half of the
+  and it then stays until the column closes. While the sidebar is hidden, its button has a dot when a thread out of view waits for an
+  answer, or became unread or failed after the sidebar went away; the tooltip gives the count and the key that goes to the next one (`Cmd/Ctrl+Y`). "대화로 돌아가기" of a changes panel that
+  covers the conversation has the same dot for that conversation (`desktop/src/renderer/sidebar/HiddenListMark.tsx`). The right panel leaves 440 px for the conversation first, or half of the
   body in a smaller window. In such a window the changes panel covers the conversation; "나란히 보기" puts it beside, "넓게 보기"
   covers again, and the panel opens next time as the person chose last. The handle at the left edge of a column moves with the pointer or with ←/→, and a double
   click restores the first width. The changed width stays after a restart
   (`desktop/src/renderer/design/useResizableWidth.ts`).
+- Desktop storage panel (plan 64): the header shows the size of the disk, its free space, and the age of the analysis.
+  "비울 만한 것" collects folders of the whole disk by size: build results, installed packages and caches that look
+  rebuildable, linked Git worktrees, and other large folders. Nested folders count once. A folder opens with its full
+  path, the checks of its repository, a way to show it in Finder or Explorer, and a way to add it to the draft of the
+  open conversation. "모든 폴더" goes down one level at a time, with a file search and a treemap. The panel shows
+  `cargo clean` and `git worktree remove` as text to copy; Akra never runs them and never deletes a file. Windows and
+  macOS disks work. While an analysis runs, the panel shows how much of the used space it has read. When an analysis ends
+  or fails while the panel is closed, a notice in the window (and the OS notification, by its setting) opens the panel.
+  Details are in [storage analysis](storage-analysis.md) (`desktop/src/renderer/storage/`).
 - Dot window (D-19): the side chat's "따로 뜬 창으로 옮기기" moves the chat to a 440 by 680 window that
   shows only that dot, and closes the side chat. The window's "본 창의 옆 칸으로 옮기기" moves it back
   to the main window that opened it and closes the window. The main process keeps one window per dot;
@@ -1229,6 +1414,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   running goal has none. The result check shows the result of each acceptance criterion above "검증 통과 확인". The "⋯"
   menu has the rest: automation, plan edit, state and account checks, pull request link, GitHub issues, a goal in a new
   conversation, and "목표 취소" last. Account problems and a blocked host allocation show without opening a menu.
+  A cancelled goal offers "같은 목표로 다시" and "새 대화에서 같은 목표로". Both put its text in the goal input and send
+  nothing. The first one is not there while the conversation holds another goal or an unsent goal text.
   An unsaved plan edit and an unsent answer to a goal question stay when the panel closes; the panel opens again in the
   plan editor until the edit is saved or cancelled.
 - ChatGPT tool approval cards (plan 37 C3, ChatGPT PoC): when the delegated page shows a ChatGPT tool
@@ -1252,6 +1439,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   cancel. The content of a long command or file change scrolls inside its card. The title and the answer
   buttons stay in view, and the card says when there is more below. `serverRequest/resolved` removes a card that another connection answered. Any other server
   request is refused with `-32601`, and Desktop shows a notice that names the method.
+  When the lines above the message box and a long draft need more than the window, the card gets smaller first: the conversation keeps 120 px, and the first line of the command and the answer
+  buttons stay in view. While a card waits, a long draft shows five lines at most.
   A question or a form is not an approval: the sidebar, the notification and the conversation say that it waits for an answer.
   Before Codex calls a tool of an MCP server, the card shows every value that the tool gets, and **이 세션 동안 허용** when Codex offers it.
   "Always allow" is not offered: Codex would write it to its configuration file, and Desktop has no place to take it back.
@@ -1267,6 +1456,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   A request whose result is not known, or that the server refused, has its own line until the user confirms it.
 - The change panel lists each file of a new folder with its added lines, and each file counts in the review steps. A new folder
   with more than 200 files, and another Git repository in the folder, stay one row. Ignored files are not shown.
+- In a folder without a Git repository, the change, graph, and Akra panels say so and do not show a Git error; the Akra panel does not
+  offer a parallel run there. The issue panel says that it found no GitHub repository to connect and what it needs.
+  The Akra panel says in Korean why a parallel run is blocked, and keeps the text of the kernel under "커널이 알린 이유".
 - A command shows without the path of its shell, which Codex sends as a part of it (on Windows about 150 characters). The one-line
   summary also skips leading setup: output encoding, environment variables, and folder changes. A changed file shows its folder
   and name. An opened command and an approval card show the short command, and "셸까지 전체 명령" opens the whole one.
@@ -1275,16 +1467,31 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
 - Desktop composer bar (plan 47): an open local conversation keeps its controls inside the composer. "+" attaches
   a file line range, images, or related documents; attached ranges show as cards above the text. The bar shows
   the model, reasoning effort, and permission of the next turn, and the context ring, which opens manual
-  compaction. A compaction status and a choice that blocks sending stay visible while the popups are closed.
-  PNG, JPEG, WebP, and GIF images attach by paste, drop, or a button, up to 4 of 10 MB each. They wait in the draft of their thread, in the
-  memory of the window: moving to another thread keeps them, closing the app does not. The new-thread screen takes
+  compaction. A compaction status and a choice that blocks sending stay visible while the popups are closed. After Codex
+  accepts a turn, its settings are the current ones: Codex applies them to the later turns and sends its settings notice only to experimental connections.
+  The permission button of a Codex conversation also chooses the way of working: "바로 일하기" or "계획부터 세우기", the plan mode of Codex.
+  Codex keeps the mode of a conversation, also one that another app chose, until it is changed. The button says "계획 모드" while it is on. Desktop changes
+  the mode right before the next turn (`thread/settings/update`, experimental API) and starts no turn when that fails. A last turn that ends
+  with a plan has "이 계획대로 구현": it chooses "바로 일하기", puts a request in the message box, and sends nothing.
+  A letter typed or a paste made in the conversation, outside a field, a panel, or a dialog, goes to the composer.
+  The setting "보내는 키" chooses the key that sends: `Enter` (`Shift+Enter` is a new line, `Ctrl/⌘+Enter` sends after the running turn) or
+  `Ctrl/⌘+Enter` (`Enter` is a new line, `Ctrl/⌘+Shift+Enter` sends after the running turn). It also holds for the answers to a question,
+  for a dot, and for Akra. The `Enter` that ends a Hangul syllable never sends, and still makes a new line where `Enter` is one.
+  A notice says when a field with a length limit cuts a pasted text, and when a field other than the composer gets a picture.
+  While Desktop still reads a conversation, the composer shows its draft and takes text and pictures. Only sending waits until it is open.
+  PNG, JPEG, WebP, and GIF images attach by paste, drop, or a button, up to 4 of 10 MB each. A spreadsheet copies its cells as text and as a
+  picture; the text is pasted. They wait in the draft of their thread, in the
+  memory of the window: moving to another thread keeps them, closing the app does not, so the app asks first. The new-thread screen takes
   them too, and a refused first message moves the text and the images to the draft of the new thread.
-  "새 스레드" chooses the folder of the open thread, or the repository of its isolated space. After a restart the
-  new-thread screen chooses the last chosen folder, so an unsent prompt comes back with its folder. A deleted folder is not chosen, and a written prompt keeps
+  "새 대화" chooses the folder of the open thread, or the repository of its isolated space. After a restart the
+  new-thread screen chooses the last chosen folder, so an unsent prompt comes back with its folder, with its work place (the folder or an
+  isolated space), and with the base branch that the person chose. A started thread clears the base branch: the next one starts from the current commit again. A deleted folder is not chosen, and a written prompt keeps
   its folder (`desktop/src/renderer/session/newThread.ts`). For an existing folder the screen names the branch, a merged PR of that branch, the number of
   changed and new files, and the commits that `origin` had at the last fetch and the branch does not (`desktop/src/renderer/views/folderState.ts`).
   A click opens the "변경" panel on that folder, which works there without a conversation. Text that a panel adds goes to the draft of the new thread. An isolated space starts from the current branch, which the form names, or from a
   chosen branch: `main`, `master`, `dev`, `develop`, and `trunk` come first, then the local and the remote branches.
+  The start goes on when the person looks at another conversation during the preparation, and that conversation stays open. "새 대화" shows the
+  running preparation again, for every folder. A failure during that time is a notice, and the prompt stays in the new-thread screen. Only "새 대화로 돌아가기" cancels the start.
   The form says when `origin` was last fetched, and "지금 가져오기" runs `git fetch origin`
   (`desktop/src/renderer/git/RemoteFetch.tsx`). It changes only `refs/remotes/origin/`, no local branch or tag, and it refuses a
   repository whose fetch setting writes elsewhere. For an existing folder the button is "최신 커밋 받기": after the fetch it fast-forwards the branch of the
@@ -1292,9 +1499,11 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   A conversation of the ChatGPT host has the same model and thinking-level buttons and an image button. It has no
   permission button: ChatGPT has no approval or sandbox policy.
   In the composer, Alt + , and Alt + . (⌥ on macOS) lower and raise the reasoning effort one level, as in the Codex CLI.
-  The folder list of the new-thread screen has a search field when it has more than 8 folders, and says when the chosen folder is not on this PC.
+  The folder list of the new-thread screen has a search field when it has more than 8 folders. It leaves out the folders that are not on this PC now,
+  such as a removed worktree, and says so when the chosen folder is one of them. Desktop reads this again when the window gets the focus.
   The new-thread screen has the same model, reasoning effort, and permission buttons. They show the Codex defaults of
-  the chosen folder (`config/read`), and "기본 모델" or "기본 권한" when Codex decides the value later. The choice goes
+  the chosen folder (`config/read`), and "기본 모델" or "기본 권한" when Codex decides the value later. Desktop reads them again
+  when the user comes back to the window, because the Codex app can change them. The choice goes
   into the first message of that thread only: the next new thread starts from the defaults again. A permission that is
   wider than the default asks before the thread is made, and asks again after a change of folder.
   The change card of a turn has one line for each file: the name, the folder, and the lines of all edits of that turn.
@@ -1328,13 +1537,22 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   A web search step names the page that it opened. Opened, it lists the pages that Codex found, with links to the default browser.
   A link to a markdown document in an answer opens the document in the "문서" panel, so a person can read it and write
   the next message. Its tables and pictures are drawn, its links start from its own folder, and the app reads it again
-  when a turn starts or ends. "편집기에서 열기" opens it in VS Code. The limit is 2 MB.
+  when a turn starts or ends and when the user comes back to the window. "편집기에서 열기" opens it in the editor. The limit is 2 MB.
   The document that opens gets the focus, so the arrow keys scroll it and `Ctrl+F` / `⌘F` searches in it. In the composer and in the
   conversation the same keys search the conversation. The magnifier in the header opens the same search.
+  A link with a heading (`guide.md#설치`, or `#설치` inside a document) goes to that heading by the rule of GitHub; a notice says when the document
+  has no such heading. In an answer, `#설치` alone stays text.
+  A document that a link in a document opened goes back to that document with "‹"; the first document goes back to the list. Each conversation keeps
+  its open document, and each document opens at the paragraph that the person read last, in the memory of the window (`desktop/src/renderer/conversation/documentPlace.ts`).
   A file name that an answer or a document writes as inline code (`src/app.ts:12`) is a link too, when that file is in the work folder,
-  or is the only file of the repository whose path ends so (`desktop/src/main/answerFile.ts`). Other code stays code.
-  Another file link, or a link to a line, opens the file in VS Code at its line, or shows it in the file manager when VS Code is not
-  installed. A link to a png, jpg, gif, or webp image, a video, or a sound opens it in the app at the size of the window;
+  or is the only file of the repository whose path ends so (`desktop/src/main/answerFile.ts`). A full path of a file or a folder that exists is a link too; a folder is shown in the file manager. Other code stays code.
+  In an answer, a commit id written as inline code (`1a2b3c4`) opens that commit in the commit graph, when the commit is in the repository of the work folder.
+  A number of two to five digits written as `#4420` is a link to that issue or pull request, when `origin` is on GitHub. Akra does not check that the number exists.
+  Another file link, or a link to a line, opens the file at its line in the editor of the setting "파일을 여는 편집기", or shows it in the
+  file manager when there is no editor. The setting lists the editors that Akra finds on this computer: VS Code and its relatives and Zed by
+  their registered address, JetBrains products by their program (`desktop/src/main/editors.ts`). Without a choice it is the first one.
+  A link to a png, jpg, gif, or webp image, a video, or a sound opens it in the app at the size of the window. A click on a
+  picture that Akra made smaller for this shows the pressed place in its actual size, and one more click fits it again;
   the player can start from any place. A file that cannot play says so, and "파일 관리자에서 보기" shows it there.
   An HTML file opens in the default browser. Folders, programs, installers, `.cmd`, `.bat` and `.command` files, and
   office files are only shown in the file manager. A network path is refused, and a
@@ -1347,9 +1565,26 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   (`thread/items/list` with `deferImages`, `desktop/src/renderer/session/turnPages.ts`), keeps the place of each image, and reads an image
   (`thread/images/read`) when it comes near the view. An image far from the view is released. The images that the user sent are
   read with the conversation. When the installed Codex or an old conversation has no item pages, Desktop reads the full turns. An image that the model looked at is one step of the activity, "그림 N개 봄", and opens there.
+  In a finished turn with folded work, the generated images come together between the work and the answer. The last 24 show
+  first, and "앞의 그림 N장 보기" shows the rest above them. A running turn, the detail level "자세히", and a turn that ended while the person read above keep each image where it was made.
   "그림 보기" next to the line of the work shows all pictures of that work in one place, 24 at a time: files that the model looked
   at (each file once, with its content of now), pictures in tool results, and pages of the browser tool. Files that no longer
   exist are only counted, and a file that cannot be read stays as a link. In the large view, the arrow keys go through the pictures of the same turn or of the same opened list.
+  A command that still runs after its turn, such as a development server, shows above the message box: "실행 중인 명령 N개" opens the
+  list, and "멈추기" stops one (`thread/backgroundTerminals/list` and `terminate`, `desktop/src/renderer/conversation/RunningCommands.tsx`). Its step says "아직 실행 중". While one runs, Desktop reads the list
+  again every 10 seconds. The line does not show for remote and Claude conversations, and for a conversation that is open in another app.
+  Codex unloads a conversation one minute after its last client unsubscribes, and ends such commands with it. Desktop therefore keeps the subscription of a conversation that the person left
+  while a command, a turn, a reservation, a context compaction, or a Codex goal goes on there (it looks again every minute), and ends it after that, so that another app can go on with the conversation (`release` in `desktop/src/renderer/session/desktopSession.ts`).
+  A ChatGPT conversation that the person left during a turn keeps its subscription, because it holds the right to approve.
+  Closing the window also ends these commands after a minute, so the question before a close counts them, on every screen; the tray keeps them. Commands of a running turn are not counted. When a read fails, the last known list stays.
+  Codex starts a queued message or an active goal by itself when a client subscribes to the conversation (`thread/resume`). Desktop opens
+  a conversation that nobody has loaded without a subscription, reads both (`thread/queue/list`, `thread/goal/get`), and shows them in a card above the message box
+  (`desktop/src/renderer/conversation/LeftoverCard.tsx`). Writing and sending do not subscribe until the person deletes the messages, pauses the goal, or presses "남은 일 시작하기".
+  When Desktop cannot read them, for example with an old Codex, it subscribes as before. The text of deleted messages comes back with ↑ in the empty message box.
+  A goal that is not complete shows above the message box as "Codex 목표" with its state (`desktop/src/renderer/conversation/CodexGoalLine.tsx`). It opens the text, the used time and
+  tokens, and the buttons to pause, continue, or delete the goal (`thread/goal/set` and `clear`). A deleted goal can be restored for ten seconds; it comes back paused. Stopping a turn also pauses an active goal, because Codex alone stops only the turn.
+  This is not the goal of a ChatGPT conversation.
+  The plan that Codex writes in its plan mode (a `plan` item) is the answer of its turn: Desktop draws it as Markdown in a frame, and copy, find, and the fold of the work read it as they read an answer.
   A tool call shows the title that the model wrote for its code (`cua_repl.js`, `node_repl.js`), or the name of its app and action, and else
   `server.tool`. An opened call has the code or "요청 인자 보기", the pictures, and the text of the result.
   A result that Codex packed into one JSON text is opened first. A call of the Codex browser shows the page at the end of the call
@@ -1371,6 +1606,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   (`desktop/src/renderer/session/threadNotices.ts`). Codex sends these notifications when it loads the thread, so a
   window that opens a thread that is already loaded does not get them. Notices without a thread
   (`configWarning`) are not shown.
+  A Codex hook that fails shows there with its event, reason, and file until the same hook runs well (`hook/completed`). A message that a `UserPromptSubmit` hook
+  refuses does not stay in the conversation, so this line gives the reason each time, and ↑ in the empty message box gives the text back.
 - Desktop next-turn approval and sandbox policy (#2832): the permission button in the composer bar
   shows the thread's current `approvalPolicy` and sandbox policy and where Desktop read them (the
   `thread/start` or `thread/resume` response, or `thread/settings/updated`). A value Desktop cannot read
@@ -1386,7 +1623,13 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   title, the folder, and the branch before its buttons go to a second line. It shows the review button, the pinned tools, and
   the tools with something to report (documents, tech blog). The command palette opens every panel that is
   available now (`availablePanels`) and also finds commands by their id and by common words such as "linear" or
-  "다크 모드" (`desktop/src/shared/commands.ts`). "위임" opens Tunnel while delegation is off.
+  "다크 모드" (`desktop/src/shared/commands.ts`). The "도구" and "+N" menus find a panel by the same words when no panel name matches. "위임" opens Tunnel while delegation is off.
+  After the matching commands and threads, and before the matches in the text of conversations, it also shows what is not in its first list: the shortcut window, the connection diagnostics, the sidebar
+  and the right panel, and each setting ("폰트", "절전"). A setting opens the settings at its group. The settings of one connection
+  (hosts, extensions) are not in the palette. The settings search knows the same words.
+  While a Korean word is typed, its last letter is not complete ("터민" on the way to "터미널"). When nothing matches such a text, the list compares it by
+  keystrokes, so the lines do not disappear and come back (`desktop/src/renderer/design/typedFilter.ts`). The "+N" menu, the settings search, the pickers with a search field,
+  the `/` list, and the task search do the same.
   From two characters on, it also asks the local Codex (`thread/search`) for that text in the messages and answers of
   threads that are not archived. It shows up to 20 matching threads with the matching line, and a click opens the thread at that text.
   A match in the first message of a thread that the palette already found by its name is not shown twice.
@@ -1400,15 +1643,24 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
 - Desktop keyboard focus: when the command palette, the find bar, a sidebar thread menu, the thread name field, the right panel,
   or the terminal closes, the focus goes back to where it was before (`desktop/src/renderer/design/useReturnFocus.ts`). A click elsewhere keeps its own focus.
   The palette, the shortcut list, and the diagnostics are modal: `Tab` stays inside them (`desktop/src/renderer/design/Overlay.tsx`).
-- Desktop installed skills (#2383): the "스킬" panel lists installed skills, one row per runtime, host
-  (`local` only), install scope, and install path. Codex rows come from `skills/list`; Claude Code rows
-  come from `~/.claude/skills` and `<work folder>/.claude/skills` on disk (install state only). Only a
+- Desktop installed skills (#2383, plan 63): the "스킬" panel finds a skill, shows what it tells the agent to do, and puts it
+  in the conversation. One line holds the installs with the same name and place (this project, my skills, included); if one
+  tool has that name more than once, each install has its own line with its path;
+  skills that the shown conversation can use come first. "넣기" adds `$name` to the draft of a Codex conversation and sends
+  nothing. If two enabled Codex skills have that name, it adds `[$name](<path>/SKILL.md)`, because Codex ignores a plain
+  name that is not unique. If the installs have different contents, the button says that it uses the Codex one. A Claude
+  Code conversation of Akra has no such button: nobody has confirmed that skills work there (`--restricted`). A line opens
+  the page of the skill: description, installs, the text of `SKILL.md`, and the file names. Main reads only a skill of
+  the last list of that window, at most 256 KiB, and does not follow links. The search looks in names, descriptions, and paths.
+  Each install is identified by runtime, host (`local` only), scope, and path. Codex installs come from `skills/list`;
+  Claude Code installs come from `~/.claude/skills` and `<work folder>/.claude/skills` on disk (install state only). Only a
   real folder below `.claude/skills`, `.codex/skills`, or `.agents/skills` is writable. Plugin, system,
-  and admin installs, linked folders, folders with `.git`, and other locations are read-only. A row shows two lines
-  of the description; opening it shows the full text and the path. The search box looks in names, descriptions,
-  and paths, and keeps rows with an open form. A copy has no source until the
-  user links one (public GitHub `owner/name`, sub-path, and a policy: stable release, branch, or pinned
-  ref); Desktop never links by name or file date. The source ledger, snapshots, and the recovery journal
+  and admin installs, linked folders, folders with `.git`, and other locations are read-only. A copy has no source until the
+  user links one on its page (public GitHub `owner/name`, sub-path, and a policy: stable release, branch, or pinned
+  ref), or links many from one repository in the menu. That form compares git blob hashes on the default branch and
+  downloads no file. It selects only skills whose files are all the same; a skill with only the same name is for the
+  user to select. "업데이트 모두 확인" checks every linked skill and asks GitHub once for each address. The list tells how many
+  skills have an update, whatever the search is. Desktop never links by name or file date. The source ledger, snapshots, and the recovery journal
   are in `<userData>/skill-sources/`; nothing is written into the install folder for tracking.
   "지금 확인" resolves the ref to a commit without credentials and compares manifest hash v1 (sha256
   over every file of the skill folder, bytes as they are; rule in `desktop/src/main/skillManifest.ts`)
@@ -1448,8 +1700,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   with status `dropped` and reason `task_finished` (its task is already done or cancelled) or
   `rejected_again` (the one resend was refused again; the task stays queued). The `planning` and
   `parallel` queries and events carry the planning
-  queue and the parallel state (pool, agents, merge queue, PR validation); `refresh_planning` reads the
-  queue again. The `attention` query lists demands from kernel activity, planning, PR validation,
+  queue and the parallel state (pool, agents, merge queue, PR validation). The kernel reads the queue when it starts;
+  `refresh_planning` reads it again. An attention query waits for that first read. If the read failed, the query
+  fails instead of answering that nothing waits, and the next query reads the queue again. The `attention` query lists demands from kernel activity, planning, PR validation,
   open issue decisions, retained turn receipts and current delivery waits. Each item has `id`,
   `cause`, `subject`, `revision`, `summary`, `next`, and an optional source timestamp `updated_at`.
   A decision uses its existing ID and revision, and includes the issue coordinate for navigation.
@@ -1673,6 +1926,254 @@ The Gateway records the external documents that a thread mentions, without a mod
 - Limits: ephemeral threads and threads without turns have no items to read; the first read of a very
   long thread covers the newest 5,000 items.
 
+## Project Context
+
+The Gateway can keep and search what past Codex conversations decided, for each project on this computer
+([plan 65 D1](../plan/65-d1-context-store.md)). On a new installation it starts reading Codex conversations
+as soon as the server is ready and idle, before the user picks any locks. In Desktop, **설정 → 대화와 AI → 프로젝트 맥락**
+shows whether it is on and the reading progress. The same screen
+turns it on and off, pauses the reading, locks and forgets a project, and deletes the searchable copy. It also reads
+the Claude Code conversations of this computer after the user agrees to that. Collection and search do not call a model.
+
+- On startup, the Gateway writes the initial setting only if configuration loaded and the Akra home is
+  an empty directory before the run directory is created. Any sign of previous use preserves existing
+  settings, locks, forgotten projects and paused reading. An existing home without a context ledger
+  stays off. Restarting after switching off leaves it off. This change neither downloads a search model
+  nor enables Claude Code, work across projects or the automatic cycle.
+- After startup, `akra/project/configure { enabled, lockedProjects }` on a local connection is the only switch. While it
+  is off, `akra/project/status`, `akra/project/list`, and `akra/project/claude` answer, the other `akra/project/*`
+  requests return `project_context_disabled`, no conversation text is read, and `$AKRA_HOME/context/` is not created. The list
+  shows the projects (from the folders of the conversations) so that a user can lock some before switching on.
+- Files: `$AKRA_HOME/context/context.sqlite` holds the projects, pieces, locks, and forgotten projects.
+  `talk-index.sqlite` holds the searchable copy of the conversations. Text that looks like a secret is not
+  written. Only the index can be deleted: stop the Gateway, delete the `talk-index.sqlite*` files, and the next
+  start reads the conversations again.
+- Collection reads one page at a time in the background and only while no Codex turn that a client of this Gateway
+  watches is running. It continues when a turn ends, when the Codex server becomes ready, after a request that
+  changes or lists projects, and after a question to Akra; it does not poll. A Gateway stop does not wait for a read.
+- Claude Code: `akra/project/claude { read }` records the answer of the user, and `claudeTalks` in the status shows it.
+  A user who turned context on before this answer existed has not agreed. Without the answer, no file under
+  `$CLAUDE_CONFIG_DIR/projects` (default `~/.claude/projects`) is opened for the context. Desktop asks only while
+  **Claude Code 대화** is on, and says that matching text also goes to the Codex that writes the answer.
+  - Before the first start, the answer stays in memory. The list then also shows projects used only in Claude Code, with
+    their number of conversations, so that the user can lock them. The first start records the answer.
+    An answer that the user leaves without the first start is taken back.
+  - When context is on, a project used only in Claude Code is added as locked, also when it appears later. The user can
+    unlock it. If the Claude Code list cannot be read when the user answers, the answer is refused.
+  - Read: the text of the user and of Claude, from conversations of a person (the terminal and Desktop). Not read:
+    tool input and output, reasoning, system text, compaction summaries, subagent files, and `claude -p` runs.
+  - `read: false`, turning context off, and turning **Claude Code 대화** off in Desktop take the answer back. The
+    reading stops. Text that was read stays searchable, and its project stays in the list, until the user forgets the
+    project or deletes the searchable copy.
+  - A failure of the Claude Code list or of a read does not stop the Codex conversations.
+- Search: `akra project find --query <text> --json` or `akra/project/find`. A locked project is not searched
+  unless it is the current project or the request grants it.
+  - Text of other projects can say the name or the folder of a locked project. The answer of a search, the text that goes
+    to a bot, and on the screen the quotes and every answer of Akra show `(잠긴 프로젝트)` in its place. The answers show it
+    also while context is off. When the locks cannot be read, an answer with sources is left out and the other answers
+    stay as they are. The ledger and the index keep the original text, so unlocking brings it back. An edit of a
+    quote keeps the hidden name when the marks stay. A name in English letters and digits is hidden as a whole word;
+    every other character ends the word. A name with a Korean letter is hidden wherever its letters are, also inside a
+    longer word, so a short common name hides much text.
+  - Not hidden: words that the user says, text that a bot wrote in a work before the lock, a path in another encoding
+    (`%20`), an English name joined to other English letters (`myShopApi`), and the name of a
+    forgotten project. Akra does not keep that name, so it cannot find it.
+  - A lock covers one project, not one app or topic. When a project that is not locked has a conversation about the same
+    app, that text is searched and quoted. To keep an app out, lock every project that has a conversation about it.
+- Search model: Desktop can download one model (`multilingual-e5-small`, 135 MB) for a search by meaning. It asks
+  for this apart from the other answers, and shows the size, the source (Hugging Face, which sees the IP address), and
+  that no conversation text is sent there. It offers this only when the Gateway answers `akra/project/model`, which is
+  also answered while context is off.
+  - The model is `intfloat/multilingual-e5-small`, which has the MIT license. `model.onnx` is the 7-bit int8 file that
+    `Xenova/multilingual-e5-small` made from it (`onnx/model_quantized.onnx`). That repository names the original model
+    and does not state a license itself. `tokenizer.json` comes from the original repository. Akra does not ship these
+    files: the PC of the user downloads them from Hugging Face. This file gives the same vectors on x86 processors with
+    and without VNNI.
+  - Only the pinned commits are downloaded, over HTTPS. A file is used only when its size and SHA-256 match. The files go
+    to a temporary folder and appear at once as `$AKRA_HOME/search-model/<commit>/`. When the
+    connection is lost, or sends nothing for 20 seconds, Desktop continues from the received bytes, up to 5 times. A stopped
+    or failed download is deleted. It needs 335 MB of free disk space.
+  - To delete the model, Desktop writes `search-model/removing`, tells the Gateway to let the files go
+    (`akra/project/model { use: false }`), and then deletes them. After a restart it continues. The Gateway deletes what
+    it made with the model before it answers.
+  - With the model, the Gateway prepares the read messages for this search, the newest first. It does this only while
+    context is on, the user has not stopped the reading, no conversation remains to be read now, and Codex runs no turn.
+    It stops when a turn starts. Until nine of ten messages are prepared, and without a usable model, the search uses
+    the words only.
+  - `akra/project/model {}` tells the state (`absent`, `making`, `ready`, `broken`) and how many messages are prepared.
+    `akra/project/changed` announces only a change of the state; Desktop asks for the number every five seconds while the
+    settings show it. A change of the state does not change `lockChanges`.
+- When it is on, Akra also uses the search to answer what the user says to it, and keeps decisions with their source.
+  The answer takes the projects from the ledger and does not list the conversations to know them. Only the source of a
+  piece of kind `state` is read again, and that can need the Codex server. New conversations are looked for behind the
+  answer, so the first question in a new folder can have no current project.
+  Akra then takes no other project as the current one, and says so if it could not keep a decision. A later question
+  knows the project.
+  The first call gets at most 10 excerpts and 6,000 characters of input. When the first answer does not cover all that
+  was asked, or asks which project is meant, the bot gives other words and Akra searches once more. The second answer
+  replaces the first one, also when the first one cited a record. The second call gets the kept pieces of the first call
+  again, and excerpts that the other words find. A decision and a new work are not searched again.
+  Only this second call gets up to 20 more excerpts and 16,000 characters. Each excerpt names its project.
+  When the folder of the question is a known project, the second call also gets up to 5 more excerpts of that project.
+  They are the first to go when the input is too long.
+  For V2 answers about past work, Akra compares each cited project with the projects identified in
+  that question. A quote from a conversation must appear in the supplied excerpt. When the bot
+  identifies an app by name, that name must appear in the question and in the evidence.
+  If the check fails, Akra withholds the answer and its citations. When a project is locked, partial
+  and unverified answers say that locked projects were skipped. The notice gives no project name or
+  indication of whether a locked project holds the answer.
+  V2 displays the verified quotes in the answer. If a cited project or a project used to write a quoted
+  decision is locked, forgotten or unavailable, the Gateway withholds both the answer and its citations.
+  If verification takes longer than 25 ms, the Gateway hides the quote and returns ordinary speech and
+  work status. It allows up to 25 ms more to check which project names to hide.
+  Desktop removes these replies while it checks changed permissions. Unlocking restores access to the
+  original reply. An old quote without a saved project generation cannot be authorized by a reused ID.
+  It gives matching pieces to the bots that build a work, records what each attempt read, and asks before it gives a
+  piece of a locked project.
+- When a work is done, its decisions go into the project with the question, the answer, who decided, and the source.
+  Just before the end, one bot call from the budget of that work reads the replies of the dot that built it, for facts
+  with a source that opens. Not given back: stopped works, borrowed or locked answers, words of a replaced attempt,
+  words of a dot that got text of a project that is now locked or forgotten, and a fact without a source. Works that ended before the switch was on give back their decisions when it is turned on.
+- A bot can write a decision, a fact, or a kept text after it saw another project. Bots get such a text only while each
+  of those projects is open: a lock hides it, an unlock shows it again, and it stays hidden after one is forgotten. The
+  list in the settings still shows it, and an edit does not change this. An older Akra does not hide it. What the user
+  decided in their own words stays: Akra then keeps those words, and writes the task of the work or the number of the
+  message in the place of a question from such a bot. An answer picked with a button, or words that say nothing without
+  the question ("yes, that one"), is the text of the bot.
+  A failure does not change the work; the next start, or a later turn end (at most once an hour), tries again. A source
+  that does not open is tried for 7 days.
+- Sources that can be opened: what the user said, a conversation item, a commit, a file at a commit, a pull request, and
+  a document linked to the repository. The service of a pull request or a document is asked only when a piece is added; the list and the search use no
+  network.
+- Only text of a locked project, 8 characters or more, stops a hand-over (in the task) or a review (in the change).
+  A review also stops when a piece of a project that is now locked or forgotten was given and its record cannot be read:
+  forgetting deletes the record, and the record is not read while the switch is off. Akra asks the person.
+  Exception: a Codex attempt that got a piece of its own project does not stop for that project after it is forgotten.
+  The same check is made for what the reviewer wrote about that change before a bot gets it: the reason in the task that
+  fixes a pull request, and the task that repairs the merged result. The listening bot does not get the last line of
+  that review while one of those projects is locked or forgotten.
+- Locking or forgetting a project does not remove code that is already on a branch. Codex that continues from the last
+  commit of an earlier pull request reads that code.
+- `akra/project/changed` tells each local connection that the settings, the pieces, or the reading state changed. It
+  does not say what changed: the client reads the status and the list again. While conversations are read, it comes at
+  most once every five seconds. `lockChanges` counts how often a lock, a forgotten project, or the switch changed since
+  this connection started. When it is larger than before, or an older Gateway does not send it, Desktop hides the
+  project names of the works until it has read the list again.
+- `akra/project/forget` deletes the pieces and the index of a project. Its conversations are not collected again,
+  also after the switch is turned off and on. The conversation with Akra stays, with the text that each answer read.
+  Later conversations in that repository are not collected either: while the switch is on, Akra keeps their ids, so they
+  stay out also when the folder is moved again or removed.
+  A new repository in the folder of a forgotten project does not appear in the context. In another folder it appears.
+  The settings list each folder that is left out for this reason and still exists, and show the reason. Akra keeps no
+  path of a forgotten project: the folders come from the original conversations. There is no way to undo a forget yet.
+- Conversations of a removed worktree belong to the repository that has the remote address written in them, also when
+  Git left files in the folder. A lock on the folder itself, or on a repository that it was part of, comes first. When
+  two or more repositories on this computer have that address, Akra cannot tell which one it is: the folder is added as
+  a locked project, and the settings show the reason. The user can unlock it. If one of these repositories was forgotten
+  before, the conversations are not collected. When no repository has the address, or a conversation has none, the
+  folder is a project of its own.
+- A lock stays when the folder of a repository is moved or renamed. For this, a lock by the user writes the small file
+  `.git/akra-repository-id`, the same file that Akra writes when it opens a repository. Nothing is written for a project
+  that Akra locked itself. Where the file cannot be written, and for a folder without Git, the lock is for that folder
+  only. A copy of the whole folder is the same project. A new clone is another project.
+- On Windows a copied folder takes the permissions of its new place, so other users may be able to change that file. Akra
+  does not trust the file then, and also not when it has another owner or is not valid. Such a copy is not the same
+  project: a folder that Akra sees for the first time is added as a locked project, and the settings show the reason. The
+  user can unlock it. A copy of a forgotten repository does not appear.
+- Limits: a ledger or index that cannot be read is an error (`project storage error`), not "off" or an empty list;
+  the Gateway and conversations continue. The list needs the Codex server, and so do turning context on and
+  the Claude Code answer while it is on. Without it they are refused with `project_list_unavailable` and change nothing.
+  Just after a Gateway start, the list and turning on wait for it at most 5 seconds; a request to turn off in that time
+  wins. Turning context off does not need it.
+  Archived conversations and `codex exec` runs are not in the list.
+  No text is read from the conversation of a Codex or Claude worker that builds a piece of an Akra work: that piece can
+  carry text of another project. The first text of that worker starts with a fixed mark, and a fork keeps it. A worker
+  that an older Akra started has no mark, so its conversation is read. Conversations of other parallel workers of Codex
+  are read.
+  A conversation that the Codex server cannot page (`thread/items/list`) is counted as failed.
+  Text that another app, or a turn after its last client left, adds to a conversation that was already read is
+  collected when a client opens that conversation again or when the Gateway starts again. Claude Code does not tell the
+  Gateway about new text: it is collected at the next reading after a list, a question to Akra, a Codex turn, or a start.
+
+## Working across projects
+
+[Plan 65](../plan/65-borrowed-context.md) V3 lets the user ask for work in several repositories in one
+message without opening a folder. Work across projects and the automatic work cycle both default to off.
+Reading past conversations alone grants no permission to start work in another repository.
+The Gateway checks the two files under `$AKRA_HOME/akra-work/` when it starts.
+
+| Project Context | `many-projects-enabled` | `cycle-enabled` | Result |
+| --- | --- | --- | --- |
+| Off | Either | Either | Work stays in the open folder. |
+| On | Absent | Either | V2 can borrow context. New work stays in the open folder. |
+| On | Present | Absent | Akra assigns each part, plans it and splits it into chunks. Building stays off. |
+| On | Present | Present | Each work can proceed through building, review and merge in its repository. |
+
+The listener can see the mixed request. It handles locked projects separately. Each listening pass allows
+up to four calls, including a second search, with up to 6,000 characters of instructions and data per call.
+Akra checks each part against the original words. An uncertain part can stay open while an identified part
+starts. Each worker gets the assigned goal, the decisions for that work and any context it is allowed to
+borrow with its sources. The repository check distinguishes the local Git identity from the GitHub id and
+checks the folder, remote and base branch before work leaves the Gateway.
+
+- **정할 것** above the conversation lists decisions for the user. Selecting an item focuses its question.
+  The overview groups work by project. Open a work item to read the full request and sheet.
+  In multi-project mode, **기술 확인** keeps older code lookups available outside the decision count.
+  The Gateway sends new implementation lookups through the existing exploration step. If the
+  repository does not answer one, the builder must verify it within the existing settings and limits.
+  A lookup does not grant permission, replenish a budget, or authorize a merge. Dot work still needs
+  the selected room and repository grant. A deferred lookup does not mean a Dot accepted it.
+  The tabs follow the projects in the conversation. A tab selects a sheet and its context. It leaves the
+  target of the next message open. The waiting reason distinguishes a question, a busy slot and a disabled
+  cycle. **아니, 그건 다른 프로젝트** stops the original work and creates a separate one. Earlier changes
+  and pull requests remain with the original repository.
+- Slots in the work ledger limit concurrent Codex work to three calls, local builds to two and dot work to
+  three. The listener has its own call limit. Stopping work keeps a running local build's slot until the
+  Gateway confirms its exit. A stopped dot can still be working remotely after its slot is released.
+- The Gateway keeps the user's words. After a lock or forget, Desktop refreshes the tabs, questions and
+  sheet. It hides a question based on a source that is no longer available, even if the source had no tab.
+  A mixed acknowledgement is hidden as a whole when one of its assignments can no longer be verified.
+  Locking or forgetting a project cannot recall text already sent.
+- When a new multi-project reply includes a quoted record, the ledger saves the project generations
+  behind the reply. If any of them is missing, locked or has changed, the reader hides the reply and
+  its quotes. Forgetting a project and registering it again allows fresh quotes from the new generation.
+  An old work card that refers to another project without a verifiable generation can be left out of
+  the listener's input. The first write of these source generations upgrades the work ledger to schema 3.
+  Older versions that only understand schemas 1 and 2 can no longer open that ledger.
+
+You can answer a question from another project while keeping a particular project tab selected.
+
+1. Select the project tab you want to keep in view.
+2. In **Decisions** above the conversation, select a pending question from another project.
+   Akra scrolls to the question and focuses it.
+3. Choose an answer. The tab you selected in step 1 stays selected.
+
+### Verification and limits
+
+[The integration test](../../desktop/test/e2e/akra-many-projects.mjs) (#4648) uses hidden Desktop windows,
+a Gateway started from the Rust test executable, SQLite and three temporary Git repositories. The model,
+kernel worker, dot and GitHub responses are scripted. The test records their requests and effects, including
+local Git commits. It checks independent progress, a race between two windows, reassignment, source locks,
+forgetting, restarts and lost replies after saving, sending and merging.
+
+Build Desktop with `npm run build` in `desktop/`. From the repository root, run
+`cargo build --locked --bin akra-gateway` and `cargo test --locked --lib --no-run`. Set
+`AKRA_GATEWAY_BIN` to the Gateway, `AKRA_WORK_GATEWAY_BIN` to the `akra_ade` test executable and
+`AKRA_CODEX_ENTRY` to the Codex CLI JavaScript entry point. Use absolute paths. Run
+`node desktop/test/e2e/akra-many-projects.mjs`. The three-repository case waits through two real
+five-minute observation intervals. The CLI reads only synthetic conversation history.
+
+The [real-model routing test](../validation/akra-v3-hear.md) (#4647) used synthetic requests. It passed
+19 of 20 groups with three projects and 20 of 20 with 300. The first [V2 evaluation](../validation/akra-v2-verdict.md)
+found 25 correct answers in 30 against a target of 28. Two answers had five incorrect citations in total.
+
+The [V2 reassessment](../validation/akra-v2-reassessment.md) used different questions and scored 23 of 30.
+All 21 citations supported part of an answer. For 10 of 18 factual answers, the visible quotes did not
+support every claim. All six planning runs continued the original request. None filled a decision from
+a previous plan, so the human correction rate could not be measured. The subsequent decision to enable
+Codex context on new installations (#4788) did not change this result.
+The end-to-end V3 evaluation (#4649) requires a passing V2 result and separate permission to use real repositories.
+
 ## Recovery and Limits
 
 - Invalid or conflicting planning updates pause continuation and preserve review evidence.
@@ -1693,6 +2194,8 @@ The Gateway records the external documents that a thread mentions, without a mod
 - Gateway: `src/adapter/inbound/gateway/`, `crates/outbound/src/adapter/outbound/app_server/gateway_upstream.rs`
 - Work context: `crates/domain/src/domain/work_context.rs`, `crates/services/src/application/service/work_context.rs`,
   `src/adapter/inbound/gateway/context.rs`, `desktop/src/renderer/work/threadDocuments.ts`
+- Project context: `src/composition/project_context.rs`, `crates/services/src/application/service/project_context/`,
+  `src/adapter/inbound/gateway/project_context.rs`, `src/adapter/inbound/cli/project.rs`
 - MCP hub: `src/adapter/inbound/cli/mcp.rs`, `crates/services/src/application/service/mcp_hub.rs`,
   `crates/outbound/src/adapter/outbound/mcp_hub/`
 - Desktop (in development, plan P2): `desktop/` — Electron shell that connects each window to `akra-gateway`;
@@ -1705,8 +2208,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   conversation and approval actions use the app-server path.
   The browser panel has one line of controls above the page: back, forward, reload, the address, "즐겨찾기", and a menu.
   The menu opens and removes favorites and profiles, opens the page in the default browser, and starts a conversation
-  whose AI controls the browser. Each profile has its own cookies. Removing a profile also clears its cookies and
-  favorites, after a question; the last profile stays. A blank page lists the favorites. The control state shows only
+  whose AI controls the browser. Each profile has its own cookies. Another panel leaves the page open, with its profile. Removing a profile also clears its cookies and
+  favorites, after a question; the last profile stays. A blank page lists the favorites. When a page
+  cannot open or stops working, one line says why, with "다시 시도"; it goes away when the page is read again. The control state shows only
   on a blank page and in a conversation that controls the browser.
   The browser panel can start a new local browser conversation. It verifies 16
   thread-scoped MCP tools before opening the conversation. The embedded view supports
@@ -1775,6 +2279,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   Codex app and a terminal can still continue it, and its MCP servers do not start. Desktop resumes the thread when the user
   types, opens a next-turn setting, compacts, or sends, and when another client of this Gateway starts a turn in it (`hold` in
   `desktop/src/renderer/session/desktopSession.ts`). Until then the permission chip says "권한" and the context meter is absent.
+  A long thread needs seconds for that. When the user sends and opens another thread meanwhile, Desktop still sends the message there and the
+  open thread stays; it does not send attached files or an approved context, and gives the lock back. An input that is no longer on the
+  screen tells its error with a notice that names the conversation; the text stays in its draft.
   When another Codex process (for example the Codex app) holds the lock, `thread/resume` fails with `already has an active writer`.
   The Codex app keeps the lock of every thread that it opened, also after the turn ends and the user goes to another thread, until the
   app closes (measured on 2026-12-28). Desktop then shows a lock card above the input. The text stays, and a send tries `thread/resume` again, as "다시 시도" does.
@@ -1817,22 +2324,28 @@ The Gateway records the external documents that a thread mentions, without a mod
   request, so the mark returns only with a new result.
   Desktop also keeps the marks themselves on this device (`akra.desktop.unread.codex` and `.claude`), so a mark that the user made
   and the marks of Claude threads stay after a restart. A Claude turn that ended while Akra was closed gets a mark only when it was long and its terminal is still open.
+  Two windows share these marks, the pinned tools of the top bar, and the hosts that the user turned on: a change in one window
+  shows in the other at once, and no window writes its old list over it. A window that shows a thread does not take the
+  automatic mark of another window for it.
   A thread that does not open: the conversation shows the reason and "다시 시도", which opens it again in place. The top bar shows
   the thread name from the list while the history loads and after a failure.
   Lost Gateway connection: the composer stays writable, because the draft is on this device. Only sending is blocked until the
-  connection is back, and the caret stays where it was.
+  connection is back, and the caret stays where it was. Desktop asks for a write of drafts, pins, and unread marks to the disk every five seconds, so an app that ends without closing loses less. A power failure has no guarantee.
   Thread list: each folder in the sidebar shows its 5 newest threads, or more when there are fewer than 4 folders (20 for one
   folder). The status list shows the 20 newest of "나머지". A thread that needs the user, is unread, is running, or is open
   shows even when it is older. "모두 보기 (N)" shows the rest. A thread whose turn starts or
   ends goes to the front; rows do not move and do not change their height while the pointer is over the list. A row shows its branch only when it is not
-  the branch that most threads of the folder use; the tooltip always shows it. Pinned threads and the status groups show the folder name in the row. A folder that the user folds
-  stays folded after a restart, and then shows how many of its threads wait for the user (`desktop/src/renderer/sidebar/Sidebar.tsx`).
+  the branch that most threads of the folder use; the tooltip always shows it. Pinned threads and the status groups show the folder name in the row. A pencil in a row says that its composer holds an unsent message, line comment, or image; the open thread has none.
+  A folder whose threads are all pinned says so. A folder that the user folds
+  stays folded after a restart. It still shows the open thread and the threads that need the user, are unread, or are running
+  (`desktop/src/renderer/sidebar/Sidebar.tsx`).
+  When the drive of the home folder or of the open thread has less than 5 GB left, one line at the end of the sidebar says how much is left.
   With more than 10 folders, the folders that were not used for 30 days are one row, "오래된 프로젝트 보기 (N)". A folder stays when one of
   its threads needs the user, is unread, is running, or is open.
   The Codex app makes a folder `Codex/<date>/<name>` for each chat without a project. The sidebar shows these chats as one
   folder "프로젝트 없음", and the new-thread screen does not offer their folders.
   When two folders in the list have the same name, the lists add the nearest folder above that tells them apart: `app` with "work" beside
-  it in the sidebar, and `app (work)` in the rows, the top bar, the palette, "이어서 하기", "보관한 스레드", and the fleet view.
+  it in the sidebar, and `app (work)` in the rows, the top bar, the palette, "이어서 하기", "보관한 대화", and the fleet view.
   Archiving many threads: Ctrl (⌘) + click adds a thread to the choice or removes it, Shift + click takes the visible rows between, and
   "여러 개 고르기" in the menu of a thread starts a choice. A line below the list shows how many are chosen and archives them; threads
   with a running turn stay. Archiving the open thread goes to the new-thread screen. Another window that shows it closes its
@@ -1840,9 +2353,11 @@ The Gateway records the external documents that a thread mentions, without a mod
   (`desktop/src/renderer/sidebar/threadChoice.ts`).
   Codex refuses to archive or restore a thread that another Codex app holds, also when no turn runs. Desktop then keeps the thread
   and tells the user to do it in that app or to close that app.
-  Archived threads: the sidebar ends with the closed section "보관한 스레드". Desktop reads it only when the user opens it
+  Archived threads: the sidebar ends with the closed section "보관한 대화". Desktop reads it only when the user opens it
   (`thread/list` with `archived: true`, 30 threads for each page, "더 보기" for the next page). "되돌리기" sends the
   official `thread/unarchive`, puts the thread back in the list and opens it.
+  "영구히 지우기" on the same line asks first and then sends the official `thread/delete`: Codex removes the record of the thread and
+  of the agents that it started, and Desktop removes the unsent text. There is no undo. A thread that is not archived has no such button.
   Sent messages: a user message draws its images (a click shows one at the size of the window) and names its files with their lines, notes and
   the viewed location. The JSON that carries files to the model is not shown, also not in the thread title. A message of more
   than 20 lines or 2,000 characters shows its first 12 lines until the user clicks "모두 보기". A search in the conversation unfolds it.
@@ -1863,11 +2378,14 @@ The Gateway records the external documents that a thread mentions, without a mod
   searches the work steps too and opens only the steps that have it. They stay open after the search closes. Command
   output is not searched.
   Desktop also reads the next older page when the user scrolls up near the first turn that it has read, and keeps the text
-  in place. A message of more than 256 MB closes the connection. When the connection closes while Desktop reads a thread,
+  in place. A picture that arrives late in a turn above the view does not move the text. When a panel, the sidebar, the window, the zoom, or
+  the text size changes the layout, and when the user comes back from another conversation, the paragraph that the user reads
+  stays where it was, and the end of the conversation stays in view (`desktop/src/renderer/conversation/readingPlace.ts`). A message of more than 256 MB closes the connection. When the connection closes while Desktop reads a thread,
   Desktop reads only the request and the answer of each turn, says so above the conversation, and offers "모두 읽기". After
   repeated closes it stops and shows the reason. After a failed read, only the button "이전 턴 더 보기" reads again. When all turns are read,
   "대화의 처음입니다." takes the place of the button.
   The right-click menu of a command, also on its folded line, copies the whole command without the `$` sign, or its output.
+  The right-click menu of a changed file copies its path, in a conversation and in the changes panel.
   Long lines wrap, as in a terminal. A long command or output scrolls inside its box. "모두 보기 · n줄" makes the box as tall as the text, and the visible lines stay in place.
   Finished turns: when the model marked its answer (`phase: "final_answer"`), Desktop folds the work between the question and
   the answer into one line with the number of commands and failures. A click or a search opens it. It stays open when the turn
@@ -1879,20 +2397,28 @@ The Gateway records the external documents that a thread mentions, without a mod
   Questions in a conversation: with two or more questions, one line above the conversation shows the question of the answer at the
   top of the view. A click goes to that question. "질문 목록" lists the first line of every question that was read, with its age;
   a click goes there, and "이전 질문 더 보기" reads older turns (`desktop/src/renderer/conversation/QuestionBar.tsx`).
+  `Alt+↑` and `Alt+↓` (`⌥` on macOS), or the two buttons of the line, go to the previous and the next question, also from the input. In the
+  middle of an answer `Alt+↑` first goes to the question of that answer; after the last question `Alt+↓` goes to the end.
+  A date line stands where the day changes between two turns, and above the first turn that was read when that turn is not from today.
+  Below a finished answer, the time when it ended follows the duration (`desktop/src/renderer/conversation/turnTime.ts`).
   `PageUp` and `PageDown` in the input scroll the conversation by nearly one view. A draft that scrolls inside the input keeps these keys.
+  Outside an input, `Cmd/Ctrl+A` selects the text that was pressed last (a message, a code block, one side of a diff, an open
+  document), and a second press selects the text around it. A list or a panel without such text selects nothing.
   A code block has "줄 바꿈" next to "복사".
   Removing a code feedback, an image, a reservation without files, or a saved view shows "되돌리기" in the notice for ten seconds. It puts the item back at its
   place. A reservation that comes back after its turn ended waits for "예약 계속".
   Two `Esc` keys within three seconds stop the running turn, from the input or from the conversation. After the first one the stop button says "Esc 한 번 더". An `Esc` that closes a list, the
   find bar, or a dialog does not count.
   While a turn runs, Enter adds the draft to it. "끝나면 보내기" or `Ctrl/⌘+Enter` puts the draft in "다음 턴 예약", which starts
-  a new turn when the current one ends. On an idle thread both keys send. A reservation keeps the images of the draft; one whose result is unknown can go back to the draft ("입력 다시 쓰기"). When the server refuses one before it runs, the row stays and the list shows the reason; "예약 계속" sends it again. A draft with a viewing location, or with both images and files, cannot be reserved.
+  a new turn when the current one ends. On an idle thread both keys send. Reservations go on while the user reads another thread or host; when one stops there, a notice names the thread and the reason. Reservations with attached files or comments pause when the user opens another thread. A reservation keeps the images of the draft; one whose result is unknown can go back to the draft ("입력 다시 쓰기"). When the server refuses one before it runs, the row stays and the list shows the reason; "예약 계속" sends it again. A draft with a viewing location, or with both images and files, cannot be reserved.
   Turns that end without an answer: a failed or stopped turn says why and what to do next in Korean, with the text of the
   server below it (`desktop/src/renderer/conversation/turnEnding.ts`; an error of an unclear kind shows only the server text).
   When the Codex account used up its limit, the last turn names the time when it opens again. Desktop reads the limits again at each reset, so the line in the sidebar
   does not keep the old use. When the server still gives the old window, Desktop asks again each minute for ten minutes. A notice says that a used-up limit is open again only when the
   server allows ordinary use for the same account (`desktop/src/renderer/session/accountLimits.ts`).
-  The last turn also offers "이어서 하기" and "입력 다시 쓰기". Both put text in the draft and send nothing; the second puts back the images too, up to the limit of 4. While app-server
+  When the account has a usage limit reset, that turn and the sidebar line offer it (`account/rateLimitResetCredit/consume`, `desktop/src/renderer/views/LimitResetButton.tsx`). Desktop asks
+  first, because a used reset does not come back. Right before the request Desktop reads the limits again, and sends nothing when the account changed or the limit is open. After a lost answer it reads them once more.
+  The last turn also offers "이어서 하기" and "입력 다시 쓰기". Both put text in the draft and send nothing; the second puts back the images too, up to the limit of 4. A ChatGPT turn says whether ChatGPT got the message and what to do; one that was not sent offers only "입력 다시 쓰기". While app-server
   retries a lost request (`error` with `willRetry`), the running turn shows "서버에 다시 연결하는 중".
   A message sent to a running turn: app-server records it when the model reads it. Until then the conversation shows it with a
   dashed line (`clientUserMessageId` finds the recorded one, `desktop/src/renderer/conversation/steers.ts`). If the turn ends
@@ -1908,12 +2434,12 @@ The Gateway records the external documents that a thread mentions, without a mod
   the line and the reason of Codex, "파일 열기" and "다시 확인". `configWarning` only starts the check, because app-server repeats the
   warning of its own start on each connection. The answer of `experimentalFeature/list` tells the present file and line. Desktop asks
   again when the person comes back to the window (`desktop/src/renderer/session/configProblem.ts`).
-  Conversation fork (#2625, first slice): the writer-lock card and the top bar of a normal local thread both show "채팅 브랜치".
+  Conversation fork (#2625, first slice): the writer-lock card and the top bar of a normal local thread both show "대화 분기".
   The lock card explains that the fork shares the original working directory, and a fork from it moves the unsent text and images to
   the fork. Line comments move as text (place, code, comment), because an attachment belongs to its thread. Both send one official `thread/fork` through the existing
   Gateway path with `lastTurnId` pinned to the newest finished turn (completed, interrupted, or failed) read just
   before the request, `excludeTurns: true`, and `ephemeral: false`. A turn that is still running is not copied.
-  "여기서 갈래" in the conversation menu pins `lastTurnId` to the finished turn under the pointer. "고쳐서 갈래" on a question
+  "여기서 분기" in the conversation menu pins `lastTurnId` to the finished turn under the pointer. "고쳐서 분기" on a question
   (on hover and in the menu) pins the turn before it and puts the text and the images of the question in the draft of the new
   thread. It sends nothing, and files that later turns changed stay changed. The first question that was read has no such button.
   The source gets only `thread/read` and `thread/turns/list`: no resume, turn, or unsubscribe. No prompt is sent
@@ -2061,6 +2587,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   query or receiving a notification does not mark anything read. Those choices are shared between
   windows of that profile and survive a restart; they do not sync to another device. They never
   acknowledge a demand, remove its history, or suspend the task.
+- In the contrast themes of Windows (`forced-colors`) the state dots and the chosen rows, tabs, and buttons use the system colors, and a diff keeps the
+  colors of the app.
 - Desktop basics (plan 26 U1, #2626): zoom is per area. The window page stays at 100%; the renderer applies
   CSS `zoom` to each body view (home, fleet, thread, remote), the sidebar, the top bar, each right-panel tab,
   the dot dock, the dot window, and the ChatGPT dock. The terminal multiplies its font size, and the browser
@@ -2071,14 +2599,26 @@ The Gateway records the external documents that a thread mentions, without a mod
   moves to the body views once. The command "새 기능" lists the Desktop features of the last 30 days. The build reads them from the
   `feat(desktop)` commit titles, so a build without Git history has an empty list. The first start of a build with newer features says so once. A saved window that the displays now show only partly opens moved and shrunk into the display it overlaps most. The macOS window buttons follow only the top bar factor. On macOS the main window has an inset title
   bar. A right-click menu gives the edit commands, spelling suggestions, "링크 복사", and "이미지 복사" in the app window and
-  the browser panel. The window title names the open conversation and its folder ("대화 - 폴더 - Akra ADE"), so the taskbar and
+  the browser panel. The Korean screen checks the spelling only of texts for other people (commit message, pull request, issue, blog draft), because the
+  Korean dictionary refuses common developer words. The window title names the open conversation and its folder ("대화 - 폴더 - Akra ADE"), so the taskbar and
   the window switcher tell several windows apart. Each window keeps a navigation history of views and opened threads (top-bar buttons,
-  `Cmd/Ctrl` `[` `]`, mouse back and forward buttons; a deleted thread is skipped). `Cmd/Ctrl+L` goes to the input from any panel
-  and restores a maximized panel; in the terminal on Windows and Linux the key stays with the shell. In the input, `Cmd/Ctrl+Z` also takes
-  back text that a button or a candidate put there (a quote, a file path, feedback), and `Cmd/Ctrl+Shift+Z` puts it in again. `Cmd/Ctrl+F` finds text
+  `Cmd/Ctrl` `[` `]`, `Alt+←` / `Alt+→` except on macOS, mouse back and forward buttons; a deleted thread is skipped). `F2` renames the
+  focused thread of the sidebar, or the open one. `F3` / `Shift+F3` go to the next / previous match of the open find bar, and open it when it is closed. `Cmd/Ctrl+L` goes to the input from any panel
+  and restores a maximized panel; in the terminal on Windows and Linux the key stays with the shell. `Cmd/Ctrl+W` closes the open dialog,
+  then the right panel, and the window only when neither is open. In the page of the browser panel `F5` reads it again and
+  `Alt+←` / `Alt+→` go back and forward (not on macOS). In the input, `Cmd/Ctrl+Z` also takes
+  back text that a button or a candidate put there (a quote, a file path, feedback), and `Cmd/Ctrl+Shift+Z` puts it in again. In the right panel `Cmd/Ctrl+F` goes to the search field of that panel, when it has one. Elsewhere `Cmd/Ctrl+F` finds text
   in the user and agent messages of the open thread, turn by turn. Messages and code blocks have copy buttons.
+  "대화 전체 복사" in the right-click menu of a conversation copies all questions and answers as Markdown, without the commands and the thoughts;
+  it reads the earlier turns first, and copies nothing when it cannot read them all. A conversation that was read only as a summary
+  is copied with a notice that messages sent during a turn are missing.
   In the terminal, `Ctrl+C` on Windows copies the selection when there is one and interrupts otherwise; `Ctrl+V` pastes.
-  `Ctrl+Shift+C` and `Ctrl+Shift+V` do the same on Windows and Linux. **고른 출력을 대화에 넣기** adds the selected
+  A shell such as PowerShell runs each pasted line at once, so a paste of several lines asks first and shows them; one line is pasted without its line end.
+  `Ctrl+J` and ``Ctrl+` `` hide the terminal also when it has the focus. `Ctrl`+click (`⌘`+click on macOS)
+  opens a web address in the output, or a link that a program sent, in the default browser; the pointer on it shows the address. It also opens a file of the output, such as `src/a.ts:12`, at that
+  line in the chosen editor: a path from the folder where the terminal started, or the only file of that repository with this ending. In a tab that this app opened for a Claude conversation, `Ctrl+J` and `Shift+Enter` are the new line of Claude Code.
+  `Ctrl+Shift+C` and `Ctrl+Shift+V` do the same on Windows and Linux. `Ctrl+Shift+F` (`⌘F` on macOS) or the magnifier finds a text in the
+  whole output with its scrollback: it starts at the nearest place and selects it; `Ctrl+F` stays with the shell. **고른 출력을 대화에 넣기** adds the selected
   output to the draft of the open thread as a code block; it does not send.
   In an empty composer the arrow keys recall sent prompts (kept in the window's local storage). While the
   window is not focused, a finished or failed turn and a new approval request raise an OS notification that
@@ -2088,7 +2628,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   report; pin and snooze do not change the count. Only the focused native window shows a grouped
   toast for new demands. `Cmd/Ctrl+Y` goes to the next demand in the fleet order: it visits the threads
   of every repository, then opens fleet when a demand without a thread is left (an issue decision, a task,
-  a pull request, or a goal). It skips snoozed items and does not report "no demand" before every repository
+  a pull request, or a goal), and then visits the unread threads, the newest first. It skips snoozed items and does not report "no demand" before every repository
   answered. Home and the sidebar status groups read the same items
   (`desktop/src/main/windowState.ts`, `desktop/src/main/contextMenuItems.ts`,
   `desktop/src/renderer/session/navHistory.ts`, `desktop/src/renderer/conversation/find.ts`,
@@ -2103,8 +2643,11 @@ The Gateway records the external documents that a thread mentions, without a mod
   attached are read through `akra/kernel/fleet_attention` on connection, when fleet opens, every minute while the
   window is visible, and on **새로 고침**, which also reads the attached kernel again. The Gateway reads only
   existing kernels: it does not attach, create a repository identity or start a kernel. Folders that share a kernel
-  count once. A folder whose kernel does not answer is listed as unknown with **연결**, never as empty. A folder where no kernel
-  ever ran (it is gone, its repository has no Akra identity, or it is outside Git and has no Akra runtime folder) has nothing that waits and is not listed.
+  count once. For a kernel that stopped, the Gateway answers from the repository's stores, unless they hold an unfinished
+  planning task, an invalid plan, a PR validation record or an open issue decision, which only a running kernel can judge, or another
+  live process may run the kernel. Such a folder, and one that cannot be
+  read, is listed as unknown with **연결**, never as empty. A folder where no kernel ever ran (it is gone, its repository has no Akra identity, or it is outside Git and has no Akra runtime folder) has nothing that waits and is not listed.
+  An offer to register a PR counts only until it ends.
   An approval row shows the command and reason and is answered in place. Failure details and the PR registration
   decision work only for the attached repository; a row of another repository offers to connect first. Opening an item
   selects that workspace and checks the kernel, item ID and revision against the attached kernel before navigating.
@@ -2116,9 +2659,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   sidebar footer, and the command palette. It fills the app window (plan 52). The contents on the left list five groups
   ("화면", "대화와 AI", "연결", "알림과 전원", "확장") and follow the scroll; all groups are in one scrolling page. "확장 관리" in the
   tool menu opens it at "확장". Each setting shows one sentence, with cost and permission warnings; "자세히" shows the rest.
-  It has a search field that looks in every group, and these settings: theme (it follows the operating system until the user picks one, and "시스템" goes back), zoom per area, font size
+  It has a search field that looks in every group, and these settings: theme (it follows the operating system until the user picks one, and "시스템" goes back; the window background, the title bar, the native menus, and the pages of the browser panel follow the same choice), zoom per area, font size
   for the UI, the conversation, code and diffs, and the terminal (10–24 px, icons grow with the UI text up to 1.4 times); OS notifications (off, only when
-  no app window has focus, always) and their sound; sleep prevention (off, only while a turn runs, also one in the Codex app or in a Claude terminal, always).
+  no app window has focus, always) and their sound; sleep prevention (off, only while a turn runs, also one in the Codex app or in a Claude terminal, always);
+  the editor that opens files.
   main validates the values, saves them in `userData/app-settings.json`, and sends them to every window.
   If this file or `browser-settings.json` cannot be read, the app uses the defaults, and the next save first renames
   the old file to `<name>.corrupt-<time>` (`desktop/src/main/unreadableSettings.ts`).
@@ -2139,7 +2683,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   The "Linear" view reads the latest 30 assigned, incomplete issues through Linear's
   GraphQL API. Gateway validates and stores the personal key through the native provider
   credential authority; Desktop receives only connection metadata. Team/project IDs and the active-cycle filter
-  operate on that cached list. Open and refresh fetch data; filters do not.
+  operate on that cached list. Open and refresh fetch data; filters do not. The filters stay in the memory of the window for the same connection.
   Hand-off reads the description and ten newest comments, preserves the issue URL
   and suggested branch name, and fills a draft capped at 20,000 characters.
   It uses the visible local thread's folder or asks for one; cancellation preserves
@@ -2185,7 +2729,11 @@ The Gateway records the external documents that a thread mentions, without a mod
   (`desktop/src/renderer/work/IssueDraftOutcome.tsx`).
   Closing the window, quitting the app, or "새로 고침" in the menu asks in an OS dialog
   (`desktop/src/main/desktopExitGuard.ts`); on macOS and Windows that dialog can also keep the window in the tray
-  (not for a reload). The renderer reports only that text exists, never the text. When the result is unknown, the
+  (not for a reload). The same dialog protects unsaved edits of the task window, a task save with an unknown result,
+  a commit message, a changed pull request form, images that were not sent, and a draft that could not be saved (for example over 20,000 characters),
+  also when their panel is closed; it names each kind.
+  A changed pull request form stays visible when a pull request appears elsewhere, but it cannot be sent then. The renderer reports only the
+  kinds, never the text (`desktop/src/renderer/session/unsavedEdits.ts`). When the result is unknown, the
   creation screen does not send again: it re-reads the record or checks GitHub, and a rewrite needs an explicit duplicate acknowledgement
   (`desktop/src/renderer/work/IssueCreationPanel.tsx`, `desktop/src/renderer/work/IssueCreationOutcome.tsx`).
   The "변경" side panel lists the working-tree changes of the open thread's folder and can stage, unstage, discard,
@@ -2199,7 +2747,11 @@ The Gateway records the external documents that a thread mentions, without a mod
   (`desktop/src/main/gitPictures.ts`); in the large view the arrow keys switch between the two.
   The commits of a turn, of the branch, and of the graph show them too, and a file without changed lines says why (binary, renamed, empty, mode only).
   The panel head has the branch, the file count, and the "보기" menu (comparison, split or unified, wrap, fold all,
-  refresh); a comparison other than "모든 변경" stays visible in the head. The search is always visible.
+  refresh); a comparison other than "모든 변경" stays visible in the head.
+  Split or unified and the wrap choice apply to every diff, also in the conversation, and stay after a restart.
+  The opened files, the lines in view, and the comparison stay when the panel closes, shows another tab, or shows another
+  conversation. The files and the place belong to the folder; all of it is in the memory of the window (`desktop/src/renderer/conversation/reviewPlace.ts`).
+  The search is always visible.
   It finds file paths and, from two characters, the added and removed lines of the comparison, also those of new files (`desktop/src/main/gitChangedText.ts`, at most 4 MB of changed text and 200 new files;
   the panel says when it searched only a part). The search does not run content filters that the repository configures. The found lines are listed above the files. A click or Enter opens the file and marks the line; Shift+Enter goes back.
   "봤음" marks a file as reviewed and folds it. "안 본 파일만" (off at first, kept in this app's local storage) removes
@@ -2220,7 +2772,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   before it archives the thread, unless the user clears its checkbox (`returnToBase` in `desktop/src/main/gitPublish.ts`). The merged branch stays, and the notice names "브랜치 정리" for it. Akra offers this only in
   the main folder of the repository, and not when another folder uses the base, a tracked file has changes, or a turn runs in the folder.
   Commits that only this computer has on the base stay, and then the new commits are not received.
-  "브랜치 정리" in the commit graph panel lists the local branches that can go and deletes the chosen ones; it never changes the remote
+  "브랜치 정리" in the menu of the branch card of the commit graph panel lists the local branches that can go and deletes the chosen ones; it never changes the remote
   (`desktop/src/main/gitBranchCleanup.ts`). A branch is listed when a merged PR of this repository holds its last commit, or when `origin`'s base branch
   has the same change, whitespace included, for each of its commits. A branch in a worktree or in a rebase or bisect, a branch that receives PRs, one with an open PR, and `akra-agent/*` are never listed. A branch
   without a merged PR starts unchecked. Main deletes only a branch and commit that it listed. Git refuses a branch that came into use, and a branch that moved in the meantime is made again at its new commit.
@@ -2232,6 +2784,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   before both and shows the target (`desktop/src/main/gitPublish.ts`).
   When `gh` is not installed, has no login, or cannot reach GitHub, the panel says which one it is. For a missing or ended login it offers
   "터미널에서 로그인", which opens the app terminal with `gh auth login`. The app never reads the token.
+  Work in the app terminal does not take the focus away from the window. So when the output becomes quiet after Enter, the changes
+  panel reads the folder and the PR again, and a list that waits for the login reads GitHub again (`desktop/src/renderer/terminal/terminalSettled.ts`).
+  This stops ten minutes after the last Enter, so the end of a longer command shows when the user comes back to the window or refreshes.
   The panel counts the commits that only the remote branch has. "받기" fast-forwards the branch to the shown commit when the branch has no
   commits of its own. When both sides have new commits, "합치기를 초안에 넣기" writes the request in the draft. The reflog shows which of these commits
   this branch dropped by a rebase, an amend, or a reset. The panel names them and offers no button, because a merge brings them back. A push that is refused for this reason fetches `origin`, so that the panel can show the count.
@@ -2257,6 +2812,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   their number. The step goes away when all are resolved. The count comes from a second GitHub question beside the one for the PR; when it fails, the panel shows the PR without the step.
   A PR in conflict with its base says "충돌" before the CI state, because GitHub starts no check for it. The panel offers the request to fix the
   conflict for the draft, and the GitHub panel hands such a PR to a new thread.
+  A review request in that panel fills a new thread with a request to review the PR (`gh pr diff`); it is not sent, and it tells the agent to change nothing and to write nothing on GitHub.
   "실패 기록 넘기기" lists the failed and cancelled GitHub Actions jobs in the order in which they were made, because a last job that only collects the results
   ("CI Gate") holds no cause. A chosen job adds the end of its failed step to the draft, at most 6,000 characters. It leaves out the
   steps after the failure, and it puts a failed Node test that is far from the end first. In a narrow window the changes panel covers the
@@ -2274,54 +2830,60 @@ The Gateway records the external documents that a thread mentions, without a mod
   [Graph base realignment](git-base-realignment.md) combines a reviewed local base reset and ordered picks in one journal record.
   The separate operator-only protected rewrite workflow is documented in
   [Protected Git destinations](git-protected-destinations.md). It uses an explicit fetch and an exact SHA lease.
-  The "그래프" side panel (plan 27 G1, G2) shows the commit graph of the open thread's folder, read-only. It reads
+  The "그래프" side panel (plan 27 G1, G2) shows the commit graph of the open thread's folder. It reads
   `akra/git/graph` when the panel opens, when the folder changes, and on "새로 고침"; it draws only the
-  visible rows and reads the next page 60 rows before the end. A row shows the lane lines, the ref labels,
+  visible rows and reads the next page 60 rows before the end.
+  Since plan 62 a card for the checked-out branch comes first (`desktop/src/renderer/git/BranchCard.tsx`): how many commits the branch has, how many
+  of them are not pushed, and how many new commits its base has. The base and the numbers come from `gitBranchSummary`, as in the "변경" panel. The card says that
+  it does not know the base instead of showing 0. "main 합치기" plans a merge of the last fetched base and "main 위로 옮기기" plans a rebase of every commit
+  after the fork. The second button is off, with the reason next to it, when the branch has more than 32 commits, has a merge commit, or when the
+  loaded rows do not reach the fork or a filter hides rows (`desktop/src/renderer/git/branchDistance.ts`). The card also tells when `origin` was last fetched, fetches it, and its menu holds
+  the stash operations, "작업 기록" and "브랜치 정리". "이 브랜치" and "main 의 새 커밋" dim the other rows.
+  A row shows the lane lines, the ref labels,
   the subject, the author, the relative time, and the short sha. A remote branch on the same commit as the
-  local branch of the same name is one label; the checked-out commit has a hollow node
+  local branch of the same name is one label; the label of the checked-out branch says "지금", "↑" marks a commit that is not pushed, and the checked-out commit has a hollow node
   (`desktop/src/renderer/git/`).
   Since plan 27 G2: while the panel is open and the window is visible, it reads `akra/git/refs` every 3
   seconds and, when the digest differs, reads the same number of rows again and keeps the top visible
-  commit in place. A click or the up and down arrow keys select a row; the lower half of the panel then
-  shows that commit from `akra/git/commit` (message, author, parents, and the changed files in the shared
-  diff view). The find box searches the loaded rows by subject, author, ref label, and sha prefix, dims
+  commit in place. When the first read fails, the same poll reads again. A click opens the commit from `akra/git/commit` (message, author, parents, and the changed files in the shared
+  diff view): it covers the list in a narrow panel and stands beside it from 760 px. "목록" goes back to the same place. The up and down arrow keys and the find box move the marked row, and Enter opens it. The find box searches the loaded rows by subject, author, ref label, and sha prefix, dims
   the other rows, and "다음" reads up to 10 further pages of 1,000 rows when the loaded rows have no
   further match. The commit that a worktree has checked out carries a badge with the newest thread whose
-  folder is in that worktree; the badge opens the thread. A backup ref has a dashed label, and a commit
+  folder is in that worktree; the badge opens the thread. The open thread has no badge. A stash is one row, without the inner commits that Git makes for it. A backup ref has a dashed label, and a commit
   reached only from a backup ref is dim. Graph filters apply on the Gateway to full commit messages,
   authors, literal repository-relative paths, and selected branch ancestry. The local-branch preset
   includes commits reachable from local branches; the thread preset follows its worktree HEAD.
-  Highlight keeps the unfiltered graph. Hide paginates only matches; changing criteria discards the cursor. An applied filter stays for the folder, so one line under the form names it and clears it, also when its branch is gone.
+  Highlight keeps the unfiltered graph. Hide paginates only matches; changing criteria discards the cursor. An applied filter stays for the folder, so one line under the tools names it and clears it, also when its branch is gone.
   Desktop remembers the last applied view for each thread working folder, including the hide toggle.
   Unapplied edits, selections and cursors are not saved. Reset clears only that folder’s preference.
+  The open commit and the choice between all commits, "이 브랜치" and the new commits of the base stay in the memory of the window for each folder,
+  so the panel shows the same place after it closed or showed another tab. Picked commits do not stay.
   Switching to hide keeps a selected commit if it is present in the loaded results.
-  Right-click a row to select it and open the commit action chooser. With a commit selected,
-  Cmd/Ctrl+G or the palette command “선택한 커밋 작업” opens the same chooser. Picking an action only
+  Right-click a row to open the commit with its "다른 작업" menu. With a commit open,
+  Cmd/Ctrl+G or the palette command “선택한 커밋 작업” opens the same menu. Picking an action only
   requests its preview. Execute is a separate confirmation in the plan.
-  Select up to 32 full commit IDs for cherry-pick. The plan orders ancestors first, excludes
+  "여러 개 고르기" shows the row checkboxes and picks up to 32 commits for one cherry-pick. The plan orders ancestors first, excludes
   patch-equivalent commits, lists predicted conflict paths, and marks later predictions as dependent
   on resolution. Merge commits are rejected. Git executes one pick at a time under the repository
   queue. The operation journal records its worktree, original ref and last verified tip. After a
-  conflict, continue, skip or abort it from the operation log. A completed sequence can be undone
+  conflict, continue, skip or abort it from the card or the operation log. A completed sequence can be undone
   only while the recorded branch and tip still match.
   Since #2851 the panel can be maximised (the button next to "패널 닫기"). The maximised panel adds a ref
   list on the left (local, remote, tag, backup, and worktree groups; a click selects that commit); the
-  graph and the commit detail below it stay as in the narrow panel, which is unchanged. Above the graph
-  a status strip writes, in one line, an unfinished git operation, the number of conflicted files, and a
+  commit stands beside the graph. In the card a status strip writes an unfinished git operation, the number of conflicted files, and a
   HEAD without a branch; it shows only when one of them is true and follows the 3-second `akra/git/refs`
-  poll. When the "변경" panel has read changed files for the same folder, the top row is "커밋하지 않은
+  poll. It holds the buttons that open the conflicted files and continue, skip or abort the operation, and it replaces the merge and move buttons. When the "변경" panel has read changed files for the same folder, the top row is "커밋하지 않은
   변경 · 파일 N개" and opens that panel; that count is refreshed when the "변경" panel reads, not by the
   poll. While a plan is open, the graph draws the branch (or `HEAD`) it moves as a dashed label and a
   dashed ring at the commit it moves to. Stashes have their own group.
-  The detail of a selected commit has one line of operation buttons: cherry-pick of the picked commits,
-  check out a local branch that is on this commit, apply this stash (each only when it applies), and
-  "다른 작업…". That button opens the same chooser, which groups every operation (plan 27 G3) by what it
-  changes and says what each one does: the picked commits, the checked-out branch (merge, base
-  realignment, ordered rebase, reset), the worktree (check out, stash), and another local branch (move it
-  here). A button reads a plan from `akra/git/plan` and shows it
-  as text (the move, the commits that leave the branch, and the blockers); nothing changes until
-  "실행". When the Gateway answers `stale`, the panel shows the new plan and does not run it. A
-  finished operation shows one notice line with "되돌리기", and "작업 기록" lists the journal. "실행"
+  An open commit has one line of operation buttons at the bottom, each only when it applies: cherry-pick this commit or the picked ones, merge up to here,
+  apply this stash, check out a local branch that is on this commit, and "다른 작업". That menu holds copy sha, a checkout without a branch, the move
+  onto this commit (`realign`), "순서와 원격을 정해 옮기기…" (a dialog with the order and the remote check), moving another local branch here, and reset, which is last.
+  A move never has an empty list of commits: the menu offers it only when the commits to remake are known.
+  A button reads a plan from `akra/git/plan` and shows it next to the button
+  as text (the move, the commits that leave the branch, the pushed commits whose sha changes, and the blockers); nothing changes until
+  "실행". When the Gateway answers `stale`, the panel shows the new plan and does not run it. When the checked-out branch changed, or a move no longer has every commit of the branch, the panel closes the plan and asks for a new choice (`movedAway` in `desktop/src/renderer/git/gitOperations.ts`). A
+  finished operation shows one notice line with "되돌리기", and "작업 기록" in the menu of the card lists the journal. "실행"
   and "되돌리기" are off while the open thread, or another thread whose folder is in the same
   worktree, has a turn in progress (`desktop/src/renderer/git/GitOperationViews.tsx`). The daemon also
   refuses (#2850): the Gateway remembers, per client connection, each thread's folder and whether its
@@ -2353,3 +2915,24 @@ The local Gateway validates task IDs and relative worktree paths. It rejects sym
 `akra context search --query <phrase> --json` searches local document metadata with SQLite FTS5. It accepts the same task and path filters as `list`. It returns selected matches and pins, with their sources and last observed versions. `rename` corrects a local title and `unlink` removes an exact scope association. Both require CLI confirmation. Scope refresh and preference changes use the local Gateway. Remote profiles receive no local search results. [Work context contract](../plan/22-akra-work-context.md#a03-메타데이터-검색-3487)
 
 The local Gateway associates documents with file paths after confirmed successful turns. It uses completed file changes with a single referenced document, verified commit references, and same-repository PR diffs with locally available Git objects. `akra context observation --thread-id <id> --turn-id <id> --json` shows accepted evidence and why associations were skipped. Manual links and repository pins and exclusions still apply. [Automatic path associations](../plan/22-akra-work-context.md#a03-자동-경로-연결-3486)
+
+### 저장소별 Dot 전문 작업 위임
+
+기본 설정은 그대로 유지한다. 운영자가 대상 저장소와 Dot에 대한 공유를 명시적으로 허용한 경우에만
+Gateway의 비공개 Akra 홈 아래 `akra-work/specialist-dot.json`에 다음 값을 저장하고 Gateway를 다시 시작한다.
+값은 해당 작업 장부의 GitHub 저장소 ID, 작업 폴더, 설정에서 선택한 Dot ID와 정확히 일치해야 한다.
+
+```json
+{"repositoryId":"REPOSITORY_ID","workspace":"WORKSPACE","dotId":"DOT_ID"}
+```
+
+- 엔진 설정에서 Dot과 Codex를 켠다. Dot을 끄면 이후 전문 작업은 기존 경로를 사용한다.
+  파일을 제거하고 Gateway를 재시작하면 저장소별 허용을 해제한다.
+- 기획, 조사에 쓰는 파일 탐색, 분할, 결과 읽기, 검토는 같은 Dot 방에 요청한다.
+  허용된 자료와 코드 일부가 이 방에 남는다. 기존 구현 위임과 별도로 적용한다.
+  대화 해석과 작업 중 질문 판별은 오케스트레이터가 맡는다.
+- 작업 시도와 예산을 먼저 저장한다. 본문은 메시지당 7,500자씩 최대 다섯 개까지 보낸다.
+  허용 범위를 벗어나거나 분량, 남은 전송 횟수, 최소 전송 간격 때문에 보낼 수 없는 요청은 전송 전에 기존 Codex 경로를 선택한다.
+  보낸 뒤에는 같은 시도를 재전송하지 않는다. 방의 발신자와 요청 표식이 맞고 결과 형식 검증을 통과한 답만 사용한다.
+- Dot이 PR을 통과시켜도 같은 변경을 격리된 Codex 세션이 독립적으로 검토한다.
+  검토가 일치한 뒤에도 기존 병합 조건을 적용한다.

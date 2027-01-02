@@ -2,17 +2,22 @@
 import { useState } from "react";
 import { create } from "zustand";
 
-import type { AkraBridge, GitStatusResult } from "../../shared/bridge";
+import type { AkraBridge, GitCommitRefusal, GitStatusResult } from "../../shared/bridge";
 import { isConflictStatus, stageState } from "../../shared/gitChange";
+import { t } from "../../shared/i18n";
 import { toast } from "../session/uiStore";
+import { noteUnsavedText } from "../session/unsavedEdits";
 import { GitFailure } from "./GitFailure";
 
 type Loaded = Extract<GitStatusResult, { ok: true }>;
 
-interface Draft { readonly message: string; readonly error: string | null; readonly running: boolean }
+/** 실패는 그때의 HEAD 의 것이다. 누가 커밋을 끝내면 HEAD 가 바뀌고, 다음 변경에는 그 까닭을 보이지 않는다. */
+interface Failure { readonly text: string; readonly headOid: string | null }
+interface Draft { readonly message: string; readonly error: Failure | null; readonly running: boolean }
 const EMPTY: Draft = { message: "", error: null, running: false };
-/** 폴더마다 쓰던 메시지와 하던 일이다. hook 이 도는 동안 패널을 닫았다 열어도 남는다. 앱을 끄면 사라진다. */
+/** 폴더마다 쓰던 메시지와 하던 일이다. hook 이 도는 동안 패널을 닫았다 열어도 남는다. 앱을 끄면 사라지므로 끄기 전에 묻는다. */
 const useDrafts = create<Readonly<Record<string, Draft>>>(() => ({}));
+useDrafts.subscribe((all) => noteUnsavedText("commit", Object.values(all).some(({ message }) => message.trim() !== "")));
 const change = (cwd: string, next: Partial<Draft>) => useDrafts.setState((all) => ({ [cwd]: { ...EMPTY, ...all[cwd], ...next } }));
 /** 커밋하는 동안 스테이지를 바꾸면 hook 뒤에 다른 내용이 들어간다. 그래서 패널의 동작도 함께 막는다. */
 export const useCommitRunning = (cwd: string | null): boolean => useDrafts((all) => cwd !== null && all[cwd]?.running === true);
@@ -34,14 +39,16 @@ export function CommitForm({ cwd, status, git, busy, onChanged }: {
 
   const staged = shown.files.filter((file) => stageState(file).staged).length;
   const open = shown.files.filter((file) => stageState(file).unstaged && !file.directory).length;
-  const run = async <T extends { ok: true }>(action: Promise<T | { ok: false; message: string }>, done: (result: T) => void) => {
+  const seen = shown.headOid ?? null;
+  const failed = (text: string, headOid: string | null = seen) => change(cwd, { error: { text, headOid } });
+  const run = async <T extends { ok: true }>(action: Promise<T | GitCommitRefusal>, done: (result: T) => void) => {
     change(cwd, { running: true, error: null });
     try {
       const result = await action;
       if (result.ok) done(result);
-      else change(cwd, { error: result.message });
+      else failed(result.message, result.headOid);
     } catch (failure) {
-      change(cwd, { error: failure instanceof Error ? failure.message : String(failure) });
+      failed(failure instanceof Error ? failure.message : String(failure));
     } finally {
       change(cwd, { running: false });
       onChanged();
@@ -51,22 +58,22 @@ export function CommitForm({ cwd, status, git, busy, onChanged }: {
   const committable = ready && staged > 0 && message.trim().length > 0;
   const commit = () => committable && void run(git.gitCommit(cwd, message, shown.stagedId ?? ""), ({ shortSha }) => {
     change(cwd, { message: "" });
-    toast(`커밋했습니다 · ${shortSha}`);
+    toast(t("conversation.committed", { sha: shortSha }));
   });
   return (
     <form className="work-form commit-form" data-testid="commit-form" onSubmit={(event) => { event.preventDefault(); commit(); }}>
-      <textarea aria-label="커밋 메시지" placeholder="커밋 메시지" title="Ctrl+Enter (⌘Enter) 로 커밋" value={message} readOnly={busy} data-delivery-action="commit"
+      <textarea spellCheck aria-label={t("conversation.commitMessage")} placeholder={t("conversation.commitMessage")} title={t("conversation.commitKey")} value={message} readOnly={busy} data-delivery-action="commit"
         onChange={(event) => change(cwd, { message: event.target.value })}
         onKeyDown={(event) => { if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return;
           event.preventDefault(); commit(); }} />
-      {error && <GitFailure cwd={cwd} action="커밋" text={error} />}
+      {error?.headOid === seen && <GitFailure cwd={cwd} action={t("conversation.commit")} text={error.text} />}
       <div className="publish-buttons">
-        <button type="submit" className="button primary" disabled={!committable}>{running ? "실행하는 중…" : staged > 0 ? `스테이지한 ${staged}개 커밋` : "커밋"}</button>
+        <button type="submit" className="button primary" disabled={!committable}>{running ? t("conversation.runningAction") : staged > 0 ? t("conversation.commitStaged", { count: staged }) : t("conversation.commit")}</button>
         {(open > 0 || staged > 0) && <button type="button" className="button" disabled={!ready} data-testid="git-stage-all"
-          onClick={() => void run(git.gitStageAll(cwd, open > 0), ({ skipped }) => { if (skipped.length > 0) toast(`스테이지하지 않은 폴더: ${skipped.join(", ")}`); })}>
-          {open > 0 ? `모두 스테이지 ${open}개` : "모두 스테이지 취소"}</button>}
+          onClick={() => void run<{ ok: true; skipped: string[] }>(git.gitStageAll(cwd, open > 0), ({ skipped }) => { if (skipped.length > 0) toast(t("conversation.notStaged", { folders: skipped.join(", ") })); })}>
+          {open > 0 ? t("conversation.stageAll", { count: open }) : t("conversation.unstageAll")}</button>}
       </div>
-      {staged === 0 && <p className="muted">커밋할 파일을 먼저 스테이지하세요.</p>}
+      {staged === 0 && <p className="muted">{t("conversation.stageFirst")}</p>}
     </form>
   );
 }

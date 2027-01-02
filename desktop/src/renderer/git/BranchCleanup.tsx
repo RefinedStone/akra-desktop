@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { MergedBranchesResult } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { Overlay } from "../design/Overlay";
 import { toast } from "../session/uiStore";
@@ -36,43 +37,44 @@ export function BranchCleanup({ cwd, close, onDeleted }: { cwd: string; close():
   });
   const remove = () => {
     setDeleting(true);
+    setFailure(null);
     window.akra.gitDeleteBranches(cwd, branches.filter(({ name }) => chosen.has(name))).then((result) => {
       onDeleted();
       if (!result.ok) return setFailure(result.message);
-      toast(`브랜치 ${result.deleted}개를 지웠습니다.${result.kept ? ` ${result.kept}개는 그 사이에 바뀌었거나 쓰는 중이어서 남겼습니다.` : ""}`);
+      toast([t("git.deletedBranches", { count: result.deleted }), result.kept && t("git.keptBranches", { count: result.kept })].filter(Boolean).join(" "));
       close();
     }, (error: unknown) => setFailure(text(error))).finally(() => setDeleting(false));
   };
   // 패널 안에 그리면 패널의 단추 모양이 이 창의 단추를 덮는다.
   return createPortal(
     <Overlay close={close}>
-      <div className="dialog branch-cleanup" role="dialog" aria-modal="true" aria-label="합쳐진 브랜치 정리" onClick={(event) => event.stopPropagation()} data-testid="branch-cleanup">
+      <div className="dialog branch-cleanup" role="dialog" aria-modal="true" aria-label={t("git.cleanupTitle")} onClick={(event) => event.stopPropagation()} data-testid="branch-cleanup">
         <header>
-          <strong>합쳐진 브랜치 정리</strong>
-          <button type="button" className="icon-button" title="닫기" onClick={close}><Icon name="close" /></button>
+          <strong>{t("git.cleanupTitle")}</strong>
+          <button type="button" className="icon-button" title={t("common.close")} onClick={close}><Icon name="close" /></button>
         </header>
         {failure !== null && <p className="error" role="alert">{failure}</p>}
-        {failure === null && !found && <p className="muted" role="status">합쳐진 PR 과 커밋을 확인하는 중… 브랜치가 많으면 10초 넘게 걸립니다.</p>}
-        {found && branches.length === 0 && <p className="muted">지워도 되는 브랜치가 없습니다.</p>}
+        {failure === null && !found && <p className="muted" role="status">{t("git.cleanupReading")}</p>}
+        {found && branches.length === 0 && <p className="muted">{t("git.cleanupNone")}</p>}
         {branches.length > 0 && <>
-          <p className="muted">이 PC 의 브랜치만 지웁니다. 커밋은 모두 합쳐진 PR{found!.base && `이나 ${found!.base} 브랜치`}에 있습니다.</p>
+          <p className="muted">{found!.base ? t("git.cleanupHintBase", { base: found!.base }) : t("git.cleanupHintPr")}</p>
           <ul>
             {branches.map(({ name, committedAt, number }) => (
               <li key={name}>
                 <label>
                   <input type="checkbox" checked={chosen.has(name)} disabled={deleting} onChange={() => toggle(name)} />
                   <span className="branch-cleanup-name" title={name}>{name}</span>
-                  <span className="muted">{number !== null ? `PR #${number}` : `${found!.base} 에 있음`}</span>
+                  <span className="muted">{number !== null ? `PR #${number}` : t("git.inBranch", { branch: found!.base! })}</span>
                   <span className="branch-cleanup-age muted">{relativeAge(committedAt, Date.now())}</span>
                 </label>
               </li>
             ))}
           </ul>
         </>}
-        {!!found?.different && <p className="muted">합쳐진 PR 과 커밋이 다른 브랜치 {found.different}개는 넣지 않았습니다.</p>}
+        {!!found?.different && <p className="muted">{t("git.cleanupSkipped", { count: found.different })}</p>}
         {branches.length > 0 && <footer>
-          <button type="button" className="button" disabled={deleting} onClick={() => setChosen(new Set(all ? [] : branches.map(({ name }) => name)))}>{all ? "모두 빼기" : "모두 고르기"}</button>
-          <button type="button" className="button primary" disabled={deleting || chosen.size === 0} onClick={remove}>{deleting ? "지우는 중…" : `${chosen.size}개 지우기`}</button>
+          <button type="button" className="button" disabled={deleting} onClick={() => setChosen(new Set(all ? [] : branches.map(({ name }) => name)))}>{all ? t("git.selectNone") : t("git.selectAll")}</button>
+          <button type="button" className="button primary" disabled={deleting || chosen.size === 0} onClick={remove}>{deleting ? t("git.deleting") : t("git.deleteCount", { count: chosen.size })}</button>
         </footer>}
       </div>
     </Overlay>,

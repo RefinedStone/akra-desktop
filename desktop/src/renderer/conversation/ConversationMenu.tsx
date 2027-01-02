@@ -1,7 +1,8 @@
-// 대화 영역의 오른쪽 클릭 메뉴이다 (#2842). 선택한 글의 인용·복사, 메시지·코드 복사, 찾기, 여기서 갈래를 준다.
+// 대화 영역의 오른쪽 클릭 메뉴이다 (#2842). 선택한 글의 인용·복사, 메시지·코드 복사, 찾기, 여기서 분기를 준다.
 // 되감기는 넣지 않는다. 메뉴를 그리면 운영체제의 편집 메뉴는 이 영역에서 뜨지 않는다.
 import { useEffect, useRef } from "react";
 
+import { t } from "../../shared/i18n";
 import { useMenuDismissal } from "../views/menuDismissal";
 import { useFittedMenuPosition } from "../views/menuPosition";
 import { copyText } from "./copyText";
@@ -15,7 +16,7 @@ export interface ConversationMenuTarget {
   taskSource?: TaskDraftSource | null;
   /** 누른 자리의 메시지에 있는 복사 단추이다. 원문(Markdown)을 복사한다. */
   messageCopy: HTMLButtonElement | null;
-  /** 누른 자리의 질문에 있는 "고쳐서 갈래" 단추이다. */
+  /** 누른 자리의 질문에 있는 "고쳐서 분기" 단추이다. */
   questionEdit?: HTMLButtonElement | null;
   /** 누른 자리의 끝난 턴이다. 진행 중인 턴은 나눌 수 없다. */
   turnId?: string | null;
@@ -35,7 +36,7 @@ export function conversationMenuTarget(event: { clientX: number; clientY: number
   if (!target || !container.contains(target)) return null;
   const selected = window.getSelection();
   const selection = selected && !selected.isCollapsed && selected.anchorNode && container.contains(selected.anchorNode) ? selected.toString() : "";
-  const message = target.closest('[data-testid="item-agent"], [data-testid="item-user"]');
+  const message = target.closest('.agent-message, [data-testid="item-user"]');
   const pre = target.closest("pre");
   return {
     x: event.clientX,
@@ -47,14 +48,15 @@ export function conversationMenuTarget(event: { clientX: number; clientY: number
     // 명령의 글에는 앞의 "$ " 가 들어 있다. 명령은 따로 복사한다.
     code: pre && !pre.matches(".step-command, .approval-command") ? pre.textContent : null,
     command: target.closest<HTMLElement>("[data-command]")?.dataset.command ?? null,
-    link: target.closest<HTMLAnchorElement>("a[href]:not([data-file])")?.href || null,
+    link: target.closest<HTMLAnchorElement>('a[href]:not([href="#"])')?.href || null,
     file: target.closest<HTMLElement>("[data-file]")?.dataset.file ?? null,
   };
 }
 
-export function ConversationMenu({ target, onQuote, onFind, onFork, onDraftTask, onClose }: {
+export function ConversationMenu({ target, onQuote, onCopyAll, onFind, onFork, onDraftTask, onClose }: {
   target: ConversationMenuTarget;
   onQuote?(text: string): void;
+  onCopyAll(): void;
   onFind(): void;
   /** 고른 턴까지 나눈다. 턴이 없으면 마지막으로 끝난 턴까지이다. */
   onFork?(turnId: string | null): void;
@@ -87,18 +89,19 @@ export function ConversationMenu({ target, onQuote, onFind, onFork, onDraftTask,
       const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
         : (current + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
       buttons[next]?.focus({ preventScroll: true });
-    }} aria-label="대화 메뉴" style={{ left: position.x, top: position.y }} data-testid="conversation-menu">
-      {target.taskSource && onDraftTask && item("선택한 내용으로 작업 만들기", "draft-task-from-selection", () => onDraftTask(target.taskSource!))}
-      {selection && onQuote && item("선택한 글 인용", "conversation-menu-quote", () => onQuote(selection))}
-      {selection && item("선택한 글 복사", "conversation-menu-copy-selection", () => copyText(selection, "선택한 글을 복사했습니다"))}
-      {link && item("링크 주소 복사", "conversation-menu-copy-link", () => copyText(link, "링크 주소를 복사했습니다"))}
-      {file && item("파일 경로 복사", "conversation-menu-copy-file", () => copyText(file, "파일 경로를 복사했습니다"))}
-      {messageCopy && item("메시지 복사", "conversation-menu-copy-message", () => messageCopy.click())}
-      {command && item("명령 복사", "conversation-menu-copy-command", () => copyText(command, "명령을 복사했습니다"))}
-      {code !== null && item(command ? "출력 복사" : "코드 복사", "conversation-menu-copy-code", () => copyText(code, command ? "출력을 복사했습니다" : "코드를 복사했습니다"))}
-      {item("대화 안 찾기", "conversation-menu-find", onFind)}
-      {questionEdit && item("고쳐서 갈래", "conversation-menu-edit", () => questionEdit.click())}
-      {onFork && item(turnId ? "여기서 갈래" : "채팅 브랜치", "conversation-menu-fork", () => onFork(turnId))}
+    }} aria-label={t("conversation.menu")} style={{ left: position.x, top: position.y }} data-testid="conversation-menu">
+      {target.taskSource && onDraftTask && item(t("conversation.taskFromSelection"), "draft-task-from-selection", () => onDraftTask(target.taskSource!))}
+      {selection && onQuote && item(t("conversation.quoteSelection"), "conversation-menu-quote", () => onQuote(selection))}
+      {selection && item(t("conversation.copySelection"), "conversation-menu-copy-selection", () => copyText(selection, t("conversation.selectionCopied")))}
+      {link && item(t("conversation.copyLink"), "conversation-menu-copy-link", () => copyText(link, t("conversation.linkCopied")))}
+      {file && item(t("conversation.copyFilePath"), "conversation-menu-copy-file", () => copyText(file, t("conversation.filePathCopied")))}
+      {messageCopy && item(t("conversation.copyMessage"), "conversation-menu-copy-message", () => messageCopy.click())}
+      {command && item(t("conversation.copyCommand"), "conversation-menu-copy-command", () => copyText(command, t("conversation.commandCopied")))}
+      {code !== null && item(command ? t("conversation.copyOutput") : t("conversation.copyCode"), "conversation-menu-copy-code", () => copyText(code, command ? t("conversation.outputCopied") : t("conversation.codeCopied")))}
+      {item(t("conversation.copyAll"), "conversation-menu-copy-all", onCopyAll)}
+      {item(t("conversation.findHere"), "conversation-menu-find", onFind)}
+      {questionEdit && item(t("conversation.editAndFork"), "conversation-menu-edit", () => questionEdit.click())}
+      {onFork && item(turnId ? t("conversation.forkHere") : t("app.fork"), "conversation-menu-fork", () => onFork(turnId))}
     </ul>
   );
 }

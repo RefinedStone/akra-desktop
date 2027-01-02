@@ -585,6 +585,13 @@ impl InterceptingTaskRepositoryPort {
 }
 
 impl PlanningTaskRepositoryPort for InterceptingTaskRepositoryPort {
+    fn handed_task_ids(
+        &self,
+        workspace_dir: &str,
+    ) -> anyhow::Result<std::collections::BTreeSet<String>> {
+        self.inner.handed_task_ids(workspace_dir)
+    }
+
     fn load_direction_authority_snapshot(
         &self,
         workspace_dir: &str,

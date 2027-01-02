@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::{Result, anyhow, ensure};
 use sha2::{Digest, Sha256};
 
-use crate::adapter::outbound::app_server::codex_thread::CodexThreadDriver;
+use crate::adapter::outbound::app_server::codex_thread::{CodexThreadDriver, installed_old_codex};
 use crate::application::port::outbound::agent_backend_port::{
     AgentBackendPort, Dispatch, Observation, TextDispatchProfile,
 };
@@ -57,6 +57,7 @@ pub struct CodexIssueAssessmentModelAdapter {
     authorized_driver: Option<Arc<CodexThreadDriver>>,
     runtime: Option<tokio::runtime::Runtime>,
     configuration: Arc<ConfigurationReader>,
+    old_codex: fn() -> Option<String>,
     attempts: Mutex<BTreeMap<String, String>>,
 }
 
@@ -65,6 +66,7 @@ impl CodexIssueAssessmentModelAdapter {
         let driver = Arc::new(CodexThreadDriver::default());
         let mut adapter = Self::build(driver.clone(), configuration)?;
         adapter.authorized_driver = Some(driver);
+        adapter.old_codex = installed_old_codex;
         Ok(adapter)
     }
 
@@ -83,6 +85,7 @@ impl CodexIssueAssessmentModelAdapter {
             authorized_driver: None,
             runtime: Some(runtime),
             configuration,
+            old_codex: || None,
             attempts: Mutex::new(BTreeMap::new()),
         })
     }
@@ -240,6 +243,11 @@ impl IssueAssessmentModelPort for CodexIssueAssessmentModelAdapter {
         ensure!(
             valid_configuration(&configuration),
             "the issue assessment configuration is invalid"
+        );
+        // 부르기를 적기 전에 거절한다: 오늘 부를 수 있는 수를 쓰지 않는다. 화면이 지금 판과 할 일을 보인다.
+        ensure!(
+            (self.old_codex)().is_none(),
+            "the installed Codex is too old for an isolated assessment"
         );
         Ok(configuration)
     }

@@ -181,3 +181,63 @@ fn awaiting_user_does_not_use_the_ordinary_launch_boundary() {
             .is_empty()
     );
 }
+
+#[test]
+fn deferred_unstarted_reservation_is_returned_but_generation_remains_fenced() {
+    let (workspace, adapter) = fixture("execution-limit-pre-dispatch-deferred");
+    grant_all(&adapter, &workspace, 1);
+    adapter
+        .set_work_order_execution_limit(&workspace, "order-1", 1)
+        .unwrap();
+    let first = lease("controlled-task", "slot-1");
+    SqlitePlanningAuthorityAdapter::upsert_runtime_slot_lease(&workspace, &first).unwrap();
+    adapter.claim_work_order_launch(&workspace, &first).unwrap();
+    assert_eq!(
+        adapter
+            .started_work_order_task_ids(&workspace, "order-1")
+            .unwrap(),
+        ["controlled-task"]
+    );
+    adapter
+        .defer_unstarted_work_order_launch(&workspace, &first)
+        .unwrap();
+    assert!(
+        adapter
+            .started_work_order_task_ids(&workspace, "order-1")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        adapter.claim_work_order_launch(&workspace, &first).is_err(),
+        "the seal still fences the old generation"
+    );
+
+    let fresh = first.clone().with_lease_generation("c".repeat(64));
+    SqlitePlanningAuthorityAdapter::upsert_runtime_slot_lease(&workspace, &fresh).unwrap();
+    adapter.claim_work_order_launch(&workspace, &fresh).unwrap();
+    assert!(
+        adapter
+            .defer_unstarted_work_order_launch(&workspace, &first)
+            .is_err()
+    );
+    assert_eq!(
+        adapter
+            .started_work_order_task_ids(&workspace, "order-1")
+            .unwrap(),
+        ["controlled-task"]
+    );
+
+    // An existing first execution must never be refunded by a later generation.
+    let later = fresh.with_lease_generation("d".repeat(64));
+    SqlitePlanningAuthorityAdapter::upsert_runtime_slot_lease(&workspace, &later).unwrap();
+    adapter.claim_work_order_launch(&workspace, &later).unwrap();
+    adapter
+        .defer_unstarted_work_order_launch(&workspace, &later)
+        .unwrap();
+    assert_eq!(
+        adapter
+            .started_work_order_task_ids(&workspace, "order-1")
+            .unwrap(),
+        ["controlled-task"]
+    );
+}

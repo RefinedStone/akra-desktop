@@ -2,6 +2,8 @@
  * domain 계층은 adapter나 I/O 없이도 설명 가능한 핵심 상태와 규칙을 둔다.
  * service는 이 모델들을 조합하고, adapter는 domain 타입을 화면이나 외부 API 형식으로 변환한다.
  */
+// akra_work 는 저장소를 넘는 일의 값이다. Gateway 의 사용자 장부가 가진다 (plan 65).
+pub mod akra_work;
 pub mod app_server_prompt_log;
 pub mod conversation;
 // conversation_runtime_envelope preserves requested, applied, and later-observed app-server
@@ -12,11 +14,15 @@ pub mod conversation_runtime_envelope;
 pub mod conversation_stream;
 pub mod delegation;
 pub mod goal_orchestration;
+// handed_work 는 Akra 가 저장소 kernel 에 맡긴 일 조각의 값과 그 끝이다 (plan 65 C5).
+pub mod handed_work;
 pub mod runtime_capabilities;
 // kernel_event 는 커널의 판단 사건이다. 추가 전용 기록에 쓰고 재시작할 때 판단 상태를 되돌린다 (plan 19 Q3).
 pub mod kernel_event;
 // kernel_spec 은 커널 스펙의 domain 쪽 표이다: 명령의 종류와 성질, 기록의 종류 (plan 18 K4-1).
+pub mod host_text;
 pub mod kernel_spec;
+mod kernel_text;
 // git_graph 는 커밋 그래프의 값 타입과 레인 배치 규칙이다 (plan 27 G1).
 pub mod git_graph;
 // git_operation 은 git 작업 엔진의 계획, 일지 기록, 되돌리기 규칙이다 (plan 27 G3).
@@ -88,3 +94,5 @@ pub mod goal;
 
 // PR creation offer correlation and decision state (plan 20 A02-4).
 pub mod pr_creation_offer;
+
+pub mod project_context;

@@ -1,5 +1,6 @@
 import { Fragment, useContext, useEffect, useMemo, useState } from "react";
 import { formatAkraReference, parseAkraReference } from "../../shared/akraReference";
+import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { isRemoteExecution } from "../session/akraExecution";
 import { openAkraReference } from "../session/akraReferences";
@@ -28,7 +29,7 @@ function TurnSource({ source, scope }: { source: TurnDiffFileSource; scope: Turn
   const [open, setOpen] = useState(false);
   return (
     <details className="diff-hint" open={open} onToggle={(event) => setOpen(event.currentTarget.open)} data-testid="turn-source-toggle">
-      <summary className="muted">이 변경을 줄 번호로 읽기</summary>
+      <summary className="muted">{t("conversation.readWithNumbers")}</summary>
       {open && <TurnDiffContext source={source} scope={scope} />}
     </details>
   );
@@ -43,22 +44,22 @@ function TurnFileRow({ file, scope, reviewable, open, onOpen }: { file: TurnFile
   const reference = reviewable ? reviewReference(file) : null;
   return (
     <details className="diff-file" data-testid="diff-file" open={open} onToggle={(event) => onOpen(event.currentTarget.open)}>
-      <summary title={from ? `${from} → ${file.path}` : file.path}>
-        <span className={`diff-kind diff-kind-${kind}`}>{from ? "이동" : KIND_LABEL[kind]}</span>
+      <summary title={from ? `${from} → ${file.path}` : file.path} data-file={file.path}>
+        <span className={`diff-kind diff-kind-${kind}`}>{from ? t("conversation.moved") : KIND_LABEL[kind]}</span>
         <code>{file.name}</code>
         <span className="diff-folder muted">{file.folder}</span>
         <DiffCounts added={counts.added} removed={counts.removed} />
         {reference ? (
-          <button type="button" className="icon-button" aria-label={`변경 패널에서 ${reference.path} 열기`} title="변경 패널에서 열기"
+          <button type="button" className="icon-button" aria-label={t("conversation.openInReview", { path: reference.path })} title={t("conversation.openReviewPanel")}
             onClick={(event) => { event.preventDefault(); openAkraReference(reference); }}><Icon name="chevronRight" size={13} /></button>
         ) : local && kind !== "delete" && (
-          <button type="button" className="icon-button" aria-label={`${file.name} 파일 열기`} title="파일 열기"
+          <button type="button" className="icon-button" aria-label={t("conversation.openNamedFile", { name: file.name })} title={t("common.openFile")}
             onClick={(event) => { event.preventDefault(); local.files.open(local.folder, { path: file.path, line: null }); }}><Icon name="popOut" size={13} /></button>
         )}
       </summary>
       {open && file.edits.map((edit, index) => (
         <Fragment key={edit.origin}>
-          {file.edits.length > 1 && <p className="diff-hint muted">{index + 1}번째 변경</p>}
+          {file.edits.length > 1 && <p className="diff-hint muted">{t("conversation.changeNumber", { number: index + 1 })}</p>}
           <DiffBody file={edit.file} />
           {scope && <TurnSource source={edit} scope={scope} />}
         </Fragment>
@@ -78,8 +79,8 @@ function OutsideFolder({ folder, files, threadId, cwd }: { folder: string; files
   }, [paths, cwd]);
   return (
     <div className="diff-root">
-      <span className="muted" data-testid="turn-changes-outside">작업 폴더 밖{folder && ` · ${folder}`}</span>
-      {root && threadId && <button type="button" className="button" title={root} data-testid="turn-changes-outside-review" onClick={() => openReview({ threadId, folder: root })}>변경 검토</button>}
+      <span className="muted" data-testid="turn-changes-outside">{[t("conversation.outsideFolder"), folder].filter(Boolean).join(" · ")}</span>
+      {root && threadId && <button type="button" className="button" title={root} data-testid="turn-changes-outside-review" onClick={() => openReview({ threadId, folder: root })}>{t("conversation.reviewChanges")}</button>}
     </div>
   );
 }
@@ -114,10 +115,10 @@ export function TurnChanges({ turn }: { readonly turn: TurnView }) {
   const firstOutside = shown.find((file) => file.workspacePath === null);
   return <div className="changes-card" data-testid="turn-changes">
     <header>
-      <Icon name="diff" /><span>파일 {files.length}개 변경</span>
+      <Icon name="diff" /><span>{t("conversation.filesChanged", { count: files.length })}</span>
       <DiffCounts added={counts.added} removed={counts.removed} />
       {/* 변경 패널은 작업 폴더만 보인다. */}
-      {reviewable && files.some((file) => file.workspacePath !== null) && <button type="button" className="button" onClick={() => openReview()}>변경 검토</button>}
+      {reviewable && files.some((file) => file.workspacePath !== null) && <button type="button" className="button" onClick={() => openReview()}>{t("conversation.reviewChanges")}</button>}
     </header>
     <div className="diff-file-list">
       {shown.map((file) => (
@@ -127,7 +128,7 @@ export function TurnChanges({ turn }: { readonly turn: TurnView }) {
         </Fragment>
       ))}
       {folds && <button type="button" className="ghost diff-fold" aria-expanded={hidden === 0} onClick={() => { setAll(hidden > 0); if (hidden === 0) setOpened(new Set()); }} data-testid="turn-changes-fold">
-        {hidden === 0 ? "접기" : `나머지 ${hidden}개 파일 보기`}
+        {hidden === 0 ? t("common.collapse") : t("conversation.moreFiles", { count: hidden })}
       </button>}
     </div>
   </div>;

@@ -7,6 +7,9 @@ mod pull;
 mod wire;
 use crate::application::port::outbound::goal_port::GoalPullReaderPort;
 mod reconciliation;
+use crate::application::port::inbound::goal_host_port::{
+    GoalChange, GoalCommand, GoalOperation, GoalPlan, GoalPublication,
+};
 use crate::application::port::outbound::goal_port::PublishGoalPort;
 use std::sync::Mutex;
 mod commands;
@@ -74,7 +77,7 @@ impl GoalService {
     fn register_plan(
         &self,
         executor: &mut dyn GoalExecutorPort,
-        p: &Value,
+        p: &GoalPlan,
         now: i64,
     ) -> Result<Value> {
         let mut retries = 2;
@@ -121,28 +124,21 @@ impl GoalService {
     }
 }
 
+/// Recheck the project before consuming a saved verification, including after restart.
+fn eligible_goal(book: &mut Book, ready: impl Fn(&Goal) -> bool) -> Option<&mut Goal> {
+    let index = book
+        .goals
+        .iter()
+        .position(|g| ready(g) && project_gate(&book.goals, g) == ProjectGate::Open)?;
+    book.goals.get_mut(index)
+}
+
 /// Full automation confirms this step in the next `tick`. `pace` uses the same rule.
 fn confirms_step(g: &Goal) -> bool {
     g.auto
         && g.phase == Phase::Verify
-        && g.active.is_none()
-        && !g.process_unconfirmed
-        && !g.human_boundary_pending()
-        && !g.pending_evidence
-        && !g.stop_requested
         && !g.handoff_pending()
-        && g.verification.as_ref().is_some_and(|record| {
-            record.status == CriterionStatus::Passed
-                && record.plan_version == g.plan_version
-                && record.attempt == g.sequence
-                && g.tasks
-                    .get(g.index)
-                    .is_some_and(|task| task.id == record.task_id)
-                && record
-                    .criteria
-                    .iter()
-                    .all(|criterion| criterion.status == CriterionStatus::Passed)
-        })
+        && g.can_finish_step(StepCompletion::Verified)
 }
 
 /// Full automation looks for the end of the answer's processes in every `tick`. `pace` uses the same rule.
@@ -157,78 +153,51 @@ fn rechecks_processes(g: &Goal) -> bool {
         && !g.handoff_pending()
 }
 
-/// The receipt of a keyed change (#3737). `list` reads and `plan` uses its own `requestId`.
-fn control_receipt(p: &Value) -> Result<Option<ControlReceipt>> {
-    use sha2::{Digest, Sha256};
-    let Some(key) = p.get("requestKey") else {
-        return Ok(None);
-    };
-    // The same key rule as the web host's `requestKey`.
-    let key = key.as_str().filter(|key| {
-        (16..=128).contains(&key.len())
-            && key
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
-    });
-    let key = key.ok_or_else(|| anyhow!("요청 키 형식을 확인하세요."))?;
-    if p["action"] == "list" {
-        return Ok(None);
-    }
-    // Capacity changes the host store, not the journal. Its own `hostRevision` check guards a resend.
-    ensure!(
-        p["action"] != "capacity",
-        "capacity 변경은 requestKey 대신 hostRevision으로 재전송을 검사합니다."
-    );
-    let mut input = p.clone();
-    if let Some(fields) = input.as_object_mut() {
-        fields.remove("requestKey");
-    }
-    let digest = Sha256::digest(input.to_string().as_bytes());
-    Ok(Some(ControlReceipt {
-        key: key.to_owned(),
-        fingerprint: format!("{digest:x}"),
-    }))
-}
-
 impl GoalService {
-    pub fn control(
+    pub fn execute(
         &self,
         executor: &mut dyn GoalExecutorPort,
-        p: &Value,
+        command: GoalCommand,
         now: i64,
     ) -> Result<Value> {
         let sending = self
             .publishing
             .lock()
             .map_err(|_| anyhow!("게시 상태 확인 실패"))?;
-        // A stop, pause or cancel blocks new work at once (#3742). The publish in flight ends on its own.
-        let urgent = matches!(
-            p["action"].as_str(),
-            Some("list" | "pause" | "stop" | "cancel")
-        );
-        if !urgent && sending.as_ref().is_some_and(|s| p["id"] == *s) {
-            anyhow::bail!("GitHub 게시를 마친 뒤 다시 시도하세요.");
-        }
-        if p["action"] == "plan" {
-            return self.register_plan(executor, p, now);
-        }
-        let receipt = control_receipt(p)?;
+        let change = match command {
+            GoalCommand::Plan(plan) => return self.register_plan(executor, &plan, now),
+            GoalCommand::List => None,
+            GoalCommand::Change(change) => {
+                // A stop, pause or cancel blocks new work at once (#3742).
+                if sending.as_ref() == Some(&change.id)
+                    && !matches!(
+                        change.operation,
+                        GoalOperation::Stop | GoalOperation::Pause | GoalOperation::Cancel { .. }
+                    )
+                {
+                    anyhow::bail!("GitHub 게시를 마친 뒤 다시 시도하세요.");
+                }
+                Some(change)
+            }
+        };
+        let receipt = change.as_ref().and_then(|c| c.receipt.as_ref());
         let mut book = self.load()?;
-        let replayed = receipt
-            .as_ref()
-            .is_some_and(|receipt| book.controls.iter().any(|old| old.key == receipt.key));
-        if let Some(receipt) = receipt.as_ref().filter(|_| replayed) {
+        let replayed =
+            receipt.is_some_and(|receipt| book.controls.iter().any(|old| old.key == receipt.key));
+        if let Some(receipt) = receipt.filter(|_| replayed) {
             ensure!(
                 book.controls.contains(receipt),
                 "다른 목표 명령이 이 요청 키를 이미 사용했습니다."
             );
         }
-        if p["action"] != "list" && !replayed {
+        if let Some(change) = change.as_ref().filter(|_| !replayed) {
             let before = book.clone();
-            commands::apply(self, &mut book, executor, p, now)?;
-            if p["action"] == "check"
-                && let Some(g) = book.goals.iter_mut().find(|g| p["id"] == g.id)
+            commands::apply(self, &mut book, executor, change, now)?;
+            if matches!(change.operation, GoalOperation::Check)
+                && let Some(index) = book.goals.iter().position(|g| change.id == g.id)
             {
+                let gate = project_gate(&book.goals, &book.goals[index]);
+                let g = &mut book.goals[index];
                 if g.phase == Phase::Queued && g.process_unconfirmed && g.active.is_none() {
                     reconciliation::recheck_queue(executor, g, now);
                 } else if g.handoff_pending()
@@ -238,18 +207,19 @@ impl GoalService {
                 {
                     handoff::reconcile(executor, self.verifier.as_ref(), g, now);
                 } else if g.active.is_some() && g.phase != Phase::Paused {
-                    self.observe(executor, g, now)?;
-                } else if g.phase == Phase::Verify
-                    && (g.pending_evidence || g.verification.is_some())
+                    self.observe(executor, g, gate, now)?;
+                } else if gate == ProjectGate::Open
+                    && g.phase == Phase::Verify
+                    // The process check above may have just run the initial verification.
+                    && (before.goals[index].pending_evidence || before.goals[index].verification.is_some())
                 {
                     self.recheck_pending_evidence(executor, g, now)?;
                 }
             }
             // A step that waits only for user-review criteria passes them now. The tick never
             // rechecks a finished verification without pending evidence.
-            if p["action"] == "auto"
-                && p["enabled"] == true
-                && let Some(g) = book.goals.iter_mut().find(|g| p["id"] == g.id)
+            if matches!(change.operation, GoalOperation::Auto(true))
+                && let Some(g) = eligible_goal(&mut book, |g| change.id == g.id)
                 && g.phase == Phase::Verify
                 && g.active.is_none()
                 && g.verification.is_some()
@@ -258,7 +228,7 @@ impl GoalService {
                 let _ = self.recheck_pending_evidence(executor, g, now);
             }
             // A keyed control is remembered even when it changed nothing, so a resend replays it.
-            if let Some(receipt) = receipt.clone() {
+            if let Some(receipt) = receipt.cloned() {
                 book.remember_control(receipt);
             }
             if book != before {
@@ -290,31 +260,11 @@ impl GoalService {
         }
         Ok(view)
     }
-    /// A coordinator AI answer (#3743). Not a user instruction or approval. Gateway clients cannot call it.
-    /// The coordinator wake applies answers inside the tick, so only tests call it.
-    #[cfg(test)]
-    fn advise(&self, executor: &mut dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
-        let mut book = self.load()?;
-        commands::advise(&mut book, executor, p, now)?;
-        self.save(&mut book)?;
-        Ok(Self::snapshot(&book))
-    }
-    pub fn publish(&self, p: &Value) -> Result<Value> {
+    pub(super) fn publish(&self, publication: GoalPublication) -> Result<Value> {
         let publisher = self
             .publisher
             .as_ref()
             .ok_or_else(|| anyhow!("게시 기능을 사용할 수 없습니다."))?;
-        let repo = p["repository"]
-            .as_str()
-            .ok_or_else(|| anyhow!("대상 저장소를 확인하세요."))?;
-        let confirmed = p["confirmed"]
-            .as_bool()
-            .ok_or_else(|| anyhow!("명시적 확인이 필요합니다."))?;
-        let selection = p
-            .get("selection")
-            .cloned()
-            .map(serde_json::from_value)
-            .transpose()?;
         let goal = {
             let mut guard = self
                 .publishing
@@ -326,7 +276,7 @@ impl GoalService {
                 .load()?
                 .goals
                 .into_iter()
-                .find(|g| p["id"] == g.id && p["revision"] == g.revision)
+                .find(|g| publication.id == g.id && publication.revision == g.revision)
                 .ok_or_else(|| anyhow!("목표 또는 버전이 변경됐습니다."))?;
             ensure!(
                 g.approved
@@ -340,7 +290,12 @@ impl GoalService {
             *guard = Some(g.id.clone());
             g
         };
-        let result = publisher.publish(&goal, repo, confirmed, selection.as_ref());
+        let result = publisher.publish(
+            &goal,
+            &publication.repository,
+            publication.confirmed,
+            publication.selection.as_ref(),
+        );
         *self
             .publishing
             .lock()
@@ -442,17 +397,19 @@ impl GoalService {
             .goals
             .iter()
             .any(|g| g.active.is_some() && g.stop_requested)
-            && let Some(g) = book
+            && let Some((index, _)) = book
                 .goals
-                .iter_mut()
-                .filter(|g| {
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| {
                     g.phase == Phase::Blocked
                         && !g.stop_requested
                         && g.pull.as_ref().is_some_and(|b| b.next_check_at <= now)
+                        && project_gate(&book.goals, g) == ProjectGate::Open
                 })
-                .min_by_key(|g| g.pull.as_ref().map(|b| b.next_check_at))
+                .min_by_key(|(_, g)| g.pull.as_ref().map(|b| b.next_check_at))
         {
-            pull::reconcile(self, executor, g, now);
+            pull::reconcile(self, executor, &mut book.goals[index], now);
             self.save(&mut book)?;
         }
         if let Some(index) = book.goals.iter().position(|g| {
@@ -465,7 +422,9 @@ impl GoalService {
             }
             return Ok(());
         }
-        if let Some(g) = book.goals.iter_mut().find(|g| g.active.is_some()) {
+        if let Some(index) = book.goals.iter().position(|g| g.active.is_some()) {
+            let gate = project_gate(&book.goals, &book.goals[index]);
+            let g = &mut book.goals[index];
             let early = !g.stop_requested && g.next_probe_at().is_some_and(|at| now < at);
             if g.phase == Phase::Paused {
                 return Ok(());
@@ -485,7 +444,7 @@ impl GoalService {
                 return self.save(&mut book);
             }
             let before = g.clone();
-            self.observe(executor, g, now)?;
+            self.observe(executor, g, gate, now)?;
             // The deadline spaces out the retries of an unknown request and protects their budget. The end of the
             // request does not wait for it, so an early look keeps only an end.
             let keep = !early || g.active.is_none();
@@ -495,7 +454,7 @@ impl GoalService {
             return Ok(());
         }
         // A terminal page with no evidence of host termination still owns the slot.
-        if let Some(g) = book.goals.iter_mut().find(|goal| {
+        if let Some(g) = eligible_goal(&mut book, |goal| {
             goal.phase == Phase::Verify
                 && goal.pending_evidence
                 && goal
@@ -518,13 +477,27 @@ impl GoalService {
             return Ok(());
         }
         // Full automation confirms a step whose current verification passed, as a person would.
-        if let Some(g) = book.goals.iter_mut().find(|g| confirms_step(g)) {
+        if let Some(g) = eligible_goal(&mut book, confirms_step) {
             let room = executor.room(&g.thread_id)?;
-            handoff::finish_step(self.verifier.as_ref(), g, &room, now);
+            if !changes::recheck_limit(self.verifier.as_ref(), g, &room) {
+                g.change(
+                    Phase::Verify,
+                    "검증 뒤에 파일이 바뀌었습니다. 상태를 다시 확인하세요.",
+                    now,
+                );
+                return self.save(&mut book);
+            }
+            handoff::finish_step(
+                self.verifier.as_ref(),
+                g,
+                &room,
+                StepCompletion::Verified,
+                now,
+            );
             return self.save(&mut book);
         }
         // Full automation does not wait for a person to confirm that the answer's processes ended.
-        if let Some(g) = book.goals.iter_mut().find(|g| rechecks_processes(g)) {
+        if let Some(g) = eligible_goal(&mut book, rechecks_processes) {
             let before = g.clone();
             // A failed check leaves the step as it was. A person can still confirm it.
             if self
@@ -583,7 +556,10 @@ impl GoalService {
             .map(|g| project_gate(&book.goals, g))
             .collect();
         if let Some(g) = book.goals.iter_mut().zip(&gates).find_map(|(g, gate)| {
-            (g.phase == Phase::Queued && g.approved && *gate == ProjectGate::Broken).then_some(g)
+            (matches!(g.phase, Phase::Queued | Phase::Verify)
+                && g.approved
+                && *gate == ProjectGate::Broken)
+                .then_some(g)
         }) {
             g.change(
                 Phase::Blocked,
@@ -592,35 +568,38 @@ impl GoalService {
             );
             return self.save(&mut book);
         }
-        let Some(idx) = book.goals.iter().zip(&gates).position(|(g, gate)| {
-            (!g.approved || *gate == ProjectGate::Open)
-                && g.phase == Phase::Queued
-                && executor.may_dispatch(&g.thread_id)
-                && (!g.approved
-                    || executor.allocation_ready(
-                        &g.thread_id,
-                        g.execution.as_ref().is_some_and(|intent| {
-                            intent.plan_version == g.plan_version
-                                && g.tasks
-                                    .get(g.index)
-                                    .is_some_and(|task| task.id == intent.task)
-                        }),
-                    ))
-                && !executor.room(&g.thread_id).is_ok_and(|room| {
-                    room.busy
-                        // A settled coordinator's room cursor can show up before its
-                        // terminal receipt. Recheck it without taking another goal's turn.
-                        || (room.last != g.last
-                            && coordinate::pending_cursor(executor, g, &room, now))
-                })
-        }) else {
-            return Ok(());
-        };
-        let before = book.goals[idx].clone();
-        let g = &mut book.goals[idx];
+        // Check each candidate once in journal order. Save waits together, or with the next intent.
+        let mut changed = false;
+        for (idx, gate) in gates.into_iter().enumerate() {
+            let g = &mut book.goals[idx];
+            if !dispatch_candidate(executor, g, gate, now) {
+                continue;
+            }
+            let before = g.clone();
+            let hold = match self.dispatch_room(executor, g, now) {
+                Ok(room) => return self.submit_queued(executor, &mut book, idx, before, room, now),
+                Err(hold) => hold,
+            };
+            changed |= *g != before;
+            if matches!(hold, DispatchHold::Stop) {
+                break;
+            }
+        }
+        if changed {
+            self.save(&mut book)?;
+        }
+        Ok(())
+    }
+
+    fn dispatch_room(
+        &self,
+        executor: &dyn GoalExecutorPort,
+        g: &mut Goal,
+        now: i64,
+    ) -> Result<Room, DispatchHold> {
         if let Err(reason) = backend_matches(executor, g) {
             g.change(Phase::Blocked, &reason.to_string(), now);
-            return self.save(&mut book);
+            return Err(DispatchHold::Stop);
         }
         // A coordinator request that was never sent gives its budget back before the check below.
         if let Ok(room) = executor.room(&g.thread_id)
@@ -634,18 +613,18 @@ impl GoalService {
                 "승인한 요청 횟수 또는 시간 소진 · 보내지 않음 · 결과를 확인하고 계속하려면 재개하세요",
                 now,
             );
-            return self.save(&mut book);
+            return Err(DispatchHold::Stop);
         }
         if let Err(reason) = plan::prepare_stage(g) {
             g.change(Phase::Blocked, &reason.to_string(), now);
-            return self.save(&mut book);
+            return Err(DispatchHold::Stop);
         }
         if let Err(reason) = executor.goal_support() {
             g.change(Phase::Blocked, &reason.to_string(), now);
-            return self.save(&mut book);
+            return Err(DispatchHold::Stop);
         }
         let room = match executor.room(&g.thread_id) {
-            Ok(r) if r.busy => return Ok(()),
+            Ok(r) if r.busy => return Err(DispatchHold::Wait),
             Ok(r)
                 if (r.last == g.last || coordinate::terminal_cursor(executor, g, &r, now))
                     && r.host == g.host
@@ -658,14 +637,16 @@ impl GoalService {
             }
             // After the user answered, this known stopped coordinator might
             // appear in the room before its terminal receipt. Wait, don't send.
-            Ok(r) if coordinate::pending_cursor(executor, g, &r, now) => return Ok(()),
+            Ok(r) if coordinate::pending_cursor(executor, g, &r, now) => {
+                return Err(DispatchHold::Wait);
+            }
             Err(error) if error.is::<GoalConflict>() => {
                 g.change(Phase::Blocked, &error.to_string(), now);
-                return self.save(&mut book);
+                return Err(DispatchHold::Stop);
             }
             _ => {
                 g.change(Phase::Blocked, "방 또는 최근 턴 변경 · 대상 확인 필요", now);
-                return self.save(&mut book);
+                return Err(DispatchHold::Stop);
             }
         };
         if g.approved
@@ -677,7 +658,7 @@ impl GoalService {
         {
             g.process_unconfirmed = true;
             reconciliation::recheck_queue(executor, g, now);
-            return self.save(&mut book);
+            return Err(DispatchHold::Stop);
         }
         // The validated late cursor is saved atomically with the next turn.
         g.last = room.last.clone();
@@ -694,61 +675,13 @@ impl GoalService {
                 "검증 뒤 작업 트리 변경 · 완료 기준 재검토 필요",
                 now,
             );
-            return self.save(&mut book);
+            return Err(DispatchHold::Stop);
         }
-        if continuing || (g.resumes > 0 && g.repairs == 0 && g.last.is_some()) {
-            let last = g
-                .last
-                .as_deref()
-                .ok_or_else(|| anyhow!("이전 실행이 없습니다."))?;
+        if let Some(last) = g.last.as_deref()
+            && (continuing || (g.resumes > 0 && g.repairs == 0))
+        {
             let current = executor.sample(&g.thread_id, last, now);
-            let same_result = match current.state {
-                Outcome::Complete {
-                    exact: true,
-                    answer,
-                } => g.current_report(&answer).is_some_and(|report| {
-                    report.status == "incomplete"
-                        && (report.processes_finished
-                            || (g.auto && verify::terminal_receipt(&current.activity, now)))
-                        && Some(report.checkpoint.trim()) == g.report.as_deref().map(str::trim)
-                }),
-                _ => false,
-            };
-            let ready = if g.auto && !current.activity.available {
-                current.activity.ready_for_followup_without_tool_record(now)
-            } else {
-                current.activity.ready_for_followup(now)
-            };
-            // Full automation waits for the page to be observed again, as after a restart.
-            // A mismatched account or conversation still holds the goal for a person.
-            let a = &current.activity;
-            if g.auto
-                && continuing
-                && !g.stop_requested
-                && same_result
-                && !ready
-                && a.account_match != AccountMatch::Mismatch
-                && a.room_match != Some(false)
-            {
-                let revision = g.revision;
-                g.change(
-                    Phase::Queued,
-                    "완전 자동화 · 이어가기 전 대화 관측 대기",
-                    now,
-                );
-                if g.revision != revision {
-                    self.save(&mut book)?;
-                }
-                return Ok(());
-            }
-            if g.stop_requested || !same_result || !ready {
-                if let Some(recovery) = &mut g.recovery {
-                    recovery.next_action = RecoveryAction::Confirm;
-                    recovery.next_check_at = None;
-                }
-                g.change(Phase::Blocked, "이어가기 직전 재확인 실패", now);
-                return self.save(&mut book);
-            }
+            check_followup(g, current, now)?;
         }
         // The page refused the room's model, as on a plan without the picker. The next turn keeps
         // the page's model: full automation records the change, a person confirms it first.
@@ -758,7 +691,7 @@ impl GoalService {
         {
             if !g.auto {
                 g.change(Phase::Blocked, MODEL_FALLBACK_HOLD, now);
-                return self.save(&mut book);
+                return Err(DispatchHold::Stop);
             }
             g.record_event(
                 EventKind::Status,
@@ -767,15 +700,27 @@ impl GoalService {
             );
             g.backend = fallback;
         }
-        let planning = !g.approved;
-        if !planning && let Err(reason) = changes::begin(self.verifier.as_ref(), g, &room) {
-            let revision = g.revision;
+        if g.approved
+            && let Err(reason) = changes::begin(self.verifier.as_ref(), g, &room)
+        {
             changes::hold(g, &reason, now);
-            if g.revision != revision {
-                self.save(&mut book)?;
-            }
-            return Ok(());
+            return Err(DispatchHold::Stop);
         }
+        Ok(room)
+    }
+
+    fn submit_queued(
+        &self,
+        executor: &mut dyn GoalExecutorPort,
+        book: &mut Book,
+        idx: usize,
+        before: Goal,
+        room: Room,
+        now: i64,
+    ) -> Result<()> {
+        let g = &mut book.goals[idx];
+        let continuing = g.pending_continuation().is_some();
+        let planning = !g.approved;
         // Offer the criterion only where the kernel can check it.
         let can_limit = planning && g.verified && self.verifier.workspace_tree(&room).is_ok();
         let text = advance::instruction(g, can_limit)?;
@@ -792,7 +737,7 @@ impl GoalService {
             attempt.remaining = None;
         }
         // A lost reply leaves a single observable intent, never a second submit.
-        self.save(&mut book)?;
+        self.save(book)?;
         let submitted = if planning {
             executor.submit(&room, &key, &text, true)
         } else {
@@ -812,7 +757,7 @@ impl GoalService {
         } else {
             g.change(Phase::Uncertain, "전송 결과 불명 · 기존 요청 재조회", now);
         }
-        self.save(&mut book)
+        self.save(book)
     }
 }
 
@@ -853,6 +798,98 @@ impl GoalTurnGuardPort for GoalService {
 
 const MODEL_FALLBACK_HOLD: &str =
     "선택한 모델을 페이지에서 고를 수 없음 · 재개하면 페이지 현재 모델로 보냅니다";
+
+enum DispatchHold {
+    /// Only this room must wait. Other goals can still use the free slot.
+    Wait,
+    /// A state transition or unconfirmed work ends this tick.
+    Stop,
+}
+
+fn dispatch_candidate(
+    executor: &dyn GoalExecutorPort,
+    g: &Goal,
+    gate: ProjectGate,
+    now: i64,
+) -> bool {
+    if g.phase != Phase::Queued
+        || (g.approved && gate != ProjectGate::Open)
+        || !executor.may_dispatch(&g.thread_id)
+    {
+        return false;
+    }
+    let recovery = g.execution.as_ref().is_some_and(|intent| {
+        intent.plan_version == g.plan_version
+            && g.tasks
+                .get(g.index)
+                .is_some_and(|task| task.id == intent.task)
+    });
+    if g.approved && !executor.allocation_ready(&g.thread_id, recovery) {
+        return false;
+    }
+    // A coordinator's room cursor may appear before its terminal receipt.
+    !executor.room(&g.thread_id).is_ok_and(|room| {
+        room.busy || (room.last != g.last && coordinate::pending_cursor(executor, g, &room, now))
+    })
+}
+
+fn check_followup(g: &mut Goal, current: Sample, now: i64) -> Result<(), DispatchHold> {
+    let same_result = match current.state {
+        Outcome::Complete {
+            exact: true,
+            answer,
+        } => g.current_report(&answer).is_some_and(|report| {
+            report.status == "incomplete"
+                && (report.processes_finished
+                    || (g.auto && verify::terminal_receipt(&current.activity, now)))
+                && Some(report.checkpoint.trim()) == g.report.as_deref().map(str::trim)
+        }),
+        _ => false,
+    };
+    let a = &current.activity;
+    let ready = if g.auto && !a.available {
+        a.ready_for_followup_without_tool_record(now)
+    } else {
+        a.ready_for_followup(now)
+    };
+    // Full automation waits for the page to be observed again, as after a restart.
+    // A mismatched account or conversation still holds the goal for a person.
+    if g.auto
+        && g.pending_continuation().is_some()
+        && !g.stop_requested
+        && same_result
+        && !ready
+        && a.account_match != AccountMatch::Mismatch
+        && a.room_match != Some(false)
+    {
+        g.change(
+            Phase::Queued,
+            "완전 자동화 · 이어가기 전 대화 관측 대기",
+            now,
+        );
+        // Late evidence of an unsettled send or tool still stops the whole tick.
+        use crate::domain::delegation::Delivery;
+        if matches!(a.delivery, Some(Delivery::Sending | Delivery::Uncertain))
+            || a.running
+            || a.pending
+            || a.approval
+            || a.terminal_write_failed
+            || (a.available && a.calls > 0 && !a.terminal)
+        {
+            return Err(DispatchHold::Stop);
+        }
+        return Err(DispatchHold::Wait);
+    }
+    if g.stop_requested || !same_result || !ready {
+        if let Some(recovery) = &mut g.recovery {
+            recovery.next_action = RecoveryAction::Confirm;
+            recovery.next_check_at = None;
+        }
+        g.change(Phase::Blocked, "이어가기 직전 재확인 실패", now);
+        return Err(DispatchHold::Stop);
+    }
+    Ok(())
+}
 
 fn backend_matches(executor: &dyn GoalExecutorPort, goal: &Goal) -> Result<()> {
     ensure!(

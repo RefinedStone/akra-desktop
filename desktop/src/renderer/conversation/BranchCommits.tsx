@@ -4,9 +4,11 @@ import { type ReactNode, useMemo, useState } from "react";
 import { create } from "zustand";
 
 import type { AkraBridge, GitActionResult, GitBranchSummary, GitChecksState, GitCommit, GitPublishResult, GitPullRequest } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { ProtectedPush } from "../git/ProtectedPush";
 import { toast } from "../session/uiStore";
+import { noteUnsavedText } from "../session/unsavedEdits";
 import { relativeAge } from "../sidebar/threadStatus";
 import { GhLoginButton } from "../work/GhLoginButton";
 import { addToDraft } from "./addToDraft";
@@ -25,25 +27,31 @@ export const commitPictures = (git: Pick<AkraBridge, "gitCommitPictures">, cwd: 
   git.gitCommitPictures(cwd, sha, file.kind === "add" ? null : file.path, file.kind === "delete" ? null : file.movePath ?? file.path);
 type Publisher = Pick<AkraBridge, "gitPush" | "gitFetch" | "gitFastForward" | "gitCreatePullRequest" | "gitOperator">;
 
+/** 몇 분 걸릴 수 있는 일이다. 화면의 이름은 아래의 표에 있다. */
+type PublishAction = "fetch" | "receive" | "push" | "pullRequest";
+const ACTION_NAMES: Record<PublishAction, string> = { fetch: t("conversation.fetch"), receive: t("conversation.receive"), push: "push", pullRequest: t("conversation.createPr") };
+export type RunningAction = PublishAction | "goBack";
+
 /** 동작 하나가 끝날 때까지 패널의 모든 동작 버튼을 막는다. */
 export interface ActionLock {
   busy: boolean;
-  /** 몇 분 걸릴 수 있는 일의 이름이다. 그 단추가 하는 중이라고 말한다. */
-  running?: string;
-  setBusy(busy: boolean, running?: string): void;
+  /** 하고 있는 일이다. 그 단추가 하는 중이라고 말한다. */
+  running?: RunningAction | "other";
+  setBusy(busy: boolean, running?: RunningAction): void;
 }
 
 interface PullRequestForm { title: string; body: string; base: string; draft: boolean }
-/** 폴더와 브랜치마다 쓰던 PR 글이다. 다른 탭이나 대화에 다녀와도 남는다. 앱을 끄면 사라진다. */
-const usePullRequestForms = create<Readonly<Record<string, PullRequestForm | null>>>(() => ({}));
+/** 폴더와 브랜치마다 쓰던 PR 글이다. 다른 탭이나 대화에 다녀와도 남는다. 앱을 끄면 사라지므로, 사람이 고친 글(`edited`)이 있으면 끄기 전에 묻는다. */
+const usePullRequestForms = create<Readonly<Record<string, { form: PullRequestForm; edited: boolean } | null>>>(() => ({}));
+usePullRequestForms.subscribe((all) => noteUnsavedText("pullRequest", Object.values(all).some((each) => each?.edited)));
 
-interface PublishFailure { readonly action: string; readonly text: string; /** 그때의 커밋이다. 새 커밋을 만들면 지난 까닭이다. */ readonly headOid: string | null }
+interface PublishFailure { readonly action: PublishAction; readonly text: string; /** 그때의 커밋이다. 새 커밋을 만들면 지난 까닭이다. */ readonly headOid: string | null }
 /** 폴더와 브랜치마다 마지막으로 실패한 까닭이다. push 는 몇 분 걸려서 패널을 닫은 뒤에 실패할 수 있다. */
 const usePublishFailures = create<Readonly<Record<string, PublishFailure | null>>>(() => ({}));
 const branchKey = (cwd: string, { branch }: LoadedSummary) => `${cwd}\n${branch}`;
-const reportFailure = (cwd: string, summary: LoadedSummary, action: string, text: string) => {
+const reportFailure = (cwd: string, summary: LoadedSummary, action: PublishAction, text: string) => {
   usePublishFailures.setState({ [branchKey(cwd, summary)]: { action, text, headOid: summary.headOid ?? null } });
-  toast(`${action} 실패${text.length > 200 || text.includes("\n") ? ` · 까닭은 변경 패널에 있습니다` : `: ${text}`}`);
+  toast(text.length > 200 || text.includes("\n") ? t("conversation.actionFailedPanel", { action: ACTION_NAMES[action] }) : t("conversation.actionFailed", { action: ACTION_NAMES[action], reason: text }));
 };
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -51,26 +59,26 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 function RemoteAheadLine({ cwd, summary, git, lock, onChanged }: { cwd: string; summary: LoadedSummary; git: Publisher; lock: ActionLock; onChanged(): void }) {
   const { branch, remoteBranch, remoteAhead: ahead } = summary;
   if (!ahead) return null;
-  const run = (label: string, action: Promise<GitActionResult>) => {
-    lock.setBusy(true, label);
+  const run = (name: PublishAction, action: Promise<GitActionResult>) => {
+    lock.setBusy(true, name);
     usePublishFailures.setState({ [branchKey(cwd, summary)]: null });
     action
-      .then((result) => { if (!result.ok) reportFailure(cwd, summary, label, result.message); }, (error: unknown) => reportFailure(cwd, summary, label, errorText(error)))
+      .then((result) => { if (!result.ok) reportFailure(cwd, summary, name, result.message); }, (error: unknown) => reportFailure(cwd, summary, name, errorText(error)))
       .finally(() => { lock.setBusy(false); onChanged(); });
   };
   return (
     <div className="remote-ahead" role="status" data-testid="remote-ahead">
       {ahead.kind === "unfetched" ? <>
-        <span>PR 에 이 PC 에 없는 커밋이 있습니다.</span>
-        <button type="button" className="button" disabled={lock.busy} data-delivery-action="receive" onClick={() => run("가져오기", git.gitFetch(cwd))}>{lock.running === "가져오기" ? "가져오는 중…" : "가져오기"}</button>
-      </> : ahead.dropped === ahead.count ? <span>이 브랜치가 버린 커밋 {ahead.count}개가 {remoteBranch} 에 남아 있습니다. 원격에서도 버리려면 아래의 강제 push 를 쓰세요.</span>
-      : ahead.dropped > 0 ? <span>{remoteBranch} 에 이 브랜치에 없는 커밋이 {ahead.count}개 있습니다. 그 가운데 {ahead.dropped}개는 이 브랜치가 버린 것입니다. 합치면 되살아나므로 그래프에서 먼저 확인하세요.</span>
+        <span>{t("conversation.prCommitsMissing")}</span>
+        <button type="button" className="button" disabled={lock.busy} data-delivery-action="receive" onClick={() => run("fetch", git.gitFetch(cwd))}>{lock.running === "fetch" ? t("conversation.fetching") : t("conversation.fetch")}</button>
+      </> : ahead.dropped === ahead.count ? <span>{t("conversation.droppedOnRemote", { count: ahead.count, branch: remoteBranch! })}</span>
+      : ahead.dropped > 0 ? <span>{t("conversation.aheadDropped", { branch: remoteBranch!, count: ahead.count, dropped: ahead.dropped })}</span>
       : summary.hasUnpushedCommits === false && branch && summary.headOid ? <>
-        <span>{remoteBranch} 에 이 브랜치에 없는 커밋이 {ahead.count}개 있습니다.</span>
-        <button type="button" className="button" disabled={lock.busy} data-delivery-action="receive" onClick={() => run("받기", git.gitFastForward(cwd, { branch, headOid: summary.headOid!, tip: ahead.tip }))}>{lock.running === "받기" ? "받는 중…" : "받기"}</button>
+        <span>{t("conversation.ahead", { branch: remoteBranch!, count: ahead.count })}</span>
+        <button type="button" className="button" disabled={lock.busy} data-delivery-action="receive" onClick={() => run("receive", git.gitFastForward(cwd, { branch, headOid: summary.headOid!, tip: ahead.tip }))}>{lock.running === "receive" ? t("conversation.receiving") : t("conversation.receive")}</button>
       </> : <>
-        <span>{remoteBranch} 에 이 브랜치에 없는 커밋이 {ahead.count}개 있습니다. 합친 뒤에 push 할 수 있습니다.</span>
-        <button type="button" className="button" onClick={() => addToDraft(appendText, `${cwd} 의 ${branch} 브랜치에 ${remoteBranch} 의 새 커밋 ${ahead.count}개를 합쳐 주세요. 충돌이 나면 고치기 전에 알려 주세요. push 는 하지 마세요.`)}>합치기를 초안에 넣기</button>
+        <span>{t("conversation.aheadMerge", { branch: remoteBranch!, count: ahead.count })}</span>
+        <button type="button" className="button" onClick={() => addToDraft(appendText, t("conversation.draftMergeRemote", { cwd, branch: branch!, remote: remoteBranch!, count: ahead.count }))}>{t("conversation.mergeToDraft")}</button>
       </>}
     </div>
   );
@@ -80,12 +88,12 @@ function RemoteAheadLine({ cwd, summary, git, lock, onChanged }: { cwd: string; 
 function BaseConflictLine({ cwd, summary }: { cwd: string; summary: LoadedSummary }) {
   const { branch, base, behind, pullRequest } = summary;
   if (!behind?.conflicts || summary.remoteAhead || (pullRequest?.state === "OPEN" && pullRequest.conflict)) return null;
-  const { conflicts } = behind, names = conflicts.slice(0, 3).join(", ") + (conflicts.length > 3 ? ` 외 ${conflicts.length - 3}개` : "");
-  const what = conflicts.length > 0 ? `파일 ${conflicts.length}개가 충돌합니다: ${names}` : "충돌합니다";
+  const { conflicts } = behind, names = conflicts.slice(0, 3).join(", ") + (conflicts.length > 3 ? ` ${t("common.andMore", { count: conflicts.length - 3 })}` : "");
+  const what = conflicts.length > 0 ? t("conversation.filesConflict", { count: conflicts.length, names }) : t("conversation.conflicts");
   return (
     <div className="remote-ahead" role="status" data-testid="base-conflict">
-      <span>지금 {base} 와 합치면 {what}</span>
-      <button type="button" className="button" onClick={() => addToDraft(appendText, `${cwd} 의 ${branch ?? "지금"} 브랜치를 ${base} 와 합치면 ${what}. 합치고 충돌을 고쳐 주세요. push 는 하지 마세요.`)}>충돌 고치기를 초안에 넣기</button>
+      <span>{t("conversation.mergeNow", { base: base!, what })}</span>
+      <button type="button" className="button" onClick={() => addToDraft(appendText, t("conversation.draftFixConflict", { cwd, branch: branch ?? t("conversation.currentBranch"), base: base!, what }))}>{t("conversation.conflictToDraft")}</button>
     </div>
   );
 }
@@ -94,10 +102,10 @@ function BaseConflictLine({ cwd, summary }: { cwd: string; summary: LoadedSummar
 function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd: string; summary: LoadedSummary; git: Publisher; lock: ActionLock; onChanged(): void; onOpenUrl(url: string): void }) {
   const formKey = branchKey(cwd, summary);
   const failure = usePublishFailures((all) => all[formKey]);
-  const form = usePullRequestForms((all) => all[formKey]) ?? null;
-  const setForm = (next: PullRequestForm | null) => usePullRequestForms.setState({ [formKey]: next });
-  const run = (label: string, action: Promise<GitPublishResult>, done: (url: string | null) => void) => {
-    lock.setBusy(true, label);
+  const { form = null, edited = false } = usePullRequestForms((all) => all[formKey]) ?? {};
+  const setForm = (next: PullRequestForm | null, changed = false) => usePullRequestForms.setState({ [formKey]: next && { form: next, edited: changed } });
+  const run = (name: PublishAction, action: Promise<GitPublishResult>, done: (url: string | null) => void) => {
+    lock.setBusy(true, name);
     usePublishFailures.setState({ [formKey]: null });
     action
       .then(
@@ -106,15 +114,15 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
             done(result.url);
             onChanged();
           } else if (result.unconfirmed) {
-            toast(`${label} 결과 미확인: ${result.message}`);
+            toast(t("conversation.actionUnknown", { action: ACTION_NAMES[name], reason: result.message }));
             onChanged();
           } else if (!result.cancelled) {
-            reportFailure(cwd, summary, label, result.message);
+            reportFailure(cwd, summary, name, result.message);
             // 거절된 까닭이 저장소에 있을 수 있다: 원격이 앞섰거나 브랜치가 바뀌었다.
             onChanged();
           }
         },
-        (error: unknown) => reportFailure(cwd, summary, label, errorText(error)),
+        (error: unknown) => reportFailure(cwd, summary, name, errorText(error)),
       )
       .finally(() => lock.setBusy(false));
   };
@@ -123,60 +131,62 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
   if (!summary.branch) return null;
   // 원격이 앞서 있으면 위의 줄이 까닭과 다음 일을 말한다.
   const why = failure && failure.headOid === (summary.headOid ?? null) && !(failure.action === "push" && summary.remoteAhead)
-    ? <GitFailure cwd={cwd} action={failure.action} text={failure.text} /> : null;
+    ? <GitFailure cwd={cwd} action={ACTION_NAMES[failure.action]} text={failure.text} /> : null;
   return (
     <div className="publish">
       <div className="publish-buttons">
         {pushable && (
-          <button type="button" className="button primary" disabled={lock.busy || summary.remoteAhead !== undefined} onClick={() => run("push", git.gitPush(cwd), () => toast("push 했습니다"))} data-testid="branch-push" data-delivery-action="push">
-            {lock.running === "push" ? "push 하는 중…" : "push"}
+          <button type="button" className="button primary" disabled={lock.busy || summary.remoteAhead !== undefined} onClick={() => run("push", git.gitPush(cwd), () => toast(t("conversation.pushed")))} data-testid="branch-push" data-delivery-action="push">
+            {lock.running === "push" ? t("conversation.pushing") : "push"}
           </button>
         )}
         {creatable && !form && (
           <button type="button" className="button primary" disabled={lock.busy} onClick={() => setForm({ ...initialPullRequestDraft(summary), draft: false })} data-testid="branch-pr-new" data-delivery-action="pr">
             <Icon name="pullRequest" size={13} />
-            PR 만들기
+            {t("conversation.createPr")}
           </button>
         )}
       </div>
-      {failure?.action !== "PR 만들기" && why}
+      {failure?.action !== "pullRequest" && why}
       <ProtectedPush key={`${cwd}:${summary.branch}`} cwd={cwd} branch={summary.branch} git={git} refresh={onChanged} />
-      {creatable && form && (
+      {/* 그 사이에 다른 곳에서 PR 을 만들었어도 사람이 쓴 글은 보인다. 복사하거나 취소할 수 있다. */}
+      {(creatable || edited) && form && (
         <form
           className="work-form publish-form"
           data-testid="branch-pr-form"
           onSubmit={(event) => {
             event.preventDefault();
-            run("PR 만들기", git.gitCreatePullRequest(cwd, form), (url) => {
+            run("pullRequest", git.gitCreatePullRequest(cwd, form), (url) => {
               setForm(null);
-              toast("PR 을 만들었습니다");
+              toast(t("conversation.prCreated"));
               if (url) onOpenUrl(url);
             });
           }}
         >
           <label>
-            제목
-            <input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} maxLength={256} required data-delivery-action="pr" />
+            {t("common.title")}
+            <input spellCheck value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value }, true)} maxLength={256} required data-delivery-action="pr" />
           </label>
           <label>
-            본문
-            <textarea value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value })} />
+            {t("conversation.prBody")}
+            <textarea spellCheck value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value }, true)} />
           </label>
           <label>
-            대상 브랜치
-            <input value={form.base} onChange={(event) => setForm({ ...form, base: event.target.value })} required />
+            {t("conversation.prBase")}
+            <input value={form.base} onChange={(event) => setForm({ ...form, base: event.target.value }, true)} required />
           </label>
           <label className="publish-check">
-            <input type="checkbox" checked={form.draft} onChange={(event) => setForm({ ...form, draft: event.target.checked })} />
-            초안으로 만들기
+            <input type="checkbox" checked={form.draft} onChange={(event) => setForm({ ...form, draft: event.target.checked }, true)} />
+            {t("conversation.prAsDraft")}
           </label>
-          {failure?.action === "PR 만들기" && why}
+          {failure?.action === "pullRequest" && why}
+          {!creatable && <p className="muted">{t("conversation.prNotPossible")}</p>}
           <div className="publish-buttons">
-            <button type="submit" className="button primary" disabled={lock.busy || form.title.trim().length === 0 || form.base.trim().length === 0}>
-              {lock.running === "PR 만들기" ? "PR 만드는 중…" : "PR 만들기"}
+            <button type="submit" className="button primary" disabled={!creatable || lock.busy || form.title.trim().length === 0 || form.base.trim().length === 0}>
+              {lock.running === "pullRequest" ? t("conversation.prCreating") : t("conversation.createPr")}
             </button>
             <button type="button" className="button" onClick={() => setForm(null)}>
-              취소
+              {t("common.cancel")}
             </button>
           </div>
         </form>
@@ -187,8 +197,8 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
 
 type CommitState = { phase: "loading" } | { phase: "loaded"; text: string; truncated: boolean } | { phase: "failed"; message: string };
 
-const PR_STATE_LABEL: Record<GitPullRequest["state"], string> = { OPEN: "열림", MERGED: "병합됨", CLOSED: "닫힘" };
-const CHECKS_LABEL: Record<GitChecksState, string> = { SUCCESS: "CI 통과", FAILURE: "CI 실패", PENDING: "CI 진행 중" };
+const PR_STATE_LABEL: Record<GitPullRequest["state"], string> = { OPEN: t("conversation.prOpen"), MERGED: t("conversation.prMerged"), CLOSED: t("conversation.prClosed") };
+const CHECKS_LABEL: Record<GitChecksState, string> = { SUCCESS: t("conversation.ciPassed"), FAILURE: t("conversation.ciFailed"), PENDING: t("conversation.ciRunning") };
 const CHECKS_BADGE: Record<GitChecksState, string> = { SUCCESS: "badge-ok", FAILURE: "badge-bad", PENDING: "badge-warn" };
 
 /** 위 막대와 패널이 함께 쓰는 PR 표시이다. 충돌과 실패한 CI 는 빨간색이다. */
@@ -201,12 +211,12 @@ function PullRequestLine({ pullRequest, onOpenUrl }: { pullRequest: GitPullReque
     <div className="branch-pr" data-testid="branch-pr">
       <Icon name="pullRequest" size={14} />
       <span className={pullRequestBadgeClass(pullRequest)}>PR #{pullRequest.number}</span>
-      <span className="badge">{pullRequest.isDraft && pullRequest.state === "OPEN" ? "초안" : PR_STATE_LABEL[pullRequest.state]}</span>
-      {pullRequest.state === "OPEN" && pullRequest.conflict && <span className="badge badge-bad" title={`${pullRequest.baseBranch} 와 충돌합니다. 고칠 때까지 GitHub 가 검사를 시작하지 않습니다`}>충돌</span>}
+      <span className="badge">{pullRequest.isDraft && pullRequest.state === "OPEN" ? t("conversation.draft") : PR_STATE_LABEL[pullRequest.state]}</span>
+      {pullRequest.state === "OPEN" && pullRequest.conflict && <span className="badge badge-bad" title={t("conversation.prConflictHint", { base: pullRequest.baseBranch })}>{t("conversation.conflict")}</span>}
       {pullRequest.checks && <span className={`badge ${CHECKS_BADGE[pullRequest.checks]}`}>{CHECKS_LABEL[pullRequest.checks]}</span>}
       <span className="bar-spacer" />
       <button type="button" className="button" onClick={() => onOpenUrl(pullRequest.url)}>
-        GitHub 에서 열기
+        {t("conversation.openOnGithub")}
       </button>
       <span className="branch-pr-title">{pullRequest.title}</span>
     </div>
@@ -237,12 +247,12 @@ export function CommitRow({ cwd, commit, git, meta }: { cwd: string; commit: Pic
         <span className="commit-subject" title={commit.subject}>{commit.subject}</span>
         {meta}
       </summary>
-      {open && state.phase === "loading" && <div className="muted diff-hint">읽는 중…</div>}
+      {open && state.phase === "loading" && <div className="muted diff-hint">{t("common.loading")}</div>}
       {open && state.phase === "failed" && <div className="error diff-hint">{state.message}</div>}
       {open && state.phase === "loaded" && (
         <div className="commit-files">
-          {files.length > 0 ? <DiffFileList files={files} pictures={commitPictures(git, cwd, commit.sha)} /> : <div className="muted diff-hint">줄 단위 변경이 없습니다.</div>}
-          {state.truncated && <div className="muted diff-hint">변경이 커서 앞부분만 보여 줍니다.</div>}
+          {files.length > 0 ? <DiffFileList files={files} pictures={commitPictures(git, cwd, commit.sha)} /> : <div className="muted diff-hint">{t("conversation.noLineChanges")}</div>}
+          {state.truncated && <div className="muted diff-hint">{t("conversation.changesCut")}</div>}
         </div>
       )}
     </details>
@@ -269,13 +279,13 @@ export function BranchCommits({
     return null;
   }
   if (state.phase === "loading") {
-    return <div className="muted diff-hint branch-commits">커밋과 PR 을 읽는 중…</div>;
+    return <div className="muted diff-hint branch-commits">{t("conversation.readingCommits")}</div>;
   }
   const failure = state.phase === "failed" ? state.message : state.summary.ok ? null : state.summary.message;
   if (state.phase === "failed" || !state.summary.ok) {
     return (
       <div className="error diff-hint branch-commits" data-testid="branch-error">
-        브랜치의 커밋을 읽을 수 없습니다. {failure}
+        {t("conversation.commitsUnreadable", { reason: failure! })}
       </div>
     );
   }
@@ -284,19 +294,19 @@ export function BranchCommits({
   return (
     <section className="branch-commits" data-testid="branch-commits">
       <header className="review-toolbar">
-        <strong>커밋 {summary.commits.length}개{summary.truncated && " 이상"}</strong>
-        {summary.base ? <span className="muted" title={summary.behind && `마지막으로 가져온 ${summary.base} 에 이 브랜치에 없는 커밋이 ${summary.behind.count}개 있습니다.`} data-testid="branch-base">기준 {summary.base}{summary.behind && ` 에 새 커밋 ${summary.behind.count}개`}</span> : <span className="muted">기준 브랜치를 찾지 못했습니다.</span>}
-        {summary.base && unpushed > 0 && <span className="badge badge-warn">push 전 {unpushed}</span>}
-        {summary.base && !summary.remoteBranch && summary.branch && summary.pullRequest?.state !== "MERGED" && <span className="muted">원격 브랜치 없음</span>}
+        <strong>{summary.truncated ? t("conversation.commitsOrMore", { count: summary.commits.length }) : t("conversation.commits", { count: summary.commits.length })}</strong>
+        {summary.base ? <span className="muted" title={summary.behind && t("conversation.behindHint", { base: summary.base, count: summary.behind.count })} data-testid="branch-base">{summary.behind ? t("conversation.baseBehind", { base: summary.base, count: summary.behind.count }) : t("conversation.base", { base: summary.base })}</span> : <span className="muted">{t("conversation.baseMissing")}</span>}
+        {summary.base && unpushed > 0 && <span className="badge badge-warn">{t("conversation.unpushedCount", { count: unpushed })}</span>}
+        {summary.base && !summary.remoteBranch && summary.branch && summary.pullRequest?.state !== "MERGED" && <span className="muted">{t("conversation.noRemoteBranch")}</span>}
       </header>
       {summary.pullRequest ? (
         <>
           <PullRequestLine pullRequest={summary.pullRequest} onOpenUrl={onOpenUrl} />
-          {summary.pullRequestError && <div className="muted diff-hint" data-testid="branch-pr-old">PR 을 다시 읽지 못했습니다. 마지막으로 읽은 상태입니다. {summary.pullRequestError} <GhLoginButton failure={summary.pullRequestError} /></div>}
+          {summary.pullRequestError && <div className="muted diff-hint" data-testid="branch-pr-old">{t("conversation.prStale", { reason: summary.pullRequestError })} <GhLoginButton failure={summary.pullRequestError} /></div>}
         </>
       ) : (
         <div className="muted diff-hint" data-testid="branch-no-pr">
-          {summary.pullRequestError ? `PR 을 읽지 못했습니다. ${summary.pullRequestError}` : summary.repository ? "이 브랜치의 PR 이 없습니다." : "GitHub 저장소가 아니어서 PR 을 찾지 않습니다."} <GhLoginButton failure={summary.pullRequestError} />
+          {summary.pullRequestError ? t("conversation.prUnreadable", { reason: summary.pullRequestError }) : summary.repository ? t("conversation.noPr") : t("conversation.notGithub")} <GhLoginButton failure={summary.pullRequestError} />
         </div>
       )}
       <RemoteAheadLine cwd={cwd} summary={summary} git={git} lock={lock} onChanged={onChanged} />
@@ -306,7 +316,7 @@ export function BranchCommits({
         <div className="working-tree-files diff-file-list">
           {summary.commits.map((commit) => (
             <CommitRow key={commit.sha} cwd={cwd} commit={commit} git={git} meta={<>
-              {commit.pushed === false && <span className="badge badge-warn">push 전</span>}
+              {commit.pushed === false && <span className="badge badge-warn">{t("conversation.unpushed")}</span>}
               <span className="muted commit-meta">{commit.author} · {relativeAge(commit.committedAt, Date.now())}</span>
             </>} />
           ))}

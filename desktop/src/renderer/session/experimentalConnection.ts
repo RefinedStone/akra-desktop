@@ -1,6 +1,7 @@
 // 실험 API 를 켠 둘째 Gateway 접속이다. 창의 접속은 안정 API 를 유지한다 (plan 17 D-16). 실험 API 에만 있는 것에 쓴다:
 // 대화 내용 찾기(`thread/search`, plan 26 N2), 그림 없이 기록 읽기(`turnPages.ts`), 읽음과 읽지 않음 적기(`markSeen`, `markUnread`). 턴은 보내지 않는다.
 import type { RemoteHostBridge } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
 import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/ThreadSearchResult";
 import { JsonRpcClient, NO_RESPONSE } from "../rpc/jsonRpcClient";
 import { initializeParams } from "./sessionHandshake";
@@ -26,7 +27,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function within<T>(timeoutMs: number, work: Promise<T>, what: string): Promise<T> {
+export function within<T>(timeoutMs: number, work: Promise<T>, what: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`${what}: timeout`)), timeoutMs);
     work.then(resolve, reject).finally(() => clearTimeout(timer));
@@ -43,7 +44,7 @@ export function openExperimentalConnection(remote: RemoteHostBridge, clientVersi
     if (host !== HOST) return;
     if (state.phase === "disconnected") {
       // 끊긴 접속은 main 이 다시 연다. 그 사이의 요청만 실패한다.
-      const reason = state.detail ?? "Gateway 접속이 끊겼습니다.";
+      const reason = state.detail ?? t("session.gatewayClosed");
       client.reset(reason);
       connection.reject(new Error(reason));
       connection = deferred();

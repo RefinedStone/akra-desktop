@@ -12,7 +12,7 @@ fn attach_defaults_to_durable_and_accepts_explicit_transient_clients() {
     assert_eq!(serde_json::to_value(transient).unwrap()["transient"], true);
 }
 
-fn sample_commands() -> Vec<KernelCommand> {
+pub(crate) fn sample_commands() -> Vec<KernelCommand> {
     vec![
         KernelCommand::LoadSessions {},
         KernelCommand::RenameSession {
@@ -72,6 +72,15 @@ fn sample_commands() -> Vec<KernelCommand> {
         },
         KernelCommand::CreateTask {
             task: sample_task_fields(),
+        },
+        KernelCommand::HandOverWork {
+            attempt_id: "attempt-1".into(),
+            title: "Add the button".into(),
+            task: "Write the button.".into(),
+            base_branch: "dev".into(),
+            start_commit_sha: Some("a".repeat(40)),
+            seen_projects: vec!["p-other".into()],
+            granted_projects: vec!["p-granted".into()],
         },
         KernelCommand::UpdateTask {
             task_id: "task-1".to_string(),
@@ -876,7 +885,7 @@ fn events_and_description_have_stable_wire_shapes() {
         ])
     );
     let queries = describe().queries;
-    assert_eq!(queries.len(), 24);
+    assert_eq!(queries.len(), 25);
     for (name, query) in queries.iter().map(|query| query.name).zip([
         KernelQuery::Delegations {
             source_thread_id: None,
@@ -897,6 +906,9 @@ fn events_and_description_have_stable_wire_shapes() {
         KernelQuery::ListTasks {},
         KernelQuery::TaskResult {
             task_id: "task-1".into(),
+        },
+        KernelQuery::HandedWork {
+            attempt_id: "attempt-1".into(),
         },
         KernelQuery::TaskUsage {
             task_id: "task-1".into(),
@@ -1455,11 +1467,13 @@ fn parallel_state_carries_the_supervisor_board() {
         "editing tests",
     );
     agent.thread_id = Some("thread-9".to_string());
+    let unknown = agent.clone();
+    let agent = agent.with_lease_identity("task-2", "session-1", None);
     let snapshot = ParallelModeSupervisorSnapshot::new(
         ParallelModeSupervisorState::Supervise,
         "/repo",
         ParallelModePoolBoardSnapshot::new(2, "pool", "reconciled", Vec::new()),
-        ParallelModeAgentRosterSnapshot::new(vec![agent], "no agents"),
+        ParallelModeAgentRosterSnapshot::new(vec![agent, unknown], "no agents"),
         ParallelModeSupervisorDetailSnapshot::new(None, "no session"),
         ParallelModeDistributorSnapshot::new(
             vec![ParallelModeDistributorQueueItem::new(
@@ -1497,14 +1511,35 @@ fn parallel_state_carries_the_supervisor_board() {
         json!([{
             "agent_id": "agent-1",
             "thread_id": "thread-9",
+            "task_id": "task-2",
             "task_title": "task task-2",
             "slot_id": "slot-1",
             "branch": "akra/task-2",
             "state": "running",
             "duration": "3m",
             "summary": "editing tests"
-        }])
+        }, {
+            "agent_id": "agent-1",
+            "thread_id": "thread-9",
+            "task_title": "task task-2",
+            "slot_id": "slot-1",
+            "branch": "akra/task-2",
+            "state": "running",
+            "duration": "3m",
+            "summary": "editing tests"
+        }]),
+        "an agent without a lease identity has no task id"
     );
+    // An older kernel omits the id, and another client may send null. Both mean "not known".
+    for task_id in [None, Some(Value::Null)] {
+        let mut wire = supervisor["agents"][1].clone();
+        if let Some(task_id) = task_id {
+            wire["task_id"] = task_id;
+        }
+        let agent: ParallelAgent =
+            serde_json::from_value(wire).expect("an agent without a task id");
+        assert_eq!(agent.task_id, None);
+    }
     assert_eq!(supervisor["merge_head"], json!("head: task-2"));
     assert_eq!(
         supervisor["merge_queue"],
@@ -2724,6 +2759,9 @@ fn real_wire_values_match_the_schemas_of_the_spec() {
         KernelQuery::TaskResult {
             task_id: "task-1".into(),
         },
+        KernelQuery::HandedWork {
+            attempt_id: "attempt-1".into(),
+        },
         KernelQuery::TaskUsage {
             task_id: "task-1".into(),
         },
@@ -2869,6 +2907,7 @@ fn real_wire_values_match_the_schemas_of_the_spec() {
                 agents: vec![ParallelAgent {
                     agent_id: "agent-1".to_string(),
                     thread_id: Some("thread-2".to_string()),
+                    task_id: Some("task-1".to_string()),
                     task_title: "Task".to_string(),
                     slot_id: "slot-1".to_string(),
                     branch: "akra-agent/slot-1".to_string(),

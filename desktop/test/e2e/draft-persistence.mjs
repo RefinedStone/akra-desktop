@@ -8,6 +8,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { _electron as electron } from "playwright-core";
 
+import { closeApp } from "./fixtures/closeApp.mjs";
+
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
@@ -45,9 +47,7 @@ async function withApp(run) {
     await page.getByTestId("conversation").waitFor({ timeout: 15_000 });
     await run(page);
   } finally {
-    const exited = new Promise((resolve) => app.process().once("exit", resolve));
-    for (const window of app.windows()) await window.close();
-    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);
+    check("the app exits after its window closes", await closeApp(app));
   }
 }
 
@@ -68,8 +68,23 @@ try {
     check("clicking the conversation moves focus out of the composer", !(await input.evaluate((element) => element === document.activeElement)));
     await page.keyboard.type("!");
     check("a letter typed in the conversation goes to the composer", (await input.inputValue()) === "아직 보내지 않은 초안!", await input.inputValue());
+    // 붙여넣기도 간다. 사람의 클립보드를 읽지 않게, 기본 동작이 없는 사건을 보낸다. 실제 키에서는 옮긴 초점이 붙여 넣는다.
+    const pasteFrom = (selector) => page.evaluate((from) => {
+      document.activeElement.blur();
+      const target = document.querySelector(from);
+      target.focus();
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "ㅍ", code: "KeyV", ctrlKey: true, bubbles: true, cancelable: true }));
+      return document.activeElement.dataset.testid ?? document.activeElement.tagName;
+    }, selector);
+    for (const from of ["body", "[data-testid=conversation] button"]) check(`a paste on ${from} goes to the composer`, await pasteFrom(from) === "composer-input");
     // 찾기 칸의 글자는 그 칸의 것이다.
     await page.keyboard.press("ControlOrMeta+KeyF");
+    check("a paste in the find bar stays there", await pasteFrom("[data-testid=find-input]") === "find-input");
+    // 진짜 터미널은 열지 않는다. 터미널 칸의 단추를 흉내 낸다.
+    await page.evaluate(() => document.querySelector("[data-testid=terminal-dock]").insertAdjacentHTML("afterend", '<section class="terminal-dock"><button data-testid="terminal-like">1</button></section>'));
+    check("a paste on a terminal tab does not go to the conversation", await pasteFrom("[data-testid=terminal-like]") === "terminal-like");
+    await page.evaluate(() => document.querySelector("[data-testid=terminal-like]").parentElement.remove());
+    await page.getByTestId("find-input").focus();
     await page.getByTestId("find-input").fill("abc");
     check("typing in the find bar stays in the find bar", (await input.inputValue()) === "아직 보내지 않은 초안!", await input.inputValue());
     await page.keyboard.press("Escape");

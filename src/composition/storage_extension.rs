@@ -35,6 +35,7 @@ const ACTIONS: &[&str] = &[
     "list_children",
     "list_files",
     "find_hotspots",
+    "cleanup_candidates",
     "ancestors",
     "reveal_path",
     "share_preview",
@@ -126,6 +127,13 @@ impl ExtensionHandler for StorageExtension {
                             .find_hotspots(&query, &request.thresholds.unwrap_or_default())?,
                     ),
                 }
+            }
+            "cleanup_candidates" => {
+                let request: schemas::CleanupInput = parse(input)?;
+                encode(
+                    self.storage
+                        .cleanup_candidates(&request.snapshot_id, request.limit)?,
+                )
             }
             "ancestors" => {
                 let request: schemas::NodeInput = parse(input)?;

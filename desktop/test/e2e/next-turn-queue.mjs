@@ -37,6 +37,10 @@ try {
   await page.getByTestId("composer-queue").click();
   const queued = page.getByTestId("queued-inputs");
   await queued.waitFor();
+  // 예약한 말도 보낸 말처럼 다시 불러온다. hook 이 막으면 예약과 대화 어디에도 남지 않는다.
+  await page.getByTestId("composer-input").press("ArrowUp");
+  if (await page.getByTestId("composer-input").inputValue() !== "다음 작업의 첫 초안") throw new Error("a reserved message is not recalled");
+  await page.getByTestId("composer-input").fill("");
   const notice = await app.evaluate(({ BrowserWindow, dialog }) => {
     let detail;
     dialog.showMessageBoxSync = (...args) => {

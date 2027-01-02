@@ -70,6 +70,11 @@ Gateway가 조회 요청을 거절하면 RPC 오류 코드와 CLI 공통 안내�
 - `check`는 기존 실행을 재확인한다. 불명 상태를 새 턴으로 덮지 않는다.
   `retryNotSent`는 미전송이 확인된 경우에만, `confirmProcesses`는 실제 종료를 직접 확인한 경우에만 쓴다.
   `confirm`과 `rework`는 검증 결과에 따른 완료 확인과 보완 요청이다.
+  자동 실행이 꺼진 목표에서 Akra가 읽을 수 없는 `file:`·`contains:` 조건은
+  `confirm`에 `unavailableConfirmed:true`를 추가해 직접 확인할 수 있다.
+  외부 실행 종료를 먼저 확인해야 하며, 같은 시도의 조건을 다시 읽어 상태가 바뀌면 완료하지 않고 새 결과를 돌려준다.
+  기계 기록은 `Unavailable`로 남고 별도의 사용자 확인 기록을 보존한다. 실패한 조건은 보완 요청이나
+  일시적인 읽기 불가만으로 잊지 않으며, 기계가 통과를 확인해야 해제된다. 변경 범위·호스트·GitHub 조건은 이 경로에서 면제하지 않는다.
 - `answer`는 사용자 답변인 `answer`를, `handoff`는 대상의 `threadId`를, `linkPr`는 `link`를 받는다.
   `advise`, 외부 게시 및 호스트 용량 변경은 이 명령의 범위가 아니다.
 
@@ -97,6 +102,9 @@ Gateway가 조회 요청을 거절하면 RPC 오류 코드와 CLI 공통 안내�
 - [Desktop 응답 파서](../../desktop/src/renderer/session/goalSnapshot.ts)는 모르는 추가 필드를 무시한다.
   손상된 필수값·모르는 실행 상태는 조회 오류로 처리한다. 화면용 목표 배열은 그 뒤에 만든다.
   PR 머지 기록과 별도의 검토 승인, 사람이 확인해야 하는 조건을 구분한다.
+- 파일 직접 확인은 `userConfirmedFiles: [{taskId, confirmedAt, criteria}]`로만 투영한다. 전체 내부 검증 원장은
+  반환하지 않는다. `verification.unresolvedFailures`는 아직 기계 통과로 해제되지 않은 조건 인덱스다.
+  직접 확인 또는 실패 기억을 사용하는 원장은 schema 5가 필요하므로 이전 실행기가 다시 쓰지 못한다.
 - [공유 합성 사례](../../tests/fixtures/goal_contract_v1.json)의 `snapshot`은 Rust 서비스의 목록 응답과
   TypeScript 파서, 실제 Electron 창·preload·IPC를 거치는 모사 Gateway 시험이 함께 사용한다.
   `scenarios`는 실행 정책과 투영 시험을 대조할 사례 이름이며 응답에 포함하지 않는다.

@@ -1,7 +1,9 @@
-// 대화의 그림이다. 작게 그리고, 누르면 창 크기로 본다. Esc 나 그림을 누르면 닫고, 화살표 키로 같은 턴의 다음 그림을 본다.
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+// 대화의 그림이다. 작게 그리고, 누르면 창 크기로 본다. 창에 맞추느라 줄인 그림을 누르면 그 자리를 실제 크기로 본다.
+// Esc 나 바깥을 누르면 닫고, 화살표 키로 같은 턴의 다음 그림을 본다.
+import { type MouseEvent as ReactMouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal, flushSync } from "react-dom";
 
+import { t } from "../../shared/i18n";
 import { Icon } from "./icons";
 
 const THUMBNAIL_HEIGHT_PX = 320;
@@ -26,7 +28,7 @@ function picturesAround(thumbnail: Element): HTMLButtonElement[] {
   return [...around?.querySelectorAll<HTMLButtonElement>("button.picture") ?? []].filter((each) => each.closest(GROUP) === around);
 }
 
-/** 창 크기로 보는 자리이다. 그림을 누르면 닫는다. 영상은 누르면 멈추므로 닫지 않는다. */
+/** 창 크기로 보는 자리이다. 줄이지 않은 그림을 누르면 닫는다. 영상은 누르면 멈추므로 닫지 않는다. */
 export function LargeView({ alt, path, place, onStep, onReveal, onClose, children }: {
   alt: string;
   place?: Place | undefined;
@@ -36,21 +38,44 @@ export function LargeView({ alt, path, place, onStep, onReveal, onClose, childre
   onClose(): void;
   children: ReactNode;
 }) {
+  const area = useRef<HTMLDivElement>(null);
+  const [actual, setActual] = useState(false);
+  /** 창에 맞추느라 줄인 그림이다. 실제 크기로 보는 동안에는 그대로 둔다. */
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    const image = area.current?.querySelector("img");
+    if (!image || actual) return;
+    const observer = new ResizeObserver(() => setReduced(image.naturalWidth > image.clientWidth + 1));
+    observer.observe(image);
+    return () => observer.disconnect();
+  }, [actual]);
+  /** `x` 와 `y` 는 그림에서 가운데에 둘 자리이다 (0–1). */
+  const resize = (x: number, y: number) => {
+    flushSync(() => setActual(!actual));
+    const box = area.current!;
+    box.scrollTo(x * box.scrollWidth - box.clientWidth / 2, y * box.scrollHeight - box.clientHeight / 2);
+    // 화살표 키로 스크롤한다.
+    if (!actual) box.focus();
+  };
+  const press = ({ target, currentTarget, nativeEvent }: ReactMouseEvent<HTMLDialogElement>) => {
+    if (reduced && target instanceof HTMLImageElement) resize(nativeEvent.offsetX / target.clientWidth, nativeEvent.offsetY / target.clientHeight);
+    else if (target === currentTarget || target instanceof HTMLImageElement) currentTarget.close();
+  };
   return createPortal(
-    <dialog className="picture-view" aria-label={alt} data-testid="picture-view" onClose={onClose}
-      onClick={(event) => { if (event.target instanceof HTMLImageElement) event.currentTarget.close(); }}
-      onKeyDown={(event) => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") onStep?.(event.key === "ArrowLeft" ? -1 : 1); }}
+    <dialog className="picture-view" aria-label={alt} data-testid="picture-view" onClose={onClose} onClick={press}
+      onKeyDown={(event) => { if (!actual && (event.key === "ArrowLeft" || event.key === "ArrowRight")) onStep?.(event.key === "ArrowLeft" ? -1 : 1); }}
       ref={(node) => { if (node && !node.open) node.showModal(); }}>
-      {children}
+      <div ref={area} className={`picture-area${reduced ? " reduced" : ""}${actual ? " actual" : ""}`}>{children}</div>
       <footer>
         {place && place.count > 1 && <>
-          <button type="button" className="icon-button" title="이전 그림 (←)" disabled={place.at === 0} onClick={() => onStep?.(-1)}><Icon name="chevronLeft" size={14} /></button>
+          <button type="button" className="icon-button" title={t("design.previousPicture")} disabled={place.at === 0} onClick={() => onStep?.(-1)}><Icon name="chevronLeft" size={14} /></button>
           <output>{place.at + 1} / {place.count}</output>
-          <button type="button" className="icon-button" title="다음 그림 (→)" disabled={place.at === place.count - 1} onClick={() => onStep?.(1)}><Icon name="chevronRight" size={14} /></button>
+          <button type="button" className="icon-button" title={t("design.nextPicture")} disabled={place.at === place.count - 1} onClick={() => onStep?.(1)}><Icon name="chevronRight" size={14} /></button>
         </>}
         <span title={path}>{alt}</span>
-        {onReveal && <button type="button" className="ghost" onClick={onReveal} data-testid="picture-reveal">파일 관리자에서 보기</button>}
-        <button type="button" className="ghost" onClick={(event) => event.currentTarget.closest("dialog")?.close()} data-testid="picture-close">닫기</button>
+        {reduced && <button type="button" className="ghost" onClick={() => resize(0, 0)} data-testid="picture-size">{actual ? t("design.fitWindow") : t("design.actualSize")}</button>}
+        {onReveal && <button type="button" className="ghost" onClick={onReveal} data-testid="picture-reveal">{t("common.showInFileManager")}</button>}
+        <button type="button" className="ghost" onClick={(event) => event.currentTarget.closest("dialog")?.close()} data-testid="picture-close">{t("common.close")}</button>
       </footer>
     </dialog>, document.body);
 }
@@ -91,7 +116,7 @@ export function Picture({ url, alt, size, path, onReveal, testId }: {
   const scale = size && Math.min(1, THUMBNAIL_HEIGHT_PX / size.height);
   return (
     <>
-      <button ref={thumbnail} type="button" className="picture" title="크게 보기" data-file={path} onClick={view} data-testid={testId}>
+      <button ref={thumbnail} type="button" className="picture" title={t("design.enlarge")} data-file={path} onClick={view} data-testid={testId}>
         <img src={url} alt={alt} style={size && { width: size.width * scale!, aspectRatio: `${size.width} / ${size.height}` }} />
       </button>
       {place && <LargeView alt={alt} path={path} place={place} onStep={step} onReveal={onReveal} onClose={() => { setPlace(null); thumbnail.current?.focus(); }}><img src={url} alt={alt} /></LargeView>}

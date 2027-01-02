@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::storage_analysis::StorageAnalysisService;
-use crate::domain::storage_analysis::{StorageNode, StorageQuery};
+use crate::domain::storage_analysis::{StorageNode, StorageQuery, StorageSharedField};
 
 const PREVIEW_TTL_MS: i64 = 5 * 60 * 1000;
 const GRANT_TTL_MS: i64 = 60 * 60 * 1000;
@@ -90,17 +90,11 @@ impl StorageSharingService {
             node_id: request.node_id,
             thread_id: caller.thread_id.clone(),
             root,
-            shared_fields: [
-                "선택 폴더와 하위 항목의 이름·노드 ID",
-                "확인한 할당량·논리 크기·직속 부모 대비 비율",
-                "일부 확인·누락 사유 코드",
-                "worktree 보호 사유 코드·분류",
-                "공유 루트의 상위 경로와 부모 비율은 제외",
-                "파일 본문과 절대 경로는 제외",
-                "이미 보낸 대화 내용은 공유 해제 뒤에도 보존",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
+            shared_fields: StorageSharedField::ALL
+                .iter()
+                .map(|field| field.english().to_owned())
+                .collect(),
+            shared_field_codes: StorageSharedField::ALL.to_vec(),
             expires_at_ms: now_ms() + PREVIEW_TTL_MS,
         };
         caller.check()?;

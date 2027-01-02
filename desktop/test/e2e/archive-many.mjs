@@ -16,14 +16,17 @@ const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("th
 // 폴더는 스레드 다섯 개까지 바로 보인다.
 const threads = Array.from({ length: 10 }, (_, index) => ({ ...listed, id: `t${index}`, name: `일 ${index}`, cwd: index < 5 ? "/work/shop" : "/work/admin",
   updatedAt: 1_000 - index, status: index === 3 ? { type: "active", activeFlags: [] } : { type: "idle" } }));
+/** 보관한 스레드는 목록에서 빠진다. 앱은 60초마다 목록을 다시 읽고, 거기에 있으면 다른 앱이 되돌린 것으로 본다. */
+const archived = new Set();
 const sent = [];
 const opened = [];
 let refused = "t5";
 /** 되돌리기와 보관의 응답을 늦춘다. */
 let slowUndo, slowArchive;
+const move = (method, id) => method === "thread/archive" ? archived.add(id) : archived.delete(id);
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
-    if (method === "thread/list") return { result: { data: params.archived ? [] : threads, nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/list") return { result: { data: params.archived ? [] : threads.filter(({ id }) => !archived.has(id)), nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" || method === "thread/read") {
       if (method === "thread/resume") opened.push(params.threadId);
       return { result: { thread: { ...threads.find(({ id }) => id === params.threadId), turns: [] } } };
@@ -32,12 +35,16 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method !== "thread/archive" && method !== "thread/unarchive") return undefined;
     sent.push(`${method} ${params.threadId}`);
     if (method === "thread/archive" && params.threadId === refused) return { error: { code: -32600, message: `thread ${params.threadId} already has an active writer` } };
+    move(method, params.threadId);
     const slow = method === "thread/unarchive" ? slowUndo : slowArchive;
     return { ...(slow ? { replyAfter: slow.promise } : {}), result: method === "thread/unarchive" ? { thread: threads.find(({ id }) => id === params.threadId) } : {} };
   },
 });
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
+
+/** 다른 앱이 보관하거나 되돌렸다. */
+const elsewhere = (method, threadId) => { move(method, threadId); gateway.sendAppServerNotification(`${method}d`, { threadId }); };
 
 let app;
 try {
@@ -52,9 +59,9 @@ try {
 
   // 고르는 클릭은 스레드를 열지 않고, 고르는 동안 줄이 움직이지 않는다.
   const before = await top(4);
-  await row(0).click({ modifiers: ["Control"] });
+  await row(0).click({ modifiers: ["ControlOrMeta"] });
   await bar.getByText("1개 고름").waitFor();
-  await row(2).click({ modifiers: ["Control"] });
+  await row(2).click({ modifiers: ["ControlOrMeta"] });
   await bar.getByText("2개 고름").waitFor();
   assert.deepEqual(await chosen(), ["t0", "t2"]);
   assert.equal(await top(4), before, "choosing does not move the rows");
@@ -85,7 +92,7 @@ try {
   assert.deepEqual(await chosen(), ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"]);
   // 고른 줄의 메뉴는 고른 것 모두에게 하는 일만 보인다. 고르지 않은 줄의 메뉴를 열면 고른 것을 놓는다.
   await row(4).click({ button: "right" });
-  assert.equal(await page.getByTestId("thread-menu").innerText(), "고른 스레드 7개 보관");
+  assert.equal(await page.getByTestId("thread-menu").innerText(), "고른 대화 7개 보관");
   await page.keyboard.press("Escape");
   await page.getByTestId("thread-menu").waitFor({ state: "detached" });
   assert.equal((await chosen()).length, 8, "closing the menu keeps the chosen threads");
@@ -158,10 +165,10 @@ try {
   await page.locator('[data-testid="composer-input"]:enabled').waitFor();
   assert.deepEqual(opened, ["t7", "t7"]);
   // 다른 창이 보던 스레드를 보관하면 쓸 수 없는 입력창을 남기지 않는다.
-  gateway.sendAppServerNotification("thread/archived", { threadId: "t7" });
+  elsewhere("thread/archive", "t7");
   await page.getByTestId("thread-open-error").getByText("보관했거나 지운 대화입니다", { exact: false }).waitFor();
   assert.equal(await page.getByTestId("composer-send").count() === 0 || await page.getByTestId("composer-send").isDisabled(), true, "nothing can be sent to an archived thread");
-  gateway.sendAppServerNotification("thread/unarchived", { threadId: "t7" });
+  elsewhere("thread/unarchive", "t7");
   await row(7).waitFor();
   await page.getByTestId("thread-reopen").click();
   await page.locator('[data-testid="composer-input"]:enabled').waitFor();
@@ -170,11 +177,11 @@ try {
 
   // 보관하는 동안 다음 것을 고르면, 끝난 보관이 새로 고른 것을 지우지 않는다.
   slowArchive = Promise.withResolvers();
-  await row(1).click({ modifiers: ["Control"] });
+  await row(1).click({ modifiers: ["ControlOrMeta"] });
   await page.getByTestId("chosen-archive").click();
   await page.keyboard.press("Escape");
   await bar.waitFor({ state: "detached" });
-  await row(4).click({ modifiers: ["Control"] });
+  await row(4).click({ modifiers: ["ControlOrMeta"] });
   slowArchive.resolve();
   await row(1).waitFor({ state: "detached" });
   await page.locator("[data-testid=chosen-archive]:enabled").waitFor();
@@ -189,6 +196,10 @@ try {
   await page.getByTestId("thread-menu-archive").press("Enter");
   await row(4).waitFor({ state: "detached" });
   await page.waitForFunction(() => document.activeElement?.hasAttribute("data-thread-id"));
+  // 목록을 다시 읽어도 알림이 남는다.
+  threads[6].name = "다시 읽은 목록의 이름";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.getByTestId("thread-entry").getByText("다시 읽은 목록의 이름", { exact: true }).waitFor();
   await page.getByTestId("archived-undo").press("Enter");
   await row(4).waitFor();
   await page.waitForFunction(() => document.activeElement?.getAttribute("data-thread-id") === "t4");
@@ -199,7 +210,7 @@ try {
   await row(4).click({ button: "right" });
   await page.getByTestId("thread-menu-archive").click();
   await page.getByTestId("archived-notice").waitFor();
-  gateway.sendAppServerNotification("thread/unarchived", { threadId: "t4" });
+  elsewhere("thread/unarchive", "t4");
   await row(4).waitFor();
   await page.getByTestId("archived-notice").waitFor({ state: "detached" });
   console.log("PASS the notice goes away when the thread came back in another way");

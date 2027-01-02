@@ -1,4 +1,4 @@
-/* "선택한 커밋 작업" 창이다. 묶음마다 제목이 있고, 한 줄에 단추 하나와 그 뜻이 있다. */
+/* "이 커밋 위로 옮기기" 창이다. 한 줄에 단추 하나와 그 뜻이 있다. */
 .dialog.git-choices {
   width: min(560px, 90vw);
 }
@@ -14,12 +14,6 @@
   font-size: var(--text-s);
 }
 
-.git-choices-body h3 {
-  margin: var(--space-3) 0 var(--space-1);
-  color: var(--text-3);
-  font-size: var(--text-s);
-}
-
 .git-choices-body p {
   margin: 0;
 }
@@ -32,14 +26,9 @@
   padding: var(--space-half) 0;
 }
 
-.git-choice > :is(button, select) {
+.git-choice > button {
   justify-content: flex-start;
   width: 100%;
-}
-
-/* 커밋을 버릴 수 있는 작업이다. 다른 작업의 뒤에 두고 색으로 구별한다. */
-.git-choice [data-danger] {
-  color: var(--bad);
 }
 
 .git-rebase-order {

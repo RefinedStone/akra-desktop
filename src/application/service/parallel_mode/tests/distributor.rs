@@ -1898,6 +1898,7 @@ fn build_supervisor_snapshot_populates_idle_orchestrator_without_session_detail(
 mod binding_support;
 mod blocked;
 mod evidence_gate;
+mod pull_title;
 mod rebase;
 mod recovery;
 

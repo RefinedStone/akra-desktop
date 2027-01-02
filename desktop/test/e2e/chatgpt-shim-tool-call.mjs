@@ -15,30 +15,29 @@ const electronPath = createRequire(import.meta.url)("electron");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
 
 const POC_HOST = "chatgpt-poc";
-const NOTICE = "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다. 실행되는 경우 Akra 의 승인과 sandbox 밖에서 실행될 수 있습니다.";
 const items = [
   { type: "userMessage", id: "chatgpt-item-user", content: [{ type: "text", text: "Run the tests", text_elements: [] }] },
   {
     type: "mcpToolCall", id: "chatgpt-tool-request-1", server: "Akra Tunnel", tool: "exec_command", status: "inProgress",
     arguments: { cmd: "cargo test" }, result: null, error: null, durationMs: null,
-    akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null, akraRequestKind: "command",
+    akraExecution: "chatgptExecutionUnverified", akraNotice: "Sent notice", akraNoticeText: [{ code: "tool_request" }], akraAudit: null, akraRequestKind: "command",
     // plan 37 D1 decision A: the Tunnel's local advisory record of this request.
     akraObservation: { trust: "localAdvisory", outcome: "process_failed", exitCode: 2, durationMs: 3200 },
   },
   {
     type: "mcpToolCall", id: "chatgpt-tool-request-2", server: "connector_other", tool: "exec_command", status: "inProgress",
     arguments: { q: "flaky" }, result: null, error: null, durationMs: null,
-    akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null, akraRequestKind: null,
+    akraExecution: "chatgptExecutionUnverified", akraNotice: "Sent notice", akraNoticeText: [{ code: "tool_request" }], akraAudit: null, akraRequestKind: null,
   },
   {
     type: "mcpToolCall", id: "chatgpt-tool-request-3", server: "Akra Tunnel", tool: "write_file", status: "inProgress",
     arguments: { path: "src/lib.rs", content: "fixture-private-content" }, result: null, error: null, durationMs: null,
-    akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null, akraRequestKind: "fileChange",
+    akraExecution: "chatgptExecutionUnverified", akraNotice: "Sent notice", akraNoticeText: [{ code: "tool_request" }], akraAudit: null, akraRequestKind: "fileChange",
   },
   {
     type: "mcpToolCall", id: "chatgpt-tool-request-legacy", server: "Akra Tunnel", tool: "write_file", status: "inProgress",
     arguments: null, result: null, error: null, durationMs: null,
-    akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null,
+    akraExecution: "chatgptExecutionUnverified", akraNotice: "옛 Gateway 가 저장한 안내입니다.", akraAudit: null,
   },
   { type: "agentMessage", id: "chatgpt-item-answer", text: "One test failed." },
 ];
@@ -124,7 +123,8 @@ try {
     && activitySummary.includes("파일 변경 요청 1회") && activitySummary.includes("실행 미확인") && !activitySummary.includes("개 실행"));
   for (const card of cards) await card.locator(".step-line").click();
   const detail = await page.getByTestId("item-activity").first().innerText();
-  check("request notice does not assert execution", detail.includes("실행 여부와 결과는 확인되지 않았습니다"));
+  check("request notice does not assert execution", detail.includes("실행 여부와 결과는 확인되지 않았습니다") && !detail.includes("Sent notice"));
+  check("the stored notice of an older Gateway stays as it is", detail.includes("옛 Gateway 가 저장한 안내입니다."));
   check("the reference result is labeled as an unverified Tunnel record", detail.includes("Tunnel 기록 (참고용, 검증 안 됨): 실패 · 종료 코드 2"));
   check("no fake output, file patch or review action", !detail.includes("종료 코드 7") && !detail.includes("src/lib.rs")
     && !detail.includes("fixture-private-content") && await file.locator(".step-review").count() === 0);

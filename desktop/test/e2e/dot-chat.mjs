@@ -16,8 +16,10 @@ const dotMessages = Array.from({ length: 30 }, (_, i) => ({ id: `m${i}`, created
   author: i % 3 ? "Mika" : "Me", fromDot: i % 3 !== 0, text: [ask(i), "확인해 볼게요.", answer][i % 3] }));
 const dots = [{ id: "dot-1", displayName: "Mika", status: "active", kind: "orbit", paused: false, rootThreadId: null, messagingRoomId: "room-1" }];
 let readError, sendError, sends = 0;
+const sentByAkra = ["m27"];
+let holdThrows;
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
-  hosts: ["cloud"], dots, dotMessages, chats: [], dotMessagesError: () => readError, beforeDotSend() {
+  hosts: ["cloud"], dots, dotMessages, dotSentByAkra: sentByAkra, beforeDotThrows: () => holdThrows?.(), chats: [], dotMessagesError: () => readError, beforeDotSend() {
     sends += 1;
     if (!sendError) return;
     // 접수했지만 답이 오지 않았다.
@@ -41,6 +43,11 @@ try {
   const atEnd = () => page.waitForFunction(() => { const view = document.querySelector("[data-testid=dot-chat]"); return view.scrollHeight - view.scrollTop - view.clientHeight < 2; });
   await atEnd();
   await page.getByText("최근 글 30개까지 보입니다.").waitFor();
+  // 내 이름으로 간 글 가운데 Akra 가 보낸 것만 표시한다.
+  const byAkra = page.getByTestId("dot-sent-by-akra");
+  await byAkra.waitFor();
+  assert.ok((await messages.filter({ has: byAkra }).innerText()).includes(ask(27)));
+  assert.equal((await byAkra.innerText()).trim(), "· Akra 가 보냄");
 
   await page.getByTestId("dot-allow-send").click();
   await page.waitForFunction(() => document.activeElement?.dataset.testid === "dot-composer-input");
@@ -73,6 +80,16 @@ try {
   dotMessages.push({ id: "same", createdAt: "2026-11-14T02:05:00Z", author: "Me", fromDot: false, text: ask(33) });
   await messages.filter({ hasText: ask(33) }).waitFor({ timeout: 15_000 });
   await atEnd();
+  // 일하는 동안 방을 되풀이해 읽는다. 앞의 읽기가 물은 장부의 답이 뒤의 답보다 늦게 와도 표시를 지우지 않는다.
+  let release;
+  await new Promise((asked) => {
+    holdThrows = () => { holdThrows = undefined; asked(); return new Promise((resolve) => { release = resolve; }); };
+  });
+  sentByAkra.push("m21");
+  await byAkra.nth(1).waitFor();
+  release();
+  await page.waitForTimeout(300);
+  assert.equal(await byAkra.count(), 2, "a late answer of the ledger does not remove a mark");
   gateway.setDotLiveState(true, false);
   await page.getByTestId("dot-typing").waitFor({ state: "detached" });
   console.log("PASS new messages do not move the person who reads above, and follow at the end");

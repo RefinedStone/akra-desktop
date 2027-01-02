@@ -27,6 +27,7 @@ use crate::application::port::outbound::planning_authority_port::{
     PlanningAuthorityDistributorDeliveryTarget, PlanningAuthorityDistributorQueueRecord,
     PlanningAuthorityOfficialRefreshRecoveryStatus, PlanningAuthorityPort,
 };
+use crate::application::port::outbound::project_context_store_port::ProjectContextStorePort;
 use crate::domain::parallel_mode::{
     ParallelModeAgentSessionDetailSnapshot, ParallelModeDeliveryTargetSnapshot,
     ParallelModeDistributorQueueItem, ParallelModeDistributorSnapshot, ParallelModeQueueItemState,
@@ -52,10 +53,12 @@ const MAX_DISTRIBUTOR_SOURCE_COMMITS: usize = 128;
 const DISTRIBUTOR_ENQUEUE_LOCK_TIMEOUT: Duration = Duration::from_secs(120);
 const DISTRIBUTOR_ENQUEUE_LOCK_RETRY: Duration = Duration::from_millis(25);
 pub type ParallelModeDistributorQueueRecord = PlanningAuthorityDistributorQueueRecord;
+mod delivered_slot;
 pub mod delivery;
 mod evidence;
 pub mod work_permits;
 
+use self::delivered_slot::is_delivered_handed_work;
 use self::evidence::{is_evidence_wait, recheck_evidence_wait};
 
 use self::work_permits::{
@@ -227,9 +230,24 @@ fn freeze_distributor_source_range(
     github_automation: &dyn GithubAutomationPort,
     repo_root: &str,
     target: &PlanningAuthorityDistributorDeliveryTarget,
-    expected_integration_base_commit_sha: &str,
+    lease: &ParallelModeSlotLeaseSnapshot,
     source_tip: &str,
 ) -> Result<(String, Vec<String>), String> {
+    let expected_integration_base_commit_sha = lease
+        .delivery_target
+        .as_ref()
+        .ok_or_else(|| "slot has no frozen integration target".to_string())?
+        .integration_base_commit_sha
+        .as_str();
+    let expected_source_base = lease
+        .frozen_source_base_commit_sha()
+        .ok_or_else(|| "slot has no frozen source range".to_string())?;
+    super::pool::start_commit::ensure_start_ancestor(
+        runtime,
+        repo_root,
+        lease.start_commit_sha.as_deref(),
+        source_tip,
+    )?;
     let integration_target =
         fetch_distributor_integration_target(github_automation, repo_root, target).map_err(
             |_| {
@@ -278,11 +296,11 @@ fn freeze_distributor_source_range(
             integration_target.commit_sha
         )
     })?;
-    if source_base != expected_integration_base_commit_sha {
+    if source_base != expected_source_base {
         return Err(format!(
             "source result `{}` no longer has lease-frozen base `{}` against integration target `{}`",
             short_sha(source_tip),
-            short_sha(expected_integration_base_commit_sha),
+            short_sha(expected_source_base),
             short_sha(&integration_target.commit_sha)
         ));
     }
@@ -663,6 +681,7 @@ pub struct ParallelModeDistributorService {
     delivery_evidence: Arc<dyn TaskDeliveryEvidenceGatePort>,
     pub(super) issue_binding: Option<super::binding_action::IssueBindingActionConfiguration>,
     pub(super) delivery_safety_policy: ParallelModeDeliverySafetyPolicy,
+    pub(super) project_locks: Option<Arc<dyn ProjectContextStorePort>>,
 }
 
 struct DistributorEnqueuePreflight {
@@ -774,6 +793,7 @@ impl ParallelModeDistributorService {
             delivery_evidence: Arc::new(UnavailableTaskDeliveryEvidenceGate),
             issue_binding: None,
             delivery_safety_policy,
+            project_locks: None,
         }
     }
 
@@ -976,19 +996,25 @@ impl ParallelModeDistributorService {
             "legacy slot lease has no immutable delivery target; discard it and dispatch the task again after operator review"
                 .to_string()
         })?;
-        let delivery_target = validate_lease_delivery_target(
+        let mut delivery_target = validate_lease_delivery_target(
             self.parallel_runtime.as_ref(),
             self.github_automation.as_ref(),
             &repo_root,
             lease_delivery_target,
             &self.delivery_safety_policy,
         )?;
+        if let Some(start) = &resolution.lease.start_commit_sha {
+            delivery_target = delivery_target.with_explicit_start_identity(
+                start,
+                &lease_delivery_target.integration_base_commit_sha,
+            );
+        }
         let (source_base_commit_sha, source_commits) = freeze_distributor_source_range(
             self.parallel_runtime.as_ref(),
             self.github_automation.as_ref(),
             &repo_root,
             &delivery_target,
-            &lease_delivery_target.integration_base_commit_sha,
+            &resolution.lease,
             &commit_sha,
         )?;
         let link_reference = self
@@ -1446,6 +1472,7 @@ impl ParallelModeDistributorService {
             &integration_target.commit_sha,
             integration_is_published,
             &self.delivery_safety_policy.allow_autonomous_delivery,
+            self.project_locks.as_deref(),
         )?;
         if head.queue_state == ParallelModeQueueItemState::Done
             && let Some(target) = head.delivery_target.as_ref()
@@ -1679,6 +1706,15 @@ impl ParallelModeDistributorService {
                     &mut record,
                     detail,
                 )?;
+                context.distributor_queue_records[index] = record;
+                continue;
+            }
+            if self.return_delivered_handed_slot(
+                &context,
+                matching_lease.as_ref(),
+                &mut record,
+                &integration_target.commit_sha,
+            )? {
                 context.distributor_queue_records[index] = record;
                 continue;
             }
@@ -2008,6 +2044,17 @@ impl ParallelModeDistributorService {
             .planning_authority
             .load_runtime_projections(workspace_dir)
             .map_err(|error| error.to_string())?;
+        // PR 을 연 맡긴 일의 slot 은 다음 tick 이 돌려준다. 돌려주지 못했으면 재시도 시계로 다시 한다.
+        let delivered_slot = projections
+            .distributor_queue_records
+            .iter()
+            .find(|record| {
+                is_delivered_handed_work(self.planning_authority.as_ref(), workspace_dir, record)
+            })
+            .map(|record| {
+                let window = now.timestamp() / DISTRIBUTOR_RETRY_MAX_DELAY_SECS;
+                format!("delivered-slot|{}|{window}", record.queue_item_id)
+            });
         for record in &projections.distributor_queue_records {
             // 실제 배송(`select_permitted_queue_head`)이 건너뛰는 record는 여기서도 자리를 내준다.
             if record.queue_state == ParallelModeQueueItemState::Done
@@ -2023,18 +2070,20 @@ impl ParallelModeDistributorService {
             {
                 continue;
             }
-            return Ok(distributor_retry_is_due(record, now).then(|| {
-                format!(
-                    "delivery-retry|{}|{}|{}|{}|{}",
-                    record.queue_item_id,
-                    record.queue_state.label(),
-                    record.retry_attempts,
-                    record.retry_not_before.as_deref().unwrap_or_default(),
-                    now.timestamp() / DISTRIBUTOR_RETRY_MAX_DELAY_SECS
-                )
-            }));
+            return Ok(distributor_retry_is_due(record, now)
+                .then(|| {
+                    format!(
+                        "delivery-retry|{}|{}|{}|{}|{}",
+                        record.queue_item_id,
+                        record.queue_state.label(),
+                        record.retry_attempts,
+                        record.retry_not_before.as_deref().unwrap_or_default(),
+                        now.timestamp() / DISTRIBUTOR_RETRY_MAX_DELAY_SECS
+                    )
+                })
+                .or(delivered_slot));
         }
-        Ok(None)
+        Ok(delivered_slot)
     }
 
     pub(super) fn pending_work_order_permit_rearm_signature(
@@ -2470,6 +2519,15 @@ fn claim_distributor_retry(
     Ok(DistributorRetryClaim::Claimed)
 }
 
+/// 막힌 배달을 자동으로 다시 시도하는지이다. 언제 하는지는 보지 않는다.
+pub(in crate::application::service) fn blocked_delivery_retries(
+    record: &ParallelModeDistributorQueueRecord,
+) -> bool {
+    is_retryable_distributor_block(&record.integration_note)
+        && (record.retry_attempts < DISTRIBUTOR_RETRY_MAX_ATTEMPTS
+            || is_human_review_gate(&record.integration_note))
+}
+
 fn distributor_retry_is_due(
     record: &ParallelModeDistributorQueueRecord,
     now: DateTime<Utc>,
@@ -2484,9 +2542,7 @@ fn distributor_retry_is_due(
         | ParallelModeQueueItemState::Done
         | ParallelModeQueueItemState::Failed => false,
         ParallelModeQueueItemState::Blocked => {
-            is_retryable_distributor_block(&record.integration_note)
-                && (record.retry_attempts < DISTRIBUTOR_RETRY_MAX_ATTEMPTS
-                    || is_human_review_gate(&record.integration_note))
+            blocked_delivery_retries(record)
                 && record
                     .retry_not_before
                     .as_deref()
@@ -2662,7 +2718,7 @@ fn queue_record_owns_lease(
                 && record_target.github_repository == lease_target.github_repository
                 && record_target.repository_visibility == lease_visibility
                 && record_target.integration_branch == lease_target.integration_branch
-                && record.source_base_commit_sha == lease_target.integration_base_commit_sha
+                && record.matches_lease_source_range(lease)
         });
 
     lease_session_key(lease) == record.session_key

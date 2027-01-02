@@ -4,6 +4,7 @@
 import { type FormEvent, useState } from "react";
 
 import type { GitHubBridge, GitHubProjectItem } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
 import { GhLoginButton } from "./GhLoginButton";
 import { filterByRepository, groupByStatus, repositoriesOf } from "./githubProjects";
 import { useAction } from "./useAction";
@@ -35,7 +36,7 @@ const ALL = "*";
 /** 마지막으로 고른 저장소와, 고를 때 열려 있던 대화의 저장소이다. 이슈를 고치고 돌아와도 남고, 다른 저장소의 대화를 열면 쓰지 않는다. */
 let lastChoice: { here: string | null; repository: string } | null = null;
 
-const KIND_LABEL: Record<GitHubProjectItem["kind"], string> = { issue: "이슈", pullRequest: "PR", draft: "초안" };
+const KIND_LABEL: Record<GitHubProjectItem["kind"], string> = { issue: t("work.issue"), pullRequest: "PR", draft: t("work.draft") };
 
 function ProjectForm({ initial, onSave, onCancel }: { initial: string; onSave(project: string): void; onCancel?(): void }) {
   const [value, setValue] = useState(initial);
@@ -45,15 +46,15 @@ function ProjectForm({ initial, onSave, onCancel }: { initial: string; onSave(pr
   };
   return (
     <form className="work-section work-form" onSubmit={submit} data-testid="github-project-form">
-      <p className="muted">읽을 GitHub Project 를 적으세요. gh 로그인에 `read:project` 권한이 필요합니다.</p>
+      <p className="muted">{t("work.projectHint")}</p>
       <label>
         Project
-        <input value={value} onChange={(event) => setValue(event.target.value)} placeholder="owner/1 또는 https://github.com/users/owner/projects/1" required />
+        <input value={value} onChange={(event) => setValue(event.target.value)} placeholder={t("work.projectExample")} required />
       </label>
-      <button type="submit">저장</button>
+      <button type="submit">{t("work.save")}</button>
       {onCancel && (
         <button type="button" onClick={onCancel}>
-          취소
+          {t("common.cancel")}
         </button>
       )}
     </form>
@@ -94,17 +95,17 @@ function ItemRow({
         <span className="work-badge">{KIND_LABEL[item.kind]}</span>
         {item.kind === "issue" && (
           <button type="button" onClick={() => void act(onHandOff)} disabled={busy} data-testid="github-project-hand-off">
-            {busy ? "읽는 중…" : "스레드로 넘기기"}
+            {busy ? t("common.loading") : t("work.toThread")}
           </button>
         )}
         {item.kind === "issue" && onEdit && (
           <button type="button" onClick={() => void act(onEdit)} disabled={busy} data-testid="github-project-edit">
-            수정
+            {t("work.edit")}
           </button>
         )}
         {item.kind === "issue" && url && onOpenRestore && (
-          <button type="button" onClick={() => void run(() => onOpenRestore(url))} disabled={busy} data-testid="github-project-open-restore" title="가린 구간을 로컬 전용 창에서 엽니다">
-            로컬 복원본
+          <button type="button" onClick={() => void run(() => onOpenRestore(url))} disabled={busy} data-testid="github-project-open-restore" title={t("work.localCopyHint")}>
+            {t("work.localCopy")}
           </button>
         )}
       </div>
@@ -172,44 +173,43 @@ export function GitHubProjectPanel({
         <strong>{loaded?.title || "GitHub Project"}</strong>
         <span className="work-actions">
           <button type="button" onClick={refresh} disabled={reading}>
-            {reading ? "읽는 중…" : "새로 고침"}
+            {reading ? t("common.loading") : t("common.refresh")}
           </button>
           <button type="button" onClick={() => setEditing(true)} data-testid="github-project-change">
-            변경
+            {t("work.change")}
           </button>
         </span>
       </div>
       {failure !== null && (
         <div className="error work-section" data-testid="github-project-error">
-          Project 를 읽을 수 없습니다. gh 로그인과 권한(`gh auth refresh -s read:project`)을 확인하세요. {loaded && "아래는 마지막으로 읽은 목록입니다. "}{failure} <GhLoginButton failure={failure} />
+          {[t("work.projectUnreadable"), loaded && t("work.lastReadBelow"), failure].filter(Boolean).join(" ")} <GhLoginButton failure={failure} />
         </div>
       )}
       {loaded && (
         <div className="work-scroll" {...scroll}>
           <div className="work-section work-form">
             <label>
-              저장소
+              {t("work.repository")}
               <select value={selected} onChange={(event) => choose(event.target.value)} data-testid="github-project-filter">
-                <option value={ALL}>전체</option>
+                <option value={ALL}>{t("work.all")}</option>
                 {repositories.map((name) => (
                   <option key={name} value={name}>
-                    {name}
-                    {currentRepository && name.toLowerCase() === currentRepository.toLowerCase() ? " (현재)" : ""}
+                    {currentRepository && name.toLowerCase() === currentRepository.toLowerCase() ? t("work.currentRepository", { name }) : name}
                   </option>
                 ))}
               </select>
             </label>
             {onCreate && <button type="button" disabled={!repository || createAction.busy}
               onClick={() => repository && void createAction.run(() => onCreate(repository))}
-              data-testid="github-project-create">새 이슈</button>}
-            {onCreate && !repository && <p className="muted">새 이슈를 만들 저장소를 선택하세요.</p>}
+              data-testid="github-project-create">{t("work.newIssue")}</button>}
+            {onCreate && !repository && <p className="muted">{t("work.chooseRepository")}</p>}
             {createAction.error && <div className="error">{createAction.error}</div>}
           </div>
-          {shown.length === 0 && <p className="muted work-section">열린 항목이 없습니다.</p>}
+          {shown.length === 0 && <p className="muted work-section">{t("work.noOpenItems")}</p>}
           {groupByStatus(shown).map((group) => (
             <section className="work-section" key={group.status ?? ALL} data-testid="github-project-group">
               <h3>
-                {group.status ?? "Status 없음"} ({group.items.length})
+                {group.status ?? t("work.noStatus")} ({group.items.length})
               </h3>
               <ul>
                 {group.items.map((item, index) => (
@@ -220,8 +220,8 @@ export function GitHubProjectPanel({
           ))}
           {(loaded.closedCount > 0 || loaded.truncated) && (
             <p className="muted work-section">
-              {loaded.closedCount > 0 ? `닫힌 항목 ${loaded.closedCount}개는 숨겼습니다.` : ""}
-              {loaded.truncated ? " 항목이 많아서 앞의 일부만 읽었습니다." : ""}
+              {loaded.closedCount > 0 ? t("work.closedHidden", { count: loaded.closedCount }) : ""}
+              {loaded.truncated ? ` ${t("work.itemsPart")}` : ""}
             </p>
           )}
         </div>

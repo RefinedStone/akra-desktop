@@ -4,12 +4,13 @@
 import { useState } from "react";
 
 import type { AkraBridge } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
 import { type Protection, protectionError, protectionFrom, type ProtectionRow } from "./protection";
 import "./protectedPush.css";
 
 type Action = "review" | "add" | "remove" | "force-push";
 
-const ROW_NOTE: Record<ProtectionRow["kind"], string> = { automatic: "자동으로 보호", added: "직접 추가", off: "보호를 해제함" };
+const ROW_NOTE: Record<ProtectionRow["kind"], string> = { automatic: t("git.protectedAuto"), added: t("git.protectedAdded"), off: t("git.protectedOff") };
 
 export function ProtectedPush({ cwd, branch, git, refresh }: { cwd: string; branch: string; git: Pick<AkraBridge, "gitOperator">; refresh(): void }) {
   const [protection, setProtection] = useState<Protection | null>(null);
@@ -24,7 +25,7 @@ export function ProtectedPush({ cwd, branch, git, refresh }: { cwd: string; bran
       setProtection(protectionFrom(await git.gitOperator(cwd, "list")));
     } catch (error) {
       setProtection(null);
-      setNote({ text: `보호 목록을 읽지 못했습니다. ${protectionError(error)}`, failed: true });
+      setNote({ text: t("git.protectionUnreadable", { reason: protectionError(error) }), failed: true });
     } finally {
       setBusy(null);
     }
@@ -40,47 +41,47 @@ export function ProtectedPush({ cwd, branch, git, refresh }: { cwd: string; bran
       return;
     }
     if (action === "force-push") {
-      setNote({ text: `origin 의 ${name} 을(를) 덮어썼습니다.`, failed: false });
+      setNote({ text: t("git.overwrote", { branch: name! }), failed: false });
       setBusy(null);
       refresh();
       return;
     }
     if (action === "add") setRule("");
-    setNote({ text: "보호 목록을 저장했습니다.", failed: false });
+    setNote({ text: t("git.protectionSaved"), failed: false });
     await read();
   };
 
   return (
     <details className="protected-push" data-testid="protected-push" onToggle={(event) => { if (event.currentTarget.open && !busy) { setNote(null); void read(); } }}>
-      <summary>강제 push 와 보호 브랜치</summary>
-      {busy === "read" && !protection && <p className="muted">보호 목록을 읽는 중…</p>}
-      {!protection && busy === null && note && <button type="button" className="button" onClick={() => { setNote(null); void read(); }}>다시 읽기</button>}
+      <summary>{t("git.forcePushTitle")}</summary>
+      {busy === "read" && !protection && <p className="muted">{t("git.readingProtection")}</p>}
+      {!protection && busy === null && note && <button type="button" className="button" onClick={() => { setNote(null); void read(); }}>{t("git.readAgain")}</button>}
       {protection && <>
-        <p className="muted">아래 브랜치는 Akra 가 강제 push 를 막습니다. GitHub 의 보호 설정과는 다릅니다. 바꿀 때마다 시스템 창에서 이름을 다시 입력합니다.</p>
+        <p className="muted">{t("git.protectionHint")}</p>
         {!protection.reviewed && (
           <div className="protected-push-line">
-            <span className="warning">목록을 아직 검토하지 않아서 강제 push 를 쓸 수 없습니다.</span>
-            <button type="button" className="button" disabled={busy !== null} onClick={() => void run("review")}>이 목록으로 검토 완료</button>
+            <span className="warning">{t("git.protectionUnreviewed")}</span>
+            <button type="button" className="button" disabled={busy !== null} onClick={() => void run("review")}>{t("git.protectionReviewed")}</button>
           </div>
         )}
-        <ul aria-label="보호 브랜치">
+        <ul aria-label={t("git.protectedBranches")}>
           {protection.rows.map(({ name, kind }) => (
             <li key={name} className="protected-push-line" data-testid="protected-branch" data-kind={kind}>
               <span><code>{name}</code> <span className="muted">{ROW_NOTE[kind]}</span></span>
-              <button type="button" className="button" disabled={busy !== null} aria-label={`${name} ${kind === "off" ? "다시 보호" : "보호 해제"}`}
-                onClick={() => void run(kind === "off" ? "add" : "remove", name)}>{kind === "off" ? "다시 보호" : "보호 해제"}</button>
+              <button type="button" className="button" disabled={busy !== null} aria-label={`${name} ${kind === "off" ? t("git.protectAgain") : t("git.unprotect")}`}
+                onClick={() => void run(kind === "off" ? "add" : "remove", name)}>{kind === "off" ? t("git.protectAgain") : t("git.unprotect")}</button>
             </li>
           ))}
         </ul>
         <form className="protected-push-line" onSubmit={(event) => { event.preventDefault(); void run("add", rule.trim()); }}>
-          <input aria-label="보호할 브랜치나 패턴" placeholder="보호할 브랜치나 패턴 (release/*)" value={rule} maxLength={255} onChange={(event) => setRule(event.target.value)} />
-          <button type="submit" className="button" disabled={busy !== null || rule.trim() === ""}>보호 추가</button>
+          <input aria-label={t("git.protectWhat")} placeholder={t("git.protectWhatExample")} value={rule} maxLength={255} onChange={(event) => setRule(event.target.value)} />
+          <button type="submit" className="button" disabled={busy !== null || rule.trim() === ""}>{t("git.addProtection")}</button>
         </form>
-        <p className="muted">지금 브랜치 {branch} 로 origin 의 브랜치를 덮어씁니다. 시스템 창이 사라지는 커밋을 먼저 보입니다.</p>
+        <p className="muted">{t("git.overwriteHint", { branch })}</p>
         <form className="protected-push-line" onSubmit={(event) => { event.preventDefault(); void run("force-push", destination.trim()); }}>
-          <input aria-label="강제로 push 할 origin 의 브랜치" title={protection.url} value={destination} maxLength={255} onChange={(event) => setDestination(event.target.value)} />
+          <input aria-label={t("git.forceTarget")} title={protection.url} value={destination} maxLength={255} onChange={(event) => setDestination(event.target.value)} />
           <button type="submit" className="button protected-push-force" disabled={busy !== null || !protection.reviewed || destination.trim() === ""}>
-            {busy === "force-push" ? "확인을 기다리는 중…" : "강제 push…"}
+            {busy === "force-push" ? t("git.waitingConfirm") : t("git.forcePush")}
           </button>
         </form>
       </>}

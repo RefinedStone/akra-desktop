@@ -1,5 +1,5 @@
 // 단추 아래에 뜨는 메뉴이다. 브라우저의 popover 라서 패널의 스크롤 영역에 잘리지 않고, 밖을 누르거나 Esc 를 누르면 닫힌다.
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 
 import { Icon, type IconName } from "./icons";
@@ -52,6 +52,14 @@ export function PopMenu({ name, label = false, icon, testId, children }: { name:
         {open && children(close)}
       </div>, document.body)}
   </>;
+}
+
+/** 줄을 오른쪽 클릭하면 그 줄의 메뉴를 연다. 누른 단추를 떼면 브라우저가 새로 뜬 메뉴를 닫는다. macOS 는 떼기 전에, Windows 는 뗀 뒤에 이 사건을 준다. */
+export function openOnRightClick(event: MouseEvent, open: () => void): void {
+  event.preventDefault();
+  const later = () => setTimeout(open);
+  if (event.buttons === 0) later();
+  else window.addEventListener("pointerup", later, { once: true });
 }
 
 /** 켜고 끄는 항목이면 `on` 을 준다. */

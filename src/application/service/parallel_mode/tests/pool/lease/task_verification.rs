@@ -20,6 +20,15 @@ use std::time::Instant;
 
 #[test]
 fn real_running_git_sqlite_host_capture_replay_and_currentness_without_a_model() {
+    run_host_capture_replay(false);
+}
+
+#[test]
+fn start_commit_diverged_host_evidence_commit_and_enqueue_keep_the_full_range() {
+    run_host_capture_replay(true);
+}
+
+fn run_host_capture_replay(explicit_start: bool) {
     for (contents, expected) in [
         (
             "clean verification text\n",
@@ -40,7 +49,45 @@ fn real_running_git_sqlite_host_capture_replay_and_currentness_without_a_model()
             Some(TaskVerificationRecipe::GitDiffCheckV1),
         );
         let parallel = test_parallel_mode_service();
-        let lease = acquire_running_worker_lease(&parallel, &repo, "host-verification-running");
+        let diverged = explicit_start
+            .then(|| super::start_commit::diverged_start_with_contents(&repo, contents));
+        // In the explicit case any whitespace error must come from inherited
+        // R..S, not from the clean continuation itself.
+        let contents = if explicit_start {
+            "clean continuation\n"
+        } else {
+            contents
+        };
+        let lease = if let Some((common, start, integration)) = &diverged {
+            let lease = parallel
+                .acquire_slot_lease(
+                    &workspace,
+                    sample_lease_request(
+                        "host-verification-running",
+                        "Continue",
+                        "agent-host",
+                        "continue",
+                    )
+                    .with_start_commit_sha(start),
+                )
+                .unwrap();
+            assert_eq!(lease.execution_base_commit_sha(), Some(start.as_str()));
+            assert_eq!(lease.frozen_source_base_commit_sha(), Some(common.as_str()));
+            assert_eq!(
+                lease
+                    .delivery_target
+                    .as_ref()
+                    .unwrap()
+                    .integration_base_commit_sha,
+                *integration
+            );
+            parallel
+                .mark_workspace_slot_running(&lease.worktree_path)
+                .unwrap()
+                .unwrap()
+        } else {
+            acquire_running_worker_lease(&parallel, &repo, "host-verification-running")
+        };
         let code = Path::new(&lease.worktree_path).join("host-verification.txt");
         fs::write(&code, contents).unwrap();
         let original_head = resolve_workspace_head_sha(Path::new(&lease.worktree_path)).unwrap();
@@ -153,6 +200,99 @@ fn real_running_git_sqlite_host_capture_replay_and_currentness_without_a_model()
         assert_eq!(host.state, TaskVerificationCurrentState::Stale);
         assert_eq!(host.receipt.as_ref(), Some(&receipt));
         fs::write(&code, contents).unwrap();
+        if let Some((common, start, integration)) = &diverged {
+            let stored = authority
+                .load_current_snapshot(&workspace, &TaskEvidenceSnapshotQuery::default())
+                .unwrap();
+            assert_eq!(
+                stored.tasks[0].host_verifications[0]
+                    .manifest
+                    .as_ref()
+                    .unwrap()
+                    .base_commit_sha,
+                *common
+            );
+            let result = parallel.prepare_workspace_worker_commit(&lease).unwrap();
+            let slot = Path::new(&lease.worktree_path);
+            run_git(
+                slot,
+                &["merge-base", "--is-ancestor", start, &result.commit_sha],
+            );
+            assert!(slot.join("partial.txt").exists());
+            assert!(!slot.join("upstream.txt").exists());
+            parallel
+                .begin_workspace_official_completion(
+                    &lease.worktree_path,
+                    "explicit-start-turn",
+                    None,
+                    Some("Continued"),
+                    Some("fixture verification"),
+                    None,
+                )
+                .unwrap();
+            parallel
+                .mark_workspace_official_completion_refreshing(&lease.worktree_path)
+                .unwrap();
+            parallel
+                .mark_workspace_commit_ready(&lease.worktree_path, "fixture completion")
+                .unwrap();
+            parallel
+                .enqueue_workspace_commit_ready_result(&lease.worktree_path)
+                .unwrap()
+                .unwrap();
+            let projection =
+                SqlitePlanningAuthorityAdapter::load_runtime_projections(&workspace).unwrap();
+            let record = &projection.distributor_queue_records[0];
+            assert_eq!(record.source_base_commit_sha, *common);
+            assert_eq!(record.source_commit_sha, result.commit_sha);
+            assert!(record.matches_lease_source_range(&lease));
+            let mut wrong_start = lease.clone();
+            wrong_start.start_commit_sha = Some(common.clone());
+            assert!(!record.matches_lease_source_range(&wrong_start));
+            let mut wrong_target = lease.clone();
+            wrong_target
+                .delivery_target
+                .as_mut()
+                .unwrap()
+                .integration_base_commit_sha = common.clone();
+            assert!(!record.matches_lease_source_range(&wrong_target));
+            let mut wrong_range = lease.clone();
+            wrong_range.source_range_base_commit_sha = Some(start.clone());
+            assert!(!record.matches_lease_source_range(&wrong_range));
+            assert_eq!(
+                record.delivery_target.as_ref().unwrap().integration_branch,
+                POOL_BASELINE_BRANCH
+            );
+            assert!(record.evidence_binding.is_some());
+            let remote = repo.create_bare_origin_remote();
+            for (branch, sha) in [("dot/source", start), (POOL_BASELINE_BRANCH, integration)] {
+                assert_eq!(
+                    run_command(
+                        "git",
+                        [
+                            "-C",
+                            remote.to_str().unwrap(),
+                            "rev-parse",
+                            &format!("refs/heads/{branch}")
+                        ],
+                        None
+                    )
+                    .as_deref(),
+                    Some(sha.as_str())
+                );
+            }
+            let observed = query
+                .planning_snapshot(&TaskEvidenceSnapshotQuery::default())
+                .unwrap();
+            assert_eq!(
+                observed.tasks[0].criteria[0]
+                    .host_verification
+                    .as_ref()
+                    .unwrap()
+                    .state,
+                expected
+            );
+        }
         let runtime =
             SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(&workspace).unwrap();
         let sealed = Path::new(&runtime.runtime_dir)

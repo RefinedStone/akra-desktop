@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron as electron } from "playwright-core";
+
+import { exitAsk } from "./fixtures/exitAsk.mjs";
 import { refreshReview } from "./fixtures/reviewMenu.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -164,6 +166,8 @@ try {
       return { ok: true, url: null };
     });
     let createAttempts = 0;
+    globalThis.setCreatedElsewhere = (value) => { created = value; };
+    ipcMain.on("akra:report-unsaved", (_event, texts) => { globalThis.unsavedTexts = texts; });
     ipcMain.handle("akra:git-create-pull-request", (_event, _cwd, draft) => {
       if (draft.body !== "written before looking elsewhere") throw new Error("the body differs from the form");
       if (draft.title !== "Add example" || draft.base !== "main" || draft.draft !== true) throw new Error("Unexpected PR draft");
@@ -242,9 +246,13 @@ try {
   await page.getByTestId("branch-pr-new").click();
   const form = page.getByTestId("branch-pr-form");
   await form.waitFor();
+  const unsaved = () => app.evaluate(() => globalThis.unsavedTexts ?? []);
+  assert.deepEqual(await unsaved(), [], "a form that nobody changed is not lost text");
   assert.equal(await form.getByLabel("제목", { exact: true }).inputValue(), "Add example");
   assert.equal(await form.getByLabel("대상 브랜치").inputValue(), "main");
   await form.getByLabel("초안으로 만들기").check();
+  const [box, label] = await form.locator(".publish-check, .publish-check > input").evaluateAll((parts) => parts.map((part) => part.getBoundingClientRect().left)).then(([outer, inner]) => [inner, outer]);
+  assert.equal(box, label, "a checkbox starts at the left edge of its form");
   assert.equal(await form.getByLabel("본문").inputValue(), "## 까닭\n\n## 확인", "the form starts with the template of the repository");
   // 실제 저장소의 양식은 17~43줄이다. 칸이 글만큼 커지고, 아주 길면 창의 절반에서 멈춘다.
   const bodyBox = async (lines) => {
@@ -261,6 +269,25 @@ try {
   await form.waitFor();
   assert.equal(await form.getByLabel("본문").inputValue(), "written before looking elsewhere", "the text of the PR stays when the panel closes");
   assert.equal(await form.getByLabel("초안으로 만들기").isChecked(), true);
+  // 패널을 닫아도 남는 글도 앱을 끄면 사라진다. 그래서 닫혀 있어도 묻는다.
+  await page.getByTestId("review-toggle").click();
+  await form.waitFor({ state: "detached" });
+  assert.match(await exitAsk(app, "close"), /쓰던 PR 글/);
+  // 그 사이에 다른 곳에서 PR 을 만들었다. 쓴 글은 보이고 만들기만 막는다.
+  const submit = form.getByRole("button", { name: "PR 만들기", exact: true });
+  const elsewhere = async (value) => {
+    await app.evaluate((_electron, created) => globalThis.setCreatedElsewhere(created), value);
+    await page.getByTestId("review-view-menu").click();
+    await page.getByTestId("review-refresh").click();
+  };
+  await page.getByTestId("review-toggle").click();
+  await form.waitFor();
+  await elsewhere(true);
+  await form.getByText("지금은 이 브랜치로 PR 을 만들 수 없습니다.").waitFor();
+  assert.equal(await submit.isDisabled(), true);
+  assert.equal(await form.getByLabel("본문").inputValue(), "written before looking elsewhere");
+  await elsewhere(false);
+  await form.getByText("지금은 이 브랜치로 PR 을 만들 수 없습니다.").waitFor({ state: "detached" });
   if (process.env.AKRA_QA_SCREENSHOT) {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].showInactive());
     await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
@@ -277,6 +304,7 @@ try {
   await delivery.getByText("다음: CI", { exact: true }).waitFor();
   assert.equal(await page.getByTestId("branch-pr-new").count(), 0);
   assert.equal(await page.getByTestId("branch-pr-form").count(), 0);
+  assert.deepEqual(await unsaved(), [], "the text is sent");
   const review = page.getByTestId("pr-review-result");
   await review.getByText("One issue in the fixture.").waitFor();
   await review.getByText("src/example.rs:23").waitFor();
@@ -495,7 +523,7 @@ try {
     window.dispatchEvent(new StorageEvent("storage",{key}));
   });
   await merged.waitFor();
-  await merged.getByText("스레드를 보관합니다. 파일과 작업 공간은 보존합니다.",{exact:true}).waitFor();
+  await merged.getByText("대화를 보관합니다. 파일과 작업 공간은 보존합니다.",{exact:true}).waitFor();
   if (process.env.SHOT) {
     await page.evaluate(async () => { for (let i = 0; i < 4; i += 1) await new Promise(requestAnimationFrame); });
     await writeFile(process.env.SHOT, Buffer.from(await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64")), "base64"));
@@ -519,7 +547,7 @@ try {
   await delivery.waitFor({ state: "detached" });
   await finish.click();
   await page.getByTestId("home").waitFor();
-  await page.getByText(/^스레드를 보관했습니다\. 폴더를 최신 main 브랜치로 되돌렸습니다\. 남은 .+ 브랜치는 그래프의 "브랜치 정리"에서 지울 수 있습니다\.$/).waitFor();
+  await page.getByText(/^대화를 보관했습니다\. 폴더를 최신 main 브랜치로 되돌렸습니다\. 남은 .+ 브랜치는 그래프의 "브랜치 정리"에서 지울 수 있습니다\.$/).waitFor();
   // 대화의 폴더는 이 PC 에 없다. 새 스레드는 저장소의 맨 위 폴더에서 시작한다.
   await page.locator(".home-pickers .picker-path").getByText(resolve(desktopDir), { exact: true }).waitFor();
   assert.equal(gateway.receivedMethods.filter(method => method === "thread/archive").length,2);

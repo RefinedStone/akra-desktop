@@ -37,6 +37,8 @@ const STALE_LEASED_SLOT_RELEASE_AFTER_SECS: i64 = 120;
 pub enum PoolSlotCleanupLeaseAuthority<'a> {
     CleanupPending(&'a ParallelModeSlotLeaseSnapshot),
     UnstartedWorkOrder(&'a ParallelModeSlotLeaseSnapshot),
+    /// 맡긴 일의 커밋이 원격의 PR 에 있다. 아직 합쳐지지 않았으므로 로컬 브랜치를 남긴다.
+    DeliveredPullRequest(&'a ParallelModeSlotLeaseSnapshot),
     NoLease,
     StaleStartup {
         lease: &'a ParallelModeSlotLeaseSnapshot,
@@ -45,10 +47,22 @@ pub enum PoolSlotCleanupLeaseAuthority<'a> {
 }
 
 impl PoolSlotCleanupLeaseAuthority<'_> {
+    fn explicit_unstarted_lease(&self) -> Option<&ParallelModeSlotLeaseSnapshot> {
+        match self {
+            Self::UnstartedWorkOrder(lease) | Self::StaleStartup { lease, .. }
+                if lease.start_commit_sha.is_some() =>
+            {
+                Some(lease)
+            }
+            _ => None,
+        }
+    }
+
     fn expected_lease(&self) -> Option<&ParallelModeSlotLeaseSnapshot> {
         match self {
             Self::CleanupPending(lease)
             | Self::UnstartedWorkOrder(lease)
+            | Self::DeliveredPullRequest(lease)
             | Self::StaleStartup { lease, .. } => Some(lease),
             Self::NoLease => None,
         }
@@ -68,6 +82,7 @@ impl PoolSlotCleanupLeaseAuthority<'_> {
                 lease.state == ParallelModeSlotLeaseState::CleanupPending
             }
             Self::UnstartedWorkOrder(lease) => lease.state == ParallelModeSlotLeaseState::Leased,
+            Self::DeliveredPullRequest(lease) => lease.state == ParallelModeSlotLeaseState::Running,
             Self::NoLease => true,
             Self::StaleStartup {
                 lease,
@@ -911,11 +926,36 @@ where
     else {
         return Err("the slot Git status is not available".into());
     };
+    // Unstarted explicit leases own only a fresh branch at a remote-proven SHA.
+    // Never purge even ignored output or discard a further commit in this path.
+    let explicit_unstarted = authority.explicit_unstarted_lease();
+    let keeps_branch = matches!(
+        authority,
+        PoolSlotCleanupLeaseAuthority::DeliveredPullRequest(_)
+    );
+    let discardable = match explicit_unstarted {
+        Some(lease) => {
+            lease.state == ParallelModeSlotLeaseState::Leased
+                && lease.running_started_at.is_none()
+                && lease.lease_generation.is_some()
+                && lease.start_commit_sha.as_deref() == Some(source_oid.as_str())
+                && initial_status.is_clean_baseline()
+        }
+        None => {
+            keeps_branch
+                || branch_patch_is_integrated(
+                    runtime,
+                    identity.repo_root,
+                    &source_oid,
+                    &baseline_oid,
+                )
+        }
+    };
     if !initial_status.is_clean_for_frozen_delivery()
         || current_branch_name(runtime, identity.slot_path).as_deref() != Some(identity.branch_name)
         || resolve_workspace_commit_oid(runtime, identity.slot_path).as_deref()
             != Some(source_oid.as_str())
-        || !branch_patch_is_integrated(runtime, identity.repo_root, &source_oid, &baseline_oid)
+        || !discardable
     {
         return Err("the slot is not at its clean, integrated source commit".into());
     }
@@ -929,7 +969,9 @@ where
     {
         return Err("ignored output needs a matching delivery lease".into());
     }
-    clean_ignored_worker_output(runtime, identity.slot_path)?;
+    if explicit_unstarted.is_none() {
+        clean_ignored_worker_output(runtime, identity.slot_path)?;
+    }
     if !inspect_slot_git_status_with_runtime(runtime, identity.slot_path)
         .is_ok_and(SlotGitStatus::is_clean_baseline)
         || current_branch_name(runtime, identity.slot_path).as_deref() != Some(identity.branch_name)
@@ -999,12 +1041,14 @@ where
     {
         return Err("the slot changed after its checkout was detached".into());
     }
-    if !delete_cleaned_slot_branch_if_unchanged(
-        runtime,
-        identity.repo_root,
-        identity.branch_name,
-        &source_oid,
-    ) {
+    if !keeps_branch
+        && !delete_cleaned_slot_branch_if_unchanged(
+            runtime,
+            identity.repo_root,
+            identity.branch_name,
+            &source_oid,
+        )
+    {
         return Err("the slot branch could not be deleted".into());
     }
     if current_branch_name(runtime, identity.slot_path).as_deref() != Some("HEAD")

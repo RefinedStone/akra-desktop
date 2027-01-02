@@ -202,6 +202,21 @@ try {
 
   // 파일을 펼치지 않고 바뀐 줄에서 찾는다. Enter 는 다음 줄로 가고, 글을 쓰던 칸을 떠나지 않는다.
   const box = page.getByLabel("변경 파일과 바뀐 줄 찾기"), foundLines = page.getByTestId("found-lines");
+  // Ctrl+F 는 보고 있던 곳에서 찾는다. 패널의 글을 누르면 초점은 어디에도 없다.
+  const find = page.getByTestId("find-input"), findKey = () => page.keyboard.press("ControlOrMeta+KeyF");
+  const focused = (field) => field.evaluate((element) => document.activeElement === element);
+  await page.getByTestId("conversation").click({ position: { x: 5, y: 5 } });
+  await findKey();
+  assert.equal(await focused(find), true, "in the conversation the key opens its find bar");
+  await page.keyboard.press("Escape");
+  await fileEntry("keys.ts").scrollIntoViewIfNeeded();
+  await page.getByTestId("review-location").click({ position: { x: 40, y: 2 } });
+  await findKey();
+  assert.deepEqual([await focused(box), await find.count()], [true, 0], "in the panel the key goes to its search");
+  await page.getByTestId("composer-input").focus();
+  await findKey();
+  assert.equal(await focused(find), true, "back in the conversation the key opens its find bar again");
+  await page.keyboard.press("Escape");
   const marked = (path) => page.evaluate((name) => Array.from([...document.querySelectorAll("[data-git-path]")].find((row) => row.dataset.gitPath === name)
     ?.querySelector("diffs-container")?.shadowRoot?.querySelectorAll("[data-selected-line]") ?? [], (cell) => cell.textContent).join(" "), path);
   await box.fill("_20");

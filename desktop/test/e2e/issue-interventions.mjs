@@ -48,7 +48,7 @@ const fact = (request, state = request.state) => ({
   decision_id: request.id, kind: request.kind, subject: request.subject, gate: request.gate, basis: request.basis, state,
   ...(request.delivery_review ? { delivery_review: request.delivery_review } : {}),
 });
-let history = [{ decision: fact(requestDecision("prior-withheld"), "superseded"), resolution_reason: { code: "basis_changed", summary: "판정 기준이 바뀌어 이전 결정을 종료했습니다." } }];
+let history = [{ decision: fact(requestDecision("prior-withheld"), "superseded"), resolution_reason: { code: "basis_changed", summary: "Sent reason" } }];
 const rank = (value) => ["off", "observe", "propose", "gated", "auto"].indexOf(value);
 const autonomy = () => ({
   status: "ready", requested_level: level, effective_level: effectiveOverride ?? level, cap,
@@ -148,7 +148,7 @@ const kernel = {
       const decision = { ...fact(current, resolved), option: supersedeAnswer ? null : command.option, answer_by: supersedeAnswer ? null : "human" };
       const { arbiter_wait: _wait, ...definition } = current;
       history.unshift({ decision, request: { ...definition, state: resolved }, resolution_reason: { code: supersedeAnswer ? "basis_changed" : "answered",
-        summary: supersedeAnswer ? "판정 기준이 바뀌어 이전 결정을 종료했습니다." : "사용자의 답변을 기록했습니다." } });
+        summary: "Sent reason" } });
       openDecisions = openDecisions.filter((value) => value.id !== current.id);
       return { result: { processed: true, result: { type: "issue_decision_resolved", catalog_revision: revision, changed: true, decision, outcome: supersedeAnswer ? "superseded" : "answered" } } };
     }
@@ -597,15 +597,15 @@ try {
   assert.match(await panel.getByTestId("issues-command-notice").innerText(), /이전 결정에 답하지 않았습니다/);
   const superseded = panel.locator('[data-testid="issue-decision-card"][data-state="superseded"]');
   assert.equal(await superseded.locator("input").first().isDisabled(), true);
-  assert.match(await superseded.innerText(), /판정 기준이 바뀌어/);
+  assert.match(await superseded.innerText(), /이슈나 정책의 기준이 바뀌어 새 결정 요청이 필요합니다/);
   console.log("PASS issue-only cards, native cancellation, one answer and superseded disabled history");
 
   const waitingQuestion = {
     ...requestDecision("decision-agent-question"),
     kind: "agent_question", gate: "spec",
     basis: { ...requestDecision().basis, work_order_id: "work-order-fixture" },
-    question: "원래 대화를 확인한 뒤 작업자 질문에 답변해 주세요.",
-    options: [{ id: "reply", label: "답변 보내기", effect: "공유한 답변을 같은 작업 대화에 전달합니다." }],
+    question: "Sent question", question_code: "worker_question",
+    options: [{ id: "reply", label: "Sent label", label_code: "reply", effect: "Sent effect", effect_code: "reply_effect" }],
     recommended: "reply",
   };
   supersedeAnswer = false;
@@ -613,6 +613,8 @@ try {
   gateway.sendKernelEvent({ type: "issue_decision", decision: fact(waitingQuestion), revision });
   await currentCard().waitFor();
   await currentCard().locator('input[value="reply"]').check();
+  assert.equal(await currentCard().getByTestId("issue-decision-question").innerText(), "작업 대화에서 질문을 확인하고 답변을 입력해 주세요.");
+  assert.match(await currentCard().locator(".issues-decision-option").innerText(), /답변 전달[^]*같은 작업 대화에 이 답변을 한 번 전달합니다/);
   const questionNote = currentCard().getByTestId("issue-decision-note");
   const questionAnswer = currentCard().getByTestId("issue-decision-answer");
   const answersBeforeQuestion = commandRequests("answer_issue_decision").length;

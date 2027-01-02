@@ -5,12 +5,14 @@ import { type KeyboardEvent, type ReactNode, useCallback, useContext, useEffect,
 import { flushSync } from "react-dom";
 
 import type { CommandId, CommandSpec } from "../../shared/commands";
+import { locale, t } from "../../shared/i18n";
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 import { Icon } from "../design/icons";
 import { ConversationStoreContext, useConversationStore, useDesktopStore } from "../session/desktopStore";
 import { localThreadCwd } from "../session/localConversation";
 import type { NextPromptController, PromptSnapshot, PromptSource } from "../session/nextPrompt";
-import { HOME_DRAFT, migrateThreadDraft, MOD_KEY, setDraft as setDraftFor, toast, useUiStore } from "../session/uiStore";
+import { useSettings } from "../session/settingsStore";
+import { clearSentDraft, HOME_DRAFT, migrateThreadDraft, MOD_KEY, setDraft as setDraftFor, toast, useUiStore } from "../session/uiStore";
 import { putBackLater } from "../session/undoOrder";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
 import { AttachmentError, fileMessage, targetKey } from "./fileAttachment";
@@ -25,12 +27,12 @@ import { blockedSendLabel, blockingGoal, GOAL_WORK_IN_PROGRESS, type Goal } from
 import { refreshGoals, useGoalFeed } from "../session/goalFeed";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { asksPermission } from "./approvals";
-import { isSendKey, recallCursor } from "./composerKeys";
+import { isNewLineKey, isReserveKey, isSendKey, recallCursor } from "./composerKeys";
 import { InsertedText } from "./insertedText";
 import { useCompositionCommit } from "./useCompositionCommit";
 import { slashCommandQuery, matchingSlashCommands } from "./slashCommands";
 import { type ActiveMention, activeMention, applyMention, insertPaths, sameMention } from "./fileMention";
-import { attachImages, changeImages, IMAGE_TYPES, type ImageAttachment, MAX_IMAGES, useImageDrafts, withoutSent } from "./imageAttachments";
+import { attachImages, changeImages, IMAGE_TYPES, type ImageAttachment, MAX_IMAGES, pastedFiles, useImageDrafts, withoutSent } from "./imageAttachments";
 import { isSentComposerDraft, runComposerAction, useComposerRequests } from "./composerAction";
 import { holdDraft } from "./holdDraft";
 import { PlanList } from "./ConversationView";
@@ -89,6 +91,9 @@ const NO_IMAGES: readonly ImageAttachment[] = [];
 /** 이 안에서 누른 글자 키는 그 칸의 것이다. 입력창으로 옮기지 않는다. */
 const TYPING_TARGETS = "input, textarea, select, button, a[href], [contenteditable], .terminal-body, .right-panel, .overlay, dialog";
 
+/** 이 안에서 붙여 넣는 것은 그 칸의 것이다. 단추에는 붙여 넣을 곳이 없으므로 입력창으로 간다. */
+const PASTE_TARGETS = "input, textarea, select, [contenteditable], .terminal-dock, .right-panel, .dot-dock, .overlay, dialog";
+
 /** 두 번째 Esc 를 기다리는 시간이다. */
 const STOP_KEY_MS = 3_000;
 
@@ -101,7 +106,7 @@ function PlanStrip({ steps }: { steps: readonly TurnPlanStep[] }) {
       <button type="button" className="plan-strip-line" onClick={() => setOpen(!open)} aria-expanded={open}>
         <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
         <span className="plan-progress">
-          계획 {done}/{steps.length}
+          {t("conversation.planCount", { done, total: steps.length })}
         </span>
         <span className="plan-bar">
           <span style={{ width: `${(done / steps.length) * 100}%` }} />
@@ -116,7 +121,7 @@ function PlanStrip({ steps }: { steps: readonly TurnPlanStep[] }) {
 function ContextRing({ percent }: { percent: number }) {
   const circumference = 2 * Math.PI * 7;
   return (
-    <span className="context-ring" title={`컨텍스트 ${percent}% 사용`} data-testid="context-ring">
+    <span className="context-ring" title={t("conversation.contextUsed", { percent })} data-testid="context-ring">
       <svg width="18" height="18" viewBox="0 0 18 18">
         <circle cx="9" cy="9" r="7" fill="none" stroke="var(--line-strong)" strokeWidth="2" />
         <circle cx="9" cy="9" r="7" fill="none" stroke="var(--accent)" strokeWidth="2" strokeDasharray={circumference} strokeDashoffset={circumference * (1 - percent / 100)} transform="rotate(-90 9 9)" strokeLinecap="round" />
@@ -148,8 +153,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const livePlan = inProgress ? (transcript?.turns.at(-1)?.plan ?? null) : null;
   const percent = contextPercent(transcript);
   // 초안은 화면 저장소에 둔다. 보기를 바꾸거나 업무 패널이 글을 넘겨도 같은 값을 본다.
-  const target = !home && !remoteDraftKey && actions.manifestRequest ? currentFileTarget(false) : null;
-  const legacyKey = remoteDraftKey ?? (home ? HOME_DRAFT : (transcript?.threadId ?? ""));
+  const target = !home && !remoteDraftKey && actions.manifestRequest ? currentFileTarget(false, false) : null;
+  const openThreadId = useConversationStore((state) => (home ? null : state.openThreadId));
+  const legacyKey = remoteDraftKey ?? (home ? HOME_DRAFT : (openThreadId ?? ""));
   const draftKey = target ? targetKey(target) : legacyKey;
   const draft = useUiStore((state) => state.drafts[draftKey] ?? "");
   const files = useUiStore(s => s.fileLists[draftKey]);
@@ -158,12 +164,16 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     migrateThreadDraft(legacyKey, draftKey);
   }, [legacyKey, draftKey]);
   const sending = useComposerRequests((state) => state.pendingKeys.includes(draftKey));
-  const setDraft = (text: string) => setDraftFor(draftKey, text);
+  /** 사람이 글을 바꿨다. 앞의 글에 대한 오류는 지운다. */
+  const setDraft = (text: string) => { setError(null); setDraftFor(draftKey, text); };
   const inserted = useMemo(() => new InsertedText(useUiStore.getState().drafts[draftKey] ?? ""), [draftKey]);
   useLayoutEffect(() => inserted.shown(draft), [inserted, draft]);
+  /** 대화를 읽는 중이다. 큰 대화는 몇 초가 걸리므로 그동안에도 초안을 쓴다. 초안의 자리를 아직 모르면 읽은 뒤에 쓴다. */
+  const opening = useConversationStore((state) => !home && !state.transcript && !state.transcriptError && state.openThreadId !== null)
+    && (!!remoteDraftKey || !actions.manifestRequest || !!target);
   /** 글도 쓸 수 없다. 연결만 끊겼으면 초안은 이 기기에 있으므로 이어서 쓴다. 그때 막는 것은 요청을 보내는 일이다. */
-  const locked = (!home && !transcript) || writerElsewhere;
-  const readOnly = !connected || locked;
+  const locked = (!home && !transcript && !opening) || writerElsewhere;
+  const readOnly = !connected || locked || opening;
   const [rejected, setRejected] = useState<{ id?: string; checkedAt: number } | null>(null);
   const checkingBlock = useGoalFeed(state => !!rejected && state.checkedAt === rejected.checkedAt);
   const blocker = useGoalFeed(state => {
@@ -179,9 +189,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
 
   /** 이 대화를 열 때 포커스가 있던 곳이다. 첫 포커스는 거기에서 가져온다. */
   const opener = useRef<Element | null>(null);
-  useEffect(() => { opener.current = document.activeElement; }, [transcript?.threadId, home]);
+  useEffect(() => { opener.current = document.activeElement; }, [openThreadId, home]);
   useEffect(() => {
-    if (disabled) return;
+    if (disabled && !opening) return;
     const active = document.activeElement;
     // 전송 답이나 재접속으로 다시 쓸 수 있게 됐을 때, 사용자가 다른 칸에 둔 포커스를 가져오지 않는다.
     const free = !active || active === document.body || active === opener.current
@@ -189,7 +199,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     opener.current = null;
     // 현황판에서 목표를 직접 열면 목표 조작에 둔 포커스를 유지한다.
     if (free && !active?.closest(".goal-panel")) input.current?.focus();
-  }, [transcript?.threadId, home, disabled]);
+  }, [transcript?.threadId, home, disabled, opening]);
 
   // 진행 중인 턴은 Esc 를 두 번 눌러 멈춘다. 메뉴를 닫으려고 누른 한 번으로는 멈추지 않는다.
   // 어느 턴에서 눌렀는지 적는다. 다른 스레드로 가면 처음부터 센다.
@@ -221,19 +231,21 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // 대화 영역에서 글자를 치면 입력창으로 옮긴다 (#2839). 입력 칸, 단추, 터미널, 패널, 대화 상자의 키는 그대로 둔다.
+  // 대화 영역에서 글자를 치거나 붙여 넣으면 입력창으로 옮긴다 (#2839). 입력 칸, 터미널, 패널, 대화 상자의 키와 단추의 글자는 그대로 둔다.
   useEffect(() => {
-    if (disabled) return;
+    if (disabled && !opening) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
-      if (event.key.length !== 1 || event.key.trim().length === 0) return;
+      if (event.defaultPrevented || event.altKey || event.isComposing) return;
+      // 붙여넣기는 이 키의 기본 동작이라서, 지금 옮긴 초점이 받는다.
+      const pastes = (event.ctrlKey || event.metaKey) && event.code === "KeyV";
+      if (!pastes && (event.ctrlKey || event.metaKey || event.key.length !== 1 || event.key.trim().length === 0)) return;
       const target = event.target;
-      if (target instanceof Element && target.closest(TYPING_TARGETS)) return;
+      if (target instanceof Element && target.closest(pastes ? PASTE_TARGETS : TYPING_TARGETS)) return;
       input.current?.focus();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [disabled]);
+  }, [disabled, opening]);
 
   // 내용에 맞춰 입력창 높이를 늘린다. 다 보이지 않는 긴 글(붙여넣은 로그, 이슈에서 넘긴 글)은 크게 펼칠 수 있다.
   const [overflowing, setOverflowing] = useState(false);
@@ -257,20 +269,28 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     return () => observer.disconnect();
   }, [editingGoal, fit]);
 
+  // 답을 기다리는 동안 다른 화면으로 옮기면 이 입력창은 없다. 그때의 오류는 알림으로 보인다.
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => { shown.current = false; };
+  }, []);
   const run = async (action: () => Promise<void>) => {
     setError(null);
     setRejected(null);
     try {
       await runComposerAction(draftKey, action);
     } catch (cause) {
-      if (actions.openGoal && cause instanceof JsonRpcError && cause.code === GOAL_WORK_IN_PROGRESS) {
+      if (shown.current && actions.openGoal && cause instanceof JsonRpcError && cause.code === GOAL_WORK_IN_PROGRESS) {
         const data = cause.data as { goalId?: unknown } | undefined;
         setRejected({ id: typeof data?.goalId === "string" ? data.goalId : undefined,
           checkedAt: useGoalFeed.getState().checkedAt });
         refreshGoals();
         return;
       }
-      setError(cause instanceof Error ? cause.message : String(cause));
+      const reason = cause instanceof Error ? cause.message : String(cause);
+      if (shown.current) setError(reason);
+      else toast(t("conversation.failedAway", { title: transcript?.title || t("common.newThread"), reason }));
     }
   };
 
@@ -300,12 +320,14 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   useEffect(() => {
     if (!viewing) setViewingOn(false);
   }, [viewing]);
+  // "읽는 중", "여는 중"은 그 일이 끝나면 사실이 아니다. 다른 까닭은 사람이 글이나 첨부를 바꿀 때 지운다.
+  const readingImages = useImageDrafts((state) => (state.reading[legacyKey] ?? 0) > 0);
+  useEffect(() => {
+    setError((shown) => (shown === t("conversation.readingImages") && !readingImages) || (shown === t("conversation.sendWhenOpen") && !opening) ? null : shown);
+  }, [readingImages, opening]);
   const attachFiles = (files: readonly File[]) => {
     prediction?.invalidate();
-    if (!legacyKey) {
-      setError("대화를 여는 중입니다. 잠시 후 다시 붙이세요.");
-      return;
-    }
+    setError(null);
     if (!takesPaths) attachImages(legacyKey, files, setError);
     else void takeFiles(files);
   };
@@ -318,7 +340,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     const written = useUiStore.getState().drafts[draftKey] ?? "";
     const next = insertPaths(written, input.current?.selectionStart ?? written.length, paths,
       home ? useUiStore.getState().homeCwd : localThreadCwd());
-    flushSync(() => setDraft(next.text));
+    // 함께 놓은 그림을 거절한 까닭은 남긴다.
+    flushSync(() => setDraftFor(draftKey, next.text));
     input.current?.focus();
     input.current?.setSelectionRange(next.caret, next.caret);
   };
@@ -345,7 +368,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
       if (!accepts(event)) return;
       event.preventDefault();
       if (editingGoal) {
-        setError("파일은 대화 입력창에서 첨부하세요.");
+        setError(t("conversation.attachInComposer"));
         return;
       }
       attachRef.current([...(event.dataTransfer?.files ?? [])]);
@@ -364,8 +387,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
    * 예약에서 돌아온 이미지는 한도를 넘을 수 있다. 버리지 않고, 사람이 뺄 때까지 보내지 않는다. */
   const refuseImages = (): boolean => {
     const reading = (useImageDrafts.getState().reading[legacyKey] ?? 0) > 0;
-    if (reading) setError("이미지를 읽는 중입니다. 잠시 후 다시 시도하세요.");
-    else if (attachments.length > MAX_IMAGES) setError(`이미지는 ${MAX_IMAGES}개까지 보낼 수 있습니다. ${attachments.length - MAX_IMAGES}개를 빼세요.`);
+    if (reading) setError(t("conversation.readingImages"));
+    else if (attachments.length > MAX_IMAGES) setError(t("conversation.imagesOver", { max: MAX_IMAGES, count: attachments.length - MAX_IMAGES }));
     return reading || attachments.length > MAX_IMAGES;
   };
   const send = (approval?: TurnContextApproval) => {
@@ -376,9 +399,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     const location = sentViewing;
     const images = sent.map((image) => image.url);
     const included = files?.some(item => item.included);
-    if ((text.trim().length === 0 && images.length === 0 && !included) || disabled || hasReservation) {
-      return;
-    }
+    if (text.trim().length === 0 && images.length === 0 && !included) return;
+    if (opening) setError(t("conversation.sendWhenOpen"));
+    if (disabled || hasReservation) return;
     const accept = () => {
       rememberPrompt(text);
       changeImages(legacyKey, (current) => withoutSent(current, sent));
@@ -403,7 +426,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
           });
           if (typeof turn !== "string" || !turn.trim()) {
             submission.failed();
-            throw new AttachmentError("접수한 턴을 확인하지 못했습니다. 초안을 보존했습니다. 대화 기록을 확인하세요.");
+            throw new AttachmentError(t("conversation.turnUnknownDraft"));
           }
           submission.accepted(turn);
           changeImages(legacyKey, current => withoutSent(current, sent));
@@ -412,7 +435,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
           return;
         }
         const turn = await actions.sendMessage(location ? fileMessage(text, [], location) : text, images, undefined, approval);
-        if (approval && !turn) throw new Error("접수한 턴을 확인하지 못했습니다. 대화 기록을 확인하세요.");
+        if (approval && !turn) throw new Error(t("conversation.turnUnknown"));
         setViewingOn(false);
       }
       accept();
@@ -485,7 +508,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     closeSlash();
     slashAt.current = null;
     closeMention();
-    setDraft("");
+    // 빼 둔 첨부가 남아도 다른 창의 새 글을 덮지 않는다.
+    clearSentDraft(draftKey, "", []);
   };
   const updateMention = (text: string, caret: number) => {
     const seq = ++mentionSeq.current;
@@ -557,8 +581,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   };
   const promptText = prompt && prediction?.canAccept(prompt) ? prompt.candidate : undefined;
 
+  const sendKey = useSettings((state) => state.sendKey);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (ime.isCommitKey(event)) return;
+    if (ime.isCommitKey(event, !visibleSlash && !mention && isNewLineKey(event, sendKey))) return;
     // 글자가 아니라 글쇠 자리로 찾는다: macOS 의 ⌥ 는 다른 글자를 만들고, 한글 입력 상태의 글자도 다르다.
     // 바꿀 수 없는 입력창에서는 글쇠의 원래 동작을 남긴다.
     if (nextTurn && !nextTurn.disabled && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.code === "Comma" || event.code === "Period")) {
@@ -609,7 +634,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         setMention({ ...mention, cursor: (mention.cursor + step + mention.files.length) % mention.files.length });
         return;
       }
-      // `Ctrl/⌘+Enter` 는 후보가 열려 있어도 예약이다.
+      // `Ctrl/⌘+Enter` 는 후보가 열려 있어도 예약이거나 보내기이다.
       if ((event.key === "Enter" && !event.ctrlKey && !event.metaKey) || event.key === "Tab") {
         event.preventDefault();
         chooseMention(mention.files[mention.cursor]!);
@@ -629,13 +654,13 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     if (plain && event.key === "Escape" && promptText) {
       event.preventDefault(); prediction?.invalidate(); return;
     }
-    if (isSendKey(event)) {
+    if (isSendKey(event, sendKey)) {
       event.preventDefault();
       if (sendReserves) reserve();
       else send();
       return;
     }
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+    if (isReserveKey(event, sendKey)) {
       event.preventDefault();
       if (!canReserve) send();
       else if (reserveProblem && !blocked) setError(reserveProblem);
@@ -657,11 +682,11 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const canReserve = !home && !!actions.queueMessage && (inProgress || queueHasItems);
   // 진행 중인 턴에 글을 더할 수 없는 대화에서는 보내기가 예약이다.
   const sendReserves = steerBlocked && canReserve;
-  const sendTitle = sendReserves ? "끝나면 보내기" : steerBlocked ? "응답 대기 중" : inProgress ? "진행 중인 작업에 추가" : "지금 보내기";
+  const sendTitle = sendReserves ? t("conversation.sendLater") : steerBlocked ? t("conversation.waitingAnswer") : inProgress ? t("conversation.sendSteer") : t("conversation.sendNow");
   const sendArmed = useArmedAction("composer/send");
-  const reserveProblem = hasReservation ? "이 초안은 이미 예약했습니다."
-    : attachments.length > 0 && files?.some(item => item.included) ? "이미지와 파일을 함께 붙인 글은 예약할 수 없습니다. 지금 보내거나 하나를 빼세요."
-      : sentViewing ? "보던 위치를 붙인 글은 예약할 수 없습니다. 지금 보내거나 위치를 빼세요." : null;
+  const reserveProblem = hasReservation ? t("conversation.alreadyQueued")
+    : attachments.length > 0 && files?.some(item => item.included) ? t("conversation.queueMixed")
+      : sentViewing ? t("conversation.queueViewing") : null;
   const reserve = () => {
     if (refuseImages()) return;
     const queue = actions.queueMessage;
@@ -671,7 +696,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     void run(async () => {
       if (included && target && actions.manifestRequest) {
         const batch = attachmentBatch(target, actions.manifestRequest);
-        if (useUiStore.getState().memoryOnly[batch.scope]) throw new AttachmentError("초안을 저장할 수 없어 예약하지 않았습니다.");
+        if (useUiStore.getState().memoryOnly[batch.scope]) throw new AttachmentError(t("conversation.draftNotSaved"));
         await batch.preflight(true);
         batch.assertUnchangedDraft();
         queue(batch.text, { scope: batch.scope, prepare: async signal => {
@@ -683,6 +708,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         changeImages(legacyKey, (current) => withoutSent(current, attachments));
         clearDraft();
       }
+      rememberPrompt(draft);
     });
   };
   // AI 화면 조작의 표면이다 (plan 36 AU10). 대화 화면에만 둔다. 편집 대상은 초안 키이다: 대화가 바뀌면 AI 입력 표시와
@@ -694,28 +720,28 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         {above}
         {!home && transcript && actions.queue && actions.resumeQueuedMessages && <QueuedInputs key={draftKey} queue={actions.queue} threadId={transcript.threadId} scope={draftKey} resume={actions.resumeQueuedMessages} rewrite={actions.reuseInput} />}
         {livePlan && livePlan.length > 0 && <PlanStrip steps={livePlan} />}
-        {!connected && <p className="muted">연결이 끊겨 지금은 보낼 수 없습니다. 글은 이어서 쓸 수 있습니다.</p>}
+        {!connected && <p className="muted">{t("conversation.offline")}</p>}
         {!editor && blocker && actions.openGoal && (draft.trim() || attachments.length > 0 || rejected) ? <div className="composer-blocked" data-testid="blocked-send">
           <span role="status"><strong title={blocker.goal}>{blocker.goal}</strong> · {blockedSendLabel(blocker)}</span>
           <button type="button" className="button" disabled={sending} onClick={() => {
             actions.openGoal?.(blocker);
-          }}>해당 작업 열기</button>
-        </div> : !editor && checkingBlock && <p role="status">전송하지 않았습니다. 목표 상태를 다시 확인하고 있습니다.</p>}
-        {!editor && rejected && !blocker && !checkingBlock && <p role="status">전송하지 않았습니다. 초안을 확인한 뒤 직접 보내세요.</p>}
+          }}>{t("conversation.openTask")}</button>
+        </div> : !editor && checkingBlock && <p role="status">{t("conversation.notSentGoal")}</p>}
+        {!editor && rejected && !blocker && !checkingBlock && <p role="status">{t("conversation.notSentDraft")}</p>}
         {error && <p className="error">{error}</p>}
         {target && <AttachmentReceipts scope={draftKey} target={target} />}
-        {memoryOnly && <p role="alert">이 창에만 보관됨: 저장 공간 또는 본문 한도(20,000자)를 확인하세요.</p>}
+        {memoryOnly && <p role="alert">{t("conversation.onlyThisWindow")}</p>}
         {compaction && <CompactionStatus key={compaction.threadId} {...compaction} />}
         {editor && fileCards}
         {editor && <div data-agent-deny style={{ display: "contents" }}>{editor}</div>}
         {editor && inProgress && !writerElsewhere && <button type="button" className="button" disabled={!connected || sending}
-          onClick={() => void run(actions.interrupt)} data-testid="composer-interrupt">진행 중인 턴 중단</button>}
+          onClick={() => void run(actions.interrupt)} data-testid="composer-interrupt">{t("conversation.stopTurn")}</button>}
         {!editor && <div className="composer">
-          {dropping && <p className="composer-drop" data-testid="composer-drop">{!takesPaths ? "놓으면 이미지를 붙입니다" : "놓으면 이미지는 붙이고, 다른 파일은 경로를 글에 넣습니다"}</p>}
+          {dropping && <p className="composer-drop" data-testid="composer-drop">{!takesPaths ? t("conversation.dropImages") : t("conversation.dropFiles")}</p>}
           {nextTurn && <div data-agent-deny style={{ display: "contents" }}><NextTurnNotice key={nextTurn.threadId} {...nextTurn} /></div>}
           {fileCards}
           {visibleSlash && (
-            <ul ref={slashList} id="composer-slash-commands" className="mention-list slash-command-list" role="listbox" aria-label="앱 명령" data-testid="slash-command-list">
+            <ul ref={slashList} id="composer-slash-commands" className="mention-list slash-command-list" role="listbox" aria-label={t("conversation.appCommands")} data-testid="slash-command-list">
               {visibleSlash.commands.map((spec, index) => (
                 <li key={spec.id} id={`slash-command-${spec.id}`} role="option" aria-selected={index === visibleSlash.cursor}>
                   <button type="button" className={index === visibleSlash.cursor ? "selected" : undefined}
@@ -727,7 +753,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
             </ul>
           )}
           {mention && (
-            <ul className="mention-list" role="listbox" aria-label="파일 언급" data-testid="mention-list">
+            <ul className="mention-list" role="listbox" aria-label={t("conversation.mentionFile")} data-testid="mention-list">
               {mention.files.map((path, index) => (
                 <li key={path} role="option" aria-selected={index === mention.cursor}>
                   <button type="button" className={index === mention.cursor ? "selected" : undefined}
@@ -741,11 +767,12 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               {attachments.map((image) => (
                 <li key={image.id} className="attachment">
                   <img src={image.url} alt={image.name} />
-                  <button type="button" className="icon-button" title={`${image.name} 빼기`} aria-label={`${image.name} 빼기`}
+                  <button type="button" className="icon-button" title={t("conversation.removeNamed", { name: image.name })} aria-label={t("conversation.removeNamed", { name: image.name })}
                     onClick={() => {
+                      setError(null);
                       const putBack = putBackLater(attachments, image, (item) => item.id);
                       changeImages(legacyKey, (current) => current.filter((item) => item.id !== image.id));
-                      toast("이미지를 뺐습니다.", () => changeImages(legacyKey, putBack));
+                      toast(t("conversation.imageRemoved"), () => changeImages(legacyKey, putBack));
                     }} data-testid="attachment-remove">
                     <Icon name="close" size={12} />
                   </button>
@@ -756,9 +783,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
           {!home && viewing && (
             <div className="composer-viewing">
               <button type="button" className={viewingOn ? "chip-button selected" : "chip-button"} aria-pressed={viewingOn}
-                title={`${viewingOn ? "다음 메시지에서 빼기" : "다음 메시지에 지금 보는 위치 첨부"}: ${JSON.stringify(viewing)}`} onClick={() => setViewingOn((on) => !on)}
+                title={`${viewingOn ? t("conversation.leaveOutPlace") : t("conversation.attachPlace")}: ${JSON.stringify(viewing)}`} onClick={() => setViewingOn((on) => !on)}
                 disabled={disabled} data-testid="viewing-chip">
-                보는 중 · {viewingLabel(viewing)}
+                {t("conversation.viewing", { place: viewingLabel(viewing) })}
               </button>
             </div>
           )}
@@ -799,34 +826,34 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
             aria-controls={visibleSlash ? "composer-slash-commands" : undefined}
             aria-activedescendant={visibleSlash ? `slash-command-${visibleSlash.commands[visibleSlash.cursor]!.id}` : undefined}
             onPaste={(event) => {
-              // 글도 함께 있으면 (표 프로그램의 복사 등) 글과 이미지만 받는다.
-              const files = [...event.clipboardData.files].filter((file) => IMAGE_TYPES.includes(file.type) || !event.clipboardData.types.includes("text/plain"));
+              const files = pastedFiles([...event.clipboardData.files], event.clipboardData.getData("text/plain"));
               if (files.length === 0) return;
               event.preventDefault();
               attachFiles(files);
             }}
-            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : sendReserves ? "지금 턴이 끝나면 보낼 내용을 입력하세요" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress && waitingFor ? `위 ${waitingFor === "approval" ? "승인" : "질문"}에는 카드에서 답하세요. 여기에 쓴 글은 추가 지시로 보냅니다` : inProgress ? "진행 중인 작업에 추가할 내용을 입력하세요" : promptText ?? (poc ? "ChatGPT에 메시지 보내기" : "무엇을 할까요?")}
+            placeholder={writerElsewhere ? t("conversation.writerElsewhere") : sendReserves ? t("conversation.writeForLater") : steerBlocked ? t("conversation.afterTurn") : inProgress && waitingFor === "approval" ? t("conversation.answerApproval") : inProgress && waitingFor ? t("conversation.answerQuestion") : inProgress ? t("conversation.writeSteer") : promptText ?? (poc ? t("conversation.messageChatgpt") : t("conversation.whatToDo"))}
+            aria-label={t("conversation.messageBox")}
             disabled={locked || (home && sending)}
             data-testid="composer-input"
             {...(home ? {} : { "data-agent-field": "message" })}
           />
           {(overflowing || expanded) && <div className="composer-bar" data-agent-deny>
-            <span className="muted">{draft.split("\n").length}줄 · {draft.length.toLocaleString()}자</span>
+            <span className="muted">{t("conversation.draftSize", { lines: draft.split("\n").length, characters: draft.length.toLocaleString(locale()) })}</span>
             <button type="button" className="subtle-button" aria-expanded={expanded} data-testid="composer-expand" onClick={() => {
               setExpanded(!expanded);
               input.current?.focus();
-            }}>{expanded ? "작게 보기" : "크게 보기"}</button>
+            }}>{expanded ? t("conversation.smaller") : t("conversation.larger")}</button>
           </div>}
           {promptText && <div className="composer-bar" data-agent-deny>
-            <button type="button" className="subtle-button" aria-label="다음 입력 제안 초안에 넣기" data-testid="next-prompt-accept" onClick={acceptPrompt}>제안 사용 · Tab</button>
+            <button type="button" className="subtle-button" aria-label={t("conversation.acceptSuggestion")} data-testid="next-prompt-accept" onClick={acceptPrompt}>{t("conversation.useSuggestion")}</button>
             <span className="muted" aria-live="polite">{promptText}</span>
-            <button type="button" className="subtle-button" aria-label="제안 닫기" onClick={() => prediction?.invalidate()}>닫기</button>
+            <button type="button" className="subtle-button" aria-label={t("conversation.closeSuggestion")} onClick={() => prediction?.invalidate()}>{t("common.close")}</button>
           </div>}
           {!home && <AgentFillMark name="composer/message" />}
           <div className="composer-bar">
-            {(home || remoteDraftKey) && <div data-agent-deny style={{ display: "contents" }}><AddImageButton images={attachFiles} disabled={sending || readOnly} /></div>}
+            {(home || remoteDraftKey) && <div data-agent-deny style={{ display: "contents" }}><AddImageButton images={attachFiles} disabled={sending || !connected || locked} /></div>}
             {target && actions.manifestRequest && <div data-agent-deny style={{ display: "contents" }}>
-              <ComposerAddMenu key={draftKey} disabled={readOnly} items={{
+              <ComposerAddMenu key={draftKey} disabled={!connected || locked} items={{
                 images: attachFiles,
                 fileRange: (done) => <FileRangeForm target={target} request={actions.manifestRequest!} turnId={transcript?.turns.at(-1)?.id ?? null} disabled={readOnly} done={done} />,
                 documents: !inProgress && actions.proposeTurnContext ? <TurnContextReview threadId={target.threadId} revision={revision}
@@ -842,23 +869,23 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               onClick={() => input.current?.closest(".composer-area")?.querySelector<HTMLElement>(waitingFor === "approval" ? "[data-approval-decisions], .approval-card .approval-form button"
                 // 질문의 글에 든 링크와 복사 단추가 아니라 답하는 자리로 간다.
                 : ".question-card .approval-form :is(a.approval-url, input:checked, textarea, select, input:not([type=radio]), button):not(.markdown *)")?.focus()}>
-              {waitingFor === "approval" ? "승인으로 이동" : "질문으로 이동"}
+              {waitingFor === "approval" ? t("conversation.toApproval") : t("conversation.toQuestion")}
             </button>}
             {canReserve && !sendReserves &&
-              <button type="button" className="subtle-button" title={reserveProblem ?? `예약의 끝에 넣고, 진행 중인 턴이 끝나면 새 턴으로 보냅니다 (${MOD_KEY}⏎)`} disabled={disabled || !!reserveProblem || (!draft.trim() && !attachments.length && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">
-                {inProgress ? "끝나면 보내기" : "예약 끝에 추가"}
+              <button type="button" className="subtle-button" title={reserveProblem ?? t("conversation.queueHint", { key: sendKey === "enter" ? MOD_KEY : `${MOD_KEY}⇧` })} disabled={disabled || !!reserveProblem || (!draft.trim() && !attachments.length && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">
+                {inProgress ? t("conversation.sendLater") : t("conversation.addToQueue")}
               </button>}
             <div className="bar-end">
               {compaction ? <div data-agent-deny style={{ display: "contents" }}><ContextButton key={compaction.threadId} {...compaction} percent={percent} ring={percent === null ? null : <ContextRing percent={percent} />} /></div>
                 : percent !== null && <ContextRing percent={percent} />}
               {inProgress && (
-                <button type="button" className={stopArmed ? "round-button stop armed" : "round-button stop"} title="중단 (Esc 두 번)" aria-label="중단" onClick={() => void run(actions.interrupt)} disabled={!connected || sending} data-testid="composer-interrupt">
-                  <span className="stop-square" />{stopArmed ? <span role="status">Esc 한 번 더</span> : poc && "중단"}
+                <button type="button" className={stopArmed ? "round-button stop armed" : "round-button stop"} title={t("conversation.stopHint")} aria-label={t("conversation.stop")} onClick={() => void run(actions.interrupt)} disabled={!connected || sending} data-testid="composer-interrupt">
+                  <span className="stop-square" />{stopArmed ? <span role="status">{t("conversation.escAgain")}</span> : poc && t("conversation.stop")}
                 </button>
               )}
               <button type="button" className={sendArmed ? "round-button send agent-armed" : "round-button send"} title={sendTitle} aria-label={sendTitle} onClick={() => sendReserves ? reserve() : send()} disabled={(sendReserves ? blocked : disabled) || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send"
                 {...(home ? {} : { "data-agent-action": "send", "data-agent-class": "commit" })}>
-                {sending ? "처리 중" : sendTitle}<Icon name="arrowUp" />
+                {sending ? t("conversation.working") : sendTitle}<Icon name="arrowUp" />
               </button>
               {!home && <AgentArmedMark name="composer/send" />}
               {!home && after?.({ text: draft, attached: attachments.length > 0 || !!files?.some(item => item.included),

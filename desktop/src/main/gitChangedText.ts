@@ -2,6 +2,7 @@
 import { resolve } from "node:path";
 
 import type { GitChangedText } from "../shared/bridge";
+import { t } from "../shared/i18n";
 import { readUntrackedFile } from "./gitFileContent";
 import { failureMessage, type GitReadOptions, localWorktreeRead, requireDirectory, runGit } from "./gitStatus";
 
@@ -14,24 +15,24 @@ const NEW_FILE_BATCH = 16;
 async function headOrEmptyTree(root: string, options: GitReadOptions): Promise<string> {
   if ((await runGit(root, ["rev-parse", "--verify", "-q", "HEAD"], 256, options)).code === 0) return "HEAD";
   const tree = await runGit(root, ["hash-object", "-t", "tree", "--stdin"], 256, options);
-  if (tree.code !== 0) throw new Error(failureMessage(tree, "빈 트리를 찾지 못했습니다."));
+  if (tree.code !== 0) throw new Error(failureMessage(tree, t("main.emptyTree")));
   return tree.stdout.trim();
 }
 
 export async function readGitChangedText(cwdInput: unknown, source: unknown): Promise<GitChangedText> {
-  if (source !== "head_worktree" && source !== "head_index" && source !== "index_worktree") throw new Error("지원하지 않는 비교 기준입니다.");
+  if (source !== "head_worktree" && source !== "head_index" && source !== "index_worktree") throw new Error(t("main.baseUnsupported"));
   const cwd = await requireDirectory(cwdInput);
   // 글자를 쓰는 것만으로 저장소가 정한 필터 프로그램을 실행하지 않는다.
   const options = await localWorktreeRead(cwd);
   const top = await runGit(cwd, ["rev-parse", "--show-toplevel"], 4096, options);
-  if (top.code !== 0) throw new Error(failureMessage(top, "git 저장소가 아닙니다."));
+  if (top.code !== 0) throw new Error(failureMessage(top, t("main.notGit")));
   const root = resolve(top.stdout.trim());
   const base = source === "index_worktree" ? [] : source === "head_index" ? ["--cached"] : [await headOrEmptyTree(root, options)];
   const [diff, others] = await Promise.all([
     runGit(root, ["diff", ...base, "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", "--no-relative", "--ignore-submodules=dirty"], CHANGED_TEXT_LIMIT, options),
     source === "head_index" ? null : runGit(root, ["ls-files", "-o", "--exclude-standard", "-z"], CHANGED_TEXT_LIMIT, options),
   ]);
-  if (diff.code !== 0) throw new Error(failureMessage(diff, "git diff 가 실패했습니다."));
+  if (diff.code !== 0) throw new Error(failureMessage(diff, t("main.gitDiffFailed")));
   const paths = (others?.stdout ?? "").split("\0").filter((path) => path && !path.endsWith("/"));
   const created: { path: string; text: string }[] = [];
   let size = diff.stdout.length, truncated = diff.truncated || others?.truncated === true || paths.length > NEW_FILE_LIMIT;

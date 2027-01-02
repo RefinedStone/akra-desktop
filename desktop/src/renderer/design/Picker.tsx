@@ -1,7 +1,9 @@
 // 값 하나를 고르는 작은 메뉴이다. 실제 앱과 UX 블루프린트가 함께 쓴다.
 import { type KeyboardEvent, useRef, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import { Icon } from "./icons";
+import { typedFilter } from "./typedFilter";
 
 /** 항목이 이보다 많으면 찾는 칸을 보인다. */
 const SEARCH_ABOVE = 8;
@@ -14,7 +16,7 @@ export function Picker({ icon, value, options, onChange, label = (option) => opt
   const [filter, setFilter] = useState("");
   const opener = useRef<HTMLButtonElement>(null);
   const words = filter.trim().toLowerCase();
-  const shown = options.filter((option) => option.toLowerCase().includes(words));
+  const shown = typedFilter(options, filter, (option) => option.toLowerCase().includes(words), (option) => option);
   const choose = (option: string) => {
     onChange(option);
     setOpen(false);
@@ -59,7 +61,7 @@ export function Picker({ icon, value, options, onChange, label = (option) => opt
                 </button>
               </li>
             ))}</ul>
-            {shown.length === 0 && words && <p className="empty-row">찾은 것이 없습니다.</p>}
+            {shown.length === 0 && words && <p className="empty-row">{t("common.nothingFound")}</p>}
             {last && <button type="button" onClick={() => choose(last)}><span className="menu-check" />{label(last)}</button>}
           </div>
         </>

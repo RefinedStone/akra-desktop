@@ -68,6 +68,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     return graph.gitGraph(params);
   },
   appServer(method, params, _id, host) {
+    if (method === "skills/list") return { result: { data: [{ cwd: params.cwds?.[0] ?? "", errors: [], skills: [{ name: "fixture-review", description: "Reviews.", path: join(userData, "none", "fixture-review", "SKILL.md"), scope: "user", enabled: true, pluginId: null }] }] } };
     // 두 앱이 따로 답한다. Codex 가 답하지 않아도 Claude 에서 찾은 것은 보인다.
     if (method === "thread/search" && host !== HOST) return codexSearchFails ? { error: { code: -32600, message: "closed" } }
       : { replyAfter: codexSearchHeld, result: { data: [{ thread: { ...recordedStart.thread, preview: "Run node", recencyAt: codexSearchHeld ? 9_999_999_999 : 1 }, snippet: "Codex changed a.txt" }], nextCursor: null, backwardsCursor: null } };
@@ -92,8 +93,9 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       ...terminalTurns,
     ]);
     if (known && method === "thread/read") return { result: { thread: { ...known, sessionId: session, akraRecorded: recorded, akraOpenPid: openPid, akraPullRequests: pullRequests, status: { type: readStatus, activeFlags: [] } } } };
-    if (method === "model/list") return { result: { data: [["terminal", "claude-opus-5-6 · 터미널 설정"], ["sonnet", "Sonnet"]].map(([model, displayName], index) => ({
-      id: model, model, displayName, description: "", hidden: false, isDefault: index === 0, defaultReasoningEffort: index ? "medium" : "xhigh",
+    if (method === "thread/read" && host === HOST && params.threadId === thread?.id) return { result: { thread: { ...thread, sessionId: session, akraRecorded: false, status: { type: "systemError" } } } };
+    if (method === "model/list") return { result: { data: [["terminal", "Sent name", { code: "terminal_model", values: ["claude-opus-5-6"] }], ["sonnet", "Sonnet", null]].map(([model, displayName, hostText], index) => ({
+      id: model, model, displayName, hostText, description: "", hidden: false, isDefault: index === 0, defaultReasoningEffort: index ? "medium" : "xhigh",
       supportedReasoningEfforts: ["medium", "xhigh"].map((effort) => ({ reasoningEffort: effort, description: effort })),
     })), nextCursor: null } };
     if (method === "thread/start") {
@@ -104,7 +106,10 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     if (method === "turn/start" && (known || params.threadId === thread?.id)) {
       turnInputs.push(params.input);
       turnSettings.push([params.model, params.effort].join());
-      return { result: { turn: { id: `turn-${turnInputs.length}`, status: "inProgress", error: null, items: [] } } };
+      const turn = { id: `turn-${turnInputs.length}`, status: "inProgress", error: null, items: [] };
+      // 실제 host 는 답 바로 뒤에 시작을 알린다.
+      if (known) setImmediate(() => gateway.sendAppServerNotification("turn/started", { threadId: params.threadId, turn }, HOST));
+      return { result: { turn } };
     }
     return undefined;
   },
@@ -138,6 +143,20 @@ try {
   await allow.waitFor({ timeout: 10_000 });
   check("the permission is off by default and names Claude Code",
     !(await allow.isChecked()) && (await page.getByTestId("settings").innerText()).includes("Claude Code 대화"));
+  await page.getByTestId("settings").getByTitle("닫기").click();
+  // 처음 켤 때는 사이드바의 한 줄에서 켠다. 무엇이 달라지는지 먼저 말한다.
+  const offer = page.getByTestId("claude-offer"), confirm = page.getByTestId("confirm");
+  await page.getByTestId("claude-offer-open").click();
+  check("the offer says what turning on does", (await confirm.innerText()).includes("터미널에서 한 Claude Code 대화"));
+  await confirm.getByRole("button", { name: "취소" }).click();
+  check("a refused offer changes nothing", (await offer.count()) === 1 && (await page.getByTestId("remote-host").count()) === 0);
+  await page.getByTestId("claude-offer-open").click();
+  await confirm.getByRole("button", { name: "켜기" }).click();
+  await page.getByTestId("remote-host").waitFor();
+  await page.getByTestId("settings-open").click();
+  await allow.uncheck();
+  await page.getByTestId("remote-host").waitFor({ state: "detached" });
+  check("a user who turned it off is not asked again", (await offer.count()) === 0);
   await allow.check();
   await page.getByTestId("settings").getByTitle("닫기").click();
 
@@ -186,6 +205,11 @@ try {
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT.replace(".png", "-pinned.png"), animations: "disabled" });
   await fromMenu("Terminal 3", "pin");
   await section.getByTestId("remote-pinned").waitFor({ state: "detached", timeout: 10_000 });
+  // 기록 속의 폴더는 이 PC 에 없다. 있는 것으로 답한다.
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("akra:folder-exists");
+    ipcMain.handle("akra:folder-exists", () => !globalThis.foldersGone);
+  });
   await section.getByTestId("remote-new-thread").click();
   const source = page.getByTestId("remote-source");
   await source.waitFor({ timeout: 10_000 });
@@ -219,7 +243,7 @@ try {
 
   await page.getByTestId("composer-input").fill("hello Claude");
   await page.getByTestId("composer-send").click();
-  await page.getByText("모델 미확인").first().waitFor({ timeout: 10_000 });
+  await page.locator('[data-testid="next-turn-model"]:not(.chip-pending)').filter({ hasText: "Sonnet" }).waitFor({ timeout: 10_000 });
   gateway.sendAppServerNotification("thread/settings/updated", { threadId: thread.id, threadSettings: { model: "sonnet", effort: "medium" } }, HOST);
   await chip("model").filter({ hasText: "Sonnet" }).waitFor({ timeout: 10_000 });
   check("the choice goes with the turn and stays", turnSettings.join(" ") === "sonnet,medium");
@@ -425,6 +449,16 @@ try {
 
   // 대화는 앱 안의 새 터미널에서 이어진다. 두 곳이 한 세션에 함께 쓰지 않게, 일하는 동안에는 열지 않는다.
   const terminal = page.getByTestId("claude-terminal");
+  // 지운 워크트리의 대화는 터미널에서 이을 수 없다. 폴더가 돌아오면 다시 이을 수 있다.
+  const folderGoes = async (gone) => {
+    await app.evaluate((_electron, value) => { globalThis.foldersGone = value; }, gone);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  };
+  await folderGoes(true);
+  await page.getByTestId("claude-folder-missing").filter({ hasText: "이 PC 에서 찾을 수 없는 폴더입니다" }).waitFor({ timeout: 10_000 });
+  check("a conversation whose folder is gone does not offer the terminal", (await terminal.count()) === 0);
+  await folderGoes(false);
+  await terminal.waitFor({ timeout: 10_000 });
   gateway.sendAppServerNotification("turn/started", working, HOST);
   await page.getByTitle("지금 턴이 끝난 뒤에 이어 갈 수 있습니다").waitFor({ timeout: 10_000 });
   check("a working conversation does not go on in a terminal", await terminal.isDisabled());
@@ -565,6 +599,28 @@ try {
   await hand.waitFor({ state: "detached", timeout: 10_000 });
   check("the draft goes to the input of its own terminal, and nothing sends it", (await lastTyped()) === "3 \u001b[200~first line\rsecond line\u001b[201~"
     && (await input.inputValue()) === "" && await page.getByTestId("terminal-dock").isVisible());
+  await page.keyboard.press("Control+j");
+  for (let tries = 0; tries < 100 && (await lastTyped()) !== "3 \n"; tries += 1) await page.waitForTimeout(50);
+  check("Ctrl+J in the tab of a conversation is a new line of Claude, not the key of the app", (await lastTyped()) === "3 \n" && await page.getByTestId("terminal-dock").isVisible());
+  const typedLines = () => app.evaluate(() => globalThis.typed.slice(-3).join("|"));
+  await page.keyboard.type("a");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("b");
+  for (let tries = 0; tries < 100 && !(await typedLines()).endsWith("3 b"); tries += 1) await page.waitForTimeout(50);
+  check("Shift+Enter in the tab of a conversation is a new line, and does not send", (await typedLines()) === "3 a|3 \n|3 b", await typedLines());
+  // 한글 입력기는 조합을 끝내자마자 Enter 를 준다. xterm 은 조합한 글자를 조금 뒤에 보내므로, 줄바꿈이 앞서면 안 된다.
+  await page.evaluate(async () => {
+    const area = document.activeElement;
+    area.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    area.value += "요";
+    area.dispatchEvent(new CompositionEvent("compositionupdate", { bubbles: true, data: "요" }));
+    await new Promise((done) => setTimeout(done, 30)); // xterm 은 조합한 글의 끝 자리를 조금 뒤에 안다.
+    area.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "요" }));
+    area.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter", code: "Enter", keyCode: 13, shiftKey: true }));
+  });
+  await page.keyboard.press("Enter");
+  for (let tries = 0; tries < 100 && !(await typedLines()).endsWith("3 \r"); tries += 1) await page.waitForTimeout(50);
+  check("the new line comes after the letter that the input method just finished, and Enter still sends", (await typedLines()) === "3 요|3 \n|3 \r", JSON.stringify(await typedLines()));
   await input.press("ArrowUp");
   check("words that were handed over can be found again", (await input.inputValue()) === "first line\nsecond line");
   // 일하는 Claude 의 탭은 묻고 닫는다. 쉬는 때에는 묻지 않는다.
@@ -599,6 +655,16 @@ try {
   terminals = [];
   await terminalNote.waitFor({ state: "detached", timeout: 15_000 });
   await terminal.waitFor({ timeout: 10_000 });
+  // 터미널로 알 수 없는 `claude -p` 나 편집기가 이어 썼다. 다른 화면에서 그 대화를 다시 누르면 새 글이 보인다.
+  const chooseAgain = async () => { await page.getByTestId("fleet-open").click(); await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).click(); };
+  const headless = page.locator('[data-turn-id="turn-p"]');
+  terminalTurns = [{ id: "turn-p", status: "completed", error: null, startedAt: Math.floor(Date.now() / 1000), items: [{ type: "agentMessage", id: "pa", text: "편집기에서 이어 쓴 답", phase: "final_answer" }] }];
+  await chooseAgain();
+  await headless.getByText("편집기에서 이어 쓴 답").waitFor({ timeout: 10_000 });
+  terminalTurns = [];
+  await chooseAgain();
+  await headless.waitFor({ state: "detached", timeout: 10_000 });
+  check("a conversation that is chosen again reads what another claude wrote", true);
   check("a session that is open elsewhere is not opened again", (await app.evaluate(() => globalThis.terminals.length)) === 3);
   // 폴더가 없으면 셸은 홈 폴더에서 열린다. 거기서는 Claude 를 실행하지 않는다.
   await app.evaluate(() => { globalThis.home = "/home/tester"; });
@@ -781,6 +847,9 @@ try {
   await clickTool(page, "skills-toggle");
   const skillProblem = await askedLast("skills/list");
   check(`the skills panel uses the folder of Claude ${skillProblem}`, !skillProblem);
+  await page.locator('[data-testid="skill-row"][data-skill$=":fixture-review"]').waitFor({ timeout: 10_000 });
+  check("a conversation of Claude offers no skill to insert, and says why", (await page.getByTestId("skills-panel").getByTestId("skill-use").count()) === 0
+    && (await page.getByTestId("skills-blocked").innerText()).includes("확인하지 못해서"));
   // 목록에 이미 있는 대화에 요약이 나중에 생긴다. 실제 요약은 가운데 값이 141자이다.
   terminalThreads[2] = { ...terminalThreads[2], updatedAt: terminalThreads[2].updatedAt + 1, akraRecap: `두 파일을 고쳤고 시험이 남았습니다. ${"다음에는 남은 시험을 돌리고 결과를 정리합니다. ".repeat(5)}` };
   await section.getByTestId("remote-reload").click();
@@ -936,10 +1005,20 @@ try {
   await page.locator('[data-testid="home-claude"]:enabled').waitFor({ timeout: 10_000 });
   check("a place that is chosen meanwhile keeps the draft", (await input.inputValue()) === "written before the choice" && (await attached.count()) === 1);
   const startsBefore = starts.length;
+  // Git 이 아닌 폴더에서는 격리 공간을 고른 채로도 그 폴더에서 시작한다.
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("akra:git-status");
+    ipcMain.handle("akra:git-status", () => ({ ok: false, message: "이 폴더는 Git 저장소가 아닙니다.", outsideRepository: true }));
+  });
+  await page.getByLabel("작업 위치").selectOption("isolated");
+  await page.locator(".home-pickers .picker").first().locator(":scope > button").click();
+  await page.locator(".home-pickers .picker").first().getByRole("option").nth(1).click();
+  await page.getByTestId("home-space-skipped").waitFor({ timeout: 10_000 });
+  const plainFolder = await page.locator(".home-pickers .picker-path").first().innerText();
   await homeClaude.click();
   await page.getByTestId("remote-banner").waitFor({ timeout: 10_000 });
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "written before the choice", null, { timeout: 10_000 });
-  check("the draft goes with its picture to a new Claude conversation of the chosen folder", starts.length === startsBefore + 1 && starts.at(-1).cwd === chosenFolder
+  check("the draft goes with its picture to a new Claude conversation of the chosen folder", starts.length === startsBefore + 1 && starts.at(-1).cwd === plainFolder && plainFolder !== chosenFolder
     && (await attached.count()) === 1 && sentTurns() === sentBefore + 2);
   await page.keyboard.press("ControlOrMeta+n");
   await homeClaude.waitFor({ timeout: 10_000 });
@@ -949,6 +1028,24 @@ try {
   await palette.locator("li button").filter({ hasText: "Claude로 대화" }).click();
   await page.getByTestId("remote-banner").waitFor({ timeout: 10_000 });
   check("the palette starts a Claude conversation too", starts.length === startsBefore + 2);
+  // Windows 의 Claude 는 sandbox 가 없어서 턴을 시작하지 못한다. 여기서 다시 보내도 같으므로 쓴 글을 들고 터미널로 간다.
+  await input.fill("words that never ran");
+  await input.press("Enter");
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "", null, { timeout: 10_000 });
+  gateway.sendAppServerNotification("turn/completed", { threadId: thread.id, turn: { id: `turn-${turnInputs.length}`, status: "failed", error: { message: "Sent error", codexErrorInfo: "sandboxError", hostText: { code: "no_sandbox" } },
+    items: [{ type: "userMessage", id: "u-sandbox", content: turnInputs.at(-1) }] } }, HOST);
+  const ending = page.getByTestId("turn-ending");
+  await ending.waitFor({ timeout: 10_000 });
+  check("the error of the host is in the language of the screen", (await ending.innerText()).includes("이 컴퓨터의 Claude Code 가 sandbox 를 켤 수 없어서"));
+  if (process.env.SHOT) await shoot("-no-sandbox");
+  check("a turn that cannot run here offers only the terminal", (await ending.getByRole("button").allInnerTexts()).join() === "터미널에서 이어 가기");
+  const typedBeforeMove = await typedCount();
+  await page.evaluate(() => { for (const id of ["turn-terminal", "claude-terminal"]) document.querySelector(`[data-testid="${id}"]`).click(); });
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "words that never ran", null, { timeout: 10_000 });
+  for (let tries = 0; (await typedCount()) === typedBeforeMove && tries < 50; tries += 1) await page.waitForTimeout(100);
+  await page.waitForTimeout(1_000);
+  check("the terminal opens the same conversation once, and the words are only back in the input", (await typedCount()) === typedBeforeMove + 1
+    && (await app.evaluate(() => globalThis.typed.at(-1))).endsWith(` claude --session-id ${session}\r`));
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {

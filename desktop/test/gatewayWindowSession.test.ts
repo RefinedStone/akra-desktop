@@ -43,6 +43,37 @@ function fixture(owner: number, role: GatewayWindowSessionOptions["role"] = { ki
 }
 
 describe("window-owned Gateway generations", () => {
+  it("lets go of every transport for a Gateway restart, and attaches the same hosts again", () => {
+    const { session, connections, publish, log } = fixture(7);
+    session.ready();
+    session.openRemote("claude");
+    session.openRemote("cloud");
+    const resume = session.pause();
+    // 창의 터미널과 브라우저는 그대로 둔다: "cleanup" 이 없다.
+    expect(log.splice(0)).toEqual(["start:local", "start:claude", "start:cloud", "close:local", "close:claude", "close:cloud"]);
+    expect(publish.mock.calls).toEqual([
+      [IPC_CHANNELS.connectionState, { phase: "disconnected", endpoint: "" }],
+      [IPC_CHANNELS.remoteState, "claude", { phase: "disconnected", endpoint: "" }],
+      [IPC_CHANNELS.remoteState, "cloud", { phase: "disconnected", endpoint: "" }],
+    ]);
+    // 쉬는 동안의 열고 닫기는 다시 붙을 때 따른다.
+    session.openRemote("other");
+    session.closeRemote("cloud");
+    expect(connections).toHaveLength(3);
+    resume();
+    resume();
+    expect(log.splice(0)).toEqual(["start:local", "start:claude", "start:other"]);
+  });
+
+  it("does not attach a window that closed during a Gateway restart", () => {
+    const { session, connections } = fixture(7);
+    session.ready();
+    const resume = session.pause();
+    session.dispose();
+    resume();
+    expect(connections).toHaveLength(1);
+  });
+
   it("releases old local and remote transports and native resources before ready attaches a new local", () => {
     const { session, connections, publish, localState, log } = fixture(7);
     session.ready();

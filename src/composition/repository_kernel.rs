@@ -18,6 +18,7 @@ mod restart_tests;
 mod storage;
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
@@ -26,7 +27,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::adapter::outbound::app_server::SharedAppServer;
 
-use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
+use crate::adapter::outbound::db::{SqlitePlanningAuthorityAdapter, StoredPlanning};
 use crate::adapter::outbound::filesystem::{
     RepositoryKernelLock, RepositoryKernelLockAdapter, RepositoryKernelOwner,
 };
@@ -36,12 +37,14 @@ use crate::application::port::outbound::{
 };
 use crate::application::service::issue_binding_admission::IssueBindingAdmission;
 use crate::application::service::issue_collection::IssueCollectionService;
+use crate::application::service::planning::PlanningValidationService;
 #[cfg(test)]
 use crate::composition::issue_collection::build_for_kernel_test_with_admission as build_issue_collection;
 use crate::composition::production;
 use crate::core::attention::RepositoryAttentionSources;
 use crate::domain::issue_automation::IssueAutomationAutonomy;
 use crate::domain::issue_automation::autonomy::IssueAutonomyProjection;
+use crate::domain::planning::{PlanningWorkspaceFiles, RuntimeProjection};
 use crate::kernel::kernel_host::{KernelCallError, KernelClientHandle, KernelHost};
 use crate::kernel::native_client_runtime::NativeClientRuntime;
 use crate::kernel::repository_observer::RepositoryObservation;
@@ -193,6 +196,62 @@ fn is_permanently_invalid_restart_candidate(error: &anyhow::Error) -> bool {
     missing_workspace || replaced_repository
 }
 
+/// A running kernel reports an invalid plan. The rules are the same as in its runtime projection.
+fn stored_planning_is_valid(planning: &StoredPlanning, root: &Path) -> bool {
+    let validation = PlanningValidationService::new();
+    let Ok(tasks) = serde_json::to_string(&planning.tasks) else {
+        return false;
+    };
+    let mut result = validation.validate_workspace_files(PlanningWorkspaceFiles {
+        directions: &planning.directions,
+        task_authority_json: &tasks,
+        result_output_markdown: &planning.result_output,
+    });
+    validation.validate_direction_supporting_files(
+        &planning.directions,
+        // On Unix a supporting file can stay in the workspace. On Windows only the store counts.
+        |path| {
+            let in_workspace = || crate::secure_fs::read_optional_file(root, Path::new(path));
+            planning.documents.contains_key(path)
+                || (cfg!(not(windows)) && matches!(in_workspace(), Ok(Some(_))))
+        },
+        &mut result.report,
+    );
+    result.is_valid()
+}
+
+/// A stopped kernel changes nothing, so the stores are the complete answer unless they hold work that only a running
+/// kernel can judge.
+fn stopped_attention_sources(
+    target: IssueAutomationRestartEntry,
+) -> Result<RepositoryAttentionSources> {
+    let location = SqlitePlanningAuthorityAdapter::resolve_authority_location_for_read(
+        &target.workspace_root,
+    )?
+    .context("repository kernel location is missing")?;
+    if RepositoryKernelLockAdapter::another_process_may_hold(&location)? {
+        bail!("another process may run the repository kernel");
+    }
+    let planning = SqlitePlanningAuthorityAdapter::stored_planning(&location)?;
+    let root = Path::new(&location.canonical_repo_root);
+    if SqlitePlanningAuthorityAdapter::attention_needs_running_kernel(&location)?
+        || planning.is_some_and(|planning| !stored_planning_is_valid(&planning, root))
+    {
+        bail!("repository kernel is not running");
+    }
+    // The list itself leaves unreadable offers out. Without a kernel that would look like nothing waits.
+    super::pr_creation_offer::attention_items(PathBuf::from(&location.runtime_dir))?;
+    Ok(RepositoryAttentionSources {
+        repository_key: target.repository_key,
+        workspace_root: target.workspace_root,
+        planning: Box::new(RuntimeProjection::uninitialized()),
+        thread_activity: Vec::new(),
+        pr_validation: None,
+        decisions: Vec::new(),
+        recent_turns: Vec::new(),
+    })
+}
+
 fn running_inbox(
     kernel: &Option<RepositoryKernel>,
 ) -> Result<crate::kernel::kernel_host::KernelInbox> {
@@ -221,14 +280,20 @@ impl RepositoryKernelRegistry {
             Err(error) if is_permanently_invalid_restart_candidate(&error) => return Ok(None),
             Err(error) => return Err(error),
         };
-        let entry = self.running_entry_of(&target)?;
+        let entry = self.entry_of(&target);
         // A person waits for this answer, so a busy entry is an error and not a wait.
-        let reader = running_inbox(
-            &*entry
+        let reader = match &entry {
+            Some(entry) => entry
                 .kernel
                 .try_lock()
-                .map_err(|_| anyhow::anyhow!("repository kernel is transitioning"))?,
-        )?;
+                .map_err(|_| anyhow::anyhow!("repository kernel is transitioning"))?
+                .as_ref()
+                .map(|kernel| kernel.host.reader()),
+            None => None,
+        };
+        let Some(reader) = reader else {
+            return stopped_attention_sources(target).map(Some);
+        };
         let (view, live) = reader.attention_view(Duration::from_secs(2))?;
         Ok(Some(RepositoryAttentionSources {
             repository_key: target.repository_key,
@@ -276,20 +341,18 @@ impl RepositoryKernelRegistry {
         self.ensure_running()?;
         let target = production::issue_automation_restart_target(workspace)?
             .context("repository kernel identity unavailable")?;
-        let entry = self.running_entry_of(&target)?;
+        let entry = self
+            .entry_of(&target)
+            .context("repository kernel is not running")?;
         Ok((target, entry))
     }
 
-    fn running_entry_of(
-        &self,
-        target: &IssueAutomationRestartEntry,
-    ) -> Result<Arc<RepositoryKernelEntry>> {
+    fn entry_of(&self, target: &IssueAutomationRestartEntry) -> Option<Arc<RepositoryKernelEntry>> {
         self.repositories
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get(&target.repository_key)
             .cloned()
-            .context("repository kernel is not running")
     }
 
     /// Restore one discovered repository without creating a client. The registry is only a locator.
@@ -920,6 +983,37 @@ pub(crate) mod tests {
         TempFolder {
             path: folder.display().to_string(),
         }
+    }
+
+    #[test]
+    fn a_supporting_file_counts_only_when_a_kernel_could_read_it() {
+        use crate::application::service::planning::{
+            PlanningBootstrapMode, PlanningBootstrapService,
+        };
+        let folder = temp_folder("supporting-file");
+        let root = Path::new(&folder.path);
+        let plan =
+            PlanningBootstrapService::new().build_artifacts_for_mode(PlanningBootstrapMode::Simple);
+        let [prompt] = plan.supplemental_files.as_slice() else {
+            panic!("the default plan has one supporting file");
+        };
+        let mut planning = StoredPlanning {
+            directions: plan.directions,
+            tasks: plan.task_authority,
+            result_output: plan.result_output_markdown,
+            documents: BTreeMap::new(),
+        };
+        planning.directions.queue_idle.prompt_path = prompt.active_path.clone();
+        assert!(!stored_planning_is_valid(&planning, root));
+        let file = root.join(&prompt.active_path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, &prompt.body).unwrap();
+        assert_eq!(stored_planning_is_valid(&planning, root), cfg!(unix));
+        std::fs::write(&file, [0xff, 0xfe]).unwrap();
+        assert!(!stored_planning_is_valid(&planning, root));
+        let body = prompt.body.clone();
+        planning.documents.insert(prompt.active_path.clone(), body);
+        assert!(stored_planning_is_valid(&planning, root));
     }
 
     #[test]

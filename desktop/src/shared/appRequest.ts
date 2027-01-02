@@ -1,3 +1,5 @@
+import { t } from "./i18n";
+
 // Codex 앱이 보낸 사용자 메시지이다. 앱은 붙인 파일이나 브라우저의 상태를 글 앞에 넣고, 사람의 말을 `## My request:` 뒤에 둔다
 // (`for Codex` 가 붙은 제목은 전의 모양이다). 예약 작업은 사람 대신 `<heartbeat>` 를 보낸다.
 // 아는 모양이 처음부터 제목까지 이어질 때만 자른다. 브라우저 상태 안의 제목은 사람의 말이 아니다.
@@ -7,7 +9,7 @@ const FILE = /^## (.*?): ((?:[A-Za-z]:[\\/]|[\\/~]).*)$/gm;
 // Claude Code 는 붙여넣은 글을 태그로 감싼다. 두 태그의 id 가 같다. 목록의 미리보기는 잘려서 닫는 태그가 없을 수 있다.
 const PASTED = /<pasted_content id="([^"\n]+)">\r?\n?([^]*?)\r?\n?<\/pasted_content id="\1">/g;
 const PASTED_CUT = /^\s*<pasted_content id="[^"\n]+">\s*/;
-export const HEARTBEAT_LABEL = "예약 작업이 보낸 글";
+export const HEARTBEAT_LABEL = t("shared.scheduledMessage");
 
 /** 붙여넣은 글이 있는 메시지를 초안에 다시 넣을 글이다. 붙여넣은 글은 태그만 빼고 그대로 둔다. 붙여넣은 글이 없으면 null 이다. */
 export function pastedDraft(text: string): string | null {

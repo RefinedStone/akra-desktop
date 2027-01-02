@@ -54,6 +54,7 @@ export function sampleGoalPage({ marker, url }: { marker: string; url: string })
   const roomLimit = matches('[role="alert"],[data-testid="conversation-length-limit"]').some(el =>
     !el.parentElement?.closest('[data-message-author-role],[data-chatgpt-search-unit-key],article,pre,code') &&
     !users.some(user => user.contains(el)) &&
+    // 번역 안 함: ChatGPT 화면의 글을 읽는다
     /^(?:you(?:'|’)ve reached the maximum length for this conversation|this conversation has reached (?:its|the) maximum length|이 대화(?:의|가) 최대 길이에 도달했(?:습니다|어요))[.! ,]/i
       .test((el.innerText ?? el.textContent ?? "").trim() + " "));
   return { roomMatch: true, draft, length, ...(roomLimit && { roomLimit }) };

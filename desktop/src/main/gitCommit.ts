@@ -1,5 +1,6 @@
 // 변경 패널에서 모두 스테이지하고 커밋한다 (R10). 이 PC 의 저장소만 바꾼다. push 는 `gitPublish.ts` 가 따로 확인하고 한다.
-import type { GitCommitResult, GitStageAllResult, GitStatusResult } from "../shared/bridge";
+import { locale, t } from "../shared/i18n";
+import type { GitCommitRefusal, GitCommitResult, GitStageAllResult, GitStatusResult } from "../shared/bridge";
 import { isConflictStatus, stageState } from "../shared/gitChange";
 import { anyContentFilter, failureMessage, FILTER_MESSAGE, readGitStatus, requireDirectory, runGit } from "./gitStatus";
 
@@ -9,16 +10,17 @@ const COMMIT_TIMEOUT_MS = 10 * 60_000;
 
 type Loaded = Extract<GitStatusResult, { ok: true }> & { root: string };
 
-const refuse = (message: string): { ok: false; message: string } => ({ ok: false, message });
+/** 거절한 까닭과 그때의 HEAD 이다. */
+const refuse = ({ headOid }: { headOid?: string }, message: string): GitCommitRefusal => ({ ok: false, message, headOid: headOid ?? null });
 
-async function readRepository(cwdInput: unknown): Promise<Loaded | { ok: false; message: string }> {
+async function readRepository(cwdInput: unknown): Promise<Loaded | GitCommitRefusal> {
   const cwd = await requireDirectory(cwdInput);
   const status = await readGitStatus(cwd);
   if (!status.ok) return status;
-  if (status.truncated) return refuse("바뀐 파일이 많아 일부만 읽었습니다. 터미널에서 하세요.");
-  if (status.files.some((file) => isConflictStatus(file.status))) return refuse("충돌 상태의 파일이 있습니다. 터미널에서 먼저 해결하세요.");
+  if (status.truncated) return refuse(status, t("main.tooManyChanges"));
+  if (status.files.some((file) => isConflictStatus(file.status))) return refuse(status, t("main.conflictsFirst"));
   const top = await runGit(cwd, ["rev-parse", "--show-toplevel"], 4096);
-  if (top.code !== 0) return refuse(failureMessage(top, "git 저장소가 아닙니다."));
+  if (top.code !== 0) return refuse(status, failureMessage(top, t("main.notGit")));
   return { ...status, root: top.stdout.trim() };
 }
 
@@ -31,7 +33,7 @@ export async function stageAll(cwd: unknown, stage: unknown): Promise<GitStageAl
     // 첫 커밋 전에는 HEAD 가 없어서 `restore --staged` 가 실패한다. `-f` 가 없으면 스테이지한 뒤에 고친 파일을 거절한다. 파일은 그대로 둔다.
     const head = await runGit(root, ["rev-parse", "--verify", "-q", "HEAD"], 4096);
     const undone = await runGit(root, head.code === 0 ? ["restore", "--staged", "--", ":/"] : ["rm", "--cached", "-f", "-r", "-q", "--", ":/"], 4096);
-    return undone.code === 0 ? { ok: true, skipped: [] } : refuse(failureMessage(undone, "스테이지를 취소하지 못했습니다."));
+    return undone.code === 0 ? { ok: true, skipped: [] } : refuse(repository, failureMessage(undone, t("main.unstageFailed")));
   }
   const open = repository.files.filter((file) => stageState(file).unstaged);
   const skipped = open.filter((file) => file.directory).map((file) => file.path);
@@ -39,14 +41,14 @@ export async function stageAll(cwd: unknown, stage: unknown): Promise<GitStageAl
   // 스테이지 전에 옮긴 파일은 이전 경로도 함께 올린다.
   const tracked = listed.filter((file) => !file.untracked).flatMap((file) => (file.status[1] === "R" && file.originalPath ? [file.originalPath, file.path] : [file.path]));
   const fresh = listed.filter((file) => file.untracked).map((file) => file.path);
-  if (listed.length === 0) return refuse(skipped.length > 0 ? `파일이 아주 많은 폴더나 다른 저장소만 남았습니다: ${skipped.join(", ")}` : "스테이지할 변경이 없습니다.");
-  if (await anyContentFilter(root, [...tracked, ...fresh])) return refuse(FILTER_MESSAGE);
+  if (listed.length === 0) return refuse(repository, skipped.length > 0 ? t("main.onlySkipped", { folders: skipped.join(", ") }) : t("main.nothingToStage"));
+  if (await anyContentFilter(root, [...tracked, ...fresh])) return refuse(repository, FILTER_MESSAGE);
   // 파일을 지우고 같은 이름의 폴더를 만들었으면 `-A` 는 목록에 없는 폴더의 파일까지 올린다. 추적하는 파일은 `-u` 로 올린다.
   for (const [mode, paths] of [["-u", tracked], ["-A", fresh]] as const) {
     if (paths.length === 0) continue;
     // 경로가 많으면 명령행의 한도를 넘는다. 그래서 표준 입력으로 준다.
     const added = await runGit(root, ["add", mode, "--pathspec-from-file=-", "--pathspec-file-nul"], 4096, { stdin: paths.map((path) => `:(top,literal)${path}`).join("\0") });
-    if (added.code !== 0 || added.timedOut) return refuse(failureMessage(added, "스테이지하지 못했습니다."));
+    if (added.code !== 0 || added.timedOut) return refuse(repository, failureMessage(added, t("main.stageFailed")));
   }
   return { ok: true, skipped };
 }
@@ -57,16 +59,16 @@ export async function stageAll(cwd: unknown, stage: unknown): Promise<GitStageAl
  */
 export async function commitStaged(cwd: unknown, messageInput: unknown, stagedId: unknown): Promise<GitCommitResult> {
   const message = typeof messageInput === "string" ? messageInput.trim() : "";
-  if (message.length === 0 || message.length > MESSAGE_LIMIT) return refuse(`커밋 메시지는 1자부터 ${MESSAGE_LIMIT.toLocaleString()}자까지입니다.`);
+  if (message.length === 0 || message.length > MESSAGE_LIMIT) return { ok: false, message: t("main.messageLength", { limit: MESSAGE_LIMIT.toLocaleString(locale()) }) };
   const repository = await readRepository(cwd);
   if (!repository.ok) return repository;
-  if (repository.branch === null) return refuse("브랜치가 없습니다. 브랜치를 만든 뒤에 커밋하세요.");
-  if (!repository.files.some((file) => stageState(file).staged)) return refuse("스테이지한 변경이 없습니다.");
-  if (!repository.stagedId || stagedId !== repository.stagedId) return refuse("스테이지한 내용이 화면과 다릅니다. 새로 읽은 목록을 확인하고 다시 하세요.");
+  if (repository.branch === null) return refuse(repository, t("main.commitNoBranch"));
+  if (!repository.files.some((file) => stageState(file).staged)) return refuse(repository, t("main.nothingStaged"));
+  if (!repository.stagedId || stagedId !== repository.stagedId) return refuse(repository, t("main.stagedDiffers"));
   const output = await runGit(repository.root, ["commit", "-q", "-F", "-"], 1 << 16, {
     userSettings: true, hookLog: true, stdin: message, timeoutMs: COMMIT_TIMEOUT_MS, env: { GIT_TERMINAL_PROMPT: "0", NO_COLOR: "1" },
   });
-  if (output.code !== 0 || output.timedOut) return refuse(failureMessage(output, "git commit 이 실패했습니다."));
+  if (output.code !== 0 || output.timedOut) return refuse(repository, failureMessage(output, t("main.gitCommitFailed")));
   const head = await runGit(repository.root, ["rev-parse", "--short", "HEAD"], 256);
   return { ok: true, shortSha: head.stdout.trim() };
 }

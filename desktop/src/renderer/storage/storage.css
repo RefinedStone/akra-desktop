@@ -1,67 +1,88 @@
-/* 저장 공간 탐색은 기존 패널과 같은 토큰을 사용한다. */
-/* 목록과 고른 폴더의 상세가 패널을 반씩 쓰고 따로 스크롤한다 (커밋 그래프와 같은 모양). 그래서 할 일이 늘 보인다. */
-.storage-panel { display: flex; flex-direction: column; gap: var(--space-2-half); padding: var(--space-3) var(--space-4); min-width: 0; overflow: hidden; height: 100%; }
-.storage-panel > * { flex-shrink: 0; }
-.storage-panel > .storage-list, .storage-panel > .storage-details { flex: 1 1 0; min-height: 0; overflow-y: auto; }
-.storage-panel > .segmented { align-self: flex-start; }
-.storage-panel h3, .storage-panel h4 { margin: 0 0 var(--space-2); }
-.storage-panel p { margin: var(--space-1-half) 0; }
-.storage-controls, .storage-filters { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2-half); }
-.storage-filters label { display: flex; align-items: center; gap: var(--space-1); color: var(--text-2); }
-.storage-panel :is(select, input) { min-width: 0; }
-.storage-panel button { border: 1px solid var(--line-strong); border-radius: var(--radius-s); padding: var(--space-1-half) var(--space-2); color: var(--text); background: var(--bg-elevated); cursor: pointer; }
-.storage-panel button:hover { background: var(--bg-hover); }
-.storage-panel .segmented button { padding: var(--space-half) var(--space-2-half); border: 0; color: var(--text-2); background: transparent; }
-.storage-panel .segmented button.selected { color: var(--text); background: var(--bg-segment); }
+/* 저장 공간 패널이다 (plan 64 시안 A). 비울지 볼 폴더의 목록, 폴더 하나, 모든 폴더가 같은 모양을 쓴다. */
+.storage-panel { position: relative; display: flex; flex-direction: column; height: 100%; min-width: 0; overflow: hidden; font-size: var(--text-m); }
+.storage-panel :is(p, h3, h4, ul) { margin: 0; }
+.storage-panel ul { padding: 0; list-style: none; }
+.storage-panel button { flex: none; padding: var(--space-1) var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--bg-elevated); color: var(--text); cursor: pointer; }
+.storage-panel button:hover:enabled { background: var(--bg-hover); }
 .storage-panel button:disabled { opacity: .5; cursor: default; }
-.storage-panel button:focus-visible, .storage-tree-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.storage-progress { font-size: var(--text-s); }
-.storage-error { padding: var(--space-2-half); background: var(--bad-bg); color: var(--bad); border-radius: var(--radius-s); overflow-wrap: anywhere; }
+.storage-panel :is(button, select, input):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.storage-panel button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
+.storage-panel :is(select, input) { min-width: 0; }
+.storage-line { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.storage-wrap { flex-wrap: wrap; }
+.storage-grow { flex: 1; min-width: 0; }
+.storage-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.storage-size { flex: none; font-variant-numeric: tabular-nums; }
+.storage-warn { color: var(--warn); }
+.storage-disk { display: grid; gap: var(--space-1-half); padding: var(--space-3); border-bottom: 1px solid var(--line); }
+.storage-disk .storage-grow { overflow-wrap: anywhere; }
+.storage-disk select { max-width: 50%; }
+.storage-meter { height: 6px; border-radius: 3px; background: var(--bg-active); overflow: hidden; }
+.storage-meter > span { display: block; height: 100%; background: var(--warn); }
+.storage-meter.reading > span { background: var(--accent); }
+.storage-read { display: grid; gap: var(--space-1); width: 100%; }
+.storage-empty { display: grid; justify-items: start; gap: var(--space-2); padding: var(--space-4) var(--space-3); }
+.storage-empty p { color: var(--text-2); }
+.storage-error { margin: var(--space-2) var(--space-3); padding: var(--space-2-half); border-radius: var(--radius-s); background: var(--bad-bg); color: var(--bad); overflow-wrap: anywhere; }
 .storage-error button { display: block; margin-top: var(--space-2); }
-/* 좁은 패널이나 깊은 폴더에서도 이름이 보이게 한다. 배지는 이름 아래로 넘어가고, 그래도 모자라면 표가 가로로 움직인다. */
-.storage-tree { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-s); }
-.storage-tree-header, .storage-tree-row { display: grid; grid-template-columns: minmax(200px, 1fr) 80px 100px; align-items: center; min-width: 412px; gap: var(--space-2); padding: var(--space-1-half) var(--space-2); border-bottom: 1px solid var(--line); }
-.storage-tree-header { color: var(--text-2); background: var(--bg-sunken); font-size: var(--text-s); }
-.storage-tree-row { cursor: pointer; font-size: var(--text-s); }
-.storage-tree-row.selected { background: var(--accent-bg); }
-.storage-tree-row [role="gridcell"]:first-child { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 0 var(--space-1); }
-.storage-tree-row small { flex: none; font-size: var(--text-xs); }
-.storage-tree-row [role="gridcell"]:first-child span { flex: 1 1 0; overflow: hidden; min-width: 80px; text-overflow: ellipsis; white-space: nowrap; }
-.storage-tree-row button { border: 0; padding: 0 var(--space-1); background: transparent; }
-.storage-ratio { position: relative; isolation: isolate; padding: var(--space-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.storage-ratio-bar { position: absolute; inset: 0 auto 0 0; background: var(--accent-bg); z-index: -1; border-radius: 2px; }
-.storage-details { border-top: 1px solid var(--line-strong); padding-top: var(--space-2-half); font-size: var(--text-s); }
-.storage-details-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.storage-details-head h3 { min-width: 0; margin: 0; overflow-wrap: anywhere; }
-.storage-actions { display: flex; flex-wrap: wrap; gap: var(--space-1-half); }
-.storage-protections { margin: var(--space-2) 0; padding: var(--space-1-half) var(--space-2-half); border-left: 3px solid var(--warn); background: var(--warn-bg); }
-.storage-protections summary { cursor: pointer; }
-.storage-protections > summary { color: var(--warn); }
-.storage-protections h4 { margin: var(--space-2) 0 var(--space-half); font-size: var(--text-xs); }
-.storage-protections ul { margin: 0; padding: 0; list-style: none; }
-.storage-protections li { padding: var(--space-half) 0; overflow-wrap: anywhere; }
-.storage-protections li p { margin: var(--space-half) 0 0 var(--space-3); }
-.storage-share { margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--accent); border-radius: var(--radius-m); }
-.storage-share pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-xs); max-height: 240px; overflow: auto; }
-.storage-share button { margin: var(--space-2) var(--space-2) 0 0; }
-.storage-summary-row { display: grid; grid-template-columns: 1fr auto; gap: var(--space-1-half); text-align: left; width: 100%; margin-bottom: var(--space-1-half); }
-.storage-summary-row small { grid-column: 1 / -1; color: var(--text-2); }
-.storage-treemap { position: relative; height: 220px; border: 1px solid var(--line); border-radius: var(--radius-s); overflow: hidden; margin-bottom: var(--space-4); }
+.storage-tabs { padding: var(--space-2) var(--space-3) 0; }
+.storage-panel .segmented button { padding: var(--space-half) var(--space-2-half); border: 0; background: none; color: var(--text-2); }
+.storage-panel .segmented button.selected { background: var(--bg-segment); color: var(--text); }
+.storage-scroll { flex: 1; min-height: 0; padding-bottom: var(--space-3); overflow-y: auto; }
+.storage-scroll h3 { padding: var(--space-3) var(--space-3) var(--space-1); font-size: var(--text-s); color: var(--text-2); }
+.storage-scroll h3 > span { color: var(--text-3); font-weight: 400; }
+.storage-panel button.storage-item { display: grid; gap: var(--space-half); width: 100%; padding: var(--space-1) var(--space-3); border: 0; border-radius: 0; background: none; text-align: left; }
+.storage-panel :is(button.storage-item, button.storage-row):hover { background: var(--bg-hover); }
+.storage-about { display: flex; justify-content: space-between; gap: var(--space-2); color: var(--text-3); font-size: var(--text-s); }
+.storage-about .storage-warn { flex: none; max-width: 60%; }
+.storage-panel button.storage-more { margin: var(--space-1) var(--space-3); font-size: var(--text-s); }
+.storage-note { padding: var(--space-2) var(--space-3); font-size: var(--text-s); overflow-wrap: anywhere; }
+/* 목록에서 연 폴더는 패널 전체를 쓴다. 목록의 자리는 그대로 남는다. */
+.storage-cover { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+.storage-cover-head { padding: var(--space-1-half) var(--space-3); border-bottom: 1px solid var(--line); }
+.storage-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-half); padding: var(--space-2) var(--space-3) 0; font-size: var(--text-s); }
+.storage-crumbs > span { display: inline-flex; align-items: center; gap: var(--space-half); min-width: 0; overflow-wrap: anywhere; }
+.storage-panel .storage-crumbs button { padding: 0 var(--space-half); border: 0; background: none; color: var(--text-2); }
+.storage-panel .storage-crumbs button:hover { color: var(--text); text-decoration: underline; }
+.storage-facts { display: grid; gap: var(--space-2); padding: var(--space-3); font-size: var(--text-s); }
+.storage-facts > * { min-width: 0; }
+.storage-facts h3 { padding: 0; font-size: var(--text-m); color: var(--text); overflow-wrap: anywhere; }
+.storage-facts h3:focus-visible { outline: 2px solid var(--accent); }
+.storage-path { overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-s); user-select: text; }
+.storage-repository { display: grid; gap: var(--space-1); padding: var(--space-2); border-radius: var(--radius-s); background: var(--bg-sunken); overflow-wrap: anywhere; }
+.storage-repository summary { cursor: pointer; }
+.storage-repository h4 { margin-top: var(--space-2); font-size: var(--text-xs); }
+.storage-repository li { padding: var(--space-half) 0; }
+.storage-repository li p { margin: var(--space-half) 0 0 var(--space-3); }
+.storage-command { display: grid; gap: var(--space-1); }
+.storage-command > .storage-line { padding: var(--space-1-half) var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-s); }
+.storage-share { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--accent); border-radius: var(--radius-m); }
+.storage-share pre { max-height: 240px; overflow: auto; font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+.storage-heading { padding-right: var(--space-3); }
+.storage-heading label, .storage-filters label { display: flex; align-items: center; gap: var(--space-1-half); color: var(--text-2); font-size: var(--text-s); }
+.storage-filters { padding: 0 var(--space-3) var(--space-1); }
+.storage-filters input:not([type="checkbox"]) { flex: 1; width: 90px; }
+.storage-panel .storage-row { position: relative; isolation: isolate; display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: var(--space-1-half) var(--space-3); border: 0; border-radius: 0; background: none; text-align: left; }
+.storage-row small { margin-left: var(--space-1-half); font-size: var(--text-xs); }
+.storage-bar { position: absolute; z-index: -1; inset: 2px auto 2px 0; border-radius: 0 var(--radius-s) var(--radius-s) 0; background: var(--accent-bg); }
+.storage-treemap { position: relative; height: 220px; margin: var(--space-1) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-s); overflow: hidden; }
 .storage-treemap > button, .storage-treemap > div { position: absolute; min-width: 0; min-height: 0; overflow: hidden; border: 2px solid var(--bg); border-radius: 0; padding: var(--space-2); font-size: var(--text-xs); background: var(--accent-bg); text-align: left; }
 .storage-treemap > button:nth-child(3n) { background: var(--add-bg); }
 .storage-treemap > button:nth-child(3n + 1) { background: var(--warn-bg); }
 .storage-treemap > div { background: var(--bg-sunken); color: var(--text-2); }
 .storage-treemap small { display: block; margin-top: var(--space-1); }
-.storage-treemap .selected { box-shadow: inset 0 0 0 2px var(--accent); }
-.storage-filters { margin: var(--space-2-half) 0 var(--space-1); }
-.storage-filters input:not([type="checkbox"]) { flex: 1; width: 90px; }
-.storage-files { border-collapse: collapse; width: 100%; font-size: var(--text-s); }
-.storage-files caption { color: var(--text-2); text-align: left; padding: var(--space-1-half) 0; }
-.storage-files th, .storage-files td { border-bottom: 1px solid var(--line); text-align: left; padding: var(--space-2) var(--space-1); }
-.storage-files td:first-child { max-width: 240px; overflow-wrap: anywhere; }
-.storage-files button { border: 0; padding: 0; background: transparent; text-align: left; }
-.storage-evidence-link { border: 1px solid var(--line-strong); border-radius: var(--radius-s); padding: var(--space-1) var(--space-2); color: var(--accent); background: var(--accent-bg); cursor: pointer; font: inherit; }
-
-.storage-live-tree .storage-tree-header, .storage-live-tree .storage-tree-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-width: 0; }
-
 .storage-treemap > .storage-treemap-tiny { padding: 0; border: 0; pointer-events: none; }
+.storage-map-hint { padding: 0 var(--space-3); font-size: var(--text-s); }
+.storage-evidence-link { border: 1px solid var(--line-strong); border-radius: var(--radius-s); padding: var(--space-1) var(--space-2); color: var(--accent); background: var(--accent-bg); cursor: pointer; font: inherit; }
+/* 분석 중에 찾은 폴더의 트리이다. */
+.storage-live { padding: 0 var(--space-3); }
+.storage-live h3 { padding: var(--space-3) 0 var(--space-1); }
+.storage-tree { margin-top: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-s); font-size: var(--text-s); }
+.storage-tree-header, .storage-tree-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--space-2); padding: var(--space-1-half) var(--space-2); border-bottom: 1px solid var(--line); }
+.storage-tree-header { color: var(--text-2); background: var(--bg-sunken); }
+.storage-tree-row { cursor: pointer; }
+.storage-tree-row.selected { background: var(--accent-bg); }
+.storage-tree-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.storage-tree-row [role="gridcell"]:first-child { display: flex; align-items: center; min-width: 0; gap: var(--space-1); }
+.storage-tree-row [role="gridcell"]:first-child span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.storage-panel .storage-tree-row button { border: 0; padding: 0 var(--space-1); background: transparent; }

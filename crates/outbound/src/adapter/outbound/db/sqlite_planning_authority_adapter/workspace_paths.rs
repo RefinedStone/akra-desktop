@@ -134,6 +134,33 @@ impl SqlitePlanningAuthorityAdapter {
         }))
     }
 
+    /// `repository_identity` 와 같은 값을 git 을 실행하지 않고 읽는다. 식별자가 아직 없으면 `None` 이고, 만들지 않는다.
+    pub(crate) fn existing_repository_identity(
+        canonical_common_dir: &Path,
+    ) -> Result<Option<String>> {
+        validate_repository_metadata_directory(canonical_common_dir)?;
+        Ok(
+            read_repository_incarnation_marker(canonical_common_dir)?.map(|incarnation| {
+                format!("{REPOSITORY_INCARNATION_MARKER_HEADER}:{}", incarnation.id)
+            }),
+        )
+    }
+
+    /// 맥락의 목록에서만 쓴다 (#4723). 장부를 여는 길은 `Shared` 를 믿지 않는다.
+    pub(crate) fn repository_identity_for_list(common_dir: &Path) -> ListedRepositoryIdentity {
+        use ListedRepositoryIdentity::{Invalid, Missing, Private, Shared};
+        if let Ok(identity) = Self::existing_repository_identity(common_dir) {
+            return identity.map_or(Missing, Private);
+        }
+        match read_shared_repository_marker(common_dir) {
+            Ok(it) => Shared(format!("{REPOSITORY_INCARNATION_MARKER_HEADER}:{}", it.id)),
+            Err(error) => match error.downcast_ref::<std::io::Error>() {
+                Some(error) if error.kind() == std::io::ErrorKind::NotFound => Missing,
+                _ => Invalid,
+            },
+        }
+    }
+
     /// 기존 marker만 읽는다. 상세 조회가 repository incarnation이나 store를 만들지 않는다.
     pub fn resolve_authority_location_for_read(
         workspace_dir: &str,
@@ -992,6 +1019,63 @@ fn read_repository_incarnation_marker(common_dir: &Path) -> Result<Option<Reposi
         }
         Err(error) => Err(error),
     }
+}
+
+/// 맥락의 목록이 본 식별자이다.
+pub(crate) enum ListedRepositoryIdentity {
+    Missing,
+    /// 사용자만 바꿀 수 있다.
+    Private(String),
+    /// 사용자의 것이고 내용이 바르지만 권한이 넓다. Windows 에서 폴더를 복사하면 그 자리의 권한을 물려받아 이렇게 된다.
+    Shared(String),
+    /// 사용자의 것이 아니거나, 내용이 바르지 않거나, 읽지 못한다.
+    Invalid,
+}
+
+/// 권한은 보지 않고 소유자와 내용만 본다. 그래서 장부를 여는 데 쓰지 않는다.
+fn read_shared_repository_marker(common_dir: &Path) -> Result<RepositoryIncarnation> {
+    let path = common_dir.join(REPOSITORY_INCARNATION_MARKER_FILE_NAME);
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+        let flags = libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
+        let file = options.custom_flags(flags).open(&path)?;
+        let opened = file.metadata()?;
+        if !opened.is_file() || opened.uid() != unsafe { libc::geteuid() } {
+            bail!("repository marker is not a file of the current user");
+        }
+        file
+    };
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        use crate::private_fs::{
+            WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT, WINDOWS_FILE_SHARE_ALL, WINDOWS_GENERIC_READ,
+            WINDOWS_READ_CONTROL, validate_windows_owner, validate_windows_path_identity,
+        };
+
+        let file = options
+            .access_mode(WINDOWS_GENERIC_READ | WINDOWS_READ_CONTROL)
+            .share_mode(WINDOWS_FILE_SHARE_ALL)
+            .custom_flags(WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&path)?;
+        validate_windows_path_identity(&path, &file, false)?;
+        validate_windows_owner(&path, &file)?;
+        file
+    };
+    #[cfg(not(any(unix, windows)))]
+    let file: File = bail!("the owner of a repository marker is unknown on this platform");
+    let mut body = String::new();
+    file.take(REPOSITORY_MARKER_MAX_BYTES + 1)
+        .read_to_string(&mut body)?;
+    if body.len() as u64 > REPOSITORY_MARKER_MAX_BYTES {
+        bail!("repository marker is oversized");
+    }
+    parse_repository_incarnation_marker(&body)
 }
 
 fn read_repository_incarnation_file(path: &Path) -> Result<RepositoryIncarnation> {

@@ -851,6 +851,7 @@ pub struct PostTurnExecution {
 pub struct ParallelTurnHandoff {
     pub task_id: String,
     pub task_title: String,
+    pub start_commit_sha: Option<String>,
 }
 
 impl ParallelTurnHandoff {
@@ -858,7 +859,13 @@ impl ParallelTurnHandoff {
         Self {
             task_id: task_id.into(),
             task_title: task_title.into(),
+            start_commit_sha: None,
         }
+    }
+
+    pub fn with_start_commit_sha(mut self, commit_sha: impl Into<String>) -> Self {
+        self.start_commit_sha = Some(commit_sha.into());
+        self
     }
 }
 

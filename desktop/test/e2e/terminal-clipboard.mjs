@@ -102,14 +102,39 @@ try {
       assert.equal(await page.evaluate(() => window.copied.at(-1)), "error[E0308]");
       assert.deepEqual(await writes(), []);
     }
-    await terminal.locator("textarea").evaluate((input) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", "pasted text");
-      input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
-    });
-    assert.deepEqual(await nextWrites(), ["pasted text"], "a paste event reaches the shell");
   }
   console.log("PASS terminal copy and paste keys");
+  const paste = (text) => terminal.locator("textarea").evaluate((input, pasted) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", pasted);
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, text);
+  await paste("pasted text");
+  assert.deepEqual(await nextWrites(), ["pasted text"], "a paste event reaches the shell");
+
+  // 셸은 붙여 넣은 줄을 받는 대로 실행한다. 여러 줄이면 먼저 묻고, 한 줄이면 끝의 줄바꿈을 뺀다.
+  await paste("cargo fmt\r\n");
+  assert.deepEqual(await nextWrites(), ["cargo fmt"], "one line waits for Enter");
+  const ask = page.getByTestId("confirm");
+  await paste("cargo fmt\ncargo test\n");
+  await ask.getByText("2줄입니다.").waitFor();
+  assert.match(await ask.innerText(), /cargo fmt\ncargo test/);
+  await page.keyboard.press("Escape");
+  await ask.waitFor({ state: "detached" });
+  await page.waitForTimeout(200);
+  assert.deepEqual(await writes(), [], "a cancelled paste runs nothing");
+  assert.ok(await terminal.evaluate((element) => element.contains(document.activeElement)), "the terminal has the focus again");
+  await paste("cargo fmt\ncargo test\n");
+  await ask.getByRole("button", { name: "붙여넣기" }).click();
+  assert.deepEqual(await nextWrites(), ["cargo fmt\rcargo test\r"]);
+  // 묶음 붙여넣기를 켠 프로그램은 스스로 기다리므로 묻지 않는다.
+  await output(1, "\x1b[?2004h");
+  await terminal.evaluate(async (element) => { while (!element.akraTerminal.modes.bracketedPasteMode) await new Promise(requestAnimationFrame); });
+  await paste("cargo fmt\ncargo test\n");
+  assert.deepEqual(await nextWrites(), ["\x1b[200~cargo fmt\rcargo test\r\x1b[201~"]);
+  assert.equal(await ask.count(), 0);
+  await output(1, "\x1b[?2004l");
+  console.log("PASS several pasted lines run only after the question");
 
   // 진짜 파일을 고른 입력 칸의 File 만 경로를 안다.
   const dropped = join(userData, "it's a log.txt");
@@ -130,7 +155,7 @@ try {
   assert.equal(await quote.count(), 0, "without an open conversation there is nothing to add to");
   held = Promise.withResolvers();
   await page.getByTestId("thread-entry").first().click();
-  await page.getByText("불러오는 중…", { exact: true }).first().waitFor();
+  await page.getByText("읽는 중…", { exact: true }).first().waitFor();
   assert.equal(await quote.count(), 0, "a conversation that is not read yet shows no draft to add to");
   held.resolve();
   held = null;

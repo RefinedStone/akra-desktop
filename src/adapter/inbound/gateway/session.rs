@@ -18,6 +18,7 @@ use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 
+use super::change_notices::ChangeNotices;
 use super::chats::{CHATS_METHOD_PREFIX, spawn_request as spawn_chats_request};
 use super::context::{
     CONTEXT_METHOD_PREFIX, remote_host_response as remote_context_response,
@@ -33,15 +34,22 @@ use super::mcp::{
     GatewayMcpHub, MCP_METHOD_PREFIX, MCP_WRITE_APPROVAL_SUBSCRIBE,
     spawn_request as spawn_mcp_request,
 };
+use super::project_context;
 use super::provider_credentials::{self, ProviderSession as CredentialSession};
 use super::recorder::{GatewayRecorder, RecordDirection, SessionRecording};
 use super::router::{
     ClientTextRoute, refuse_kernel_on_remote_host, respond_to_akra_request, route_client_text,
 };
+use crate::application::port::inbound::akra_work_host_port::{
+    AkraWorkHostPort, WORK_CHANGED_NOTIFICATION,
+};
 use crate::application::port::inbound::git_graph_port::GitGraphPort;
 use crate::application::port::inbound::git_operation_port::GitOperationPort;
 use crate::application::port::inbound::issue_draft_port::IssueDraftPort;
 use crate::application::port::inbound::issue_handoff_port::IssueHandoffPort;
+use crate::application::port::inbound::project_context_port::{
+    PROJECT_CHANGED_NOTIFICATION, ProjectContextPort,
+};
 use crate::application::port::inbound::turn_activity_port::TurnActivityPort;
 use crate::application::port::inbound::work_context_port::WorkContextPort;
 use crate::application::port::outbound::chats_port::ChatsPort;
@@ -68,7 +76,7 @@ pub(super) const CLIENT_CLOSE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 /// shortcut: 고정 상한 256 MiB, 이보다 큰 스레드가 나오면 페이지 단위 읽기(excludeTurns, thread/items/list)로 바꾼다.
 const MAX_WEBSOCKET_MESSAGE_BYTES: usize = 256 << 20;
 
-pub(super) fn websocket_config() -> WebSocketConfig {
+pub(in crate::adapter::inbound) fn websocket_config() -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(MAX_WEBSOCKET_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_WEBSOCKET_MESSAGE_BYTES))
@@ -83,12 +91,14 @@ pub(super) struct GatewayServices {
     pub(super) auxiliary: Option<AuxiliaryService>,
     pub(super) configured_auxiliary: Option<Arc<OnceLock<Option<AuxiliaryService>>>>,
     pub(super) delegations: super::delegation::DelegationRoute,
+    pub(super) engine_settings: Option<Arc<dyn crate::application::port::inbound::akra_work_host_port::EngineSettingsHostPort>>,
     /// 목표 호스트이다 (#3927). 그 host 의 접속이 보낸 `goal/*` 에만 답한다.
     pub(super) goals: Option<super::goals::GoalRoute>,
     pub(super) web_conversation: Option<Arc<dyn crate::application::port::inbound::web_conversation_port::WebConversationPort>>,
     pub(super) providers: Option<crate::composition::provider_credentials::ProviderServices>,
     pub(super) mcp_hub: Option<Arc<GatewayMcpHub>>,
     pub(super) work_context: Option<Arc<dyn WorkContextPort>>,
+    pub(super) project_context: Option<Arc<dyn ProjectContextPort>>,
     /// 커밋 그래프이다 (plan 27). 이 기기의 저장소를 읽으므로 `local` 접속에만 답한다.
     pub(super) git_graph: Option<Arc<dyn GitGraphPort>>,
     /// git 작업 엔진이다 (plan 27 G3). `git_graph` 와 같은 `akra/git/*` 에서 답한다. `local` 접속에만 답한다.
@@ -102,6 +112,8 @@ pub(super) struct GatewayServices {
     pub(super) issue_drafts: Option<Arc<dyn IssueDraftPort>>,
     /// dots 가 켜졌을 때만 있다 (D-19). 없으면 `akra/dots/*` 는 모르는 method 이다.
     pub(super) dots: Option<Arc<dyn DotsPort>>,
+    /// Akra 대화 장부와 dot 던지기이다. dots cloud 와 같은 조건으로 호스트를 켠다.
+    pub(super) akra_work: Option<Arc<dyn AkraWorkHostPort>>,
     /// ChatGPT 개인 대화 조회이다. dots 와 같은 조건으로 켜진다 (D-19, plan 25). 없으면 `akra/chats/*` 는 모르는 method 이다.
     pub(super) chats: Option<Arc<dyn ChatsPort>>,
 }
@@ -252,6 +264,7 @@ where
     }
     // 클라이언트로 가는 메시지는 upstream 응답과 `akra/*` 응답 두 곳에서 오므로 쓰기 작업 하나로 모은다.
     let (outbox, writer) = start_client_writer(client_sink);
+    let notices = change_notices(&services, is_local, &outbox);
     // Lives as long as this connection. The outbox can stay open longer, for the flush.
     let connection = Arc::new(());
     let goals = services
@@ -331,6 +344,13 @@ where
                         }
                         continue;
                     }
+                    if project_context::malformed_frame(&text) {
+                        let error = control_error(Value::Null, -32600, "invalid project request");
+                        if outbox.send(Message::text(error)).await.is_err() {
+                            return SessionEnd::ClientClosed;
+                        }
+                        continue;
+                    }
                     match route_client_text(text.as_str()) {
                         ClientTextRoute::Forward => {
                             if let Some((id, response)) = super::delegation::response(text.as_str())
@@ -399,6 +419,18 @@ where
                             }
                         }
                         ClientTextRoute::AkraRequest { id, method } => {
+                            // 요청과 답에 대화 본문이 있다. 미지원이나 거절도 양쪽 녹화보다 먼저 처리한다.
+                            if method.starts_with(project_context::PREFIX) {
+                                project_context::spawn_request(
+                                    services.project_context.clone(),
+                                    is_local,
+                                    id,
+                                    method,
+                                    text,
+                                    outbox.clone(),
+                                );
+                                continue;
+                            }
                             if method == super::turn_context::PROPOSE {
                                 let revision = turn_context.invalidate_preview();
                                 if context_previews.is_empty() {
@@ -626,6 +658,7 @@ where
                             // 초안과 결정 답의 note에는 가리기 전의 로컬 글이 있다. 녹화에 남기지 않는다.
                             if !crate::kernel_protocol::is_extension_request(&method)
                                 && !is_issue_draft_method(&method)
+                                && !super::akra_work::is_method(&method)
                                 && !is_sensitive_issue_command(&method, text.as_str())
                                 && !sensitive_confirmation
                                 && !sensitive_provider
@@ -693,6 +726,20 @@ where
                                     outbox.clone(),
                                 );
                                 None
+                            } else if super::engine_settings::is_method(&method) {
+                                match services.engine_settings.as_ref().filter(|_| is_local) {
+                                    Some(settings) => {
+                                        super::engine_settings::spawn_request(
+                                            settings.clone(),
+                                            id,
+                                            method,
+                                            text.as_str().into(),
+                                            outbox.clone(),
+                                        );
+                                        None
+                                    }
+                                    None => Some(refuse_kernel_on_remote_host(id, &method)),
+                                }
                             } else if method.starts_with(super::delegation::PREFIX) {
                                 Some(match &delegation_driver {
                                     Some(driver) => driver.request(id, &method),
@@ -707,6 +754,19 @@ where
                                 }
                             } else if !is_local && method.starts_with(CONTEXT_METHOD_PREFIX) {
                                 Some(remote_context_response(id, &method))
+                            } else if let Some(work) = services
+                                .akra_work
+                                .as_ref()
+                                .filter(|_| super::akra_work::is_method(&method))
+                            {
+                                super::akra_work::spawn_request(
+                                    work.clone(),
+                                    id,
+                                    method,
+                                    text.as_str(),
+                                    outbox.clone(),
+                                );
+                                None
                             } else if let Some(response) = dots_for_method.and_then(|dots| {
                                 dot_watches.handle(
                                     dots.as_ref(),
@@ -950,9 +1010,31 @@ where
     if let Some(kernel_requests) = kernel_requests {
         kernel_requests.stop().await;
     }
+    drop(notices);
     finish_client_writer(end, outbox, writer).await;
     tracing::debug!(?end, "gateway session ended");
     Ok(())
+}
+
+/// 프로젝트 맥락은 로컬 접속만 묻고 듣는다.
+fn change_notices(
+    services: &GatewayServices,
+    is_local: bool,
+    outbox: &mpsc::Sender<Message>,
+) -> [Option<ChangeNotices>; 2] {
+    let start = |changes, method| ChangeNotices::start(changes, method, outbox.clone());
+    let work = services.akra_work.as_ref();
+    let context = services.project_context.as_ref().filter(|_| is_local);
+    [
+        work.map(|work| {
+            let changes = work.changes().map(|()| json!({}));
+            start(changes.boxed(), WORK_CHANGED_NOTIFICATION)
+        }),
+        context.map(|context| {
+            let changes = context.changes().map(|changed| json!(changed));
+            start(changes.boxed(), PROJECT_CHANGED_NOTIFICATION)
+        }),
+    ]
 }
 
 /// The listener authenticates the local user and isolates the authority profile.
@@ -967,6 +1049,7 @@ where
 {
     let (sink, mut stream) = websocket.split();
     let (outbox, writer) = start_client_writer(sink);
+    let notices = change_notices(&services, true, &outbox);
     let driver = services.delegations.desktop.connection(outbox.clone());
     let kernel = KernelRequests::start(kernels, outbox.clone(), None, services.delegations.clone());
     while let Some(Ok(message)) = stream.next().await {
@@ -976,7 +1059,27 @@ where
             }
             continue;
         };
+        if project_context::malformed_frame(&text) {
+            let error = control_error(Value::Null, -32600, "invalid project request");
+            if outbox.send(Message::text(error)).await.is_err() {
+                break;
+            }
+            continue;
+        }
         let reply = match route_client_text(&text) {
+            ClientTextRoute::AkraRequest { id, method }
+                if method.starts_with(project_context::PREFIX) =>
+            {
+                project_context::spawn_request(
+                    services.project_context.clone(),
+                    true,
+                    id,
+                    method,
+                    text,
+                    outbox.clone(),
+                );
+                None
+            }
             ClientTextRoute::AkraRequest { id, method }
                 if method.starts_with(super::delegation::PREFIX) =>
             {
@@ -1063,6 +1166,15 @@ where
                     Some(control_error(id, -32601, "issue handoff unavailable"))
                 }
             }
+            // CLI 의 던지기이다. 호스트가 없으면 아래에서 모르는 method 로 답한다.
+            ClientTextRoute::AkraRequest { id, method }
+                if services.akra_work.is_some() && super::akra_work::is_method(&method) =>
+            {
+                if let Some(work) = services.akra_work.clone() {
+                    super::akra_work::spawn_request(work, id, method, &text, outbox.clone());
+                }
+                None
+            }
             ClientTextRoute::AkraRequest { id, method }
                 if driver.owns_registration() && is_driver_callback(&method, &text) =>
             {
@@ -1100,6 +1212,7 @@ where
     }
     drop(driver);
     kernel.stop().await;
+    drop(notices);
     finish_client_writer(SessionEnd::ClientClosed, outbox, writer).await;
     Ok(())
 }

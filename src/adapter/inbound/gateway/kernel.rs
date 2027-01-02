@@ -749,6 +749,14 @@ impl KernelSession {
                     .map_err(|_| unavailable("task result authority is unavailable".into()))?;
             return to_result(KernelQueryAnswer::TaskResult(Box::new(result)));
         }
+        if let Some(attempt_id) = request.query.handed_attempt_id()? {
+            let workspace = attached.issue_workspace.clone();
+            let attempt_id = attempt_id.to_owned();
+            return to_result(
+                blocking(move || crate::composition::handed_work::query(&workspace, &attempt_id))
+                    .await?,
+            );
+        }
         if let Some(task_id) = request.query.task_usage_id()? {
             let workspace = attached.issue_workspace.clone();
             let task_id = task_id.to_owned();
@@ -914,6 +922,16 @@ impl KernelSession {
             }
             None => None,
         };
+        // 이 답은 첫 계획 읽기를 기다린다. 그래서 상태보다 먼저 묻는다.
+        let live = if matches!(request.query, KernelQuery::Attention {}) {
+            let commands = attached.commands.clone();
+            Some(
+                read_kernel_log(move || commands.live_attention_sources(KERNEL_CALL_TIMEOUT))
+                    .await?,
+            )
+        } else {
+            None
+        };
         let commands = attached.commands.clone();
         let view = blocking(move || commands.query(KERNEL_CALL_TIMEOUT))
             .await?
@@ -921,11 +939,7 @@ impl KernelSession {
                 KernelCallError::Stopped => unavailable(error.to_string()),
                 KernelCallError::TimedOut => timed_out("query", KERNEL_CALL_TIMEOUT),
             })?;
-        if matches!(request.query, KernelQuery::Attention {}) {
-            let commands = attached.commands.clone();
-            let live =
-                read_kernel_log(move || commands.live_attention_sources(KERNEL_CALL_TIMEOUT))
-                    .await?;
+        if let Some(live) = live {
             let workspace = attached.issue_workspace.clone();
             let items =
                 blocking(move || crate::composition::attention::project(&workspace, &view, live))

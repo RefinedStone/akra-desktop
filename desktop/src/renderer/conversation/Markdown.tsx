@@ -3,10 +3,11 @@
 import { memo, type ReactNode, useContext, useRef, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import type { AkraReference } from "../../shared/akraReference";
+import { t } from "../../shared/i18n";
 import { isStorageReference, requestStorageEvidence } from "../storage/storageEvidence";
 import { openableReference, requestAkraReference } from "./akraReferenceLink";
 import { answerFile, AnswerFilesContext } from "./answerFile";
-import { AnswerCode } from "./AnswerCode";
+import { AnswerCode, AnswerNumber } from "./AnswerCode";
 import { AnswerImage } from "./AnswerImage";
 import { FileLink } from "./AnswerMedia";
 import { koreanEmphasis } from "./koreanEmphasis";
@@ -20,31 +21,33 @@ const COPIED_MS = 1500;
  */
 function CodeBlock({ children }: { children?: ReactNode }) {
   const code = useRef<HTMLPreElement>(null);
-  const [label, setLabel] = useState("복사");
+  const [label, setLabel] = useState(t("common.copy"));
   const [wrap, setWrap] = useState(false);
   const copy = () => {
     const show = (text: string) => {
       setLabel(text);
-      window.setTimeout(() => setLabel("복사"), COPIED_MS);
+      window.setTimeout(() => setLabel(t("common.copy")), COPIED_MS);
     };
     navigator.clipboard.writeText(code.current?.textContent ?? "").then(
-      () => show("복사됨"),
-      () => show("실패"),
+      () => show(t("conversation.copiedNow")),
+      () => show(t("common.failed")),
     );
   };
   return (
     <div className="code-block">
       <AnswerFilesContext.Provider value={null}><pre ref={code} className={wrap ? "wrapped" : undefined}>{children}</pre></AnswerFilesContext.Provider>
       <div className="code-tools">
-        <button type="button" className="ghost" aria-pressed={wrap} onClick={() => setWrap(!wrap)} data-testid="code-wrap">줄 바꿈</button>
+        <button type="button" className="ghost" aria-pressed={wrap} onClick={() => setWrap(!wrap)} data-testid="code-wrap">{t("conversation.wrap")}</button>
         <button type="button" className="ghost" onClick={copy} data-testid="code-copy">{label}</button>
       </div>
     </div>
   );
 }
 
+const WRITTEN_NUMBER = /^#[1-9]\d{1,4}$/;
+
 const REFERENCE_LABEL: Record<AkraReference["kind"], string> = {
-  panel: "패널 열기", review: "변경 보기", commit: "커밋 보기", task: "작업 보기", thread: "대화 열기",
+  panel: t("conversation.openPanel"), review: t("conversation.showChange"), commit: t("conversation.showCommit"), task: t("conversation.showTask"), thread: t("common.openConversation"),
 };
 
 /**
@@ -56,8 +59,9 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
   // 링크 안의 그림은 대체 글로 둔다. 누르면 링크를 연다.
   const label = <AnswerFilesContext.Provider value={null}>{children}</AnswerFilesContext.Provider>;
   const internal = href?.startsWith("akra:") ?? false;
+  const address = href?.startsWith("#") && local?.document !== undefined ? `${encodeURIComponent(local.document)}${href}` : href;
   if (isStorageReference(href)) {
-    return <button type="button" className="storage-evidence-link" onClick={() => requestStorageEvidence(href)}>표에서 보기 · {children}</button>;
+    return <button type="button" className="storage-evidence-link" onClick={() => requestStorageEvidence(href)}>{t("conversation.showInTable")} · {children}</button>;
   }
   const reference = openableReference(href);
   if (reference) {
@@ -68,8 +72,10 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
     );
   }
   if (internal) return <>{children}</>;
+  // `[12절](#12)` 은 문서 안의 자리이다. 글이 번호 그대로일 때만 이슈이다.
+  if (href && children === href && WRITTEN_NUMBER.test(href)) return <AnswerNumber number={href}>{label}</AnswerNumber>;
   if (/^https?:/i.test(href ?? "")) return <a href={href} target="_blank" rel="noreferrer">{label}</a>;
-  const file = answerFile(href);
+  const file = answerFile(address);
   if (!file) return <>{children}</>;
   if (!local) return <span title={file.line ? `${file.path}:${file.line}` : file.path} data-file={file.path}>{children}</span>;
   return <FileLink folder={local.folder} files={local.files} file={file}>{label}</FileLink>;
@@ -79,7 +85,7 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
 function MarkdownImage({ src, alt }: { src?: string | undefined; alt?: string | undefined }) {
   const local = useContext(AnswerFilesContext);
   const path = answerFile(src)?.path;
-  const name = alt || (path ?? src)?.split(/[\\/]/).at(-1) || "그림";
+  const name = alt || (path ?? src)?.split(/[\\/]/).at(-1) || t("conversation.picture");
   if (!local) return <span title={path ?? src}>{name}</span>;
   const link = <Link href={src ?? ""}>{name}</Link>;
   if (!path || !/\.(png|jpe?g|gif|webp)$/i.test(path)) return link;
@@ -108,9 +114,25 @@ const NO_INTERNAL_COMPONENTS: Components = {
   img: ({ src, alt }) => src?.startsWith("akra:") || isStorageReference(src) ? <>{alt}</> : <MarkdownImage src={src} alt={alt} />,
 };
 
-const REMARK_PLUGINS = [remarkGfm, koreanEmphasis];
+type MarkdownNode = { type: string; value?: string; url?: string; children?: MarkdownNode[] };
 
-type MarkdownNode = { type: string; value?: string; children?: MarkdownNode[] };
+/**
+ * 글 안의 `#4420` 을 링크로 바꾼다. 링크와 코드 안은 그대로이다. 한 자리 수는 "#1 원인" 처럼 차례일 때가 많고, 여섯 자리와
+ * 0 으로 시작하는 것은 색일 때가 많아서 뺀다.
+ */
+function issueNumbers() {
+  return function walk(node: MarkdownNode): void {
+    if (node.type === "link" || node.type === "linkReference") return;
+    node.children = node.children?.flatMap((child) => {
+      if (child.type !== "text") { walk(child); return [child]; }
+      return child.value!.split(/((?<![\w/#&])#[1-9]\d{1,4}\b)/).flatMap((value, index): MarkdownNode[] =>
+        value === "" ? [] : index % 2 === 1 ? [{ type: "link", url: value, children: [{ type: "text", value }] }] : [{ type: "text", value }]);
+    });
+  };
+}
+
+const REMARK_PLUGINS = [remarkGfm, koreanEmphasis, issueNumbers];
+
 const BLOCK_PARENTS = new Set(["root", "blockquote", "listItem"]);
 
 /** HTML 의 태그를 떼고 안의 글은 남긴다. 코드는 HTML 이 아니므로 그대로이다. `DOMParser` 의 문서는 스크립트를 실행하지 않는다. */
@@ -123,7 +145,7 @@ function htmlToText() {
     });
   };
 }
-const TAGLESS_PLUGINS = [remarkGfm, koreanEmphasis, htmlToText];
+const TAGLESS_PLUGINS = [remarkGfm, koreanEmphasis, issueNumbers, htmlToText];
 
 /**
  * 같은 텍스트면 다시 그리지 않는다. 완료된 메시지는 한 번만 파싱되고, 스트리밍 중인 메시지만 다시 파싱된다.

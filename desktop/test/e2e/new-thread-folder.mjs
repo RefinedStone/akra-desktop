@@ -1,5 +1,6 @@
 // 화면 시험: "새 스레드" 가 보던 대화의 폴더를 고르고, 앱을 다시 열면 마지막에 고른 폴더를 고른다. 모델은 부르지 않는다 (가짜 Gateway).
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -72,6 +73,27 @@ try {
   await newThreadAfter("in-beta");
   await picked(app2);
   console.log("PASS a new thread starts in the folder of the open thread");
+
+  // 쓰다 만 글이 있는 대화는 목록에서 알 수 있다. 보고 있는 대화와 다 지운 대화에는 표시가 없다.
+  const unsent = page.getByTestId("thread-entry").filter({ has: page.getByTestId("unsent-mark") });
+  const openRow = async (id) => {
+    await page.getByTestId("thread-entry").filter({ hasText: id }).click();
+    await page.getByTestId("gateway-info").getByText(id, { exact: true }).waitFor();
+  };
+  await openRow("in-alpha");
+  await input.fill("쓰다 만 질문");
+  assert.equal(await unsent.count(), 0);
+  await openRow("in-beta");
+  await unsent.waitFor();
+  assert.ok((await unsent.innerText()).includes("in-alpha"));
+  await openRow("in-alpha");
+  await unsent.waitFor({ state: "detached" });
+  assert.equal(await input.inputValue(), "쓰다 만 질문");
+  await input.fill("");
+  await openRow("in-beta");
+  assert.equal(await unsent.count(), 0);
+  await page.getByTestId("new-folder-thread").click();
+  console.log("PASS the list shows which conversation holds an unsent message");
 
   // 제목이 길면 제목만 줄인다. 단추는 다음 줄로 가지 않는다.
   await page.getByTestId("thread-entry").filter({ hasText: "in-beta" }).click();
@@ -164,6 +186,17 @@ try {
   await page.getByTestId("review-toggle").click();
   console.log("PASS a PR is handed to the folder of its branch, or to the thread whose isolated space has it");
 
+  // 저장소가 없는 폴더와 지운 폴더의 변경 패널은 이유를 한 번만 말한다.
+  await page.getByTestId("thread-entry").filter({ hasText: "in-alpha" }).click();
+  await page.getByTestId("review-toggle").click();
+  await page.getByTestId("working-tree-outside").filter({ hasText: "Git 저장소가 아니어서" }).waitFor();
+  assert.equal(await page.getByTestId("working-tree-error").count() + await page.getByTestId("branch-error").count(), 0);
+  await page.getByTestId("thread-entry").filter({ hasText: "in-gone" }).click();
+  await page.getByTestId("working-tree-error").filter({ hasText: "작업 폴더가 없습니다." }).waitFor();
+  assert.equal(await page.getByTestId("branch-error").count(), 0);
+  await page.getByTestId("review-toggle").click();
+  console.log("PASS the changes panel says once why a folder has no changes");
+
   await newThreadAfter("in-beta");
   await newThreadAfter("in-gone");
   await page.waitForTimeout(300);
@@ -172,23 +205,31 @@ try {
   assert.equal(await missing.count(), 0);
   await chip.click();
   assert.equal(await row.getByRole("textbox").count(), 0, "a short list has no search field");
-  await row.getByRole("option").filter({ hasText: gone }).click();
-  await missing.waitFor();
-  // 다른 앱에서 폴더를 되돌리고 오면 표시가 없어진다.
+  const offered = row.getByRole("option").filter({ hasText: gone });
+  await row.getByRole("option").filter({ hasText: app1 }).waitFor();
+  await offered.waitFor({ state: "detached" });
+  // 다른 앱에서 폴더를 되돌리고 오면 다시 고를 수 있다. 고른 폴더를 지우면 그렇다고 말한다.
   await mkdir(gone);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await missing.waitFor({ state: "detached" });
-  await rm(gone, { recursive: true });
+  await offered.click();
+  await picked(gone);
+  assert.equal(await missing.count(), 0);
+  await rm(gone, { recursive: true, maxRetries: 20, retryDelay: 250 }); // Windows 에서는 Git 이 이 폴더를 읽는 동안 지우지 못한다.
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await missing.waitFor();
   await chip.click();
+  await offered.waitFor();
   await row.getByRole("option").filter({ hasText: app2 }).click();
   await missing.waitFor({ state: "detached" });
-  console.log("PASS a deleted folder is not chosen, and says so when the user chooses it");
+  await chip.click();
+  await offered.waitFor({ state: "detached" });
+  await page.keyboard.press("Escape");
+  console.log("PASS a deleted folder is not offered, and a chosen folder that is deleted says so");
 
   // 폴더가 많으면 찾는다. 다른 폴더를 고르는 줄은 찾아도 남는다.
   const few = listed.length;
   listed.push(...Array.from({ length: 12 }, (_, index) => thread(`many-${index}`, join(root, `many-${index}`))));
+  for (let index = 0; index < 12; index += 1) await mkdir(join(root, `many-${index}`));
   await page.reload();
   await page.getByTestId("thread-entry").nth(8).waitFor({ timeout: 30_000 });
   await newThreadAfter("in-beta");
@@ -249,6 +290,59 @@ try {
   await input.fill("");
   console.log("PASS a late folder check does not move a new prompt");
 
+  // 답이 오지 않는 폴더가 있어도 먼저 안 폴더는 바로 빠진다. 창으로 여러 번 돌아와도 같은 폴더를 겹쳐 묻지 않는다.
+  await app.evaluate(({ ipcMain }, [deleted, silent]) => {
+    globalThis.waiting = [];
+    ipcMain.removeHandler("akra:folder-exists");
+    let told = false; // 앞의 답을 기다리던 검사가 이 답을 섞어 읽지 않게 한다.
+    ipcMain.handle("akra:folder-exists", (_event, path) => {
+      told ||= path === deleted;
+      return told && path === silent ? new Promise((resolve) => globalThis.waiting.push(resolve)) : path !== deleted;
+    });
+  }, [app2, gone]);
+  for (let times = 0; times < 4; times += 1) {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.waitForTimeout(400);
+  }
+  await chip.click();
+  await row.getByRole("option").filter({ hasText: gone }).waitFor();
+  await row.getByRole("option").filter({ hasText: app2 }).waitFor({ state: "detached" });
+  assert.equal(await app.evaluate(() => globalThis.waiting.length), 1);
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("akra:folder-exists");
+    ipcMain.handle("akra:folder-exists", () => true);
+    globalThis.waiting[0](true);
+  });
+  await row.getByRole("option").filter({ hasText: app2 }).waitFor();
+  await page.keyboard.press("Escape");
+  console.log("PASS a folder that does not answer holds back no other folder");
+
+  // 격리 공간을 고른 채 Git 이 아닌 폴더로 가면 그 폴더에서 시작한다. Git 폴더로 돌아오면 고른 대로이다.
+  const place = page.getByLabel("작업 위치"), base = page.getByLabel("기준 브랜치");
+  const choose = async (folder) => { await chip.click(); await row.getByRole("option").filter({ hasText: folder }).click(); await picked(folder); };
+  await choose(app2);
+  execFileSync("git", ["init", "-q", app1], { windowsHide: true });
+  await choose(app1);
+  await place.selectOption("isolated");
+  await base.waitFor();
+  await choose(app2);
+  await base.waitFor({ state: "detached" });
+  assert.equal(await place.inputValue(), "existing");
+  assert.equal(await place.locator("option[value=isolated]").evaluate((option) => option.disabled && option.text), "격리 공간 (Git 저장소에서만)");
+  const skipped = page.getByTestId("home-space-skipped");
+  await skipped.filter({ hasText: "이 폴더에서 바로 작업합니다." }).waitFor();
+  await input.fill("베타에서 할 일");
+  await page.getByTestId("composer-send").click();
+  await page.getByTestId("gateway-info").getByText("started", { exact: true }).waitFor();
+  assert.deepEqual(starts.splice(0), [app2], "the thread starts in the folder itself");
+  await page.getByTestId("new-folder-thread").click();
+  await choose(app1);
+  await base.waitFor();
+  assert.equal(await place.inputValue(), "isolated");
+  assert.equal(await skipped.count(), 0);
+  await place.selectOption("existing");
+  console.log("PASS a folder without Git starts in the folder, and keeps the choice for a Git folder");
+
   await input.fill("알파에서 할 일");
   await newThreadAfter("in-beta");
   await page.waitForTimeout(300);
@@ -259,13 +353,24 @@ try {
   await page.getByTestId("composer-send").click();
   await page.getByTestId("gateway-info").getByText("started", { exact: true }).waitFor();
   assert.deepEqual(starts, [app1]);
+  await page.getByTestId("thread-entry").filter({ hasText: "in-beta" }).click();
+  await page.getByTestId("gateway-info").getByText("in-beta", { exact: true }).waitFor();
+  await input.fill("   ");
+  await page.getByTestId("thread-entry").filter({ hasText: "in-alpha" }).click();
+  await page.getByTestId("gateway-info").getByText("in-alpha", { exact: true }).waitFor();
+  await input.fill("다시 켜도 남는 질문");
   await page.getByTestId("new-folder-thread").click();
   await input.fill("보내지 않은 글");
+  // 예전 앱은 대화의 ID 만으로 초안을 적었다. 그 대화를 열 때 옮긴다.
+  await page.evaluate(() => localStorage.setItem("akra.drafts", JSON.stringify({ "in-gone": "예전 초안" })));
   await page.waitForTimeout(500);
   await app.close();
   ({ page, input, picked } = await open());
   await picked(app1);
   assert.equal(await input.inputValue(), "보내지 않은 글");
+  const marked = page.getByTestId("thread-entry").filter({ has: page.getByTestId("unsent-mark") });
+  await marked.nth(1).waitFor();
+  assert.deepEqual((await marked.allInnerTexts()).map((text) => /in-\w+/.exec(text)[0]).sort(), ["in-alpha", "in-gone"]);
   console.log("PASS an unsent prompt comes back with its folder after a restart");
 
   await app.close();

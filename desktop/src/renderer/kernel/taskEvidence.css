@@ -1,9 +1,7 @@
 /* 작업의 완료 기준이다. Akra 패널과 작업의 결과가 같이 쓴다. */
 .task-evidence { min-width: 0; margin-top: var(--space-1); font-size: var(--text-s); }
-.task-evidence summary, .task-evidence-criteria summary, .task-evidence-record > summary { cursor: pointer; }
-.task-evidence > summary { padding: var(--space-half) 0; color: var(--text-2); }
+.task-evidence-criteria summary, .task-evidence-record > summary { cursor: pointer; }
 .task-evidence p, .task-evidence-criteria p { margin: 0; }
-.task-evidence-failed { color: var(--bad); }
 .task-evidence-criteria { display: grid; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; user-select: text; }
 .task-evidence-criterion > details > summary { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 0 var(--space-2); padding: var(--space-1-half) 0; border-radius: var(--radius-s); list-style: none; }
 .task-evidence-criterion > details > summary::-webkit-details-marker { display: none; }

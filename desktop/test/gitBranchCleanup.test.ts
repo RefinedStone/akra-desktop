@@ -51,6 +51,11 @@ describe("merged branches of this computer", () => {
     execFileSync("git", ["init", "-q", "-b", "main", app], { windowsHide: true });
     git("remote", "add", "origin", "https://github.com/sample/app.git");
     commit("first");
+    // 기준에 있다가 되돌린 변경이다. 그 뒤에 갈라진 브랜치가 다시 넣었으면 아직 합쳐지지 않았다.
+    commit("undone");
+    git("revert", "--no-edit", "HEAD");
+    branch("feat/redone", "undone");
+    git("switch", "-q", "main");
     pull("feat/squashed", 1, branch("feat/squashed", "one")[0]!);
     pull("feat/behind", 2, branch("feat/behind", "two", "three")[1]!);
     git("reset", "-q", "--hard", "HEAD~1");
@@ -71,6 +76,9 @@ describe("merged branches of this computer", () => {
     // rebase 로 합쳐서 같은 변경의 번호만 다르다.
     commit("other");
     git("cherry-pick", "feat/rebased");
+    // 같은 파일을 크게 바꾸었다가 되돌린 커밋이다. 둘의 변경을 더하면 한 번에 읽는 한도를 넘는다.
+    commit("nine", "a long line of a generated file\n".repeat(300_000));
+    commit("nine");
     // 기준에는 들여쓰기가 다른 것이 들어갔다. git 의 비교는 공백이 다른 변경도 같다고 한다.
     commit("indent.py", "if a:\n    b()\n    c()\n");
     git("switch", "-q", "-c", "feat/indent", "main~1");

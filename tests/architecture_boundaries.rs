@@ -393,32 +393,83 @@ fn application_layer_has_no_concrete_adapter_dependencies() {
 
 #[test]
 fn application_services_have_no_direct_infrastructure_io() {
+    // Cargo makes the domain/port dependencies available, but std IO is available in every crate.
+    // Keep the source guard for method calls and macro tokens; parsed use trees also see grouped imports
+    // such as `use std::{fs as disk}`. Do not expand file-global aliases: sibling modules can bind the
+    // same name to different things. Neither check substitutes for the other (#4379).
     assert_no_forbidden_references(BoundaryRule {
         name: "application services must express filesystem, process, environment, and Git effects through outbound ports",
         root: "crates/services/src/application/service",
         fix: "add or use an outbound port under crates/ports/src/application/port/outbound for the effect and implement it in crates/outbound/src/adapter/outbound",
-        forbidden_patterns: &[
-            "crate::git_execution_guard",
-            "crate::git_subprocess",
-            "crate::private_fs",
-            "crate::process_liveness",
-            "crate::subprocess",
-            "crate::trusted_executable",
-            "std::fs",
-            "std::process",
-            "std::env",
-            "Command::new",
-            "File::",
-            "OpenOptions",
-            ".exists()",
-            ".try_exists()",
-            ".canonicalize()",
-            ".metadata()",
-            ".symlink_metadata()",
-            ".is_file()",
-            ".is_dir()",
-        ],
+        forbidden_patterns: SERVICE_INFRASTRUCTURE_FORBIDDEN_PATTERNS,
     });
+    assert_no_parsed_references_in_paths(
+        "application services must use outbound ports, including through aliased infrastructure paths",
+        &["crates/services/src/application/service"],
+        SERVICE_INFRASTRUCTURE_FORBIDDEN_PATTERNS,
+        &[],
+        rust_import_and_path_references,
+    );
+}
+
+const SERVICE_INFRASTRUCTURE_FORBIDDEN_PATTERNS: &[&str] = &[
+    "crate::git_execution_guard",
+    "crate::git_subprocess",
+    "crate::private_fs",
+    "crate::process_liveness",
+    "crate::subprocess",
+    "crate::trusted_executable",
+    "std::fs",
+    "std::process",
+    "std::env",
+    "Command::new",
+    "File::",
+    "OpenOptions",
+    ".exists()",
+    ".try_exists()",
+    ".canonicalize()",
+    ".metadata()",
+    ".symlink_metadata()",
+    ".is_file()",
+    ".is_dir()",
+];
+
+#[test]
+fn service_io_guard_distinguishes_aliases_from_safe_and_test_only_paths() {
+    let violations = |source: &str| {
+        rust_import_and_path_references(source)
+            .paths
+            .into_iter()
+            .filter(|path| {
+                semantic_path_is_forbidden(path, SERVICE_INFRASTRUCTURE_FORBIDDEN_PATTERNS, &[])
+            })
+            .collect::<Vec<_>>()
+    };
+    for forbidden in [
+        r#"fn read() { let _ = std::fs::read_to_string("fixture"); }"#,
+        r#"use std::{fs as disk}; fn read() { let _ = disk::read("fixture"); }"#,
+        r#"use std::{process::Command as Child}; fn run() { Child::new("fixture"); }"#,
+        r#"use std::{env as environment}; fn read() { let _ = environment::var("fixture"); }"#,
+        "use crate::{subprocess as child};",
+    ] {
+        assert!(!violations(forbidden).is_empty(), "IO escaped: {forbidden}");
+    }
+    for allowed in [
+        "use crate::application::port::outbound::goal_port::GoalStorePort;",
+        "use std::{io, time::Duration, path::PathBuf};",
+        "use std as platform; type Span = platform::time::Duration;",
+        "mod a { use std as platform; type Span = platform::time::Duration; }\n\
+         mod b { mod platform { pub mod fs { pub fn count() -> usize { 1 } } }\n\
+             fn count() -> usize { platform::fs::count() } }",
+        "#[cfg(test)] mod tests { use std::{fs as disk}; }",
+        r#"// use std::fs;
+        fn describe() { let _ = "std::fs::read"; }"#,
+    ] {
+        assert!(
+            violations(allowed).is_empty(),
+            "safe path rejected: {allowed}"
+        );
+    }
 }
 
 #[test]
@@ -5878,6 +5929,22 @@ fn assert_no_semantic_references_in_paths(
     forbidden_prefixes: &[&str],
     forbidden_segments: &[&str],
 ) {
+    assert_no_parsed_references_in_paths(
+        rule_name,
+        path_suffixes,
+        forbidden_prefixes,
+        forbidden_segments,
+        rust_semantic_references,
+    );
+}
+
+fn assert_no_parsed_references_in_paths(
+    rule_name: &'static str,
+    path_suffixes: &[&str],
+    forbidden_prefixes: &[&str],
+    forbidden_segments: &[&str],
+    references: fn(&str) -> RustSemanticReferences,
+) {
     let repo_root = repo_root();
     let mut violations = Vec::new();
 
@@ -5892,18 +5959,9 @@ fn assert_no_semantic_references_in_paths(
                 panic!("failed to read {}: {error}", path.display());
             });
             let relative_path = relative_path(&repo_root, &path);
-            for reference in
-                rust_semantic_references(&source)
-                    .paths
-                    .into_iter()
-                    .filter(|reference| {
-                        semantic_path_is_forbidden(
-                            reference,
-                            forbidden_prefixes,
-                            forbidden_segments,
-                        )
-                    })
-            {
+            for reference in references(&source).paths.into_iter().filter(|reference| {
+                semantic_path_is_forbidden(reference, forbidden_prefixes, forbidden_segments)
+            }) {
                 violations.push(format!("{relative_path}: {reference}"));
             }
         }
@@ -6090,6 +6148,16 @@ struct RustSemanticReferences {
 
 fn rust_semantic_references(source: &str) -> RustSemanticReferences {
     collect_rust_semantic_references(source, false)
+}
+
+/// Normalized use-tree paths, without assuming that an alias belongs to every scope in the file.
+/// `use std::{fs as disk}` already names `std::fs`; resolving a `std` root alias needs a scoped resolver.
+fn rust_import_and_path_references(source: &str) -> RustSemanticReferences {
+    let mut visitor = RustSemanticReferenceVisitor::default();
+    visitor.visit_file(&parse_architecture_source(source));
+    visitor.references.paths.sort();
+    visitor.references.paths.dedup();
+    visitor.references
 }
 
 fn rust_semantic_references_including_tests(source: &str) -> RustSemanticReferences {

@@ -1,0 +1,23 @@
+// ChatGPT host 와 Claude host 의 글이다 (plan 60 §4.3). key 의 끝은 커널의 code 이다 (`host_text.rs`).
+export const hostText = {
+  "hostText.goal_state_unread": "목표 상태를 읽지 못해 전송하지 않았습니다. 연결을 확인하세요.",
+  "hostText.goal_work_running": "목표 작업 실행 또는 검증 중입니다. 해당 목표의 상태를 먼저 확인하세요.",
+  "hostText.turn_interrupted": "Gateway 가 다시 시작되어 턴이 끊겼습니다.",
+  "hostText.host_closing": "Gateway 가 종료하는 중입니다.",
+  "hostText.no_sandbox": "이 컴퓨터의 Claude Code 가 sandbox 를 켤 수 없어서 턴을 시작하지 않았습니다. Akra 는 sandbox 없이 명령을 실행하지 않습니다.",
+  "hostText.folder_required": "Claude 대화에는 있는 작업 폴더의 절대 경로(`cwd`)가 필요합니다.",
+  "hostText.folder_missing": "이 대화의 작업 폴더가 없습니다: {a}",
+  "hostText.open_elsewhere": "이 대화는 다른 Claude Code (pid {a}) 에 열려 있습니다. 그쪽을 끝낸 다음 보내세요.",
+  "hostText.input_kinds": "Claude 대화에는 글과 PNG, JPEG, WebP, GIF 그림만 보낼 수 있습니다.",
+  "hostText.edit_file": "{a} 을(를) 고치려고 합니다.",
+  "hostText.unsandboxed": "허용하면 sandbox 밖에서 실행할 수 있습니다. 이 PC 의 파일과 네트워크에 접근합니다.",
+  "hostText.use_tool": "{a} 도구: {b}",
+  "hostText.terminal_model": "{a} · 터미널 설정",
+  "hostText.default_terminal_model": "기본 모델 · 터미널 설정",
+  "hostText.call_tool": "ChatGPT 가 {a} 의 {b} 를 부르려 합니다.",
+  "hostText.use_app": "ChatGPT 가 {a} 를 쓰려 합니다.",
+  "hostText.card_answer": "ChatGPT 페이지의 승인 카드를 대신 누릅니다: 보내기는 \"Allow once\", 거절과 취소는 \"Deny\" 입니다. \"Always allow\" 는 누르지 않습니다. 이 도구는 Akra 의 sandbox 와 승인 밖에서 실행됩니다. Akra 자체의 권한 승인이 아닙니다.",
+  "hostText.tool_request": "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다. 실행되는 경우 Akra 의 승인과 sandbox 밖에서 실행될 수 있습니다.",
+  "hostText.tool_unanswered": "ChatGPT 도구 호출 요청입니다. ChatGPT 기록에 이 요청의 도구 응답이 없습니다: ChatGPT 가 요청을 connector 로 보내지 않았거나 응답을 기록하지 않았습니다. 실행 여부는 확인되지 않았습니다.",
+  "hostText.remote_result": "원격 host 의 결과는 이 PC 에 없습니다.",
+} as const;

@@ -4,7 +4,8 @@ import { useEffect } from "react";
 
 import { panels } from "../extensions/panelDefinitions";
 import { showZoomNotice, useUiStore } from "../session/uiStore";
-import { isZoomScope, WHEEL_ZOOM_STEP_PX, zoomScopeLabel, type ZoomScope } from "../../shared/zoom";
+import { t } from "../../shared/i18n";
+import { type FixedZoomScope, isZoomScope, WHEEL_ZOOM_STEP_PX, type ZoomScope } from "../../shared/zoom";
 
 /** 사이드바와 위 막대는 단축키나 휠로 바꾸지 않는다. 설정 창에서만 바꾼다. */
 const isShellScope = (scope: ZoomScope) => scope === "sidebar" || scope === "topbar";
@@ -15,8 +16,14 @@ function zoomScopeOf(target: EventTarget | null): ZoomScope | null {
   return isZoomScope(scope) ? scope : null;
 }
 
+/** 배율 알림과 설정 창에 쓰는 영역 이름이다. 웹 페이지의 preload 도 읽는 `shared/zoom` 에 두면 번역 표가 모든 웹 페이지에 들어간다. */
 export function zoomTargetLabel(scope: ZoomScope): string {
-  return zoomScopeLabel(scope, panels.find((panel) => `panel:${panel.id}` === scope)?.label);
+  if (scope.startsWith("panel:")) return panels.find((panel) => `panel:${panel.id}` === scope)?.label ?? scope.slice("panel:".length);
+  const labels: Record<FixedZoomScope, string> = {
+    home: t("views.zoomHome"), fleet: t("common.fleet"), thread: t("views.zoomThread"), remote: t("views.zoomRemote"), sidebar: t("views.zoomSidebar"), topbar: t("views.zoomTopBar"),
+    terminal: t("common.terminal"), dot: t("views.zoomDot"), "dot-window": t("views.zoomDotWindow"), chat: t("views.zoomChat"), "browser-page": t("views.zoomWebPage"),
+  };
+  return labels[scope as FixedZoomScope];
 }
 
 /**

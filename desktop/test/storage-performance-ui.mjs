@@ -223,7 +223,6 @@ try {
   });
   await view.getByTestId("storage-toggle").click();
   panel = view.getByRole("region", { name: "저장 공간 분석기", exact: true });
-  await panel.getByLabel("분석할 드라이브").selectOption(volumeId);
   await panel.getByRole("button", { name: "분석", exact: true }).waitFor();
   assert.equal(native.started, false, "opening the panel does not start native I/O");
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { t } from "../../shared/i18n";
 import {
   operationPending, type LegacyAvailability, type ProviderConnectionBridge, type ProviderCredentialState,
 } from "../../shared/providerCredentials";
@@ -18,7 +19,7 @@ export function useProviderConnection(bridge: ProviderConnectionBridge) {
   const alive = useRef(false);
   const loadSequence = useRef(0);
   const actionSequence = useRef(0);
-  const message = (cause: unknown) => cause instanceof ProviderGatewayError ? cause.message : "연결 상태를 확인할 수 없습니다. 다시 확인해 주세요.";
+  const message = (cause: unknown) => cause instanceof ProviderGatewayError ? cause.message : t("work.connectionStateUnknown");
 
   const reload = useCallback(async () => {
     const sequence = ++loadSequence.current;

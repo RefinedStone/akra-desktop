@@ -142,7 +142,7 @@ try {
   await monitor.getByText("설치 파일 없음", { exact: true }).waitFor();
   if (env.AKRA_DESKTOP_TUNNEL_RECEIPT) {
     await monitor.getByRole("button", { name: "Tunnel 설치", exact: true }).click();
-    await monitor.getByText("Desktop에서 설치", { exact: true }).waitFor({ timeout: 45_000 });
+    await monitor.getByText("Desktop 에서 설치", { exact: true }).waitFor({ timeout: 45_000 });
     await monitor.locator("dd").filter({ hasText: "설치됨" }).waitFor();
     assert.equal(await monitor.getByRole("button", { name: "Tunnel 설치", exact: true }).count(), 0);
     if (env.AKRA_E2E_TUNNEL_CONTROL === "1") {
@@ -431,7 +431,9 @@ try {
   gateway.sendKernelEvent({ type: "delegations", revision: 31 });
   await panel.getByTestId("delegation-job-fixture-late").waitFor();
   assert.equal(reads.delegation_backends, before.delegation_backends + 1, "the person's refresh checks the backends once");
+  assert.equal(await panel.locator(".work-header").getByRole("button", { name: "읽는 중…" }).isDisabled(), true, "the button shows the read");
   releaseBackends();
+  await refresh.waitFor();
   await settle();
   // 상단의 로그인 창을 닫아도 상태를 한 번 다시 확인한다.
   await app.evaluate(() => { globalThis.delegationManualOpens.length = 0; });

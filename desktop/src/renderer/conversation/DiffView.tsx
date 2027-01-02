@@ -3,9 +3,10 @@ import { Component, Fragment, lazy, Suspense, useState, type ReactNode } from "r
 import type { SelectedLineRange } from "@pierre/diffs";
 
 import type { GitPictures } from "../../shared/bridge";
+import { locale, t } from "../../shared/i18n";
 import { ChangedPictures, isPicturePath } from "./ChangedPictures";
 import { type DiffFile, type DiffLine, patchText } from "./diff";
-import { setDiffStyle, useDiffStyle } from "./diffStyle";
+import { setDiffStyle, useDiffStyle, useDiffWrap } from "./diffStyle";
 
 const PatchDiffView = lazy(() => import("./PatchDiffView"));
 
@@ -15,7 +16,8 @@ export interface DiffLineNote { readonly side: "old" | "new"; readonly line: num
 export interface DiffInteraction {
   readonly selectedLines: SelectedLineRange | null;
   readonly onLineSelected: (range: SelectedLineRange | null) => void;
-  readonly wrap: boolean;
+  /** 아주 긴 diff 에서 보던 쪽을 기억하는 이름이다. */
+  readonly pageKey?: string;
 }
 
 /** 이 줄 수를 넘는 파일은 줄을 그대로 그린다. 문법 색과 좌우 비교의 계산이 화면을 멈추지 않게 한다. */
@@ -24,7 +26,7 @@ const PATCH_VIEW_LINE_LIMIT = 5000;
 /** 한 페이지의 표시 상한이다. 큰 파일도 전체 행을 한 번에 DOM에 넣지 않는다. */
 const INITIAL_LINE_LIMIT = 1000;
 
-export const KIND_LABEL: Record<DiffFile["kind"], string> = { add: "추가", delete: "삭제", update: "수정" };
+export const KIND_LABEL: Record<DiffFile["kind"], string> = { add: t("conversation.added"), delete: t("conversation.deleted"), update: t("conversation.modified") };
 const LINE_MARKER: Record<DiffLine["kind"], string> = { add: "+", del: "-", context: " ", hunk: "", meta: "" };
 
 export function DiffCounts({ added, removed }: { added: number; removed: number }) {
@@ -35,8 +37,19 @@ export function DiffCounts({ added, removed }: { added: number; removed: number 
   );
 }
 
-function DiffLines({ lines, wrap = false }: { lines: DiffLine[]; wrap?: boolean }) {
-  const [offset, setOffset] = useState(0);
+/** 보던 쪽의 첫 줄이다. 변경 패널을 닫았다 열어도 같은 쪽을 보인다. 창의 메모리에만 둔다. */
+const pages = new Map<string, number>();
+
+function DiffLines({ lines, pageKey }: { lines: DiffLine[]; pageKey?: string }) {
+  const wrap = useDiffWrap();
+  const [offset, setOffset] = useState(() => {
+    const first = pageKey === undefined ? 0 : pages.get(pageKey) ?? 0;
+    return first < lines.length ? first : 0;
+  });
+  const show = (first: number) => {
+    setOffset(first);
+    if (pageKey !== undefined) pages.set(pageKey, first);
+  };
   const shown = lines.slice(offset, offset + INITIAL_LINE_LIMIT);
   return (
     <div className="diff-lines" data-testid="diff-lines">
@@ -49,10 +62,10 @@ function DiffLines({ lines, wrap = false }: { lines: DiffLine[]; wrap?: boolean 
       ))}
       {lines.length > INITIAL_LINE_LIMIT && <div className="review-toolbar">
         <button type="button" className="diff-more" disabled={offset === 0}
-          onClick={() => setOffset((value) => Math.max(0, value - INITIAL_LINE_LIMIT))}>앞의 {INITIAL_LINE_LIMIT.toLocaleString()}줄</button>
-        <span>보이는 {lines.length.toLocaleString()}줄 가운데 {(offset + 1).toLocaleString()}–{(offset + shown.length).toLocaleString()} · 문법 색 없음</span>
+          onClick={() => show(Math.max(0, offset - INITIAL_LINE_LIMIT))}>{t("conversation.linesBefore", { count: INITIAL_LINE_LIMIT })}</button>
+        <span>{t("conversation.linesShown", { total: lines.length.toLocaleString(locale()), from: (offset + 1).toLocaleString(locale()), to: (offset + shown.length).toLocaleString(locale()) })}</span>
         <button type="button" className="diff-more" disabled={offset + shown.length >= lines.length}
-          onClick={() => setOffset((value) => value + INITIAL_LINE_LIMIT)}>뒤의 {INITIAL_LINE_LIMIT.toLocaleString()}줄</button>
+          onClick={() => show(offset + INITIAL_LINE_LIMIT)}>{t("conversation.linesAfter", { count: INITIAL_LINE_LIMIT })}</button>
       </div>}
     </div>
   );
@@ -83,8 +96,8 @@ export function selectablePatch(file: DiffFile): string | null {
 export function DiffBody({ file, interaction, notes = [] }: { file: DiffFile; interaction?: DiffInteraction; notes?: readonly DiffLineNote[] }) {
   const plain = <>
     {notes.map(({ side, line, node }) => <Fragment key={`${side}:${line}`}>{node}</Fragment>)}
-    {interaction && <p role="status">여기서는 줄을 눌러서 고를 수 없습니다. 줄 번호를 적어서 고르세요.</p>}
-    <DiffLines key={file.path} lines={file.lines} wrap={interaction?.wrap} />
+    {interaction && <p role="status">{t("conversation.typeLines")}</p>}
+    <DiffLines key={file.path} lines={file.lines} pageKey={interaction?.pageKey} />
   </>;
   const patch = selectablePatch(file);
   if (patch === null) return plain;
@@ -108,15 +121,15 @@ export function DiffStyleToggle() {
       onClick={() => setDiffStyle(style === "split" ? "unified" : "split")}
       data-testid="diff-style-toggle"
     >
-      {style === "split" ? "한 줄로 보기" : "좌우로 보기"}
+      {style === "split" ? t("conversation.oneColumn") : t("conversation.twoColumns")}
     </button>
   );
 }
 
 /** 줄이 없는 변경이다. 빈 칸으로 두지 않고 무엇이 바뀌었는지 말한다. */
 function DiffWithoutLines({ file, pictures }: { file: DiffFile; pictures: CommitPictures | undefined }) {
-  const note = <div className="muted diff-hint">{file.binary ? "바이너리 파일입니다." : file.movePath ? "이름만 바뀌었습니다."
-    : file.kind === "update" ? "줄 단위 변경이 없습니다 (파일 모드만 바뀐 변경 등)." : "빈 파일입니다."}</div>;
+  const note = <div className="muted diff-hint">{file.binary ? t("conversation.binaryFile") : file.movePath ? t("conversation.onlyRenamed")
+    : file.kind === "update" ? t("conversation.noLineChangesMode") : t("conversation.emptyFile")}</div>;
   const path = file.movePath ?? file.path;
   return file.binary && pictures && isPicturePath(path) ? <ChangedPictures path={path} read={() => pictures(file)}>{note}</ChangedPictures> : note;
 }
@@ -129,8 +142,8 @@ function DiffFileView({ file, defaultOpen, oneLine, pictures }: { file: DiffFile
   const nameAt = oneLine ? Math.max(file.path.lastIndexOf("/"), file.path.lastIndexOf("\\")) + 1 : 0;
   return (
     <details className="diff-file" data-testid="diff-file" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary title={file.movePath ? `${file.path} → ${file.movePath}` : file.path}>
-        <span className={`diff-kind diff-kind-${file.kind}`}>{file.movePath ? "이동" : KIND_LABEL[file.kind]}</span>
+      <summary title={file.movePath ? `${file.path} → ${file.movePath}` : file.path} data-file={file.movePath ?? file.path}>
+        <span className={`diff-kind diff-kind-${file.kind}`}>{file.movePath ? t("conversation.moved") : KIND_LABEL[file.kind]}</span>
         <code>{file.path.slice(nameAt)}</code>
         {file.movePath && (
           <>

@@ -66,6 +66,14 @@ impl StorageAnalysisService {
         thresholds.values().map_err(|e| anyhow!(e))?;
         self.port.find_hotspots(query, thresholds)
     }
+    pub fn cleanup_candidates(&self, snapshot: &str, limit: usize) -> Result<StorageCleanup> {
+        validate_id(snapshot)?;
+        ensure!(
+            (1..=100).contains(&limit),
+            "limit must be between 1 and 100"
+        );
+        self.port.cleanup_candidates(snapshot, limit)
+    }
     pub fn ancestors(
         &self,
         snapshot: &str,

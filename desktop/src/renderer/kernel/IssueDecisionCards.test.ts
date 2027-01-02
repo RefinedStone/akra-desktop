@@ -5,6 +5,9 @@ import { IssueDecisionCards, IssueDecisionHistory } from "./IssueDecisionCards";
 import { decisionDraftIdentity } from "./issueInteractions";
 import { arbiterFact, arbiterRequest } from "../../../test/fixtures/issueArbiter";
 
+const gateway = vi.hoisted(() => ({ codexVersion: "codex-cli 0.180.0" }));
+vi.mock("../session/desktopStore", () => ({ useDesktopStore: (pick: (state: unknown) => unknown) => pick({ gateway }) }));
+
 describe("arbiter decision cards", () => {
   it("requires user-selected task criteria before confirming an original issue start", () => {
     const request = { ...arbiterRequest(), kind: "start_approval" as const, gate: "start" as const,
@@ -36,6 +39,20 @@ describe("arbiter decision cards", () => {
     expect(html.match(/<button[^>]*data-testid="issue-decision-answer"[^>]*>/)?.[0]).not.toContain("disabled");
     expect(html).toContain("시스템 확인 창에서 한 번 더 확인합니다");
     expect(answer).not.toHaveBeenCalled();
+  });
+
+  it("names a Codex that is too old for the arbiter and what to do", () => {
+    const render = (reason: "model_unavailable" | "low_confidence", codexVersion: string) => {
+      gateway.codexVersion = codexVersion;
+      return renderToStaticMarkup(createElement(IssueDecisionCards, {
+        decisions: [{ ...arbiterRequest(), arbiter_wait: { reason } }], busy: false, onAnswer: vi.fn(), onDraftChange: vi.fn(), drafts: new Map(),
+      }));
+    };
+    const old = "Codex 0.145.0 이상이 필요합니다. 지금은 0.144.0입니다. Codex를 업데이트해 주세요.";
+    expect(render("model_unavailable", "codex-cli 0.144.0")).toContain(old);
+    for (const html of [render("low_confidence", "codex-cli 0.144.0"), render("model_unavailable", "codex-cli 0.180.0")]) {
+      expect(html).not.toContain("이상이 필요합니다");
+    }
   });
 
   it("shows the original arbiter or Human answer origin with and without visible historical text", () => {

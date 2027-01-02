@@ -7,6 +7,7 @@
 // - 복원본 채널의 요청은 보낸 webContents 가 이 창의 main frame 일 때만 받는다.
 // 화면 캡처 제외(`setContentProtection`)는 OS 가 지원할 때만 동작한다. 캡처를 막는다고 보장하지 않는다.
 import { BrowserWindow, ipcMain, type IpcMainEvent, type WebContents } from "electron";
+import { t } from "../shared/i18n";
 import { saveVaultBackup, type BackupExportSource } from "./vaultBackupExport";
 
 import { copyVaultRestoreTarget, type VaultRestoreTarget, type VaultRelockCause, type VaultRestoreHold, VAULT_RESTORE_CHANNELS } from "../shared/vaultRestore";
@@ -131,7 +132,7 @@ export class VaultRestoreWindows {
       height: 640,
       minWidth: 420,
       minHeight: 320,
-      title: "로컬 복원본 · 읽기 전용",
+      title: t("vaultRestore.restored"),
       show: false,
       webPreferences: {
         preload: this.deps.preloadPath,

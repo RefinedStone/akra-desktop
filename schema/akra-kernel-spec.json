@@ -19,7 +19,7 @@
         "change": { "required": ["action", "id", "revision", "requestKey"] },
         "actions": ["edit", "approve", "pause", "resume", "check", "retryNotSent", "confirmProcesses", "answer", "stop", "cancel", "confirm", "rework", "handoff", "linkPr", "auto", "autoHandoff"],
         "extra": { "edit": ["tasks"], "answer": ["answer"], "handoff": ["threadId"], "linkPr": ["link"], "auto": ["enabled"], "autoHandoff": ["enabled"] },
-        "optional": { "edit": ["reason"], "rework": ["confirmed"] },
+        "optional": { "edit": ["reason"], "rework": ["confirmed"], "confirm": ["unavailableConfirmed"] },
         "confirmedTrue": ["answer", "handoff", "linkPr", "stop", "cancel", "confirm", "confirmProcesses", "retryNotSent"],
         "interactiveWhenConfirmed": ["answer", "cancel", "confirm", "confirmProcesses", "retryNotSent", "rework"]
       },
@@ -101,7 +101,7 @@
       {
         "command": "akra kernel inspect fleet --workspace <path>",
         "method": "akra/kernel/fleet_attention",
-        "output": "Owner-local FleetAttention with item summaries and issue workspace paths redacted. Requires the local Gateway and a running repository kernel. An empty result is not evidence that every source is healthy."
+        "output": "Owner-local FleetAttention with item summaries and issue workspace paths redacted. Requires the local Gateway; never starts a kernel. A stopped kernel answers from its stores, or fails when they hold work that only a running kernel can judge. An empty result is not evidence that every source is healthy."
       },
       {
         "command": "akra kernel inspect issue-handoff --workspace <repository> --repository <owner/name> --number <issue>",
@@ -1274,6 +1274,97 @@
           "type",
           "task_id",
           "planning_revision"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "hand_over_work",
+      "scope": "planning",
+      "state": "runtime",
+      "summary": "Hand one chunk of Akra work to the parallel mode of this repository. One `attempt_id` is one run: sending it again keeps the first task and never starts a second one, also after a restart. The worker starts on a new branch, from `start_commit_sha` when it is given, and the kernel opens a new pull request to `base_branch` but does not merge it. `base_branch` must be the integration branch of the repository. Read `handed_work` for the result. The work waits while parallel mode is off.",
+      "effect": "write",
+      "idempotency": "natural",
+      "rejections": [
+        "kernel_unreachable",
+        "planning_locked",
+        "base_branch_mismatch"
+      ],
+      "completion": "records",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "base_branch": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "granted_projects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "seen_projects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "start_commit_sha": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": {
+            "const": "hand_over_work",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "attempt_id",
+          "title",
+          "task",
+          "base_branch"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "$ref": "#/$defs/CommandResponse"
+      },
+      "result": {
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "type": {
+            "const": "work_handed_over",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "task_id"
         ],
         "type": "object"
       }
@@ -3772,6 +3863,56 @@
       }
     },
     {
+      "name": "handed_work",
+      "summary": "What became of one attempt that hand_over_work sent: not_known, waiting, running, pull with the number and the head commit, or failed with a reason. It is read from stored records, so a restart does not change it. A missing work means that the records cannot be read; it does not mean not_known.",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": {
+            "const": "handed_work",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "attempt_id"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "attempt_id": {
+            "type": "string"
+          },
+          "type": {
+            "const": "handed_work",
+            "type": "string"
+          },
+          "work": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/HandedWorkState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "attempt_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
       "name": "task_usage",
       "summary": "Read one task's observed token lower bound, exact operation/thread links and unobserved executions. Repeated cumulative snapshots are deduplicated. Missing usage is null; old unlinked delegations are repository-scoped gaps, not zero-cost task executions. This is not billing or a complete cost estimate.",
       "input": {
@@ -4524,7 +4665,7 @@
                 "$ref": "#/$defs/IssueConversationState",
                 "default": {
                   "kind": "unavailable",
-                  "reason": "안전한 대화 연결을 확인할 수 없습니다."
+                  "reason": "A safe connection to the conversation could not be confirmed."
                 }
               },
               "decision_history": {
@@ -6614,6 +6755,15 @@
       ]
     },
     {
+      "name": "base_branch_mismatch",
+      "summary": "The kernel opens pull requests only to the integration branch of the repository, and `base_branch` is another branch. No work was taken. `message` names both branches.",
+      "next": [
+        {
+          "step": "ask_user"
+        }
+      ]
+    },
+    {
       "name": "not_yet_observed",
       "summary": "The issue has no current provider observation.",
       "next": [
@@ -7889,6 +8039,22 @@
         },
         {
           "properties": {
+            "task_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "work_handed_over",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "task_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "planning_revision": {
               "format": "int64",
               "type": "integer"
@@ -9141,6 +9307,124 @@
       ],
       "type": "object"
     },
+    "HandedWorkFailure": {
+      "oneOf": [
+        {
+          "const": "start_commit_unavailable",
+          "type": "string"
+        },
+        {
+          "const": "base_branch_changed",
+          "type": "string"
+        },
+        {
+          "const": "project_locked",
+          "type": "string"
+        },
+        {
+          "const": "startup_failed",
+          "type": "string"
+        },
+        {
+          "const": "run_failed",
+          "type": "string"
+        },
+        {
+          "const": "run_interrupted",
+          "type": "string"
+        },
+        {
+          "const": "delivery_blocked",
+          "type": "string"
+        },
+        {
+          "const": "no_pull_request",
+          "type": "string"
+        },
+        {
+          "const": "task_closed",
+          "type": "string"
+        }
+      ]
+    },
+    "HandedWorkState": {
+      "oneOf": [
+        {
+          "properties": {
+            "state": {
+              "const": "not_known",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "const": "waiting",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "const": "running",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "head_sha": {
+              "type": "string"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "state": {
+              "const": "pull",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "number",
+            "head_sha"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/HandedWorkFailure"
+            },
+            "state": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "HumanConfirmationSubmission": {
       "additionalProperties": false,
       "properties": {
@@ -9200,6 +9484,23 @@
       ],
       "type": "string"
     },
+    "IssueActionReason": {
+      "enum": [
+        "control_unknown",
+        "recovering",
+        "already_held",
+        "not_held",
+        "no_work",
+        "not_automatic",
+        "already_taken_over",
+        "already_cancelled",
+        "already_tracked",
+        "already_untracked",
+        "cancelled_or_untracked",
+        "cancelled"
+      ],
+      "type": "string"
+    },
     "IssueActionState": {
       "additionalProperties": false,
       "properties": {
@@ -9213,6 +9514,16 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "reason_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueActionReason"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -9523,6 +9834,16 @@
             "null"
           ]
         },
+        "reason_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueAutonomyReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "requires_confirmation": {
           "type": "boolean"
         }
@@ -9541,6 +9862,15 @@
         "propose",
         "gated",
         "auto"
+      ],
+      "type": "string"
+    },
+    "IssueAutonomyReason": {
+      "enum": [
+        "recovering",
+        "jira_limit",
+        "linear_limit",
+        "above_cap"
       ],
       "type": "string"
     },
@@ -10040,6 +10370,43 @@
       ],
       "type": "object"
     },
+    "IssueConfirmationDelivery": {
+      "additionalProperties": false,
+      "properties": {
+        "base_commit_sha": {
+          "type": "string"
+        },
+        "changed_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "changed_lines": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reasons": {
+          "items": {
+            "$ref": "#/$defs/IssueDeliveryRiskReason"
+          },
+          "type": "array"
+        },
+        "source_commit_sha": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "base_commit_sha",
+        "source_commit_sha",
+        "changed_files",
+        "reasons"
+      ],
+      "type": "object"
+    },
     "IssueConfirmationDisplay": {
       "additionalProperties": false,
       "properties": {
@@ -10051,6 +10418,16 @@
         },
         "message": {
           "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueConfirmationText"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -10081,6 +10458,28 @@
         "target",
         "key",
         "fingerprint"
+      ],
+      "type": "object"
+    },
+    "IssueConfirmationPhrase": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueDecisionText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
       ],
       "type": "object"
     },
@@ -10313,6 +10712,185 @@
             "kind",
             "workspace",
             "to"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "IssueConfirmationText": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "author_id": {
+              "type": "string"
+            },
+            "comment_id": {
+              "type": "string"
+            },
+            "issue_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "comment_request",
+              "type": "string"
+            },
+            "request": {
+              "$ref": "#/$defs/IssueCommentCommandKind"
+            }
+          },
+          "required": [
+            "kind",
+            "issue_id",
+            "comment_id",
+            "author_id",
+            "request"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "binding_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "binding_resume",
+              "type": "string"
+            },
+            "level": {
+              "$ref": "#/$defs/IssueAutomationAutonomy"
+            }
+          },
+          "required": [
+            "kind",
+            "binding_id",
+            "level"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IssueCollectionMode"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "const": "mode",
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/$defs/IssueCollectionMode"
+            }
+          },
+          "required": [
+            "kind",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cap": {
+              "$ref": "#/$defs/IssueAutomationAutonomy"
+            },
+            "from": {
+              "$ref": "#/$defs/IssueAutomationAutonomy"
+            },
+            "kind": {
+              "const": "autonomy",
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/$defs/IssueAutomationAutonomy"
+            }
+          },
+          "required": [
+            "kind",
+            "from",
+            "to",
+            "cap"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "acceptance_revision": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "criterion_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "criterion_waiver",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "task_title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "task_title",
+            "criterion_id",
+            "acceptance_revision",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "criteria": {
+              "items": {
+                "$ref": "#/$defs/IssueWorkCriterion"
+              },
+              "type": "array"
+            },
+            "delivery": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IssueConfirmationDelivery"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "effect": {
+              "$ref": "#/$defs/IssueConfirmationPhrase"
+            },
+            "kind": {
+              "const": "decision",
+              "type": "string"
+            },
+            "label": {
+              "$ref": "#/$defs/IssueConfirmationPhrase"
+            },
+            "question": {
+              "$ref": "#/$defs/IssueConfirmationPhrase"
+            }
+          },
+          "required": [
+            "kind",
+            "question",
+            "label",
+            "effect",
+            "criteria"
           ],
           "type": "object"
         }
@@ -10738,11 +11316,31 @@
         "effect": {
           "type": "string"
         },
+        "effect_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueDecisionText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "id": {
           "type": "string"
         },
         "label": {
           "type": "string"
+        },
+        "label_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueDecisionText"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -10821,6 +11419,16 @@
         },
         "question": {
           "type": "string"
+        },
+        "question_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueDecisionText"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "recommended": {
           "type": [
@@ -10909,6 +11517,51 @@
           "type": "object"
         }
       ]
+    },
+    "IssueDecisionText": {
+      "enum": [
+        "start_question",
+        "start_question_linear",
+        "start_question_jira",
+        "start",
+        "start_effect",
+        "start_effect_after_check",
+        "do_not_start",
+        "do_not_start_effect",
+        "close_question",
+        "close_issue",
+        "close_issue_effect",
+        "keep_open",
+        "keep_open_effect",
+        "delivery_question",
+        "deliver",
+        "deliver_effect",
+        "hold_delivery",
+        "hold_delivery_effect",
+        "worker_question",
+        "reply",
+        "reply_effect",
+        "agent_option_effect",
+        "attempts_question",
+        "inspect_attempts",
+        "inspect_attempts_effect",
+        "closed_pull_request_question",
+        "reopen_pull_request",
+        "reopen_pull_request_effect",
+        "new_pull_request",
+        "new_pull_request_effect",
+        "identity_question",
+        "inspect_identity",
+        "inspect_identity_effect",
+        "contract_question",
+        "inspect_contract",
+        "inspect_contract_effect",
+        "wait",
+        "wait_effect",
+        "cancel_work",
+        "cancel_work_effect"
+      ],
+      "type": "string"
     },
     "IssueDecisionTimeout": {
       "enum": [
@@ -11661,6 +12314,26 @@
         },
         "summary": {
           "type": "string"
+        },
+        "triage_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueTriageReasonCode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "work_state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueWorkState"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -11676,7 +12349,9 @@
         "disclosure_confirmation_required",
         "not_yet_observed",
         "held",
-        "stale",
+        "issue_changed",
+        "triage_changed",
+        "start_budget_wait",
         "remote_closed",
         "workflow",
         "triage",
@@ -11985,6 +12660,14 @@
       ],
       "type": "string"
     },
+    "IssueStartBudgetLimit": {
+      "enum": [
+        "running",
+        "started_per_day",
+        "attempts"
+      ],
+      "type": "string"
+    },
     "IssueSteerDeliveryState": {
       "enum": [
         "queued",
@@ -11993,9 +12676,79 @@
       ],
       "type": "string"
     },
+    "IssueTimelineCode": {
+      "enum": [
+        "tracked",
+        "triaged",
+        "start_requested",
+        "spec_requested",
+        "plan_requested",
+        "delivery_requested",
+        "merge_requested",
+        "close_requested",
+        "decision_answered",
+        "decision_expired",
+        "decision_withdrawn",
+        "decision_superseded",
+        "decision_recorded",
+        "decision_reminded",
+        "arbiter_applied",
+        "arbiter_waiting",
+        "arbiter_superseded",
+        "arbiter_discarded",
+        "work_linked",
+        "held",
+        "released",
+        "permit_revoked",
+        "delivery_permitted",
+        "work_permitted",
+        "integrated",
+        "closed",
+        "closed_elsewhere",
+        "comment_created",
+        "comment_updated",
+        "label_added",
+        "label_removed",
+        "board_field_set",
+        "recorded",
+        "attempts_exhausted",
+        "rework_needed",
+        "observe_again",
+        "contract_recovery",
+        "identity_conflict",
+        "pull_request_closed",
+        "queue_recovery",
+        "queued",
+        "running",
+        "in_review",
+        "done",
+        "failed"
+      ],
+      "type": "string"
+    },
     "IssueTimelineEntryState": {
       "additionalProperties": false,
       "properties": {
+        "attempts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueExecutionAttempts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueTimelineCode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "type": "string"
         },
@@ -12327,11 +13080,62 @@
       ],
       "type": "string"
     },
+    "IssueTriageReasonCode": {
+      "oneOf": [
+        {
+          "enum": [
+            "not_yet_observed",
+            "source_unavailable",
+            "metadata_incomplete",
+            "disclosure_policy_stale",
+            "selection_not_matched",
+            "issue_closed",
+            "untrusted_actor",
+            "human_selection_required",
+            "already_claimed",
+            "title_missing",
+            "required_section_missing",
+            "criteria_missing",
+            "criteria_not_list",
+            "issue_too_large",
+            "unsupported_content",
+            "disclosure_confirmation_required",
+            "masked_content",
+            "high_risk",
+            "held_or_manual",
+            "protected_path",
+            "policy_human_required",
+            "mode_off",
+            "observation_only",
+            "execution_grant_required",
+            "close_disabled",
+            "budget_exhausted",
+            "auto_repository_restricted",
+            "jira_pull_request_lookup_unsupported",
+            "linear_pull_request_lookup_unsupported"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "board_unavailable",
+          "type": "string"
+        }
+      ]
+    },
     "IssueTriageReasonState": {
       "additionalProperties": false,
       "properties": {
         "code": {
-          "$ref": "#/$defs/ReasonCode"
+          "$ref": "#/$defs/IssueTriageReasonCode"
+        },
+        "exhausted_limits": {
+          "items": {
+            "$ref": "#/$defs/IssueStartBudgetLimit"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "next": {
           "items": {
@@ -12515,6 +13319,22 @@
         "data",
         "http",
         "screen"
+      ],
+      "type": "string"
+    },
+    "IssueWorkState": {
+      "enum": [
+        "discovered",
+        "ineligible",
+        "needs_info",
+        "awaiting_decision",
+        "ready",
+        "queued",
+        "running",
+        "in_review",
+        "done",
+        "failed",
+        "cancelled"
       ],
       "type": "string"
     },
@@ -12988,6 +13808,64 @@
           "required": [
             "type",
             "task"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "attempt_id": {
+              "maxLength": 512,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "base_branch": {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "granted_projects": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "seen_projects": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "start_commit_sha": {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "task": {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "type": {
+              "const": "hand_over_work",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "attempt_id",
+            "title",
+            "task",
+            "base_branch"
           ],
           "type": "object"
         },
@@ -14416,6 +15294,26 @@
         {
           "additionalProperties": false,
           "properties": {
+            "attempt_id": {
+              "maxLength": 512,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "type": {
+              "const": "handed_work",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "attempt_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "task_id": {
               "maxLength": 4096,
               "minLength": 1,
@@ -14892,6 +15790,32 @@
           },
           "required": [
             "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "attempt_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "handed_work",
+              "type": "string"
+            },
+            "work": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HandedWorkState"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "attempt_id"
           ],
           "type": "object"
         },
@@ -15400,7 +16324,7 @@
                   "$ref": "#/$defs/IssueConversationState",
                   "default": {
                     "kind": "unavailable",
-                    "reason": "안전한 대화 연결을 확인할 수 없습니다."
+                    "reason": "A safe connection to the conversation could not be confirmed."
                   }
                 },
                 "decision_history": {
@@ -17036,6 +17960,12 @@
         "summary": {
           "type": "string"
         },
+        "task_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "task_title": {
           "type": "string"
         },
@@ -17854,6 +18784,7 @@
         "rejected_again",
         "planning_revision_stale",
         "planning_locked",
+        "base_branch_mismatch",
         "not_yet_observed",
         "source_unavailable",
         "metadata_incomplete",

@@ -4,6 +4,8 @@
  * adapters depend on these traits and request/response values instead.
  */
 pub mod admin_debug_port;
+// akra work host port 는 Akra 에게 맡긴 일의 입구와 Gateway 의 method 이다 (plan 65).
+pub mod akra_work_host_port;
 pub mod app_server_prompt_log_query_port;
 pub mod conversation_auxiliary_port;
 pub mod extension_host_port;
@@ -56,3 +58,5 @@ pub mod goal_host_port;
 
 // delegation host port 는 위임 장부의 변경을 알리는 입구이다 (#3930).
 pub mod delegation_host_port;
+
+pub mod project_context_port;

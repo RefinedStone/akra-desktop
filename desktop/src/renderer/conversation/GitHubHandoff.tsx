@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 import type { GitHubFailedCheck, GitHubHandoffBridge, GitHubHandoffPage, GitHubReviewComment } from "../../shared/githubHandoff";
+import { t } from "../../shared/i18n";
 import { localStoreOf, showsLocalConversation } from "../session/localConversation";
 import { toast, useUiStore } from "../session/uiStore";
 import { addToDraft } from "./addToDraft";
@@ -14,7 +15,7 @@ type State =
   | { readonly status: "ready"; readonly kind: "reviews"; readonly page: GitHubHandoffPage<GitHubReviewComment> };
 
 const reviewQuote = (comment: GitHubReviewComment): string =>
-  [["PR 리뷰", comment.author, comment.location].filter(Boolean).join(" · "), comment.url, "", comment.text].join("\n");
+  [[t("conversation.prReview"), comment.author, comment.location].filter(Boolean).join(" · "), comment.url, "", comment.text].join("\n");
 
 export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigationRevision, showChecks }: {
   readonly github: GitHubHandoffBridge;
@@ -44,7 +45,7 @@ export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigatio
     if (!current(id)) return false;
     addToDraft((draft) => texts.reduce((all, text) => appendDraftQuote(all, text), draft), "", () => current(id));
     setExcerpt("idle");
-    toast(texts.length > 1 ? `의견 ${texts.length}개를 입력 초안에 추가했습니다.` : "입력 초안에 추가했습니다.");
+    toast(texts.length > 1 ? t("conversation.commentsInDraft", { count: texts.length }) : t("conversation.addedToDraft"));
     return true;
   };
 
@@ -77,7 +78,7 @@ export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigatio
     setExcerpt("loading");
     try {
       const log = await github.checkExcerpt(prUrl, headOid, checkId);
-      if (append(id, [["CI 실패 · " + log.name, log.url, "", log.text].join("\n")])) setState(null);
+      if (append(id, [[`${t("conversation.ciFailed")} · ` + log.name, log.url, "", log.text].join("\n")])) setState(null);
     } catch {
       if (current(id)) setExcerpt("failed");
     }
@@ -96,37 +97,37 @@ export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigatio
     <div className="work-section" data-testid="github-handoff">
       <div className="offer-buttons">
         {showChecks && <button type="button" className="button" aria-expanded={state?.kind === "checks"}
-          onClick={() => void open("checks")}>실패 기록 넘기기</button>}
+          onClick={() => void open("checks")}>{t("conversation.handFailure")}</button>}
         <button type="button" className="button" aria-expanded={state?.kind === "reviews"}
-          onClick={() => void open("reviews")}>PR 리뷰 댓글 넘기기</button>
+          onClick={() => void open("reviews")}>{t("conversation.handReview")}</button>
       </div>
-      {state?.status === "loading" && <p className="muted" role="status">GitHub 자료를 읽는 중…</p>}
-      {state?.status === "failed" && <p className="error" role="alert">목록을 읽지 못했습니다. PR 상태를 새로 고친 뒤 다시 시도하세요.</p>}
+      {state?.status === "loading" && <p className="muted" role="status">{t("conversation.readingGithub")}</p>}
+      {state?.status === "failed" && <p className="error" role="alert">{t("conversation.listUnreadable")}</p>}
       {state?.status === "ready" && (
         <>
           {state.page.items.length === 0 && <p className="muted">
-            {state.kind === "checks" ? "읽을 수 있는 GitHub Actions 실패 기록이 없습니다." : "넘길 PR 리뷰 댓글이 없습니다."}
+            {state.kind === "checks" ? t("conversation.noFailures") : t("conversation.noReviewComments")}
           </p>}
-          {!!state.page.resolved && <p className="muted">해결한 의견 {state.page.resolved}개는 뺐습니다.</p>}
-          {state.page.truncated && <p className="muted">목록의 일부입니다. 나머지는 GitHub에서 확인하세요.</p>}
+          {!!state.page.resolved && <p className="muted">{t("conversation.resolvedLeftOut", { count: state.page.resolved })}</p>}
+          {state.page.truncated && <p className="muted">{t("conversation.listPart")}</p>}
           {state.kind === "checks" && <ul>
             {state.page.items.map(check => <li key={check.id} className="work-item">
               <button type="button" className="work-link" disabled={excerpt === "loading"}
-                onClick={() => void insertCheck(check.id)}>{check.name}</button>{check.cancelled && <span className="muted"> 취소됨</span>}
+                onClick={() => void insertCheck(check.id)}>{check.name}</button>{check.cancelled && <span className="muted"> {t("common.cancelled")}</span>}
             </li>)}
           </ul>}
-          {inCode.length > 1 && <button type="button" className="button" onClick={() => insertReviews(inCode)}>코드에 남긴 의견 {inCode.length}개 모두 추가</button>}
+          {inCode.length > 1 && <button type="button" className="button" onClick={() => insertReviews(inCode)}>{t("conversation.addAllInCode", { count: inCode.length })}</button>}
           {state.kind === "reviews" && <ul>
             {state.page.items.map(comment => <li key={comment.url} className="work-item">
               <div>{[comment.author, comment.location].filter(Boolean).join(" · ")}</div>
               <div className="handoff-text"><Markdown text={comment.text} images={false} internalLinks={false} tagless /></div>
-              <button type="button" className="button" disabled={added.has(comment.url)} onClick={() => insertReviews([comment])}>{added.has(comment.url) ? "초안에 추가함" : "이 댓글을 초안에 추가"}</button>
+              <button type="button" className="button" disabled={added.has(comment.url)} onClick={() => insertReviews([comment])}>{added.has(comment.url) ? t("conversation.inDraft") : t("conversation.addThisComment")}</button>
             </li>)}
           </ul>}
         </>
       )}
-      {excerpt === "loading" && <p className="muted" role="status">실패 로그를 읽는 중…</p>}
-      {excerpt === "failed" && <p className="error" role="alert">실패 로그를 읽지 못했습니다. PR 상태를 새로 고친 뒤 다시 시도하세요.</p>}
+      {excerpt === "loading" && <p className="muted" role="status">{t("conversation.readingLog")}</p>}
+      {excerpt === "failed" && <p className="error" role="alert">{t("conversation.logUnreadable")}</p>}
     </div>
   );
 }

@@ -1,8 +1,8 @@
 //! Durable runtime selection; it does not enable collection or start a model turn.
 use super::issue_automation_policy::{IssueAutomationPolicyService, ResolvedIssueAutomationPolicy};
 use crate::application::port::inbound::stored_command_port::issue_confirmation::{
-    IssueConfirmationDisplay, IssueConfirmationError, IssueConfirmationPreview,
-    IssueConfirmationTarget, VerifiedHumanConfirmation,
+    IssueConfirmationError, IssueConfirmationPreview, IssueConfirmationTarget,
+    VerifiedHumanConfirmation,
 };
 use crate::application::port::outbound::issue_automation_store_port::IssueAutomationStorePort;
 use crate::application::port::outbound::issue_work_execution_port::IssueWorkExecutionPort;
@@ -12,8 +12,10 @@ use crate::application::port::outbound::{
 use crate::domain::issue_automation::IssueAutomationAutonomy;
 use crate::domain::issue_automation::autonomy::{
     IssueAutonomyChange, IssueAutonomyChoice, IssueAutonomyIntent, IssueAutonomyLevel,
-    IssueAutonomyProjection, IssueAutonomyReady, IssueAutonomySelection, validate_command_id,
+    IssueAutonomyProjection, IssueAutonomyReady, IssueAutonomyReason, IssueAutonomySelection,
+    validate_command_id,
 };
+use crate::domain::issue_automation::confirmation::IssueConfirmationText;
 use crate::domain::issue_automation::intervention::IssueInterventionReceipt;
 use crate::domain::issue_automation::work_control::IssueWorkControlAction;
 use anyhow::{Result, anyhow, bail};
@@ -89,15 +91,21 @@ pub(crate) fn projection(
             .map(|level| {
                 let requested = IssueAutomationAutonomy::from(level);
                 let reason = if pending {
-                    Some("자율 수준 변경을 복구하는 중입니다.".to_owned())
+                    Some(IssueAutonomyReason::Recovering)
                 } else if requested > cap {
-                    Some(if effective.policy.binding.jira.is_some() && requested > IssueAutomationAutonomy::Propose {
-                        "Jira Cloud는 연결된 PR의 부재를 확인할 수 없어 Propose와 사람 승인만 지원합니다.".to_owned()
-                    } else if effective.policy.binding.linear.is_some() && requested > IssueAutomationAutonomy::Propose {
-                        "Linear는 연결된 PR의 부재를 확인할 수 없어 Propose와 사람 승인만 지원합니다.".to_owned()
-                    } else {
-                        "사용자 정책의 자율 수준 상한을 넘을 수 없습니다.".to_owned()
-                    })
+                    Some(
+                        if effective.policy.binding.jira.is_some()
+                            && requested > IssueAutomationAutonomy::Propose
+                        {
+                            IssueAutonomyReason::JiraLimit
+                        } else if effective.policy.binding.linear.is_some()
+                            && requested > IssueAutomationAutonomy::Propose
+                        {
+                            IssueAutonomyReason::LinearLimit
+                        } else {
+                            IssueAutonomyReason::AboveCap
+                        },
+                    )
                 } else {
                     None
                 };
@@ -207,25 +215,14 @@ impl IssueAutonomyService {
         validate_command_id(command_id).map_err(|reason| anyhow!(reason))?;
         let current = self.current()?;
         self.validate_choice(level, &current)?;
-        let start_consent = match level {
-            IssueAutonomyLevel::Gated => {
-                "\nGated를 켜면 정책에서 자동 시작을 허용한 이슈를 매번 묻지 않고 등록합니다. 사용자 파일의 동시 작업·일일 시작·이슈별 시도 한도를 적용하며, 전달과 통합에는 사람 리뷰가 필요합니다. 실행은 별도로 켠 병렬 실행 설정을 따릅니다."
-            }
-            IssueAutonomyLevel::Auto => {
-                "\nAuto를 켜면 정책이 허용한 이슈를 자동으로 시작하고 조건을 충족한 변경을 전달합니다. 공개 저장소이거나 공개 범위를 확인할 수 없으면 제안 단계로 제한합니다. 검증을 강제하도록 설정하고 필수 기준을 충족해야 전달할 수 있으며, 정책이 정한 사람 승인도 유지합니다. 이번 실행에서 자동 통합을 따로 허용하지 않았다면 PR에 사람 승인이 필요합니다. Auto 선택만으로 자동 통합이 켜지지는 않습니다. 동시 작업·일일 시작·이슈별 시도 한도와 별도로 켠 병렬 실행 설정을 따릅니다."
-            }
-            _ => "",
-        };
         Ok(IssueConfirmationPreview {
             target: self.target(command_id, level, &current),
-            display: IssueConfirmationDisplay {
-                message: "이슈 자동화의 자율 수준을 변경할까요?".into(),
-                detail: format!(
-                    "현재: {:?}\n변경 후: {:?}\n사용자 정책 상한: {:?}\n진행 중인 작업의 기존 허가를 회수하고 현재 정책으로 다시 판정합니다.{}",
-                    current.effective_level, level, current.cap, start_consent
-                ),
-                confirm_label: "수준 변경".into(),
-            },
+            display: IssueConfirmationText::Autonomy {
+                from: current.effective_level,
+                to: level.into(),
+                cap: current.cap,
+            }
+            .into(),
         })
     }
     fn validate_choice(

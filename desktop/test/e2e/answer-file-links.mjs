@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { _electron as electron } from "playwright-core";
@@ -16,13 +16,14 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(await realpath(tmpdir()), "akra-answer-files-"));
 const folder = join(userData, "my app");
 await mkdir(join(folder, "src"), { recursive: true });
+await mkdir(join(folder, "notes.md"));
 for (const name of ["src/app.ts", "setup.exe"]) await writeFile(join(folder, name), "");
 const target = join(folder, "src", "app.ts").replaceAll("\\", "/");
 execFileSync("git", ["init", "-q"], { cwd: folder });
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const text = `[절대](<${target}:12>) [상대](src/app.ts#L7) [폴더](src/) [프로그램](setup.exe) [없음](src/none.ts) [주소](https://example.com/a)`;
 // Claude 는 파일을 코드로 적는다.
-const written = "`src/app.ts:12` 와 `app.ts` 를 고쳤습니다. `none.ts` 는 없고 `npm run test` 는 명령입니다.\n\n```\nsrc/app.ts\n```";
+const written = "`src/app.ts:12` 와 `app.ts` 를 고쳤습니다. `none.ts` 는 없고 `npm run test` 는 명령입니다. 폴더는 `" + folder + "` 이고 `" + folder + " 2` 는 없습니다. `" + join(folder, "notes.md") + "` 도 폴더입니다.\n\n```\nsrc/app.ts\n```";
 const picture = join(folder, "결과.png");
 // 만든 그림은 아이템 안에 있다. 앱을 켠 뒤에 넣는다.
 const made = ["m1", "m2"].map((id) => ({ type: "imageGeneration", id, status: "completed", revisedPrompt: null, failure: null, generationId: null, result: "", savedPath: picture }));
@@ -98,6 +99,32 @@ try {
   await image.click();
   const view = page.getByTestId("picture-view");
   assert.ok((await box(view.locator("img")))[1] > 450);
+  // 줄인 그림을 누르면 누른 자리를 실제 크기로 보인다. 그림의 오른쪽 아래를 누른다.
+  const area = view.locator(".picture-area"), scrolled = () => area.evaluate(({ scrollLeft, scrollTop, scrollWidth, scrollHeight, clientWidth, clientHeight }) => [scrollLeft / (scrollWidth - clientWidth), scrollTop / (scrollHeight - clientHeight)]);
+  await view.getByTestId("picture-size").filter({ hasText: "실제 크기" }).waitFor();
+  const [wide, high] = await box(view.locator("img"));
+  assert.ok(wide < 1600);
+  await view.locator("img").click({ position: { x: wide - 4, y: high - 4 } });
+  assert.deepEqual(await box(view.locator("img")), [1600, 900]);
+  assert.ok((await scrolled()).every((part) => part > 0.95), "the pressed place is in view");
+  assert.ok(await view.getByTestId("picture-close").evaluate((button) => button.getBoundingClientRect().bottom <= innerHeight), "the buttons stay in view");
+  // 실제 크기에서 화살표 키는 앞뒤 그림으로 가지 않고 스크롤한다. 단추로 간 그림은 창에 맞춘다.
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForFunction(() => { const { scrollLeft, scrollWidth, clientWidth } = document.querySelector(".picture-area"); return scrollLeft < scrollWidth - clientWidth - 10; });
+  assert.equal(await view.locator("output").innerText(), "3 / 3");
+  await view.getByTitle("이전 그림 (←)").click();
+  await view.locator("output").filter({ hasText: "2 / 3" }).waitFor();
+  await page.keyboard.press("ArrowRight");
+  await view.locator("output").filter({ hasText: "3 / 3" }).waitFor();
+  assert.deepEqual(await box(view.locator("img")), [wide, high]);
+  await view.locator("img").click();
+  await page.keyboard.press("Home");
+  await page.waitForFunction(() => document.querySelector(".picture-area").scrollTop === 0);
+  await view.locator("img").click();
+  assert.deepEqual(await box(view.locator("img")), [wide, high]);
+  await view.getByTestId("picture-size").click();
+  assert.deepEqual([await box(view.locator("img")), await scrolled()], [[1600, 900], [0, 0]]);
+  await view.getByTestId("picture-size").filter({ hasText: "창에 맞추기" }).click();
   await view.getByTestId("picture-reveal").click();
   await page.keyboard.press("Escape");
   await view.waitFor({ state: "detached" });
@@ -105,7 +132,10 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.dataset.testid), "answer-image");
   assert.deepEqual(await app.evaluate(() => globalThis.opened.splice(0)), [`show ${picture}`]);
   await page.keyboard.press("Escape");
-  console.log("PASS a click shows the image large, and Escape returns to it");
+  await image.click();
+  await page.mouse.click(3, 300);
+  await view.waitFor({ state: "detached" });
+  console.log("PASS a click shows the image large, a second one in its actual size, and Escape returns to it");
 
   // 같은 이름으로 다시 만든 그림은 대화를 다시 열 때 새것이다.
   await paint(300, 200);
@@ -129,7 +159,7 @@ try {
   await opens("app.ts", editor);
   const codes = page.getByTestId("item-agent").locator("code");
   assert.deepEqual(await codes.evaluateAll((all) => all.map((code) => [code.textContent.trim(), code.closest("a") !== null])),
-    [["src/app.ts:12", true], ["app.ts", true], ["none.ts", false], ["npm run test", false], ["src/app.ts", false]], "only a file that exists is a link");
+    [["src/app.ts:12", true], ["app.ts", true], ["none.ts", false], ["npm run test", false], [folder, true], [`${folder} 2`, false], [join(folder, "notes.md"), true], ["src/app.ts", false]], "only a file or a folder that exists is a link");
   // 모델은 만들 파일의 이름을 먼저 적는다. 턴이 끝나면 다시 찾는다.
   await writeFile(join(folder, "src/none.ts"), "");
   const next = (status) => ({ threadId: listed.id, turn: { id: "made", status, error: null, startedAt: 3, completedAt: null, durationMs: null, items: [] } });
@@ -139,8 +169,24 @@ try {
   await rm(join(folder, "src/none.ts"));
   console.log("PASS a file link opens the file at its line");
   await opens("폴더", `show ${join(folder, "src")}`);
+  await opens(folder, `show ${folder}`);
+  await opens(join(folder, "notes.md"), `show ${join(folder, "notes.md")}`);
   await opens("프로그램", `show ${join(folder, "setup.exe")}`);
   console.log("PASS folders and programs are only shown");
+
+  const choose = async (id) => {
+    await page.getByTestId("settings-open").click();
+    const editors = page.getByTestId("settings-editor");
+    await editors.selectOption(id);
+    await page.locator("dialog.settings-modal[open]").getByRole("button", { name: "닫기" }).click();
+  };
+  await choose("cursor");
+  await opens("절대", `${editor}:12`.replace("vscode:", "cursor:"));
+  await choose("folder");
+  await opens("절대", `show ${normalize(target)}`);
+  await choose("auto");
+  await opens("절대", `${editor}:12`);
+  console.log("PASS a file opens in the chosen editor");
   await link("없음").click();
   await page.getByText("이 PC 에 없는 파일입니다.").waitFor();
   assert.deepEqual(await app.evaluate(() => globalThis.opened), []);

@@ -32,7 +32,14 @@ pub(super) fn next_look(book: &Book, now: i64) -> Duration {
         .goals
         .iter()
         .filter_map(|g| {
-            let may_send = slot_is_free && project_gate(&book.goals, g) != ProjectGate::Wait;
+            let gate = project_gate(&book.goals, g);
+            if gate != ProjectGate::Open
+                && g.active.is_none()
+                && (g.pull.is_some() || g.phase == Phase::Verify)
+            {
+                return None;
+            }
+            let may_send = slot_is_free && gate != ProjectGate::Wait;
             next_check_at(g, may_send, now)
         })
         .min();

@@ -48,7 +48,13 @@ const automation = {
 };
 
 // 모두 시험용 공유본이다. 번호나 제목으로 정렬하면 서버가 준 그룹 순서와 달라진다.
-const item = (number, title, state, statusLabel, reason) => ({
+// 커널은 code 와 영어 글을 보내고, 화면은 code 로 한국어 글을 고른다 (plan 60). 영어 글이 보이면 시험이 실패한다.
+const SHOWN = {
+  discovered: { status: "발견됨", reason: "이슈를 수집했습니다." },
+  awaiting_decision: { status: "결정 대기", reason: "사용자 결정을 기다리고 있습니다." },
+  ready: { status: "준비됨", reason: "작업을 시작할 준비가 되었습니다." },
+};
+const item = (number, title, state) => ({
   issue: {
     provider: binding.provider,
     server_id: binding.server_id,
@@ -80,17 +86,17 @@ const item = (number, title, state, statusLabel, reason) => ({
     number,
     url: `https://github.com/sample/widgets/issues/${number}`,
     title,
-    status: { code: state, label: statusLabel },
-    reason: { code: "workflow", summary: reason },
+    status: { code: state, label: `Sent status ${state}` },
+    reason: { code: "workflow", summary: `Sent reason ${state}`, work_state: state },
   },
 });
 const firstItems = [
-  item(31, "가 · 공유 목록 유지", "discovered", "발견됨", "이슈를 수집했습니다."),
-  item(4, "나 · 결정 대기 표시", "awaiting_decision", "결정 대기", "사용자의 결정을 기다립니다."),
-  item(18, "다 · 서버 순서 유지", "ready", "준비됨", "실행할 준비가 되었습니다."),
+  item(31, "가 · 공유 목록 유지", "discovered"),
+  item(4, "나 · 결정 대기 표시", "awaiting_decision"),
+  item(18, "다 · 서버 순서 유지", "ready"),
 ];
 const secondItems = [
-  item(77, "두 번째 페이지의 공유 이슈", "discovered", "발견됨", "이슈를 수집했습니다."),
+  item(77, "두 번째 페이지의 공유 이슈", "discovered"),
 ];
 
 // 목록의 세 항목과 의도적으로 다른 전체 연결 보고다. 페이지 전환으로 합산하거나 축소하면 실패한다.
@@ -137,9 +143,9 @@ const triage = (issue) => ({
   effective_mode: "observe",
   reasons: [{
     code: "required_section_missing",
-    summary: "서버 판정 문구: 수락 기준을 더 확인해야 합니다.",
+    summary: "Sent summary",
     next: [{ step: "query", name: "fixture-do-not-convert-into-copy" }],
-    next_summary: "서버 다음 행동: 작성자에게 완료 조건 두 가지를 확인하세요.",
+    next_summary: "Sent next action",
   }],
   // 일반적인 단계 순서와 다르게 주어 renderer의 재정렬을 잡는다.
   gates: [
@@ -157,25 +163,25 @@ let failNextPolicyQuery = false;
 let policyBlocked = false;
 const POLICY_WORKSPACE = "/work";
 const policyFiles = [
-  { scope: "user", label: "사용자 정책", path: "/home/fixture/.akra/issue-automation.toml", status: "readable", open_target: "user" },
-  { scope: "project", label: "프로젝트 정책", path: "/work/.akra/issue-automation.toml", status: "readable", open_target: "project" },
+  { scope: "user", label: "Sent user file", path: "/home/fixture/.akra/issue-automation.toml", status: "readable", open_target: "user" },
+  { scope: "project", label: "Sent project file", path: "/work/.akra/issue-automation.toml", status: "readable", open_target: "project" },
 ];
 const policySettings = [
   {
-    key: "budget.max_parallel",
-    label: "동시 실행 상한",
+    key: "budget.max_running",
+    label: "Sent setting",
     value: "2",
-    origins: [{ scope: "user", label: "서버 사용자 출처" }, { scope: "project", label: "서버 프로젝트 출처" }],
+    origins: [{ scope: "user", label: "Sent origin" }, { scope: "project", label: "Sent origin" }],
     resolution: "minimum",
-    resolution_summary: "서버 해석: 사용자와 프로젝트가 정한 상한 중 작은 값입니다.",
+    resolution_summary: "Sent resolution",
   },
   {
-    key: "actors.trusted_actors",
-    label: "신뢰하는 사용자",
+    key: "select.trusted_actors",
+    label: "Sent setting",
     value: "없음",
-    origins: [{ scope: "project", label: "프로젝트에서 명시한 빈 목록" }],
+    origins: [{ scope: "project", label: "Sent origin" }],
     resolution: "intersection",
-    resolution_summary: "서버 해석: 명시적 빈 목록을 보존했습니다.",
+    resolution_summary: "Sent resolution",
   },
 ];
 const policyAnswer = () => policyBlocked ? {
@@ -184,10 +190,10 @@ const policyAnswer = () => policyBlocked ? {
   workspace: POLICY_WORKSPACE,
   blocked: {
     scope: "project",
-    field: "budget.max_parallel",
-    reason: "시험용 허용 범위를 벗어났습니다.",
-    summary: "서버 정책 오류: 프로젝트의 동시 실행 상한을 확인하세요.",
-    next_summary: "서버 복구 안내: 표시한 프로젝트 정책 파일을 수정하고 다시 조회하세요.",
+    field: "budget.max_running",
+    reason: "out_of_range",
+    summary: "A value of the automation policy does not have a supported format or is not in the limits.",
+    next_summary: "Sent next",
     file_scopes: ["project"],
   },
   files: structuredClone(policyFiles),
@@ -267,7 +273,7 @@ const kernel = {
             status: "ready",
             revision: automation.revision,
             items: structuredClone(next ? secondItems : firstItems),
-            groups: [{ id: "collection", label: "수집한 이슈", item_indices: next ? [0] : serverOrder }],
+            groups: [{ id: "collection", label: "Sent group", item_indices: next ? [0] : serverOrder }],
             next_after: next ? null : NEXT_PAGE,
             report: globalReport(),
           },
@@ -414,11 +420,10 @@ try {
   const expected = expectedRows.map((value) => ({
     number: `#${value.number}`,
     title: value.title,
-    status: value.status.label,
-    reason: value.reason.summary,
+    ...SHOWN[value.status.code],
   }));
   check("numbers, titles, states and reasons follow the server's group order", JSON.stringify(await readRows()) === JSON.stringify(expected));
-  check("the server's group label is displayed", (await panel.getByTestId("issues-group").count()) === 1 && (await panel.getByTestId("issues-group").getAttribute("aria-label")) === "수집한 이슈" && (await panel.getByTestId("issues-group-title").innerText()).startsWith("수집한 이슈"));
+  check("the group of the server is displayed in Korean", (await panel.getByTestId("issues-group").count()) === 1 && (await panel.getByTestId("issues-group").getAttribute("aria-label")) === "수집한 이슈" && (await panel.getByTestId("issues-group-title").innerText()).startsWith("수집한 이슈"));
   check("an Off list offers to turn collection on instead of a sync", (await panel.getByTestId("issues-sync").count()) === 0 && (await collectOn.innerText()) === "수집 켜기");
   await panel.getByTestId("issues-policy-tab").click();
   check("the saved Off mode is displayed without writing it again", (await mode.inputValue()) === "off" && kernelCommands("set_issue_automation_mode").length === 0);
@@ -493,7 +498,7 @@ try {
   const detailRequests = () => requests.filter((request) => request.method === "akra/kernel/query" && request.params.query?.type === "issue");
   check("the detail query sends the complete server issue reference", JSON.stringify(detailRequests()[0]?.params.query.issue) === JSON.stringify(firstItems[2].issue));
   check("selecting a title does not open an external browser", (await app.evaluate(() => globalThis.issuesFixture.opened)).length === 0);
-  check("detail reasons and next actions are exactly the server's sentences", (await detail.getByTestId("issues-triage-summary").innerText()) === firstItems[2].triage.reasons[0].summary && (await detail.getByTestId("issues-triage-next").innerText()) === firstItems[2].triage.reasons[0].next_summary);
+  check("detail reasons and next actions are the Korean texts of the server's codes", (await detail.getByTestId("issues-triage-summary").innerText()) === "공유본에 필수 섹션이 없거나 비어 있습니다." && (await detail.getByTestId("issues-triage-next").innerText()) === "이슈에 정책이 요구하는 필수 섹션을 보완하세요.");
   check("the gate list preserves server order and enabled flags", JSON.stringify(await detail.getByTestId("issues-triage-gate").evaluateAll((elements) => elements.map((element) => ({ gate: element.dataset.gate, enabled: element.dataset.enabled })))) === JSON.stringify([{ gate: "merge", enabled: "true" }, { gate: "start", enabled: "true" }, { gate: "close", enabled: "false" }]));
   check("a narrow detail view replaces the list and offers a way back", (await rows.count()) === 0 && await detail.getByTestId("issues-detail-back").isVisible());
   await captureVariant("detail");
@@ -544,10 +549,10 @@ try {
   const settings = policy.getByTestId("issues-policy-setting");
   check("the policy view displays the server's effective values", await until(async () => (await settings.count()) === policySettings.length) && JSON.stringify(await policy.getByTestId("issues-policy-value").allInnerTexts()) === JSON.stringify(policySettings.map((setting) => setting.value)));
   const firstSetting = settings.first();
-  check("policy provenance and resolution are not inferred in the renderer", JSON.stringify(await firstSetting.locator("[data-scope]").allInnerTexts()) === JSON.stringify(policySettings[0].origins.map((origin) => origin.label)) && (await firstSetting.getByTestId("issues-policy-resolution").innerText()) === policySettings[0].resolution_summary);
-  check("an explicitly empty policy value retains its server provenance", (await settings.nth(1).getByTestId("issues-policy-value").innerText()) === "없음" && (await settings.nth(1).getByTestId("issues-policy-origins").innerText()).includes("프로젝트에서 명시한 빈 목록"));
+  check("policy provenance and resolution are not inferred in the renderer", JSON.stringify(await firstSetting.locator("[data-scope]").allInnerTexts()) === JSON.stringify(["사용자 정책", "저장소 정책"]) && (await firstSetting.locator("dt").innerText()) === "동시 실행 상한" && (await firstSetting.getByTestId("issues-policy-resolution").innerText()) === "내장·사용자 허용값과 저장소 제한값 중 작은 값을 사용합니다.");
+  check("an explicitly empty policy value retains its server provenance", (await settings.nth(1).getByTestId("issues-policy-value").innerText()) === "없음" && (await settings.nth(1).getByTestId("issues-policy-origins").innerText()).includes("저장소 정책"));
   check("policy file locations are exactly the returned paths", JSON.stringify(await policy.getByTestId("issues-policy-path").allInnerTexts()) === JSON.stringify(policyFiles.map((file) => file.path)));
-  const projectFile = policy.getByTestId("issues-policy-file").filter({ hasText: "프로젝트 정책" });
+  const projectFile = policy.getByTestId("issues-policy-file").filter({ hasText: "저장소 자동화 정책" });
   await app.evaluate(() => { globalThis.issuesFixture.rejectPolicyFile = true; });
   await projectFile.getByTestId("issues-policy-file-open").click();
   check("a rejected asynchronous file open shows its error", await until(async () => (await policy.getByTestId("issues-policy-open-error").count()) === 1 && (await policy.getByTestId("issues-policy-open-error").innerText()).includes("시험 정책 파일을 열지 못했습니다.")));
@@ -558,9 +563,19 @@ try {
 
   policyBlocked = true;
   await panel.getByTestId("issues-refresh").click();
-  check("a blocked policy shows the exact cause and next step", await until(async () => (await policy.getByTestId("issues-policy-blocked").count()) === 1) && (await policy.getByTestId("issues-policy-blocked-summary").innerText()) === policyAnswer().blocked.summary && (await policy.getByTestId("issues-policy-blocked-reason").innerText()) === policyAnswer().blocked.reason && (await policy.getByTestId("issues-policy-blocked-next").innerText()) === policyAnswer().blocked.next_summary);
+  check("a blocked policy shows the exact cause and next step", await until(async () => (await policy.getByTestId("issues-policy-blocked").count()) === 1) && (await policy.getByTestId("issues-policy-blocked-summary").innerText()) === "자동화 정책 값이 지원하는 형식이나 제한을 만족하지 않습니다." && (await policy.getByTestId("issues-policy-blocked-reason").innerText()) === policyAnswer().blocked.reason && (await policy.getByTestId("issues-policy-blocked-next").innerText()) === "저장소 자동화 정책 파일의 해당 설정을 수정한 뒤 다시 불러오세요.");
   check("the blocked policy keeps the exact project file location", (await projectFile.getByTestId("issues-policy-path").innerText()) === policyFiles[1].path && (await projectFile.getAttribute("data-blocked")) === "true" && (await settings.count()) === 0);
   await captureVariant("policy-blocked");
+  const onlyMine = policy.getByTestId("issues-policy-only-mine");
+  check("a readable policy file has no access command", (await onlyMine.count()) === 0);
+  Object.assign(policyFiles[0], { status: "unavailable", open_target: null });
+  await panel.getByTestId("issues-refresh").click();
+  check("an unreadable user policy file shows the command that keeps it to its owner", await until(async () => (await onlyMine.count()) === 1)
+    && (await onlyMine.locator(".issues-policy-path").innerText()).startsWith(`${process.platform === "win32" ? "icacls" : "chmod 600"} ${policyFiles[0].path}`));
+  await captureVariant("policy-only-mine");
+  Object.assign(policyFiles[0], { status: "readable", open_target: "user" });
+  await panel.getByTestId("issues-refresh").click();
+  check("the access command goes away when the file can be read", await until(async () => (await onlyMine.count()) === 0));
   failNextPolicyQuery = true;
   await panel.getByTestId("issues-refresh").click();
   check("a failed policy refresh does not present earlier values or causes as current", await until(async () => (await policy.getByTestId("issues-policy-error").count()) === 1) && (await policy.getByTestId("issues-policy-blocked").count()) === 0 && (await settings.count()) === 0);
@@ -605,7 +620,7 @@ try {
   gateway.sendKernelEvent(stateEvent());
   check("a collection failure is visible after a pushed state update", await until(async () => (
     await panel.getByTestId("issues-error").count()
-  ) > 0 && (await panel.getByTestId("issues-error").innerText()).includes("수집 오류: 이슈 공급자에 연결하지 못했습니다.")));
+  ) > 0 && (await panel.getByTestId("issues-error").innerText()).includes("수집 오류: 이슈 공급자에 연결하지 못했습니다. 인터넷 연결과 로그인")));
   check("a collection failure retains the last successful time", (await lastSuccess.innerText()).trim() === successText);
   automation.last_failure = null;
   automation.consecutive_failures = 0;
@@ -665,6 +680,14 @@ try {
     return calls.length === 1 && calls[0]?.params.command.lane === "start"
       && calls[0]?.params.command.expected_revision === 4 && (await quotaRetry.count()) === 0;
   }));
+
+  // 원격이 없는 폴더는 고장이 아니다. 오류 대신 빈 목록 자리에 이유를 쓴다.
+  Object.assign(automation, { binding: null, last_failure: { kind: "origin_unavailable" }, consecutive_failures: 1, revision: automation.revision + 1 });
+  firstItems.length = serverOrder.length = 0;
+  gateway.sendKernelEvent(stateEvent());
+  await panel.getByTestId("issues-unconnected").waitFor({ timeout: 15_000 });
+  check("a folder without a remote shows a reason and no error", (await panel.getByTestId("issues-error").count()) === 0
+    && (await panel.innerText()).includes("연결된 저장소 없음"));
 
   console.log("--- issues panel text ---");
   console.log(await panel.innerText());

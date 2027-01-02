@@ -1,6 +1,8 @@
 // 왼쪽 가장자리의 손잡이로 폭을 바꾸는 오른쪽 칸의 폭이다. 오른쪽 패널과 dot 옆 칸이 쓴다. 바꾼 폭은 앱을 다시 열어도 남는다.
 import { type ComponentProps, useCallback, useState } from "react";
 
+import { t } from "../../shared/i18n";
+
 const KEY_STEP_PX = 24;
 
 export function useResizableWidth(name: string, initial: number, min: number, max: number): [number, ComponentProps<"div">] {
@@ -25,8 +27,8 @@ export function useResizableWidth(name: string, initial: number, min: number, ma
   }, []);
   return [width, {
     ref: watch,
-    role: "separator", tabIndex: 0, title: "끌거나 ←/→ 로 폭을 바꿉니다. 두 번 누르면 처음 폭입니다.",
-    "aria-label": "칸의 폭", "aria-orientation": "vertical", "aria-valuenow": shownWidth, "aria-valuemin": min, "aria-valuemax": max,
+    role: "separator", tabIndex: 0, title: t("design.resizeHint"),
+    "aria-label": t("design.paneWidth"), "aria-orientation": "vertical", "aria-valuenow": shownWidth, "aria-valuemin": min, "aria-valuemax": max,
     onDoubleClick: () => keep(initial),
     onKeyDown: (event) => {
       const step = event.key === "ArrowLeft" ? KEY_STEP_PX : event.key === "ArrowRight" ? -KEY_STEP_PX : 0;

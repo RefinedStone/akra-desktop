@@ -21,8 +21,13 @@ export interface GitGraph {
   progress: GitWorktreeProgress | null;
 }
 
+/** 패널을 닫기 전에 보던 것이다. 처음 읽을 때 `rows` 줄과 `commit` 의 줄까지 읽는다. */
+export interface GraphStart { readonly rows: number; readonly commit: string | null }
+/** 패널을 닫은 사이에 늘어난 커밋의 몫이다. shortcut: 이보다 많이 늘면 연 커밋의 줄이 없을 수 있다. */
+const NEW_COMMIT_ROWS = 100;
+
 /** 저장소의 그래프를 읽는다. 폴더가 바뀌면 첫 쪽부터 다시 읽는다. 저장소가 바뀌면 읽은 만큼 다시 읽는다. */
-export function useGitGraph(request: GatewayRequest, cwd: string | null): GitGraph {
+export function useGitGraph(request: GatewayRequest, cwd: string | null, before: GraphStart | undefined): GitGraph {
   const [state, setState] = useState<GitGraphState>({ phase: "idle" });
   // 늦게 온 답이 새 요청의 화면을 덮지 않게 한다. 다시 읽을 때마다 올린다.
   const generation = useRef(0);
@@ -33,6 +38,15 @@ export function useGitGraph(request: GatewayRequest, cwd: string | null): GitGra
   // 다른 폴더의 값은 쓰지 않는다.
   const [progress, setProgress] = useState<{ cwd: string; progress: GitWorktreeProgress } | null>(null);
 
+  // 한 번 읽을 때까지 남긴다. 처음의 읽기가 실패하면 다음 읽기도 그만큼 읽는다.
+  const start = useRef(before);
+  const readStart = useCallback(async (folder: string): Promise<LoadedGitGraph> => {
+    const { rows = 0, commit = null } = start.current ?? {};
+    let graph = loadedFromFirstPage(folder, await fetchFirstGraphPage(request, folder));
+    if (graph.next !== null && graph.rows.length < rows) graph = await fetchGraphRows(request, folder, rows);
+    if (graph.next !== null && commit !== null && !graph.rows.some(({ id }) => id === commit)) graph = await fetchGraphRows(request, folder, graph.rows.length + NEW_COMMIT_ROWS);
+    return graph;
+  }, [request]);
   const reload = useCallback(() => {
     const current = ++generation.current;
     if (!cwd) {
@@ -40,12 +54,13 @@ export function useGitGraph(request: GatewayRequest, cwd: string | null): GitGra
       return;
     }
     setState({ phase: "loading", cwd });
-    fetchFirstGraphPage(request, cwd)
-      .then((page) => current === generation.current && setState(loadedFromFirstPage(cwd, page)))
+    readStart(cwd)
+      .then((graph) => current === generation.current && setState(graph))
       .catch((error) => current === generation.current && setState({ phase: "failed", cwd, message: errorText(error) }));
-  }, [request, cwd]);
+  }, [readStart, cwd]);
 
   useEffect(reload, [reload]);
+  useEffect(() => { if (state.phase === "loaded") start.current = undefined; }, [state.phase]);
 
   const pendingMore = useRef<Promise<LoadedGitGraph | null> | null>(null);
   const readMore = useCallback(
@@ -100,6 +115,12 @@ export function useGitGraph(request: GatewayRequest, cwd: string | null): GitGra
       const refs = await fetchRefsState(request, cwd);
       setProgress({ cwd, progress: refs.progress });
       const shown = latest.current;
+      // 저장소를 잠깐 읽지 못하는 때가 있다. 읽을 수 있게 되면 저절로 보인다.
+      if (shown.phase === "failed") {
+        const graph = await readStart(cwd);
+        if (current === generation.current) setState(graph);
+        return;
+      }
       if (shown.phase !== "loaded" || shown.loadingMore || refs.refsDigest === shown.refsDigest) return;
       const fresh = await fetchGraphRows(request, cwd, shown.rows.length);
       // `generation` 은 폴더가 바뀌거나 다시 읽기를 시작한 그 자리에서 오른다. 화면의 상태는 그리기 뒤에야 바뀐다.
@@ -109,7 +130,7 @@ export function useGitGraph(request: GatewayRequest, cwd: string | null): GitGra
     } finally {
       polling.current = false;
     }
-  }, [request, cwd]);
+  }, [request, readStart, cwd]);
 
   useEffect(() => {
     if (!cwd) return undefined;

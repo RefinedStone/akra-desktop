@@ -263,8 +263,13 @@ fn answer_state(
     request.state = CoordinationState::Answered;
     let (key, revision) = (request.key.clone(), request.revision);
     g.last = Some(key);
-    let params = json!({"id": g.id, "revision": revision, "planVersion": g.plan_version,
-        "taskId": g.tasks.get(g.index).map(|task| task.id.clone()), "answer": text});
+    let params = commands::CoordinatorAnswer {
+        id: g.id.clone(),
+        revision,
+        plan_version: g.plan_version,
+        task_id: g.tasks.get(g.index).map(|task| task.id.clone()),
+        answer: text.to_owned(),
+    };
     let before = book.clone();
     // The question may be gone: answered by a person, cancelled, stopped or replanned.
     if commands::advise(book, executor, &params, now).is_err() {

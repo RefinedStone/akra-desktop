@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import type { GitFileDiff } from "../shared/bridge";
+import { t } from "../shared/i18n";
 export const FILE_DIFF_LIMIT = 1 << 20;
 
 function canonicalFileIsInsideRoot(root: string, target: string): boolean {
@@ -19,10 +20,10 @@ export async function readRegularFile(root: string, path: string, limit: number)
     realpath(path),
   ]);
   if (info.isSymbolicLink() || !info.isFile()) {
-    throw new Error("심볼릭 링크 및 일반 파일이 아닌 경로는 내용을 표시하지 않습니다.");
+    throw new Error(t("main.notRegularFile"));
   }
   if (!canonicalFileIsInsideRoot(canonicalRoot, canonicalTarget)) {
-    throw new Error("저장소 외부 경로의 파일은 읽을 수 없습니다.");
+    throw new Error(t("main.fileOutside"));
   }
 
   // Resolve the canonical path before opening and refuse final symlinks on
@@ -41,7 +42,7 @@ export async function readRegularFile(root: string, path: string, limit: number)
       opened.dev !== info.dev || opened.ino !== info.ino ||
       current.dev !== info.dev || current.ino !== info.ino ||
       currentTarget !== canonicalTarget || !canonicalFileIsInsideRoot(canonicalRoot, currentTarget)) {
-      throw new Error("파일 경로가 읽기 도중 변경되어 내용을 표시하지 않습니다.");
+      throw new Error(t("main.pathChanged"));
     }
     const buffer = Buffer.alloc(Math.min(limit, opened.size + 1));
     let size = 0;

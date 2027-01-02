@@ -1,4 +1,5 @@
 // 사이드바와 현황판이 스레드 옆에 그리는 상태이다. 저장소의 값에서 계산한다.
+import { t } from "../../shared/i18n";
 import { asksPermission } from "../conversation/approvals";
 import { turnRuns } from "../session/claudeTerminals";
 import type { DesktopState, WorkspaceFolder, WorkspaceThread } from "../session/desktopStore";
@@ -45,7 +46,7 @@ export function isProjectless(cwd: string): boolean {
 }
 
 export function folderName(cwd: string): string {
-  if (isProjectless(cwd)) return "프로젝트 없음";
+  if (isProjectless(cwd)) return t("common.noProject");
   return ISOLATED_SPACE.exec(cwd)?.[2] ?? cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
 }
 
@@ -79,7 +80,7 @@ export function placeName(cwd: string, parents: ReadonlyMap<string, string>): st
 
 /** 격리 공간의 브랜치 이름도 해시이다. 사용자가 바꾼 이름은 그대로 쓴다. */
 export function branchLabel(branch: string): string {
-  return /^akra-conversation\/[0-9a-f]{64}$/.test(branch) ? "격리 공간" : branch;
+  return /^akra-conversation\/[0-9a-f]{64}$/.test(branch) ? t("common.isolatedSpace") : branch;
 }
 
 /** Gateway 가 저장소 폴더의 이름으로 만드는 이름표이다 (`workspace_paths.rs` 의 `repository_namespace_base`). 한글처럼 쓸 글자가 없으면 `repository` 이다. */
@@ -150,13 +151,18 @@ export function inOrder<T>(order: readonly string[], key: (item: T) => string): 
   return (left, right) => place(left) - place(right);
 }
 
+const ageSeconds = (updatedAtSeconds: number, nowMs: number) => Math.max(0, Math.floor(nowMs / 1000) - updatedAtSeconds);
+
+/** 1분이 지나지 않았다. `relativeAge` 가 "방금" 이라서 뒤에 "전" 을 붙이지 않는다. */
+export const isJustNow = (updatedAtSeconds: number, nowMs: number) => ageSeconds(updatedAtSeconds, nowMs) < MINUTE;
+
 /** `updatedAt`(Unix 초)에서 지금까지 지난 시간을 짧게 쓴다. */
 export function relativeAge(updatedAtSeconds: number, nowMs: number): string {
-  const seconds = Math.max(0, Math.floor(nowMs / 1000) - updatedAtSeconds);
-  if (seconds < MINUTE) return "방금";
-  if (seconds < HOUR) return `${Math.floor(seconds / MINUTE)}분`;
-  if (seconds < DAY) return `${Math.floor(seconds / HOUR)}시간`;
-  return `${Math.floor(seconds / DAY)}일`;
+  const seconds = ageSeconds(updatedAtSeconds, nowMs);
+  if (isJustNow(updatedAtSeconds, nowMs)) return t("common.ageNow");
+  if (seconds < HOUR) return t("common.ageMinutes", { minutes: Math.floor(seconds / MINUTE) });
+  if (seconds < DAY) return t("common.ageHours", { hours: Math.floor(seconds / HOUR) });
+  return t("common.ageDays", { days: Math.floor(seconds / DAY) });
 }
 
 /** 여러 개 고르기에서 누른 뒤에 고른 것이다. `order` 는 화면에 보이는 순서이고 `anchor` 는 Shift 로 고를 때의 처음이다. */

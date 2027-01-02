@@ -234,10 +234,8 @@ fn validate_host(
         || attempt.session_key != snapshot.queue.session_key
         || attempt.slot_id != snapshot.queue.slot_id
         || attempt.lease_generation != binding.lease_generation
-        || lease
-            .delivery_target
-            .as_ref()
-            .is_none_or(|target| target.integration_base_commit_sha != source.base_commit_sha)
+        || !snapshot.queue.matches_lease_source_range(lease)
+        || lease.frozen_source_base_commit_sha() != Some(source.base_commit_sha.as_str())
     {
         return Err(stale);
     }

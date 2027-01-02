@@ -68,6 +68,8 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     diagnostics: { preview: async () => { throw new Error("not used"); }, save: async () => ({ status: "cancelled" }), discard: async () => undefined },
     confirmTaskCriterionWaiver: async () => ({ cancelled: true }),
     revealStoragePath: async () => undefined,
+    restartGateway: async () => "restarted",
+    newWindow: () => undefined,
     tunnel: {
       toolHosts: async () => ({ status: "missing", version: null, defaultToolHost: null, hosts: [] }),
       observe: async () => { throw new Error("not used"); }, images: async () => ({ jobs: [], skipped: 0 }),
@@ -91,6 +93,8 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     ready: () => undefined,
     chooseFolder: async () => null,
     folderExists: async () => false,
+    freeSpace: async () => null,
+    realFolders: async (folders) => [...folders],
     filePath: async () => "",
     openFolder: async () => false,
     codexAppKnows: async () => false,
@@ -190,13 +194,18 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     notion: { openExternal: () => undefined },
     dots: { getEnabled: () => Promise.resolve(false), setEnabled: () => Promise.resolve(false), openWindow: () => Promise.resolve(true), takeDraft: () => Promise.resolve(null), reportSeen: () => undefined, onSeen: () => () => undefined, hasWindow: () => Promise.resolve(false), dock: () => undefined, onDock: () => () => undefined, isSendAllowed: () => Promise.resolve(false), allowSend: () => undefined },
     remote: { open: () => undefined, close: () => undefined, send: () => undefined, onMessage: () => () => undefined, onConnectionState: () => () => undefined },
+    searchModel: { get: () => Promise.resolve({ state: "absent", received: 0, total: 0, needed: 0, failure: null }), download: () => undefined, stop: () => undefined, discard: () => Promise.resolve(), remove: () => Promise.resolve(), onChanged: () => () => undefined },
     zoom: { get: () => Promise.resolve({}), step: () => undefined, onChanged: () => () => undefined, onCommand: () => () => undefined },
     isAppFocused: () => Promise.resolve(false),
-    settings: { get: () => Promise.resolve(DEFAULT_SETTINGS), set: () => Promise.resolve(DEFAULT_SETTINGS), onChanged: () => () => undefined, onOpen: () => () => undefined, reportWorking: () => undefined, reportReservations: () => undefined, reportUnsaved: () => undefined, reportAttention: () => undefined },
+    settings: { get: () => Promise.resolve(DEFAULT_SETTINGS), set: () => Promise.resolve(DEFAULT_SETTINGS), editors: () => Promise.resolve([]), onChanged: () => () => undefined, onOpen: () => () => undefined, reportWorking: () => undefined, reportTheme: () => undefined, reportReservations: () => undefined, reportUnsaved: () => undefined, reportAttention: () => undefined },
     skills: {
       list: () => Promise.resolve([]),
       link: () => Promise.resolve({ ok: true }),
       check: () => Promise.resolve({ ok: true }),
+      linkAll: () => Promise.resolve([]),
+      checkAll: () => Promise.resolve([]),
+      read: () => Promise.resolve({ ok: false, message: "" }),
+      find: () => Promise.resolve({ ok: false, message: "" }),
       preview: () => Promise.resolve({ ok: false, message: "" }),
       apply: () => Promise.resolve({ ok: true }),
       rollback: () => Promise.resolve({ ok: true }),
@@ -237,6 +246,7 @@ function sessionStore() {
     setOpenThread: (openThreadId) => Object.assign(snapshot, { openThreadId, transcript: null, transcriptError: null, writerElsewhere: false }),
     setWriterElsewhere: (writerElsewhere) => Object.assign(snapshot, { writerElsewhere }),
     setLockedElsewhere: (lockedElsewhere) => Object.assign(snapshot, { lockedElsewhere }),
+    setLeftover: (leftover) => Object.assign(snapshot, { leftover }),
     setTranscript: (transcript, transcriptError = null) => Object.assign(snapshot, { transcript, transcriptError }),
     updateTranscript: (update) => {
       if (snapshot.transcript) {
@@ -275,6 +285,7 @@ function sessionStore() {
     getActiveThreadIds: () => snapshot.activeThreadIds ?? [],
     getElsewhereThreadIds: () => [],
     getTranscript: () => snapshot.transcript ?? null,
+    getLeftover: () => snapshot.leftover ?? null,
     setKernel: (kernel) => Object.assign(snapshot, { kernel }),
     setDots: (dots) => Object.assign(snapshot, { dots }),
     setChats: (chats, chatsProblem) => Object.assign(snapshot, { chats, chatsProblem }),
@@ -1023,11 +1034,12 @@ describe("account usage limits (#2821)", () => {
   };
 
   type LimitsReply = { result?: unknown; error?: { code: number; message: string } };
-  async function connectWithLimits(reply: LimitsReply | (() => LimitsReply)) {
+  async function connectWithLimits(reply: LimitsReply | (() => LimitsReply), consume?: (key: string) => LimitsReply) {
     const { useAccountLimits } = await import("../src/renderer/session/accountLimits");
-    useAccountLimits.setState({ status: "unknown", snapshot: null, allowed: null, accountId: null });
+    useAccountLimits.setState({ status: "unknown", snapshot: null, allowed: null, accountId: null, resets: 0 });
     const fake = await startFakeGateway(uniqueTestEndpoint(), BASIC_RECORDING, {
-      appServer: (method) => (method === "account/rateLimits/read" ? (typeof reply === "function" ? reply() : reply) : undefined),
+      appServer: (method, params) => (method === "account/rateLimits/read" ? (typeof reply === "function" ? reply() : reply)
+        : method === "account/rateLimitResetCredit/consume" ? consume?.((params as { idempotencyKey: string }).idempotencyKey) : undefined),
     });
     cleanups.push(() => fake.close());
     const { connection, bridge } = connectBridge(fake.endpoint);
@@ -1071,6 +1083,46 @@ describe("account usage limits (#2821)", () => {
     await waitFor(() => fake.receivedMethods.filter((method) => method === "account/rateLimits/read").length === 2);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(useAccountLimits.getState()).toMatchObject({ status: "ready", snapshot: { primary: { usedPercent: 100 } } });
+  });
+
+  it("uses the same key until it knows how a reset ended", async () => {
+    const limits = (usedPercent: number, ordinaryUsageAllowed: boolean | null): LimitsReply =>
+      ({ result: { rateLimits: { ...snapshot, primary: { ...snapshot.primary, usedPercent } }, ordinaryUsageAllowed, accountId: "a", rateLimitResetCredits: { availableCount: 2 } } });
+    const full = limits(100, false), lost: LimitsReply = { error: { code: -32603, message: "timed out" } };
+    const keys: string[] = [];
+    let now = full, after = full;
+    const { session } = await connectWithLimits(() => now, (key) => { keys.push(key); now = after; return lost; });
+    // 답을 잃었고 다시 읽은 한도도 그대로이거나, 사용률만 낮고 쓸 수 있다는 말이 없으면 모르는 것이다.
+    await expect(session.resetLimit("a")).rejects.toThrow("timed out");
+    after = limits(0, null);
+    await expect(session.resetLimit("a")).rejects.toThrow("timed out");
+    expect(keys[1]).toBe(keys[0]);
+    // 풀린 것을 알았으면 다음에 다 쓴 한도는 새 부탁이다.
+    expect(await session.resetLimit("a")).toBe("nothingToReset");
+    now = full;
+    after = limits(0, true);
+    expect(await session.resetLimit("b")).toBe("accountChanged");
+    expect(await session.resetLimit("a")).toBe("reset");
+    expect(keys).toHaveLength(3);
+    expect(keys[2]).not.toBe(keys[0]);
+    // 뒤에서 읽다가 풀린 것을 알아도 그렇다.
+    now = after = full;
+    await expect(session.resetLimit("a")).rejects.toThrow("timed out");
+    now = limits(0, true);
+    await (session as unknown as { readAccountLimits(): Promise<boolean> }).readAccountLimits();
+    now = full;
+    after = limits(0, true);
+    expect(await session.resetLimit("a")).toBe("reset");
+    expect(new Set(keys).size).toBe(4);
+  });
+
+  it("offers the resets of the account only for a used-up window", async () => {
+    const { applyAccountLimitsRead, usableResets, useAccountLimits } = await import("../src/renderer/session/accountLimits");
+    const offered = (usedPercent: number, rateLimitResetCredits: unknown) => {
+      applyAccountLimitsRead({ rateLimits: { ...snapshot, primary: { ...snapshot.primary, usedPercent } }, rateLimitResetCredits });
+      return usableResets(useAccountLimits.getState());
+    };
+    expect([offered(100, { availableCount: 2 }), offered(99, { availableCount: 2 }), offered(100, null), offered(100, { availableCount: "x" })]).toEqual([2, 0, 0, 0]);
   });
 
   it("says that a used-up limit is open only when the server allows the same account", async () => {

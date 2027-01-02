@@ -1,10 +1,13 @@
 //! Cached index paths and bounded repository ignore controls; working file contents stay closed.
 use super::super::index::StorageIndex;
-use super::{evidence, git, git_metadata};
-use crate::domain::storage_analysis::StorageEvidence;
+use super::{coded, evidence, git, git_metadata};
+use crate::domain::storage_analysis::{StorageEvidence, StorageEvidenceCode};
 use anyhow::{Context, Result, ensure};
 use rusqlite::params;
-use std::path::Path;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 const MAX_OUTPUT: usize = 1024 * 1024;
 const MAX_ENTRIES: usize = 10_000;
@@ -36,21 +39,24 @@ pub(super) fn observe(
             Ok(summary) => {
                 observations.retain(|reason| reason.code != "untracked_observed");
                 if summary.untracked + summary.ignored > 0 {
-                observations.push(evidence(
-                    "ignore_rules_observed",
-                    format!("관측한 미추적 후보 중 저장소 .gitignore와 info/exclude 규칙으로 {}개를 제외했습니다. 사용자 전역 exclude는 읽지 않았으며 전체 Git 상태 판정이 아닙니다.", summary.ignored),
-                ));
+                    observations.push(coded(
+                        "ignore_rules_observed",
+                        StorageEvidenceCode::IgnoreApplied,
+                        &[&summary.ignored],
+                    ));
                 }
                 if summary.untracked > 0 {
-                    observations.push(evidence(
+                    observations.push(coded(
                         "untracked_files",
-                        format!("저장소 ignore 규칙을 적용한 뒤 인덱스 밖 관측 파일 {}개가 남았습니다. 전역 exclude와 스캔 이후 파일은 포함해 검증한 것이 아니므로 검토가 필요합니다.", summary.untracked),
+                        StorageEvidenceCode::UntrackedLeft,
+                        &[&summary.untracked],
                     ));
                 }
             }
-            Err(_) => observations.push(evidence(
+            Err(_) => observations.push(coded(
                 "ignore_unknown",
-                "저장소 ignore 규칙을 검증하지 못했습니다. 범위 밖 exclude 설정, 읽기 실패·변경·링크·placeholder·조회 한도를 확인하세요. 인덱스 밖 경로 관측은 무시된 파일을 포함할 수 있습니다.",
+                StorageEvidenceCode::IgnoreNotVerified,
+                &[],
             )),
         }
     }
@@ -164,21 +170,11 @@ fn compare(db: &StorageIndex, repository: i64, root: &Path, bytes: &[u8]) -> Res
         )?;
     }
     tx.commit()?;
-    let separator = std::path::MAIN_SEPARATOR.to_string();
-    let untracked: u64 = db.conn.query_row(
-        "WITH RECURSIVE tree(id,excluded) AS(
-             SELECT ?1,0 UNION ALL
-             SELECT n.id,tree.excluded OR lower(n.name)='.git'
-             FROM nodes n JOIN tree ON n.parent=tree.id WHERE n.kind IN ('file','directory'))
-         SELECT count(*) FROM tree JOIN nodes n ON n.id=tree.id
-         JOIN git_observed_paths p ON p.node=n.id
-         WHERE tree.excluded=0 AND n.kind='file' AND n.unknown=0
-           AND NOT EXISTS(SELECT 1 FROM git_tracked_paths t WHERE t.repository=?1 AND t.path_key=p.path_key)
-           AND NOT EXISTS(SELECT 1 FROM git_tracked_paths t WHERE t.repository=?1 AND t.excluded=1
-                AND substr(p.path_key,1,length(t.path_key)+1)=t.path_key||?2)",
-        params![repository,separator],
-        |row| row.get(0),
-    )?;
+    let mut untracked = 0;
+    each_untracked_file(db, repository, root, |_| {
+        untracked += 1;
+        Ok(())
+    })?;
     let conflicts = db.conn.query_row(
         "SELECT count(DISTINCT path_key) FROM git_tracked_paths WHERE repository=?1 AND stage>0",
         [repository],
@@ -188,6 +184,50 @@ fn compare(db: &StorageIndex, repository: i64, root: &Path, bytes: &[u8]) -> Res
         untracked,
         conflicts,
     })
+}
+
+/// Visit the observed files of a repository that its index does not name. The folders that Git leaves
+/// to another index (submodules, sparse folders) stay closed.
+pub(super) fn each_untracked_file(
+    db: &StorageIndex,
+    repository: i64,
+    root: &Path,
+    mut visit: impl FnMut(PathBuf) -> Result<()>,
+) -> Result<()> {
+    let tracked = db
+        .conn
+        .prepare("SELECT path_key,excluded FROM git_tracked_paths WHERE repository=?1")?
+        .query_map([repository], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<HashMap<String, bool>>>()?;
+    let mut children = db.conn.prepare(
+        "SELECT id,name,kind='directory',unknown FROM nodes WHERE parent=?1 AND kind IN ('file','directory')",
+    )?;
+    let mut folders = vec![(repository, root.to_path_buf())];
+    while let Some((folder, path)) = folders.pop() {
+        for row in children.query_map([folder], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, bool>(2)?,
+                row.get::<_, bool>(3)?,
+            ))
+        })? {
+            let (id, name, directory, unknown) = row?;
+            if name.eq_ignore_ascii_case(".git") {
+                continue;
+            }
+            let path = path.join(name);
+            let entry = tracked.get(&git_metadata::key(&path));
+            if directory {
+                if entry != Some(&true) {
+                    folders.push((id, path));
+                }
+            } else if !unknown && entry.is_none() {
+                visit(path)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Join only registrations and paths already observed by this job. Deferring this pass until
@@ -252,7 +292,6 @@ mod tests {
     use super::*;
     use crate::adapter::outbound::storage_analysis::{index::Observation, native};
     use std::fs;
-    use std::path::PathBuf;
 
     struct Fixture {
         base: PathBuf,
@@ -283,6 +322,7 @@ mod tests {
                     logical: if directory { 0 } else { 1 },
                     allocated: Some(1),
                     identity: Some(relative.into()),
+                    one_path: false,
                     issue: None,
                 })
                 .unwrap()

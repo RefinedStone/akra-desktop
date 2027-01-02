@@ -11,6 +11,7 @@ import { _electron as electron } from "playwright-core";
 
 import * as fake from "../fake-gateway/fakeGateway.ts";
 import { pickOption } from "./fixtures/composerBar.mjs";
+import { exitAsk } from "./fixtures/exitAsk.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-image-drafts-"));
@@ -24,11 +25,12 @@ const starts = [];
 let created = 0;
 let refuseTurn = false;
 let holdTurn = null;
+let holdPage = null;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: [thread("a"), thread("b")], nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: thread(params.threadId) } };
-    if (method === "thread/turns/list") return { result: { data: [], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/turns/list") return { ...(holdPage && { replyAfter: holdPage }), result: { data: [], nextCursor: null, backwardsCursor: null } };
     if (method === "config/read") return { result: { origins: {}, layers: null, config: { model: null, model_reasoning_effort: null, approval_policy: "on-request", sandbox_mode: "workspace-write" } } };
     if (method === "thread/start") {
       created += 1;
@@ -69,6 +71,13 @@ try {
 
   await open("a");
   await composer.fill("a 의 글");
+  // 표 프로그램은 고른 칸의 글과 그 그림을 함께 준다. 글은 브라우저가 입력창에 넣는다.
+  assert.equal(await composer.evaluate((input) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "이름\t금액\r\n가\t100\r\n");
+    clipboardData.items.add(new File(["x"], "image.png", { type: "image/png" }));
+    return input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }), true, "a copied table is pasted as text");
   await give("paste", "a.png");
   await shows(["a.png"]);
   await open("b");
@@ -90,6 +99,54 @@ try {
   await shows(["b.png"]);
   assert.deepEqual(starts, []);
   console.log("PASS images wait in the draft of their thread");
+
+  // 긴 대화는 여는 데 몇 초가 걸린다. 누른 뒤 바로 친 글과 붙인 그림을 잃지 않는다. 보내기만 연 뒤에 된다.
+  let opened;
+  holdPage = new Promise((resolve) => { opened = resolve; });
+  await page.getByTestId("thread-entry").filter({ hasText: "스레드 a" }).click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("data-testid") === "composer-input");
+  assert.equal(await composer.inputValue(), "a 의 글", "the draft is there before the conversation is read");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" 에 이어서");
+  await give("paste", "early.png");
+  await shows(["a.png", "early.png"]);
+  await page.getByTestId("composer-add").click();
+  await page.getByTestId("add-image").waitFor();
+  await page.getByTestId("image-picker").setInputFiles({ name: "chosen.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
+  await shows(["a.png", "early.png", "chosen.png"]);
+  await page.keyboard.press("Escape");
+  await composer.focus();
+  await page.keyboard.press("Enter");
+  const wait = page.locator(".composer-area .error");
+  await wait.filter({ hasText: "대화를 여는 중입니다" }).waitFor();
+  opened();
+  holdPage = null;
+  await wait.waitFor({ state: "detached" });
+  assert.equal(await composer.inputValue(), "a 의 글 에 이어서");
+  assert.equal(await composer.evaluate((input) => document.activeElement === input), true);
+  assert.deepEqual(starts, [], "nothing is sent by itself");
+  await page.getByTestId("attachment-remove").last().click();
+  await shows(["a.png", "early.png"]);
+  await page.getByTestId("attachment-remove").last().click();
+  // 여는 동안 다른 칸으로 간 사람의 포커스는 가져오지 않는다.
+  holdPage = new Promise((resolve) => { opened = resolve; });
+  await page.getByTestId("thread-entry").filter({ hasText: "스레드 b" }).click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("data-testid") === "composer-input");
+  await page.getByTestId("project-toggle").first().focus();
+  opened();
+  holdPage = null;
+  await page.locator('[data-testid="composer-send"]:enabled').waitFor();
+  assert.equal(await page.getByTestId("project-toggle").first().evaluate((toggle) => document.activeElement === toggle), true);
+  await shows(["b.png"]);
+  console.log("PASS a draft can be written while the conversation opens");
+
+  // 글의 초안은 앱을 다시 켜도 남지만 이미지와 2만 자가 넘는 글은 남지 않는다.
+  for (const kind of ["close", "reload"]) assert.match(await exitAsk(app, kind), /보내지 않은 이미지(?!, 이 창에만 있는 초안)/);
+  await composer.fill("긴 기록 ".repeat(4_001));
+  assert.match(await exitAsk(app, "close"), /보내지 않은 이미지, 이 창에만 있는 초안/);
+  await composer.fill("");
+  assert.doesNotMatch(await exitAsk(app, "close"), /초안/);
+  console.log("PASS the app asks before images and a long draft are lost");
 
   // 이미지가 아닌 파일은 경로를 글에 넣는다. 작업 폴더 안의 파일은 그 폴더에서 시작하는 경로이다.
   const outside = join(await realpath(userData), "outside.log");

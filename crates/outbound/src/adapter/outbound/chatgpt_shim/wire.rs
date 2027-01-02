@@ -1,6 +1,8 @@
 //! 저장한 기록을 Codex v2 app-server 의 JSON 모양으로 바꾼다. 모양은
 //! `schema/codex_app_server_protocol.v2.schemas.json` 을 따른다 (적합성 시험: `tests.rs`).
 
+use crate::domain::goal::GoalText;
+use crate::domain::host_text::HostText;
 use serde_json::{Value, json};
 
 use super::store::{StoredThread, StoredTurn};
@@ -80,7 +82,10 @@ pub(super) fn turn(turn: &StoredTurn) -> Value {
         "startedAt": record.started_at,
         "completedAt": record.completed_at,
         "durationMs": record.duration_ms,
-        "error": record.error.as_ref().map(|message| json!({ "message": message })),
+        "error": record.error.as_deref().map(|stored| {
+            let (message, text) = GoalText::sent(stored);
+            json!({ "message": message, "goalText": text })
+        }),
     })
 }
 
@@ -162,22 +167,21 @@ pub(super) fn tool_approval_request(
     card: &ApprovalCard,
 ) -> Value {
     let app = clip(&card.app, 200);
-    let mut message = match card.tool.as_deref() {
-        Some(tool) => format!("ChatGPT 가 {app} 의 {} 를 부르려 합니다.", clip(tool, 200)),
-        None => format!("ChatGPT 가 {app} 를 쓰려 합니다."),
+    let lead = match card.tool.as_deref() {
+        Some(tool) => HostText::CallTool.with(&[&app, &clip(tool, 200)]),
+        None => HostText::UseApp.with(&[&app]),
     };
-    if let Some(details) = card
+    let details = card
         .details
         .as_deref()
         .filter(|details| !details.trim().is_empty())
-    {
-        message.push_str(&format!("\n\n{}", clip(details, 2000)));
-    }
-    message.push_str(
-        "\n\nChatGPT 페이지의 승인 카드를 대신 누릅니다: 보내기는 \"Allow once\", 거절과 취소는 \"Deny\" 입니다. \
-         \"Always allow\" 는 누르지 않습니다. 이 도구는 Akra 의 sandbox 와 승인 밖에서 실행됩니다. \
-         Akra 자체의 권한 승인이 아닙니다.",
-    );
+        .map(|details| clip(details, 2000));
+    let note = HostText::CardAnswer.with(&[]);
+    let message = [Some(lead.english()), details.clone(), Some(note.english())]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n\n");
     json!({
         "jsonrpc": "2.0",
         "id": request_id,
@@ -190,6 +194,7 @@ pub(super) fn tool_approval_request(
             "mode": "form",
             "_meta": null,
             "message": message,
+            "akraMessage": { "lead": lead, "details": details, "note": note },
             "requestedSchema": { "type": "object", "properties": {} },
         },
     })

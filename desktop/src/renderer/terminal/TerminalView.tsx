@@ -7,11 +7,16 @@ import { Terminal } from "@xterm/xterm";
 import { useEffect, useRef } from "react";
 
 import type { TerminalBridge } from "../../shared/bridge";
+import { shellGivesUp } from "../../shared/commands";
+import { t } from "../../shared/i18n";
 import { copyText } from "../conversation/copyText";
+import { askConfirm } from "../design/askConfirm";
 import { useSettings } from "../session/settingsStore";
-import { useUiStore } from "../session/uiStore";
+import { toast, useUiStore } from "../session/uiStore";
 import { conversationTerminals } from "./conversationTerminals";
 import { shellPath } from "./shellPath";
+import { openLinks } from "./terminalLinks";
+import { watchCommands } from "./terminalSettled";
 
 export interface TerminalViewProps {
   bridge: TerminalBridge;
@@ -26,6 +31,8 @@ export interface TerminalViewProps {
   onExited(exitCode: number): void;
   /** 고른 출력이 생기거나 없어졌다. 글은 쓸 때 읽는다: 새 출력이 고른 줄을 바꾸거나 밀어낼 수 있다. */
   onSelection(read: (() => string) | null): void;
+  /** 출력에서 찾는 글쇠를 눌렀다. */
+  onFind(): void;
   /** 사람이 처음 입력했다. 그때부터 셸은 다른 폴더에 있을 수 있다. */
   onUsed(): void;
 }
@@ -42,6 +49,9 @@ function clipboardKey(event: KeyboardEvent, selected: boolean): "copy" | "paste"
   return event.code === "KeyV" ? "paste" : null;
 }
 
+/** 붙여넣기 전에 보일 글자 수이다. */
+const PASTE_PREVIEW = 2_000;
+
 /** 시험이 화면 대신 버퍼를 읽을 수 있게 터미널을 요소에 붙여 둔다 (WebGL 로 그리면 DOM 에 글자가 없다). */
 export interface TerminalElement extends HTMLDivElement {
   akraTerminal?: Terminal;
@@ -52,12 +62,12 @@ function terminalFontSize(): number {
   return Math.round(useSettings.getState().fonts.terminal * (useUiStore.getState().zooms.terminal ?? 1));
 }
 
-export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, onOpened, onExited, onSelection, onUsed }: TerminalViewProps) {
+export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, onOpened, onExited, onSelection, onFind, onUsed }: TerminalViewProps) {
   const containerRef = useRef<TerminalElement>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const idRef = useRef<number | null>(null);
-  const callbacks = useRef({ onShow, onOpened, onExited, onSelection, onUsed });
-  callbacks.current = { onShow, onOpened, onExited, onSelection, onUsed };
+  const callbacks = useRef({ onShow, onOpened, onExited, onSelection, onFind, onUsed });
+  callbacks.current = { onShow, onOpened, onExited, onSelection, onFind, onUsed };
 
   useEffect(() => {
     const container = containerRef.current;
@@ -73,12 +83,29 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
     terminal.loadAddon(fit);
     terminal.open(container);
     container.akraTerminal = terminal;
+    let folder: string | null = null;
+    openLinks(terminal, container, {
+      find: (names) => folder === null ? Promise.resolve([]) : window.akra.findAnswerFiles(folder, names),
+      open: (path, line) => void window.akra.openAnswerFile(folder ?? "", path, line)
+        .catch((error: unknown) => toast(t("app.openFailed", { reason: error instanceof Error ? error.message : String(error), path }))),
+    });
+    let newLine = false;
     terminal.attachCustomKeyEventHandler((event) => {
+      // Claude Code 의 입력창에서 Shift+Enter 이다. xterm 은 Enter 와 같게 보내서 쓰던 글을 보낸다. 보통 셸에서는 줄바꿈이 실행이라서 바꾸지 않는다.
+      if (event.type === "keydown") newLine = threadId !== undefined && event.key === "Enter" && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
+      if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && shellGivesUp(event.code, MAC || threadId !== undefined)) return false;
+      // Ctrl+F 는 셸과 Claude Code 의 것이다. 다른 터미널 앱처럼 Shift 를 더한다.
+      if (event.code === "KeyF" && !event.altKey && (MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && event.shiftKey)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.type === "keydown") callbacks.current.onFind();
+        return false;
+      }
       const key = clipboardKey(event, terminal.hasSelection());
       if (key === "copy") {
         event.preventDefault();
         if (event.type === "keydown") {
-          copyText(terminal.getSelection(), "고른 출력을 복사했습니다");
+          copyText(terminal.getSelection(), t("terminal.copied"));
           terminal.clearSelection();
         }
       }
@@ -96,6 +123,20 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
     const selection = [terminal.onSelectionChange(syncSelection), terminal.onWriteParsed(syncSelection)];
     const syncAfterMouse = () => window.setTimeout(syncSelection);
     document.addEventListener("mouseup", syncAfterMouse);
+    // PowerShell 과 cmd 는 붙여 넣은 줄을 받는 대로 실행한다. 묶음 붙여넣기를 켠 프로그램은 사람이 Enter 를 누를 때까지 실행하지 않는다.
+    const paste = (event: ClipboardEvent) => {
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      if (terminal.modes.bracketedPasteMode || !/[\r\n]/.test(text)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      // 한 줄이면 끝의 줄바꿈만 뺀다. 실행은 사람이 한다.
+      const line = text.replace(/[\r\n]+$/, "");
+      if (!/[\r\n]/.test(line)) return terminal.paste(line);
+      const shown = line.length > PASTE_PREVIEW ? `${line.slice(0, PASTE_PREVIEW)}…` : line;
+      void askConfirm(t("terminal.askPaste", { count: line.split(/\r\n|\r|\n/).length, text: shown }), t("terminal.paste")).then((run) => {
+        if (run && !disposed) terminal.paste(text);
+      });
+    };
     // 끌어 놓은 파일은 경로만 넣는다. 실행은 사용자가 한다.
     const dragOver = (event: DragEvent) => {
       if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
@@ -125,6 +166,7 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
       },
     };
     if (threadId) conversationTerminals.set(threadId, conversation);
+    container.addEventListener("paste", paste, true);
     container.addEventListener("dragover", dragOver);
     container.addEventListener("drop", drop);
     try {
@@ -138,23 +180,32 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
     fit.fit();
 
     let disposed = false;
+    const commands = watchCommands();
     const unsubscribeData = bridge.onData((id, data) => {
-      if (id === idRef.current) terminal.write(data);
+      if (id !== idRef.current) return;
+      terminal.write(data);
+      commands.output();
     });
     const unsubscribeExit = bridge.onExit((id, exitCode) => {
       if (id !== idRef.current) return;
-      terminal.write(`\r\n[셸이 끝났습니다: 종료 코드 ${exitCode}]\r\n`);
+      terminal.write(`\r\n${t("terminal.shellEnded", { code: exitCode })}\r\n`);
       idRef.current = null;
       callbacks.current.onExited(exitCode);
     });
     let used = false;
-    const input = terminal.onData((data) => {
+    /** 셸이 시작되기 전에 친 글이다. 시작하면 보낸다. 시작했거나 못 했으면 null 이다. */
+    let early: string | null = "";
+    const input = terminal.onData((sent) => {
+      // Claude Code 가 어느 터미널에서나 줄바꿈으로 받는 Ctrl+J 이다. 키를 가로채면 조합하던 마지막 한글보다 앞서 간다.
+      const data = newLine && sent === "\r" ? "\n" : sent;
       // ESC 로 시작하는 것은 xterm 이 셸에 스스로 하는 대답이거나, Enter 없이는 실행되지 않는 키이다.
       if (!used && !data.startsWith("\x1b")) {
         used = true;
         callbacks.current.onUsed();
       }
+      commands.input(data);
       if (idRef.current !== null) bridge.write(idRef.current, data);
+      else if (early !== null) early += data;
     });
     const resize = terminal.onResize(({ cols, rows }) => {
       if (idRef.current !== null) bridge.resize(idRef.current, cols, rows);
@@ -165,15 +216,20 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
         if (result.ok) bridge.close(result.id);
         return;
       }
+      const typed = early;
+      early = null;
       if (!result.ok) {
-        terminal.write(`셸을 열 수 없습니다: ${result.message}\r\n`);
+        terminal.write(`${t("terminal.shellFailed", { reason: result.message })}\r\n`);
         return;
       }
       idRef.current = result.id;
+      folder = result.cwd;
       callbacks.current.onOpened({ cwd: result.cwd, shell: result.shell });
       // 폴더가 없으면 셸은 홈 폴더에서 열린다. 거기서는 실행하지 않는다.
-      if (command && (cwd === null || result.cwd === cwd)) terminal.input(`${command}\r`);
-      else if (command) terminal.write(`폴더가 없어서 실행하지 않았습니다: ${cwd}\r\n`);
+      const there = cwd === null || result.cwd === cwd;
+      if (command && there) terminal.input(`${command}\r`);
+      if (typed && there) bridge.write(result.id, typed);
+      if ((command || typed) && !there) terminal.write(`${t("terminal.folderMissing", { path: cwd! })}\r\n`);
     });
 
     // 터미널 글자 크기 설정이나 터미널 배율이 바뀌면 열과 행을 다시 맞춘다 (plan 26 Z4, #2629).
@@ -198,10 +254,12 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
       unsubscribeSettings();
       unsubscribeZoom();
       unsubscribeData();
+      commands.stop();
       unsubscribeExit();
       input.dispose();
       for (const listener of selection) listener.dispose();
       document.removeEventListener("mouseup", syncAfterMouse);
+      container.removeEventListener("paste", paste, true);
       container.removeEventListener("dragover", dragOver);
       container.removeEventListener("drop", drop);
       resize.dispose();

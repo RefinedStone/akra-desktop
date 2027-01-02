@@ -2,6 +2,7 @@
 
 use super::*;
 
+use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::composition::repository_kernel::RepositoryKernelRegistry;
 use crate::kernel::native_client_runtime::tests::{
     RecordedTurns, TurnGate, recording_runtime_with_turn_gate_for_test,
@@ -120,9 +121,94 @@ async fn fleet_attention_reads_only_running_kernels_without_switching_the_foregr
     )
     .await;
     assert_eq!(
-        stopped["error"]["code"], -32012,
-        "a stopped kernel is unknown and not empty: {stopped}"
+        stopped["result"],
+        json!({"kernel": kernel_a, "items": []}),
+        "the stores of a stopped kernel are its complete list"
     );
+    let runtime = SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(&a.workspace())
+        .unwrap()
+        .runtime_dir;
+    // A valid plan and a stored failure: the answer holds the failure without its kernel.
+    crate::composition::production::build_planning_services_for_workspace(&a.workspace())
+        .runtime
+        .load_runtime_projection_or_invalid(&a.workspace());
+    let planning =
+        rusqlite::Connection::open(std::path::Path::new(&runtime).join("planning-authority.db"))
+            .unwrap();
+    planning
+        .execute_batch(
+            "INSERT INTO kernel_events (sequence, recorded_at, kind, thread_id, payload_json) VALUES
+             (1000, 'now', 'turn_ended', 't', '{\"kind\":\"turn_ended\",\"thread_id\":\"t\",\"turn_id\":\"u\",\"outcome\":\"failed\"}')",
+        )
+        .unwrap();
+    let failed = kernel_request(
+        &mut other,
+        "stopped-with-failure",
+        method,
+        json!({"workspace":a.workspace()}),
+    )
+    .await;
+    assert_eq!(
+        failed["result"]["items"][0]["subject"]["id"], "t",
+        "{failed}"
+    );
+    // Only a running kernel can word an invalid plan, so the stopped kernel is unknown and not empty.
+    let result_output = "relative_path='.akra/planning/result-output.md'";
+    let valid: String = planning
+        .query_row(
+            &format!("SELECT content FROM active_documents WHERE {result_output}"),
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let write = format!("UPDATE active_documents SET content=?1 WHERE {result_output}");
+    planning.execute(&write, [""]).unwrap();
+    let invalid = kernel_request(
+        &mut other,
+        "stopped-with-invalid-plan",
+        method,
+        json!({"workspace":a.workspace()}),
+    )
+    .await;
+    assert_eq!(invalid["error"]["code"], -32012, "{invalid}");
+    planning.execute(&write, [valid]).unwrap();
+    // The answer cannot tell that no offer waits when the offers cannot be read.
+    let offers = std::path::Path::new(&runtime).join("pr-creation-offers.sqlite3");
+    std::fs::write(&offers, "not a store").unwrap();
+    let unreadable = kernel_request(
+        &mut other,
+        "stopped-with-unreadable-offers",
+        method,
+        json!({"workspace":a.workspace()}),
+    )
+    .await;
+    assert_eq!(unreadable["error"]["code"], -32012, "{unreadable}");
+    std::fs::remove_file(offers).unwrap();
+    let readable = kernel_request(
+        &mut other,
+        "stopped-with-readable-stores",
+        method,
+        json!({"workspace":a.workspace()}),
+    )
+    .await;
+    assert_eq!(readable["result"]["items"], failed["result"]["items"]);
+    // An open decision needs the kernel's judgement too.
+    rusqlite::Connection::open(std::path::Path::new(&runtime).join("issue-automation.db"))
+        .unwrap()
+        .execute_batch(&format!(
+            "PRAGMA foreign_keys=OFF; INSERT INTO issue_decision_requests
+             VALUES ('d','w','github','s','r','i','b','{}','open','{{}}',1)",
+            "0".repeat(64)
+        ))
+        .unwrap();
+    let unknown = kernel_request(
+        &mut other,
+        "stopped-with-decision",
+        method,
+        json!({"workspace":a.workspace()}),
+    )
+    .await;
+    assert_eq!(unknown["error"]["code"], -32012, "{unknown}");
     // A folder outside Git can have a kernel too.
     let folder = json!({"workspace": outside_git.workspace()});
     let kernel = attach_transient(&mut foreground, &outside_git.workspace()).await;
@@ -137,7 +223,7 @@ async fn fleet_attention_reads_only_running_kernels_without_switching_the_foregr
     .await;
     wait_until(|| kernels.unload_idle_kernels(std::time::Instant::now()) == [kernel.clone()]).await;
     let stopped = kernel_request(&mut other, "folder-stopped", method, folder).await;
-    assert_eq!(stopped["error"]["code"], -32012, "{stopped}");
+    assert_eq!(stopped["result"], json!({"kernel": kernel, "items": []}));
 }
 
 async fn wait_until(condition: impl Fn() -> bool) {

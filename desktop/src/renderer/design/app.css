@@ -132,6 +132,24 @@ kbd {
   color: var(--text);
 }
 
+/* 점이 생겨도 옆 단추의 자리는 그대로이다. */
+.sidebar-toggle {
+  position: relative;
+}
+
+.sidebar-toggle > .status-mark {
+  position: absolute;
+  top: var(--space-half);
+  right: var(--space-half);
+}
+
+.sidebar-toggle > .status-mark,
+.review-back > .status-mark {
+  width: 8px;
+  height: 8px;
+  margin: 0;
+}
+
 .button {
   display: inline-flex;
   align-items: center;
@@ -204,6 +222,23 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   font-size: var(--text-s);
 }
 
+/* 고르는 칸은 글과 단추의 왼쪽 끝에 서고 앱의 색을 쓴다. 브라우저의 여백은 자리마다 간격을 다르게 하고, 색은 파랑이다. */
+input:where([type="checkbox"], [type="radio"]),
+:where(.akra-focus-meter) {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* 찾기 칸의 지우기 단추도 브라우저의 파랑이다. */
+input::-webkit-search-cancel-button { filter: grayscale(1); }
+
+label:where(:not([class]):has(> input:is([type="checkbox"], [type="radio"]):first-child)) {
+  display: inline-flex;
+  align-items: first baseline;
+  gap: var(--space-1-half);
+}
+
 /* 답을 기다리는 작은 창이다 (`askConfirm`, 자동 실행, 새 대화). */
 .confirm-dialog {
   width: min(440px, 90vw);
@@ -218,6 +253,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   overflow-wrap: anywhere;
 }
 .confirm-dialog::backdrop { background: rgb(0 0 0 / 35%); }
+.chat-start label strong { display: block; max-height: 30vh; overflow-y: auto; font-weight: normal; white-space: pre-line; }
 .confirm-dialog #confirm-message { max-height: 50vh; overflow-y: auto; color: var(--text); white-space: pre-line; }
 .confirm-dialog :is(.confirm-actions, .goal-actions) { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
 
@@ -331,6 +367,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
 }
 
+/* 끝없이 도는 움직임은 `steps()` 로 초당 10번만 그린다. 턴이 도는 몇 시간 동안 모니터의 주사율로 그리면 CPU 와 GPU 를 계속 쓴다. */
 .spinner,
 .status-mark-running {
   flex: none;
@@ -339,7 +376,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   border: 1.6px solid var(--accent);
   border-top-color: transparent;
   border-radius: 50%;
-  animation: spin 800ms linear infinite;
+  animation: spin 800ms steps(8) infinite;
 }
 
 @keyframes spin {
@@ -529,10 +566,6 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   padding: var(--space-1-half) var(--space-2);
 }
 
-.archived-row .button {
-  flex: none;
-}
-
 .thread.selected {
   background: var(--bg-active);
 }
@@ -554,7 +587,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 .status-mark-approval {
   background: var(--warn);
   box-shadow: 0 0 0 3px var(--warn-bg);
-  animation: pulse 1.6s ease-in-out infinite;
+  animation: pulse 1.6s steps(8) infinite;
 }
 
 .status-mark-question {
@@ -1058,16 +1091,27 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   background: rgb(0 0 0 / 60%);
 }
 
-.picture-view > img,
-.picture-view > video {
-  display: block;
-  margin: 0 auto;
+.picture-area,
+.picture-area:not(.actual) > :is(img, video) {
   max-width: 94vw;
   max-height: calc(94vh - 72px);
 }
 
-.picture-view > img {
+.picture-area {
+  overflow: auto;
+}
+
+.picture-area > :is(img, video) {
+  display: block;
+  margin: 0 auto;
+}
+
+.picture-area > img {
   cursor: zoom-out;
+}
+
+.picture-area.reduced:not(.actual) > img {
+  cursor: zoom-in;
 }
 
 .picture-view > footer {
@@ -1143,13 +1187,15 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   user-select: none;
 }
 
-.message-copy,
-.message-tools {
-  top: 100%;
+/* 메시지 사이의 간격(12px)보다 높다. 위로 당겨서 다음 글의 첫 줄을 가리지 않는다. */
+.message-copy {
+  top: calc(100% - var(--space-1));
 }
 
 .message-tools {
+  top: calc(100% - var(--space-2));
   display: flex;
+  border-radius: var(--radius-s);
   white-space: nowrap;
 }
 
@@ -1738,7 +1784,7 @@ a {
 .plan-active .plan-mark {
   border-color: var(--accent);
   border-top-color: transparent;
-  animation: spin 800ms linear infinite;
+  animation: spin 800ms steps(8) infinite;
 }
 
 .working {
@@ -1753,7 +1799,7 @@ a {
   height: 8px;
   border-radius: 50%;
   background: var(--accent);
-  animation: breathe 1.2s ease-in-out infinite;
+  animation: breathe 1.2s steps(6) infinite;
 }
 
 .working.waiting .working-dot {
@@ -1773,7 +1819,7 @@ a {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: shimmer 1.8s linear infinite;
+  animation: shimmer 1.8s steps(18) infinite;
 }
 
 @keyframes shimmer {
@@ -1858,6 +1904,7 @@ a {
 
 .turn-footer .ghost {
   opacity: 0;
+  user-select: none;
   font-size: var(--text-xs);
 }
 
@@ -1916,6 +1963,49 @@ a {
   font-size: var(--text-s);
 }
 
+.running-commands .subtle-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-half);
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+.running-commands code,
+.codex-goal-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codex-goal-text {
+  color: var(--text-3);
+}
+
+.pop-panel .leftover-actions {
+  padding: 0 var(--space-1);
+}
+
+.codex-goal-objective {
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.running-commands ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.running-commands li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+}
+
 .dot-jobs {
   padding: var(--space-3) var(--space-4);
 }
@@ -1971,6 +2061,22 @@ a {
 .composer-area {
   flex: none;
   padding: 0 var(--space-5) var(--space-4);
+}
+
+/* 입력창 위에 여러 줄이 쌓여도 대화가 조금은 보인다. 그만큼 승인 카드가 줄어든다. */
+.main-view > .conversation-wrap {
+  min-height: calc(120px / var(--area-zoom, 1));
+}
+
+.main-view > .composer-area {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.main-view > .composer-area > .column {
+  min-height: 0;
 }
 
 .composer-area .column {
@@ -3864,9 +3970,35 @@ p.fleet-unknown,
   pointer-events: auto;
 }
 
+/* Windows 의 고대비 모드는 배경색과 그림자를 지운다. 그것만으로 말하던 것을 시스템 색으로 다시 보인다. 새 상태 점과 새 "고른 모양"도 여기에 더한다. */
+@media (forced-colors: active) {
+  .status-mark-approval,
+  .status-mark-question,
+  .status-mark-unread,
+  .status-mark-failed {
+    background: Highlight;
+  }
+
+  .stop-square {
+    background: ButtonText;
+  }
+
+  :is(.selected, .chosen, [aria-selected="true"], [aria-pressed="true"], button[aria-current="true"], li[aria-current]):not(:focus-visible) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+
+  /* 함께 고른 대화이다. 열린 대화와 다른 선이라야 무엇을 보관하는지 안다. */
+  .thread.chosen:not(:focus-visible) {
+    outline: 2px dashed Highlight;
+    outline-offset: -2px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important; /* 없으면 멈추지 않고 매 프레임 아무 모양이나 그린다. */
     transition-duration: 0.01ms !important;
   }
 }

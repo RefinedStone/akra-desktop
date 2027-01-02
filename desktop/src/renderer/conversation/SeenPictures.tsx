@@ -1,6 +1,7 @@
 // 작업하며 본 그림을 한자리에 작게 놓는다. 단계를 하나씩 펼치지 않고 훑어본다.
 import { type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import { Picture } from "../design/Picture";
 import { AnswerFilesContext, findWrittenFile } from "./answerFile";
 import { AnswerImage } from "./AnswerImage";
@@ -21,7 +22,7 @@ export function SeenPictures({ steps, children }: { steps: readonly StepItem[]; 
     <>
       <div className="activity-line">
         {children}
-        <button type="button" className="ghost" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="seen-pictures-toggle">{open ? "그림 접기" : "그림 보기"}</button>
+        <button type="button" className="ghost" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="seen-pictures-toggle">{open ? t("conversation.hidePictures") : t("conversation.showPictures")}</button>
       </div>
       {open && <Gallery pictures={pictures} />}
     </>
@@ -46,8 +47,8 @@ function Gallery({ pictures }: { pictures: readonly SeenPicture[] }) {
         : local && <AnswerImage key={picture.id} folder={local.folder} files={local.files} path={picture.path} alt={picture.name}>
           <FileLink folder={local.folder} files={local.files} file={{ path: picture.path, line: null }}>{picture.name}</FileLink>
         </AnswerImage>)}
-      {there.length > count && <button type="button" className="ghost" onClick={() => setCount(count + PICTURES_SHOWN)}>나머지 {there.length - count}개 중 더 보기</button>}
-      {gone > 0 && <p className="muted">그림 {gone}개는 파일이 이제 없습니다.</p>}
+      {there.length > count && <button type="button" className="ghost" onClick={() => setCount(count + PICTURES_SHOWN)}>{t("conversation.morePictures", { count: there.length - count })}</button>}
+      {gone > 0 && <p className="muted">{t("conversation.picturesGone", { count: gone })}</p>}
     </div>
   );
 }

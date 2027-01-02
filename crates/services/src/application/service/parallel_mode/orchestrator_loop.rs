@@ -4,6 +4,7 @@ use crate::application::port::conversation_stream::{
 };
 use crate::application::port::outbound::parallel_agent_worker_port::{
     ParallelAgentWorkerPort, ParallelAgentWorkerResumeRequest, ParallelAgentWorkerStreamRequest,
+    WorkerStartDeferred,
 };
 use crate::application::port::outbound::parallel_mode_runtime_port::ParallelWorkerCommitDisposition;
 use crate::application::service::parallel_mode::turn::{
@@ -347,10 +348,29 @@ pub struct ParallelModeDispatchExecutionContext<'a> {
     pub epoch_id: u64,
 }
 
+/// A blocked dispatch does not wake again by itself. When handed work was refused for good and nothing started, the work
+/// behind it takes the free slots now. Every new round needs a task that was not refused before, so the queue bounds them.
 pub fn dispatch_parallel_queue_pool(
     service: &ParallelModeService,
     context: ParallelModeDispatchExecutionContext<'_>,
 ) -> ParallelModeDispatchOutcome {
+    let (first, mut refused) = dispatch_round(service, &context);
+    let mut known = BTreeSet::new();
+    while refused.into_iter().any(|task_id| known.insert(task_id)) {
+        let (next, refused_next) = dispatch_round(service, &context);
+        if !next.launched_task_ids.is_empty() {
+            return next;
+        }
+        refused = refused_next;
+    }
+    first
+}
+
+/// The second value is the handed work that was refused for good, when nothing started.
+fn dispatch_round(
+    service: &ParallelModeService,
+    context: &ParallelModeDispatchExecutionContext<'_>,
+) -> (ParallelModeDispatchOutcome, Vec<String>) {
     /*
      * Dispatch is the handoff bridge from planning queue to parallel worker.
      * The service chooses candidates, leases slots, assembles handoffs, and starts
@@ -369,7 +389,7 @@ pub fn dispatch_parallel_queue_pool(
         outcome.blocked_reason =
             Some("parallel automation epoch closed before dispatch".to_string());
         outcome.status_copy_input = outcome.status_detail();
-        return outcome;
+        return (outcome, Vec::new());
     }
 
     let dispatch_plan = match service.build_dispatch_plan(
@@ -389,7 +409,7 @@ pub fn dispatch_parallel_queue_pool(
                     "blocked_reason": outcome.blocked_reason,
                 })
             });
-            return outcome;
+            return (outcome, Vec::new());
         }
     };
     outcome.idle_slot_count = dispatch_plan.idle_slot_count;
@@ -421,7 +441,7 @@ pub fn dispatch_parallel_queue_pool(
                 "blocked_reason": outcome.blocked_reason,
             })
         });
-        return outcome;
+        return (outcome, Vec::new());
     }
     if dispatch_plan.candidates.is_empty() {
         let reason = if dispatch_plan.excluded_task_ids.is_empty() {
@@ -444,11 +464,12 @@ pub fn dispatch_parallel_queue_pool(
                 "blocked_reason": outcome.blocked_reason,
             })
         });
-        return outcome;
+        return (outcome, Vec::new());
     }
 
     let mut launched_titles = Vec::new();
     let mut blocked_details = Vec::new();
+    let mut refused_for_good = Vec::new();
     let agent_profiles = match service.load_dispatch_agent_profiles(workspace_directory) {
         Ok(config) => config,
         Err(error) => {
@@ -464,7 +485,7 @@ pub fn dispatch_parallel_queue_pool(
                     "blocked_reason": outcome.blocked_reason,
                 })
             });
-            return outcome;
+            return (outcome, Vec::new());
         }
     };
     let mut used_agent_ids = active_parallel_agent_ids(service, workspace_directory);
@@ -515,7 +536,10 @@ pub fn dispatch_parallel_queue_pool(
                 continue;
             }
         };
-        match service.acquire_slot_lease(workspace_directory, lease_request) {
+        let lease = service
+            .with_handed_work_terms(workspace_directory, lease_request)
+            .and_then(|request| service.acquire_slot_lease(workspace_directory, request));
+        match lease {
             Ok(lease) => {
                 // A task that got no slot leaves its profile to the next task.
                 if let Some(profile) = selected_profile.as_ref() {
@@ -575,7 +599,15 @@ pub fn dispatch_parallel_queue_pool(
                 outcome.launched_task_ids.push(handoff.task.task_id.clone());
                 launched_titles.push(handoff.task.task_title);
             }
-            Err(error) => blocked_details.push(format!("{}: {error}", handoff.task.task_id)),
+            Err(error) => {
+                let task_id = &handoff.task.task_id;
+                let error =
+                    service.settle_refused_start_commit(workspace_directory, task_id, error);
+                blocked_details.push(format!("{task_id}: {error}"));
+                if service.handed_work_ended(workspace_directory, task_id) {
+                    refused_for_good.push(task_id.clone());
+                }
+            }
         }
     }
     let launched_count = launched_titles.len();
@@ -595,7 +627,7 @@ pub fn dispatch_parallel_queue_pool(
                 "blocked_reason": outcome.blocked_reason,
             })
         });
-        return outcome;
+        return (outcome, refused_for_good);
     }
 
     let mut status = format!(
@@ -616,7 +648,7 @@ pub fn dispatch_parallel_queue_pool(
             "launched_count": outcome.launched_task_ids.len(),
         })
     });
-    outcome
+    (outcome, Vec::new())
 }
 
 fn active_parallel_agent_ids(
@@ -1092,6 +1124,26 @@ pub fn run_parallel_dispatch_worker(
             });
         }
         Ok(Ok(Err(error))) => {
+            // This typed refusal is emitted only before turn/start, including the final
+            // revalidation after acquisition. Do not classify it as a transport failure.
+            if error.is::<WorkerStartDeferred>()
+                && !stream_state.saw_turn_started
+                && !stream_state.saw_failed_event
+            {
+                notices.push(error.to_string());
+                if let Some(claim) = request.continuation.as_deref() {
+                    notices.push(turn_service.reject_unstarted_worker_continuation(
+                        &request.planning_workspace_directory,
+                        claim,
+                    ));
+                } else {
+                    notices.extend(turn_service.defer_unstarted_work_order(
+                        &request.planning_workspace_directory,
+                        &request.expected_lease,
+                    ));
+                }
+                return ParallelDispatchWorkerRunResult::launch_failed(notices);
+            }
             /*
              * A port error may happen after the event stream already emitted TurnTerminal
              * or Failed. Only synthesize a failure flag when the stream itself did not

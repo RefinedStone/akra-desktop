@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TaskAuthoringController, type TaskAuthoringContext } from "../src/renderer/kernel/taskAuthoring";
 import { JsonRpcClient } from "../src/renderer/rpc/jsonRpcClient";
+import { watchUnsaved } from "../src/renderer/session/unsavedEdits";
 import type { CommandRequest, TaskFields } from "../src/renderer/kernel/protocol";
 
 interface Request { id: number; method: string; params: Record<string, unknown> }
@@ -31,10 +32,11 @@ describe("task authoring", () => {
     expect(h.sent).toHaveLength(1);
   });
 
-  it("coalesces duplicate confirmation, keeps source fields, and saves new tasks without starting work", async () => {
+  it("coalesces duplicate confirmation, keeps source fields, and holds a new task whose state nobody chose", async () => {
     const h = harness();
-    const first = h.controller.save("/a", null, fields, 7);
-    const duplicate = h.controller.save("/a", null, fields, 7);
+    const { status: _chosen, ...unchosen } = fields;
+    const first = h.controller.save("/a", null, unchosen, 7);
+    const duplicate = h.controller.save("/a", null, unchosen, 7);
     expect(h.sent).toHaveLength(1);
     const request = h.sent[0]?.params as unknown as CommandRequest;
     expect(request.idempotency_key).toBeTruthy();
@@ -42,6 +44,10 @@ describe("task authoring", () => {
     h.answer(0, { processed: true, result: { type: "task_created", task_id: "original-task", planning_revision: 8 } });
     expect(await first).toEqual({ kind: "saved", taskId: "original-task", planningRevision: 8 });
     expect(await duplicate).toEqual(await first);
+    const chosen = h.controller.save("/a", null, fields, 8);
+    expect((h.sent[1]?.params as unknown as CommandRequest).command).toMatchObject({ type: "create_task", task: { status: "ready" } });
+    h.answer(1, { processed: true, result: { type: "task_created", task_id: "chosen-task", planning_revision: 9 } });
+    expect(await chosen).toMatchObject({ kind: "saved", taskId: "chosen-task" });
   });
 
   it("preserves untouched fields and uses the exact read revision for operator updates", async () => {
@@ -69,6 +75,23 @@ describe("task authoring", () => {
     expect(await second).toEqual({ kind: "saved", taskId: "created", planningRevision: 8 });
     expect(await save()).toEqual(await second);
     expect(h.sent).toHaveLength(2);
+  });
+
+  it("tells of a save until its result is known", async () => {
+    let told: readonly string[] = [];
+    const stop = watchUnsaved((texts) => { told = texts; });
+    const refused = harness(), lost = harness();
+    const first = refused.controller.save("/a", null, fields, 7);
+    expect(told).toEqual(["taskSave"]);
+    refused.answer(0, { processed: true, rejection: { reason: "dependency_not_ready", message: "dependency is not ready", next: [] } });
+    await first;
+    expect(told).toEqual([]);
+    const second = lost.controller.save("/a", null, fields, 7);
+    lost.answer(0, { processed: false });
+    expect((await second).kind).toBe("uncertain");
+    lost.controller.beginDraft("/a");
+    expect(told).toEqual(["taskSave"]);
+    stop();
   });
 
   it("recovers a lost create reply by the same key and its own durable operation without another mutation", async () => {

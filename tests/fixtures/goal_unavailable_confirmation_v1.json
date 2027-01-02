@@ -1,0 +1,12 @@
+{
+  "userConfirmedFiles": [
+    {
+      "taskId": "T1",
+      "confirmedAt": 41,
+      "criteria": [
+        "file:result.txt",
+        "contains:result.txt:done"
+      ]
+    }
+  ]
+}

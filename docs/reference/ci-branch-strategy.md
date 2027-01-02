@@ -78,7 +78,8 @@ GitHub의 취소 전파·프로세스 정리 중에는 짧게 실행이 겹칠 �
 | Cargo/lock/toolchain/CI/공통 입력·알 수 없는 경로 | pre 단계의 전체 검사 범위 | after 단계 전체 범위로 bootstrap |
 
 root 모듈 선별에는 최소 깊이와 선택 시험 수 상한을 둔다. 넓은 경로를 수천 개 시험의
-부분 문자열로 무제한 확장하지 않는다. 실제 Git 권한/fixture를 쓰는 느린 `evidence_gate` 등의
+부분 문자열로 무제한 확장하지 않는다. 바뀐 `a/b.rs` 안에 시험이 있으면 곁의 `a/tests/b.rs` 시험도 함께 고른다
+(#4702). 안에 시험이 없으면 부모 모듈의 시험을 고른다. 실제 Git 권한/fixture를 쓰는 느린 `evidence_gate` 등의
 검사는 전체 prerelease 단계에 남기고 계획과 결과에 deferred 범위를 기록한다.
 시험 선택 결과가 0개이거나 실행 수가 예상과 다르면 성공으로 인정하지 않는다.
 저장소 Node 검사(`scripts/check_node_surfaces.sh`)는 `scripts/`의 모든 `*.test.mjs`와 기술 블로그의 Python

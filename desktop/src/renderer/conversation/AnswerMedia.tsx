@@ -2,6 +2,7 @@
 import { type ReactNode, useState } from "react";
 
 import { isMedia } from "../../shared/answerMedia";
+import { t } from "../../shared/i18n";
 import { LargeView } from "../design/Picture";
 import type { AnswerFile, AnswerFiles } from "./answerFile";
 
@@ -28,7 +29,7 @@ function AnswerMedia({ folder, files, path, children }: { folder: string; files:
       {url && (
         <LargeView alt={name} path={path} onReveal={reveal} onClose={() => setUrl(null)}>
           {!isMedia(path) ? <img src={url} alt={name} />
-            : failed ? <p role="alert">이 앱에서 재생할 수 없는 파일입니다.</p>
+            : failed ? <p role="alert">{t("conversation.cannotPlay")}</p>
               : <video src={url} controls controlsList="nodownload" autoPlay aria-label={name} onError={() => setFailed(true)} data-testid="answer-video" />}
         </LargeView>
       )}

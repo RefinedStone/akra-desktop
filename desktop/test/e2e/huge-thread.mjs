@@ -15,18 +15,19 @@ import { openPop } from "./fixtures/composerBar.mjs";
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-huge-thread-"));
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
-const listing = ["큰 대화", "작은 대화"].map((id, index) => ({ ...listed, id, name: id, updatedAt: 100 - index }));
+const listing = ["큰 대화", "작은 대화"].map((id, index) => ({ ...listed, id, name: id, updatedAt: 100 - index, ...(index === 1 && { status: { type: "notLoaded" } }) }));
 const turn = (id) => ({ id, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [
   { type: "userMessage", id: `${id}-u`, content: [{ type: "text", text: `${id} 부탁`, text_elements: [] }] }, { type: "agentMessage", id: `${id}-a`, text: `${id} 답`, phase: "final_answer" }] });
 const compacted = { ...turn("압축"), items: [] };
 let compacting = false;
+let heldResume = null;
 /** 큰 대화에 청한 보기이다. */
 const asked = [];
 let breaks = (view) => view === "notLoaded";
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : listing, nextCursor: null, backwardsCursor: null } };
-    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listing.find(({ id }) => id === params.threadId), turns: [] } } };
+    if (method === "thread/resume" || method === "thread/read") return { ...(method === "thread/resume" && heldResume && { replyAfter: heldResume.promise }), result: { thread: { ...listing.find(({ id }) => id === params.threadId), turns: [] } } };
     if (method === "thread/compact/start") { compacting = true; return { result: {} }; }
     if (method === "thread/items/list") return { result: { data: params.turnId === "압축" ? [{ turnId: "압축", item: { type: "contextCompaction", id: "c" } }] : [], nextCursor: null, backwardsCursor: null } };
     if (method !== "thread/turns/list") return undefined;
@@ -61,6 +62,15 @@ try {
   assert.deepEqual(asked, ["notLoaded", "summary"], "the app does not ask for the same page again");
   assert.equal(await connected.count(), 1);
   console.log("PASS a thread that is too large opens as a summary");
+
+  // 요약에는 턴 중간에 보낸 글이 없다. 전체를 복사했다고 말하지 않는다. 사용자의 클립보드는 쓰지 않는다.
+  await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { window.copied = text; }; });
+  await page.getByTestId("conversation").click({ button: "right", position: { x: 5, y: 100 } });
+  await page.getByTestId("conversation-menu-copy-all").click();
+  await page.locator(".toast").filter({ hasText: "턴 중간에 보낸 글은 빠졌습니다" }).waitFor();
+  assert.match(await page.evaluate(() => window.copied), /큰 대화 부탁[^]*큰 대화 답/);
+  assert.deepEqual(asked, ["notLoaded", "summary"], "copying does not drop the connection again");
+  console.log("PASS a summary is not called the whole conversation");
 
   // 다시 끊겨도 앞에서 읽은 요약은 화면에 남는다.
   // 압축하는 동안 끊겨서 결과를 모르면, 요약과 그 턴의 항목으로 확인하고 입력을 푼다.
@@ -106,6 +116,16 @@ try {
   await open("작은 대화");
   await page.getByText("작은 대화 답", { exact: true }).waitFor();
   console.log("PASS the app stops after repeated drops and stays usable");
+
+  // 보기만 하던 대화는 압축하기 전에 연결한다. 그동안 버튼이 진행을 보인다.
+  heldResume = Promise.withResolvers();
+  await openPop(page, "thread-compaction");
+  await page.getByTestId("compact-start").click();
+  await page.locator('[data-testid="compact-start"]:disabled', { hasText: "대화 연결 중…" }).waitFor();
+  assert.equal(compacting, false);
+  heldResume.resolve();
+  await page.locator('[data-testid="compact-status"][data-phase="running"]').waitFor();
+  console.log("PASS a compaction shows that it connects the thread first");
 } finally {
   await app?.close();
   await gateway.close();

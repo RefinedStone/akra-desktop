@@ -155,10 +155,7 @@ fn validate_stored(stored: &StoredTaskVerification) -> Result<()> {
             .validate()
             .map_err(|_| TaskEvidenceError::Unavailable)?;
         if manifest.recipe != attempt.recipe
-            || lease
-                .delivery_target
-                .as_ref()
-                .is_none_or(|target| target.integration_base_commit_sha != manifest.base_commit_sha)
+            || lease.frozen_source_base_commit_sha() != Some(manifest.base_commit_sha.as_str())
         {
             return Err(TaskEvidenceError::Unavailable.into());
         }
@@ -202,15 +199,10 @@ fn validate_current_context(
             return Err(TaskEvidenceError::Unavailable.into());
         }
         let queue = &task.queue_records[0];
-        let original_target = stored
-            .lease
-            .delivery_target
-            .as_ref()
-            .ok_or(TaskEvidenceError::Unavailable)?;
         if queue.task_id != task.task.id
             || queue.session_key != stored.attempt.session_key
             || queue.delivery_target.is_none()
-            || queue.source_base_commit_sha != original_target.integration_base_commit_sha
+            || !queue.matches_lease_source_range(&stored.lease)
         {
             return Err(TaskEvidenceError::Stale.into());
         }

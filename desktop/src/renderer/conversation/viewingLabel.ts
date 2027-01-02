@@ -1,3 +1,5 @@
+import { t } from "../../shared/i18n";
+
 // 패널이 보이는 위치와 그 이름이다. 창의 상태를 가져오지 않는다 (node 시험과 순수 함수용).
 export type ViewingLocation =
   | { readonly kind: "commit"; readonly cwd: string; readonly commit: string }
@@ -18,8 +20,8 @@ export function isViewingLocation(value: unknown): value is ViewingLocation {
 
 export function viewingLabel(location: ViewingLocation): string {
   switch (location.kind) {
-    case "commit": return `커밋 ${location.commit.slice(0, 12)}`;
+    case "commit": return t("conversation.viewCommit", { sha: location.commit.slice(0, 12) });
     case "browser": return location.title?.trim() || location.url;
-    case "issue": return location.number === null ? "이슈" : `이슈 #${location.number}`;
+    case "issue": return location.number === null ? t("conversation.viewIssue") : t("conversation.viewIssueNumber", { number: location.number });
   }
 }

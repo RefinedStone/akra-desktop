@@ -5,4 +5,4 @@
 .task-criterion textarea { box-sizing: border-box; width: 100%; field-sizing: content; max-height: 200px; resize: vertical; }
 .task-criterion-options { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); grid-column: 1 / -1; font-size: var(--text-s); }
 .task-criterion-options select { max-width: 100%; font-size: var(--text-s); }
-.task-criterion-options label { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+.task-criterion-options label { display: inline-flex; align-items: center; gap: var(--space-1-half); white-space: nowrap; }

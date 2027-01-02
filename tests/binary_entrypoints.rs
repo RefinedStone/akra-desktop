@@ -82,7 +82,7 @@ fn short_lived_error_exits_flush_trace_guard_for_all_standalone_binaries() {
     ];
     for (index, (binary, args, trace_target)) in binaries.into_iter().enumerate() {
         let trace_path = folder.join(format!("binary-{index}.jsonl"));
-        let output = Command::new(binary)
+        let output = command(binary)
             .args(args)
             .current_dir(&folder)
             .env("AKRA_TRACE", "info")
@@ -111,7 +111,7 @@ fn admin_binary_reports_actual_ephemeral_port_and_exits_on_interrupt() {
 
 #[cfg(unix)]
 fn assert_admin_binary_exits_on_immediate_interrupt(attempt: usize) {
-    let mut child = Command::new(ADMIN_BIN)
+    let mut child = command(ADMIN_BIN)
         .args(["--port", "0"])
         .env("AKRA_ADMIN_TOKEN", TEST_ADMIN_TOKEN)
         .stdout(Stdio::piped())
@@ -157,7 +157,7 @@ fn admin_and_telegram_binaries_report_bootstrap_argument_errors() {
     assert_failure(&admin_error);
     assert_contains(&admin_error.stderr, "unsupported argument: --unknown");
 
-    let missing_noninteractive_token = Command::new(ADMIN_BIN)
+    let missing_noninteractive_token = command(ADMIN_BIN)
         .args(["--port", "0"])
         .env_remove("AKRA_ADMIN_TOKEN")
         .output()
@@ -180,8 +180,19 @@ fn admin_and_telegram_binaries_report_bootstrap_argument_errors() {
     );
 }
 
+/// 실행 파일은 시작할 때 홈에 설정을 만들고, admin 은 저장소도 연다. 사용자의 홈에서 하지 않는다.
+fn command(binary: &str) -> Command {
+    let temp = std::env::temp_dir();
+    // macOS 의 임시 폴더는 symlink 이고 저장소는 symlink 를 거절한다. Windows 의 정규화는 `\\?\` 를 붙인다.
+    #[cfg(unix)]
+    let temp = std::fs::canonicalize(temp).unwrap();
+    let mut command = Command::new(binary);
+    command.env("AKRA_HOME", temp.join(".akra").join("binaries"));
+    command
+}
+
 fn run_command(binary: &str, args: &[&str]) -> Output {
-    Command::new(binary)
+    command(binary)
         .args(args)
         .output()
         .unwrap_or_else(|error| panic!("failed to run {binary}: {error}"))

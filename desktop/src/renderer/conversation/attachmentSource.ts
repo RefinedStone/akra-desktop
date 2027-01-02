@@ -1,14 +1,16 @@
 import type { GitDiffSource, GitFileDiff } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
 import { openThreadCwd, useDesktopStore } from "../session/desktopStore";
 import { useUiStore } from "../session/uiStore";
 import { AttachmentError, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
 import { isManifestLedger, type ManifestLedger } from "./attachmentManifest";
 
 export type ManifestRequest = <T>(method: string, params: unknown) => Promise<T>;
-export function currentFileTarget(requireConnection = true): DraftTarget | null {
+/** `requireRead` 가 false 이면 아직 읽는 중인 대화도 준다. 목록이 그 대화의 폴더를 알 때이다. */
+export function currentFileTarget(requireConnection = true, requireRead = true): DraftTarget | null {
   const state = useDesktopStore.getState(), worktree = openThreadCwd(state);
   return useUiStore.getState().view === "thread" && state.connection && (!requireConnection || state.connection.phase === "connected")
-    && state.openThreadId && state.openThreadId === state.transcript?.threadId && worktree
+    && state.openThreadId && (!requireRead || state.openThreadId === state.transcript?.threadId) && worktree
     ? { hostId: state.connection.endpoint, worktree, threadId: state.openThreadId } : null;
 }
 
@@ -24,7 +26,7 @@ export async function readSource(request: ManifestRequest, target: DraftTarget, 
   return { diff, ...manifest };
 }
 
-const DOCUMENTS_UNREADABLE = "이 파일과 이어진 문서를 확인하지 못했습니다.";
+const DOCUMENTS_UNREADABLE = t("conversation.documentsUnreadable");
 export async function readManifest(request: ManifestRequest, target: DraftTarget, source: Source) {
   const result = await request<unknown>("akra/context/manifest", { cwd: target.worktree, paths: [source.path], previousId: source.previousId });
   if (!result || typeof result !== "object" || !("manifest" in result) || !result.manifest ||
@@ -51,7 +53,7 @@ async function sameCode({ snapshot }: GitFileDiff, { origin, side, startLine, en
 }
 
 /** 다른 대화에서 고른 줄이다. 그 폴더의 코드이므로 보내기 전에 사람이 정한다. */
-export const COPIED_SELECTION = "다른 대화에서 고른 줄입니다.";
+export const COPIED_SELECTION = t("conversation.otherConversationLines");
 /** 이유의 첫 줄이 사람이 읽는 말이다. 다음 줄은 어느 판을 보고 말했는지이다: 다시 바뀌면 이유가 달라지고 동의를 다시 받는다. */
 export const staleText = (reason: string): string => reason.split("\n", 1)[0]!;
 
@@ -61,7 +63,7 @@ export async function reviewFiles(request: ManifestRequest, files: readonly File
     if (!item.included) return item;
     let reason: string | null = null;
     let original = item.manifestLedger, current = item.currentLedger;
-    if (item.origin.hostId !== target.hostId) reason = "다른 컴퓨터에서 고른 줄입니다.";
+    if (item.origin.hostId !== target.hostId) reason = t("conversation.otherComputerLines");
     else {
       try {
         const source = await readSource(request, item.origin, { path: item.filePath, kind: item.sourceKind, previousId: item.manifestId });
@@ -71,10 +73,10 @@ export async function reviewFiles(request: ManifestRequest, files: readonly File
         const snapshotId = source.diff.snapshot?.snapshotId;
         const moved = snapshotId !== item.snapshotId && !await sameCode(source.diff, item);
         if (moved || source.changed || current) {
-          reason = `${moved ? "고른 뒤에 이 자리의 코드가 바뀌었습니다." : "고른 뒤에 이 파일과 이어진 문서가 바뀌었습니다."}\n${snapshotId ?? "?"} / ${observed.id}`;
+          reason = `${moved ? t("conversation.codeChanged") : t("conversation.documentsChanged")}\n${snapshotId ?? "?"} / ${observed.id}`;
         } else if (targetKey(item.origin) !== targetKey(target)) reason = COPIED_SELECTION;
       } catch (error) {
-        throw new AttachmentError(`고른 뒤에 바뀐 것이 있는지 확인하지 못해 보내지 않았습니다. 초안은 그대로입니다: ${error instanceof Error ? error.message : String(error)}`);
+        throw new AttachmentError(t("conversation.changeUnverified", { reason: error instanceof Error ? error.message : String(error) }));
       }
     }
     if (reason === item.staleReason && original === item.manifestLedger && current === item.currentLedger) return item;

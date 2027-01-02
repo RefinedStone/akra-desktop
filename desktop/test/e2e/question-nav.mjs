@@ -58,6 +58,9 @@ try {
     return asked && asked.top >= view.top && asked.top < view.top + 20;
   }, `질문 ${number}`);
 
+  /** 옮긴 뒤의 일이 끝날 때까지 기다린다. 숨은 창은 프레임이 느리다. */
+  const settled = () => page.evaluate(() => new Promise((done) => { let left = 8; const step = () => (left-- > 0 ? requestAnimationFrame(step) : done()); step(); }));
+
   await open("timer");
   const auto = page.locator('[data-turn-id="turn-2"]');
   assert.equal((await auto.getByTestId("item-user").innerText()).split("\n").filter(Boolean).slice(0, 2).join(" | "), "예약 작업이 보낸 글 | 배포를 확인하세요.");
@@ -71,6 +74,12 @@ try {
   await open("single");
   await page.getByText("답 1 줄 31", { exact: true }).waitFor();
   assert.equal(await page.getByTestId("question-bar").count(), 0, "one question is already the title of the thread");
+  // 줄이 없어도 키는 긴 답의 처음과 끝으로 간다.
+  await page.getByTestId("composer-input").press("Alt+ArrowUp");
+  await atTop(1);
+  await settled();
+  await page.getByTestId("composer-input").press("Alt+ArrowDown");
+  await page.waitForFunction(() => { const view = document.querySelector("[data-testid=conversation]"); return view.scrollHeight - view.scrollTop - view.clientHeight < 2; });
 
   await open("brief");
   await page.getByText("짧은 답 1", { exact: true }).waitFor();
@@ -89,7 +98,7 @@ try {
   await list.click();
   await question(3).click();
   await page.waitForTimeout(500);
-  await page.evaluate(() => new Promise((done) => { let left = 8; const step = () => (left-- > 0 ? requestAnimationFrame(step) : done()); step(); }));
+  await settled();
   for (let line = 0; line < 3; line += 1) {
     gateway.sendAppServerNotification("item/completed", { threadId: "brief", turnId: third.id, completedAtMs: Date.now(),
       item: { type: "agentMessage", id: `grow-${line}`, phase: "commentary", text: Array.from({ length: 20 }, (_, each) => `자라는 답 ${line}-${each}`).join("\n\n") } });
@@ -151,6 +160,36 @@ try {
   await reads(18);
   console.log("PASS the list and the line go to a question");
 
+  // 글을 쓰던 자리에서 앞뒤 질문으로 간다. 답을 읽는 중이면 먼저 그 답의 질문으로 간다.
+  // macOS 에서 글이 있으면 그 글의 문단을 옮기는 키이다.
+  const written = process.platform === "darwin" ? "" : "쓰던 글";
+  await input.fill(written);
+  await input.press("Alt+ArrowUp");
+  await atTop(17);
+  // 화면이 옮겨지기 전에 이어서 눌러도 누른 만큼 간다.
+  await input.evaluate((element) => { for (let each = 0; each < 3; each += 1) element.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true, cancelable: true })); });
+  await atTop(14);
+  await reads(14);
+  await input.press("Alt+ArrowDown");
+  await atTop(15);
+  await settled();
+  await page.getByTestId("conversation").evaluate((element) => { element.scrollTop += 700; });
+  await settled();
+  await reads(15);
+  await input.press("Alt+ArrowUp");
+  await atTop(15);
+  await page.getByTitle("앞 질문 (").click();
+  await atTop(14);
+  await page.getByTitle("다음 질문 (").click();
+  await atTop(15);
+  assert.equal(await input.inputValue(), written);
+  await input.fill("");
+  await list.click();
+  await question(18).click();
+  await atTop(18);
+  await reads(18);
+  console.log("PASS keys and buttons step through the questions");
+
   // 목록은 지금 질문에서 열리고, Esc 로 닫으면 단추로 돌아온다.
   await list.click();
   await page.waitForFunction(() => document.activeElement?.getAttribute("aria-current") === "true");
@@ -208,6 +247,21 @@ try {
   await question(24).click();
   await atTop(24);
   await reads(24);
+  // 끝으로 간 뒤에 스크롤 이벤트를 기다리지 않고 위로 눌러도 마지막 질문에서 센다.
+  await settled();
+  await input.press("Alt+ArrowUp");
+  await atTop(23);
+  await settled();
+  await input.evaluate((element) => { for (const key of ["ArrowDown", "ArrowDown", "ArrowUp"]) element.dispatchEvent(new KeyboardEvent("keydown", { key, altKey: true, bubbles: true, cancelable: true })); });
+  await atTop(24);
+  // 다음 질문이 없으면 답의 끝으로 간다. 마지막 질문으로 가는 중에 눌러도 끝에 머문다.
+  await settled();
+  await input.press("Alt+ArrowUp");
+  await atTop(23);
+  await settled();
+  await input.evaluate((element) => { for (let each = 0; each < 2; each += 1) element.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true, cancelable: true })); });
+  await settled();
+  await page.waitForFunction(() => { const view = document.querySelector("[data-testid=conversation]"); return view.scrollHeight - view.scrollTop - view.clientHeight < 2; });
   console.log("PASS older questions are read from the list");
 } finally {
   await app?.close();

@@ -36,14 +36,12 @@ pub mod kernel_protocol;
 pub(crate) use akra_platform::private_fs;
 #[cfg(test)]
 pub(crate) use akra_platform::process_liveness;
-#[cfg(all(test, unix))]
-pub(crate) use akra_platform::secure_fs;
 #[cfg(not(test))]
 pub(crate) use akra_platform::stable_user_data_root;
 pub use akra_platform::{configuration, diagnostics};
 pub(crate) use akra_platform::{
-    gateway_endpoint, panic_observation, private_directory, private_ipc, private_sqlite, shutdown,
-    subprocess, trusted_executable,
+    gateway_endpoint, panic_observation, private_directory, private_ipc, private_sqlite, secure_fs,
+    shutdown, subprocess, trusted_executable,
 };
 // domain은 planning/parallel-mode의 상태 전이와 값 객체를 framework 없이 표현하는 가장 안쪽 계층이다.
 pub(crate) use akra_domain::domain;
@@ -162,6 +160,7 @@ fn run_operator(
                 || command == std::ffi::OsStr::new("kernel")
                 || command == std::ffi::OsStr::new("evidence")
                 || command == std::ffi::OsStr::new("web")
+                || command == std::ffi::OsStr::new("dots")
                 || command == std::ffi::OsStr::new("gateway")
         })
     {
@@ -171,7 +170,7 @@ fn run_operator(
         let words = words.filter_map(|word| word.to_str()).collect::<Vec<_>>();
         if !invocation.overrides.is_empty()
             && let [
-                command @ ("kernel" | "web" | "gateway" | "evidence"),
+                command @ ("kernel" | "web" | "dots" | "gateway" | "evidence"),
                 rest @ ..,
             ] = words.as_slice()
             && rest.first() != Some(&"inspect")

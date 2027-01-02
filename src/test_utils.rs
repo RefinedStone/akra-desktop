@@ -4,7 +4,7 @@ pub(crate) use akra_platform::test_utils::{
     NativeTestTimer, git_command, install_test_runtime_roots, platform_safe_temp_dir,
     process_environment_mutex,
 };
-pub(crate) use akra_ports::test_utils::vault_binding;
+pub(crate) use akra_ports::test_utils::{project_context, vault_binding};
 pub(crate) use akra_services::test_utils::instant_replay;
 
 pub(crate) mod kernel_services;

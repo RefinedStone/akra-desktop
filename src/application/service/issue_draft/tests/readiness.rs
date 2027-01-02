@@ -249,7 +249,7 @@ start = "auto"
     assert_eq!(shown.assumed_mode, IssueAutomationAutonomy::Auto);
     assert_eq!(
         shown.mode_summary,
-        "관문 기준: 관찰 · 관찰 보고의 가정 수준: 자동"
+        "Gates use: Observe · The observation report assumes: Auto"
     );
     assert!(
         shown
@@ -268,7 +268,16 @@ start = "auto"
         .iter()
         .find(|gate| gate.gate == IssueAutomationGate::Start)
         .unwrap();
-    assert_eq!(start.action_summary, "사람 확인");
+    assert_eq!(start.action_summary, "Confirmation by a person");
+    assert!(!start.off);
+    // The default policy never closes the issue. Desktop translates it from `off`.
+    let close = shown
+        .expected_gates
+        .iter()
+        .find(|gate| gate.gate == IssueAutomationGate::Close)
+        .unwrap();
+    assert_eq!(serde_json::to_value(close).unwrap()["off"], true);
+    assert_eq!(close.action_summary, "Close is off");
     assert_eq!(*fixture.remote.writes.lock().unwrap(), 0);
 }
 

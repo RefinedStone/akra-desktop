@@ -1,7 +1,14 @@
 // 사이드바: 작업 폴더(스레드 cwd)별 스레드 목록이다 (D-16). 스레드마다 상태를 표시한다: 진행 중, 승인 대기, 실패, 읽지 않음.
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { ConnectionState } from "../../shared/bridge";
+import { AkraEntry, useAkraOpened } from "../akra/AkraEntry";
+
+import type { ConnectionState, FreeSpace } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
+import { remoteComposerKey } from "../conversation/composerAction";
+import { copyText } from "../conversation/copyText";
+import { targetKey } from "../conversation/fileAttachment";
+import { useImageDrafts } from "../conversation/imageAttachments";
 import { Icon } from "../design/icons";
 import { useReturnFocus } from "../design/useReturnFocus";
 import { codexVersionNote } from "../session/codexVersion";
@@ -9,12 +16,14 @@ import { CLAUDE_HOST } from "../session/desktopSession";
 import { executionGroups, executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
 import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceThread } from "../session/desktopStore";
 import { accountServiceHost, closeChat, closeDot, isDotDockVisible, MOD_KEY, openSettings, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
+import { useShownFolder } from "../session/localConversation";
 import { openNewThread } from "../session/newThread";
 import { limitWindows, resetLabel, useAccountLimits, windowLabel } from "../session/accountLimits";
+import { LimitResetButton } from "../views/LimitResetButton";
 import { DotAvatar } from "../views/DotChat";
-import { DiagnosticsDialog } from "../views/DiagnosticsDialog";
 import { useZoomFactor, zoomStyle } from "../views/useZoom";
 import { ArchivedThreads } from "./ArchivedThreads";
+import { ClaudeOffer } from "./ClaudeOffer";
 import { CHOOSE_KEYS, useThreadChoice } from "./threadChoice";
 import { type ThreadActions, ThreadMenu, ThreadRenameInput } from "./ThreadMenu";
 import { ATTENTION_GROUPS, attentionThreads, type AttentionThread } from "./threadAttention";
@@ -27,7 +36,7 @@ import { archiveBlocked, branchLabel, folderName, inOrder, placeName, type Proje
 export type { ThreadActions } from "./ThreadMenu";
 
 function openThreadFolder(folder: string): void {
-  void window.akra.openFolder(folder).then((opened) => { if (!opened) toast("폴더를 열지 못했습니다."); });
+  void window.akra.openFolder(folder).then((opened) => { if (!opened) toast(t("common.folderOpenFailed")); });
 }
 
 function failure(cause: unknown): string {
@@ -35,17 +44,17 @@ function failure(cause: unknown): string {
 }
 
 const PHASE_LABEL: Record<ConnectionState["phase"], string> = {
-  connecting: "연결 중",
-  connected: "연결됨",
-  disconnected: "끊김",
+  connecting: t("common.connecting"),
+  connected: t("common.connected"),
+  disconnected: t("common.disconnected"),
 };
 
 const MARK_LABEL: Record<ThreadMark, string> = {
-  running: "진행 중",
-  approval: "승인 대기",
-  question: "AI 가 물음",
-  unread: "읽지 않음",
-  failed: "실패",
+  running: t("common.running"),
+  approval: t("sidebar.awaitingApproval"),
+  question: t("sidebar.agentAsked"),
+  unread: t("sidebar.unread"),
+  failed: t("common.failed"),
   idle: "",
 };
 
@@ -62,6 +71,17 @@ function FleetBadge() {
 /** 폴더 안의 줄에 이유나 다른 브랜치가 있어서 둘째 줄이 필요한지이다. */
 function needsSecondLine({ thread, group }: AttentionThread, usual: string | null | undefined): boolean {
   return group === "mine" || group === "read" || (thread.branch !== null && thread.branch !== usual);
+}
+
+/**
+ * 보내지 않은 글이나 의견, 그림이 이 대화의 입력창에 남아 있으면 연필을 보인다. Codex 의 그림과, 아직 옮기지 않은 예전 초안은
+ * `legacyKey` 에 있다. 입력창이 열 때 옮긴다 (`migrateThreadDraft`).
+ */
+function UnsentMark({ draftKey, legacyKey = draftKey }: { draftKey: string; legacyKey?: string }) {
+  const written = useUiStore((state) => Boolean((state.drafts[draftKey] ?? state.drafts[legacyKey])?.trim()) || (state.fileLists[draftKey] ?? []).some((file) => file.included));
+  const pictured = useImageDrafts((state) => (state.images[legacyKey]?.length ?? 0) > 0);
+  if (!written && !pictured) return null;
+  return <span role="img" title={t("sidebar.unsent")} aria-label={t("sidebar.unsent")} data-testid="unsent-mark"><Icon name="pencil" size={11} /> </span>;
 }
 
 function ThreadRow({ thread, folder, place, secondLine, usual, renaming, onRenaming, row, pinned, onTogglePin, actions, chosen, many, onChoose, onArchive, onOpenThread }: {
@@ -92,6 +112,7 @@ function ThreadRow({ thread, folder, place, secondLine, usual, renaming, onRenam
   const selected = useUiStore((state) => state.view === "thread") && open;
   const mark = useDesktopStore((state) => threadMark(thread, state));
   const turnActive = useDesktopStore((state) => archiveBlocked(thread.id, state));
+  const endpoint = useDesktopStore((state) => state.connection?.endpoint ?? "");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const setRenaming = (value: boolean | string) => onRenaming(thread.id, value);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -106,7 +127,7 @@ function ThreadRow({ thread, folder, place, secondLine, usual, renaming, onRenam
           onCancel={() => setRenaming(false)} onSubmit={(name, candidate) => {
           setRenaming(false);
           if (actions.candidate(thread.id) !== candidate) return;
-          actions.rename(thread.id, name).catch((cause: unknown) => toast(`이름을 바꾸지 못했습니다: ${failure(cause)}`));
+          actions.rename(thread.id, name).catch((cause: unknown) => toast(t("sidebar.renameFailed", { reason: failure(cause) })));
         }} />
       </li>
     );
@@ -121,19 +142,19 @@ function ThreadRow({ thread, folder, place, secondLine, usual, renaming, onRenam
             canSuggestTitle: actions.canSuggestTitle(thread.id),
             onRename: () => setRenaming(true),
             onSuggestTitle: () => {
-              toast("AI 제목 후보를 만드는 중입니다.");
+              toast(t("sidebar.titleSuggesting"));
               actions.suggestTitle(thread.id).then(
-                (suggested) => suggested ? setRenaming(suggested) : toast("제목 후보를 만들지 못했습니다."),
-                (cause: unknown) => toast(`제목 후보를 만들지 못했습니다: ${failure(cause)}`));
+                (suggested) => suggested ? setRenaming(suggested) : toast(t("sidebar.titleSuggestFailed")),
+                (cause: unknown) => toast(t("sidebar.titleSuggestFailedBecause", { reason: failure(cause) })));
             } }}
           onOpenFolder={() => openThreadFolder(folder)} />
       )}
-      <button ref={entry} type="button" className={["thread", selected && "selected", chosen && "chosen"].filter(Boolean).join(" ")} aria-pressed={chosen || undefined} data-thread-id={thread.id} title={[thread.title, folder, thread.branch && `브랜치 ${thread.branch}`].filter(Boolean).join("\n")} onClick={() => onOpenThread(thread.id)} data-testid="thread-entry"
+      <button ref={entry} type="button" className={["thread", selected && "selected", chosen && "chosen"].filter(Boolean).join(" ")} aria-pressed={chosen || undefined} data-thread-id={thread.id} title={[thread.title, folder, thread.branch && t("common.branchNamed", { branch: thread.branch })].filter(Boolean).join("\n")} onClick={() => onOpenThread(thread.id)} data-testid="thread-entry"
         onContextMenu={actions ? (event) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY }); } : undefined}>
         <StatusMark mark={mark} />
         <span className="thread-text">
           <span className={mark === "unread" ? "thread-title unread" : "thread-title"}>
-            {thread.forkedFromId && <span className="badge badge-fork" title="다른 대화에서 분기한 대화입니다" data-testid="fork-badge">분기</span>}
+            {thread.forkedFromId && <span className="badge badge-fork" title={t("sidebar.forkedHint")} data-testid="fork-badge">{t("sidebar.forked")}</span>}
             {thread.title}
           </span>
           {secondLine && (
@@ -145,13 +166,14 @@ function ThreadRow({ thread, folder, place, secondLine, usual, renaming, onRenam
           )}
         </span>
         <span className="thread-age">
+          {!selected && <UnsentMark draftKey={targetKey({ hostId: endpoint, worktree: folder, threadId: thread.id })} legacyKey={thread.id} />}
           {mark === "approval" ? (
             <span className="badge badge-warn" data-testid="approval-badge">
-              승인
+              {t("sidebar.approval")}
             </span>
           ) : mark === "question" ? (
             <span className="badge badge-warn" data-testid="question-badge">
-              답변
+              {t("sidebar.answer")}
             </span>
           ) : (
             relativeAge(thread.updatedAt, Date.now())
@@ -168,7 +190,7 @@ function AccountLimitsLine() {
   const windows = limitWindows(snapshot);
   if (status === "unknown" || status === "unsupported") return null;
   if (status === "unavailable" || windows.length === 0) {
-    return <p className="account-limits muted" data-testid="account-limits">사용 한도를 확인하지 못했습니다.</p>;
+    return <p className="account-limits muted" data-testid="account-limits">{t("sidebar.limitsUnknown")}</p>;
   }
   return (
     <p className="account-limits" data-testid="account-limits">
@@ -176,10 +198,11 @@ function AccountLimitsLine() {
         const reset = resetLabel(window);
         return (
           <span key={windowLabel(window)} className={window.usedPercent >= 90 ? "limit-window limit-high" : "limit-window"}>
-            {windowLabel(window)} {Math.round(window.usedPercent)}%{reset ? ` · ${reset} 초기화` : ""}
+            {windowLabel(window)} {Math.round(window.usedPercent)}%{reset ? ` · ${t("sidebar.limitReset", { reset })}` : ""}
           </span>
         );
       })}
+      <LimitResetButton className="subtle-button" />
     </p>
   );
 }
@@ -195,6 +218,7 @@ const threadsShown = (folders: number) => Math.max(5, Math.floor(THREADS_SHOWN /
 
 /**
  * 최근 스레드만 보인다. 열린 스레드와, 할 일이 있거나 안 읽었거나 일하거나 이름을 바꾸는 스레드는 오래되어도 보인다.
+ * `count` 가 0 이면 접은 폴더이다: 그런 스레드만 남기고 나머지를 펴는 단추도 없다.
  * `hold` 인 동안은 한 번 보인 줄을 빼지 않는다: 빼면 아래의 줄이 포인터 밑으로 올라온다.
  */
 function RecentThreads({ rows, count, hold, isRenaming, render }: RecentRows & { rows: readonly AttentionThread[]; count: number; render(row: AttentionThread): ReactNode }) {
@@ -208,13 +232,40 @@ function RecentThreads({ rows, count, hold, isRenaming, render }: RecentRows & {
   return (
     <>
       <ul>{(all ? rows : recent).map(render)}</ul>
-      {recent.length < rows.length && (
+      {count > 0 && recent.length < rows.length && (
         <button type="button" className="empty-row subtle-button" aria-expanded={all} onClick={() => setAll(!all)} data-testid="threads-show-all">
-          {all ? "접기" : `모두 보기 (${rows.length})`}
+          {all ? t("common.collapse") : t("sidebar.showAll", { total: rows.length })}
         </button>
       )}
     </>
   );
+}
+
+/** 에이전트의 빌드 한 번이 몇 GB 를 쓴다. 이보다 적으면 말한다. */
+const LOW_DISK_BYTES = 5 * 1024 ** 3;
+const DISK_READ_MS = 60_000;
+
+/** 남은 공간이 적을 때만 있는 한 줄이다. 다 차면 대화와 설정을 저장하지 못한다. */
+function LowDiskLine() {
+  const cwd = useShownFolder();
+  const [space, setSpace] = useState<FreeSpace | null>(null);
+  useEffect(() => {
+    let live = true, reading = false;
+    // 한 번에 하나만 묻는다: 늦은 답이 새 답을 덮지 않는다.
+    const read = () => {
+      if (reading) return;
+      reading = true;
+      void window.akra.freeSpace(cwd).then((now) => { if (live) setSpace(now); }, () => undefined).finally(() => { reading = false; });
+    };
+    read();
+    const timer = window.setInterval(read, DISK_READ_MS);
+    window.addEventListener("focus", read);
+    return () => { live = false; window.clearInterval(timer); window.removeEventListener("focus", read); };
+  }, [cwd]);
+  if (!space || space.free >= LOW_DISK_BYTES) return null;
+  return <p className="account-limits" role="status" title={t("sidebar.lowDiskHint")} data-testid="low-disk">
+    <span className="limit-window limit-high">{t("sidebar.lowDisk", { drive: space.drive || t("sidebar.disk"), free: (space.free / 1024 ** 3).toFixed(1) })}</span>
+  </p>;
 }
 
 type Grouping = "project" | "status";
@@ -253,7 +304,6 @@ function FolderSection({ section, parent, rows, count, connected, recentRows, re
 }) {
   const [folded, toggleFolded] = useFolded(section.id);
   const open = !folded;
-  const mine = rows.filter((row) => row.group === "mine").length;
   return (
     <section className="project">
       <header className="project-header" title={section.cwd}>
@@ -262,13 +312,14 @@ function FolderSection({ section, parent, rows, count, connected, recentRows, re
           <Icon name="folder" size={14} />
           <span>{folderName(section.cwd)}</span>
           {parent && <span className="project-parent">{parent}</span>}
-          {folded && mine > 0 && <span className="badge badge-warn" title={`내 차례인 스레드 ${mine}개`}>{mine}</span>}
         </button>
-        {section.startCwd !== null && <button type="button" className="icon-button" title="이 폴더에서 새 스레드" onClick={() => showHome(section.startCwd!)} disabled={!connected} data-testid="new-thread">
+        {section.startCwd !== null && <button type="button" className="icon-button" title={t("sidebar.newThreadHere")} onClick={() => showHome(section.startCwd!)} disabled={!connected} data-testid="new-thread">
           <Icon name="plus" size={14} />
         </button>}
       </header>
-      {open && <RecentThreads rows={rows} count={count} {...recentRows} render={render} />}
+      {/* 접을 때 새로 그린다. 그러지 않으면 목록 위에 있는 포인터가 접은 줄을 붙잡는다 (`hold`). */}
+      <RecentThreads key={String(open)} rows={rows} count={open ? count : 0} {...recentRows} render={render} />
+      {open && rows.length === 0 && <p className="empty-row">{t("sidebar.allPinned")}</p>}
     </section>
   );
 }
@@ -294,8 +345,8 @@ function RecentProjects({ sections, recentRows: { hold, isRenaming }, rowsOf, re
     <>
       {(all ? listed : recent).map(({ section, rows }) => render(section, rows))}
       {recent.length < listed.length && (
-        <button type="button" className="empty-row subtle-button project" title="30일 넘게 쓰지 않은 프로젝트입니다" aria-expanded={all} onClick={() => setAll(!all)} data-testid="projects-show-all">
-          {all ? "오래된 프로젝트 접기" : `오래된 프로젝트 보기 (${listed.length - recent.length})`}
+        <button type="button" className="empty-row subtle-button project" title={t("sidebar.oldProjectHint")} aria-expanded={all} onClick={() => setAll(!all)} data-testid="projects-show-all">
+          {all ? t("sidebar.oldProjectsHide") : t("sidebar.oldProjectsShow", { total: listed.length - recent.length })}
         </button>
       )}
     </>
@@ -313,11 +364,11 @@ function dotRowMark(dot: DotRow, live: Record<string, { connected: boolean; work
 
 /** dot 줄 오른쪽의 짧은 글이다. 평소에는 비운다: 이름만 보이는 편이 깔끔하다. */
 function dotRowNote(dot: DotRow, mark: ThreadMark): string {
-  if (dot.paused) return "멈춤";
-  return mark === "running" ? "답하는 중…" : "";
+  if (dot.paused) return t("common.paused");
+  return mark === "running" ? t("sidebar.answering") : "";
 }
 
-function RemoteThreadRow({ thread, mark = "idle", selected, onOpen, testId, title, folder, reason, wholeReason = false, menu }: { thread: WorkspaceThread; mark?: ThreadMark; selected: boolean; onOpen(): void; testId: string; title: string; folder?: string | undefined; reason?: string | null | undefined; wholeReason?: boolean;
+function RemoteThreadRow({ thread, mark = "idle", selected, onOpen, testId, title, folder, reason, wholeReason = false, draftKey, menu }: { draftKey: string; thread: WorkspaceThread; mark?: ThreadMark; selected: boolean; onOpen(): void; testId: string; title: string; folder?: string | undefined; reason?: string | null | undefined; wholeReason?: boolean;
   /** 파일이 이 PC 에 있는 대화의 메뉴이다. 없으면 오른쪽 클릭에 아무 일도 하지 않는다. */
   menu?: { folder: string; pinned: boolean; onTogglePin(): void; onMarkUnread(): void; onCopyId(): void } | undefined }) {
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
@@ -333,9 +384,9 @@ function RemoteThreadRow({ thread, mark = "idle", selected, onOpen, testId, titl
         <span className="thread-text">
           <span className="thread-title">{thread.title}</span>
           {thread.execution && <span className="thread-sub" data-testid="remote-thread-execution">{executionText(thread.execution)}</span>}
-          {folder && <span className="thread-sub">{menu?.pinned && <span className="badge badge-fork" data-testid="remote-pinned">고정</span>}{reason === undefined ? folder : <><span className="thread-folder">{folder}</span>{reason && <span className={wholeReason ? "thread-reason whole" : "thread-reason"} title={reason} data-testid="thread-reason">{reason}</span>}</>}</span>}
+          {folder && <span className="thread-sub">{menu?.pinned && <span className="badge badge-fork" data-testid="remote-pinned">{t("common.pinned")}</span>}{reason === undefined ? folder : <><span className="thread-folder">{folder}</span>{reason && <span className={wholeReason ? "thread-reason whole" : "thread-reason"} title={reason} data-testid="thread-reason">{reason}</span>}</>}</span>}
         </span>
-        <span className="thread-age">{relativeAge(thread.updatedAt, Date.now())}</span>
+        <span className="thread-age">{!selected && <UnsentMark draftKey={draftKey} />}{relativeAge(thread.updatedAt, Date.now())}</span>
       </button>
     </li>
   );
@@ -354,11 +405,15 @@ function ClaudeThreadRow({ row: { thread, mark, group, reason }, mixed = false, 
   const shownReason = group === "mine" || group === "read" ? reason : null;
   // "터미널에서 승인 대기" 는 Claude 에만 있으므로 앱의 이름을 쓰지 않는다. 답할 곳이므로 자르지 않는다.
   const inTerminal = useStore((state) => state.terminals?.[thread.id] === mark) && shownReason !== null;
-  return <RemoteThreadRow thread={thread} mark={mark} selected={showing && open} onOpen={() => onOpenThread(CLAUDE_HOST, thread.id)} testId="remote-thread-entry"
+  const endpoint = useStore((state) => state.connection?.endpoint ?? "");
+  const copyId = () => void onReadSessionId(CLAUDE_HOST, thread.id)
+    .then((id) => copyText(id, t("sidebar.idCopied")))
+    .catch((cause: unknown) => toast(t("sidebar.idCopyFailed", { reason: failure(cause) }), copyId, t("common.retry")));
+  return <RemoteThreadRow thread={thread} mark={mark} selected={showing && open} onOpen={() => onOpenThread(CLAUDE_HOST, thread.id)} testId="remote-thread-entry" draftKey={remoteComposerKey(endpoint, CLAUDE_HOST, thread.id)}
     folder={mixed && !inTerminal ? claudePlace(thread.cwd, parents) : placeName(thread.cwd, parents)} reason={mixed ? shownReason : undefined} wholeReason={inTerminal} title={`${thread.title}\n${thread.cwd}`}
     menu={connected ? { folder: thread.cwd, pinned: pins.pinned.has(thread.id), onMarkUnread: () => useStore.getState().markThreadUnread(thread.id),
-      onCopyId: () => void onReadSessionId(CLAUDE_HOST, thread.id).then((id) => navigator.clipboard.writeText(id)).catch((cause: unknown) => toast(`ID 를 복사하지 못했습니다: ${failure(cause)}`)),
-      onTogglePin: () => void pins.toggle(thread.id).catch((error: unknown) => toast(`고정을 바꾸지 못했습니다: ${failure(error)}`)) } : undefined} />;
+      onCopyId: copyId,
+      onTogglePin: () => void pins.toggle(thread.id).catch((error: unknown) => toast(t("sidebar.pinFailed", { reason: failure(error) }))) } : undefined} />;
 }
 
 /** 원격 호스트의 저장소에서 사이드바의 두 구역이 쓰는 값을 읽는다. */
@@ -368,9 +423,10 @@ function useRemoteHost(host: string) {
   const problem = useStore((state) => (state.connection?.phase === "connected" ? state.sessionError : (state.connection?.detail ?? null)));
   const folders = useStore((state) => state.folders);
   const openThreadId = useStore((state) => state.openThreadId);
+  const endpoint = useStore((state) => state.connection?.endpoint ?? "");
   const showing = useUiStore((state) => state.view === "remote" && state.remoteHost === host);
   const threads = useMemo(() => folders.flatMap((folder) => folder.threads.map((thread) => ({ ...thread, cwd: folder.cwd }))).sort((left, right) => right.updatedAt - left.updatedAt), [folders]);
-  return { useStore, phase, problem, threads, openThreadId, showing };
+  return { useStore, phase, problem, threads, openThreadId, endpoint, showing };
 }
 
 /**
@@ -379,7 +435,7 @@ function useRemoteHost(host: string) {
  * 것이므로 구역을 따로 둔다. dot 이 만든 작업 대화는 접어 둔다.
  */
 function DotsSection({ host, onOpenThread }: { host: string; onOpenThread(host: string, threadId: string): void }) {
-  const { useStore, phase, threads, openThreadId, showing } = useRemoteHost(host);
+  const { useStore, phase, threads, openThreadId, endpoint, showing } = useRemoteHost(host);
   const [open, setOpen] = useState(true);
   const [workOpen, setWorkOpen] = useState(false);
   const dots = useStore((state) => state.dots);
@@ -403,7 +459,7 @@ function DotsSection({ host, onOpenThread }: { host: string; onOpenThread(host: 
   if (dots.length === 0 && agentThreads.length === 0) return null;
   return (
     <section className="project" data-testid="dots-section">
-      <header className="project-header" title="내 클라우드 에이전트">
+      <header className="project-header" title={t("sidebar.myCloudAgents")}>
         <button type="button" className="project-name" onClick={() => setOpen(!open)} aria-expanded={open}>
           <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
           <Icon name="sparkle" size={14} />
@@ -417,12 +473,12 @@ function DotsSection({ host, onOpenThread }: { host: string; onOpenThread(host: 
             const mark = dotRowMark(dot, dotLive, dotUnreadRooms);
             return (
               <li className="thread-row" key={dot.id}>
-                <button type="button" className={shownDotId === dot.id ? "thread selected dot-entry" : "thread dot-entry"} title={`${dot.displayName} 과의 대화를 옆에 열거나 닫습니다.`} onClick={() => toggleDot(dot.id)} aria-pressed={shownDotId === dot.id} data-testid="remote-dot-entry">
+                <button type="button" className={shownDotId === dot.id ? "thread selected dot-entry" : "thread dot-entry"} title={t("sidebar.dotToggle", { name: dot.displayName })} onClick={() => toggleDot(dot.id)} aria-pressed={shownDotId === dot.id} data-testid="remote-dot-entry">
                   <DotAvatar name={dot.displayName} size={22} />
                   <span className="thread-text">
                     <span className="thread-title">{dot.displayName}</span>
                   </span>
-                  {mark === "unread" && <span className="badge badge-warn" data-testid="dot-unread">새 답</span>}
+                  {mark === "unread" && <span className="badge badge-warn" data-testid="dot-unread">{t("sidebar.newAnswer")}</span>}
                   {mark !== "unread" && <span className="thread-age">{dotRowNote(dot, mark)}</span>}
                 </button>
               </li>
@@ -430,10 +486,10 @@ function DotsSection({ host, onOpenThread }: { host: string; onOpenThread(host: 
           })}
           {agentThreads.length > 0 && (
             <li className="thread-row">
-              <button type="button" className="thread" onClick={() => setWorkOpen(!workOpen)} aria-expanded={workOpen} title="에이전트가 만든 작업 대화입니다. 읽기 전용입니다." data-testid="dot-work-toggle">
+              <button type="button" className="thread" onClick={() => setWorkOpen(!workOpen)} aria-expanded={workOpen} title={t("sidebar.dotWorkThreadHint")} data-testid="dot-work-toggle">
                 <Icon name={workOpen ? "chevronDown" : "chevronRight"} size={12} />
                 <span className="thread-text">
-                  <span className="thread-title muted">작업 대화</span>
+                  <span className="thread-title muted">{t("sidebar.dotWorkThread")}</span>
                 </span>
                 <span className="thread-age">{agentThreads.length}</span>
               </button>
@@ -441,7 +497,7 @@ function DotsSection({ host, onOpenThread }: { host: string; onOpenThread(host: 
           )}
           {workOpen &&
             agentThreads.map((thread) => (
-              <RemoteThreadRow key={thread.id} thread={thread} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-agent-thread-entry" title="에이전트가 만든 작업 대화 (읽기 전용)" />
+              <RemoteThreadRow key={thread.id} thread={thread} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-agent-thread-entry" draftKey={remoteComposerKey(endpoint, host, thread.id)} title={t("sidebar.dotWorkThreads")} />
             ))}
         </ul>
       )}
@@ -466,14 +522,14 @@ function ChatsSection({ host, onReload }: { host: string; onReload(host: string)
   if (!available && problem === null) return null;
   return (
     <section className="project" data-testid="chats-section">
-      <header className="project-header" title="내 ChatGPT 대화 (읽기 전용)">
+      <header className="project-header" title={t("sidebar.chatgptChats")}>
         <button type="button" className="project-name" onClick={() => setOpen(!open)} aria-expanded={open}>
           <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
           <Icon name="message" size={14} />
           <span>ChatGPT</span>
         </button>
         {phase !== "connected" && <span className="connection">{PHASE_LABEL[phase]}</span>}
-        <button type="button" className="icon-button" title="ChatGPT 대화 목록 새로 고침" aria-label="ChatGPT 대화 목록 새로 고침" onClick={() => onReload(host)} disabled={phase !== "connected"} data-testid="chats-reload">
+        <button type="button" className="icon-button" title={t("sidebar.chatgptRefresh")} aria-label={t("sidebar.chatgptRefresh")} onClick={() => onReload(host)} disabled={phase !== "connected"} data-testid="chats-reload">
           <Icon name="refresh" size={14} />
         </button>
       </header>
@@ -482,12 +538,12 @@ function ChatsSection({ host, onReload }: { host: string; onReload(host: string)
           {problem}
         </p>
       )}
-      {open && !problem && chats.length === 0 && <p className="empty-row">대화가 없습니다.</p>}
+      {open && !problem && chats.length === 0 && <p className="empty-row">{t("sidebar.noConversations")}</p>}
       {open && (
         <ul data-testid="remote-chats">
           {chats.map((chat) => (
             <li className="thread-row" key={chat.id}>
-              <button type="button" className={shownChatId === chat.id ? "thread selected" : "thread"} title={`${chat.title} 을(를) 옆에 열거나 닫습니다. (읽기 전용)`} onClick={() => toggleChat(chat.id)} aria-pressed={shownChatId === chat.id} data-testid="remote-chat-entry">
+              <button type="button" className={shownChatId === chat.id ? "thread selected" : "thread"} title={t("sidebar.chatgptToggle", { title: chat.title })} onClick={() => toggleChat(chat.id)} aria-pressed={shownChatId === chat.id} data-testid="remote-chat-entry">
                 <StatusMark mark="idle" />
                 <span className="thread-text">
                   <span className="thread-title">{chat.title}</span>
@@ -553,7 +609,7 @@ const REMOTE_THREADS_SHOWN = 5;
 interface ClaudeList { rows: readonly AttentionThread[]; pins: Pins; parents: ReadonlyMap<string, string>; mixed: boolean }
 
 function RemoteSection({ host, claudeList, onOpenThread, onStartThread, onLoadToolHosts, onReload, onReadSessionId }: { host: string; claudeList?: ClaudeList | undefined; onOpenThread(host: string, threadId: string): void; onStartThread?: StartRemoteThread; onLoadToolHosts?: LoadToolHosts; onReload(host: string): Promise<void>; onReadSessionId: ReadSessionId }) {
-  const { useStore, phase, problem, threads, openThreadId, showing } = useRemoteHost(host);
+  const { useStore, phase, problem, threads, openThreadId, endpoint, showing } = useRemoteHost(host);
   const marks = useThreadMarks(useStore);
   const [open, setOpen] = useState(true);
   const [starting, setStarting] = useState(false);
@@ -565,38 +621,38 @@ function RemoteSection({ host, claudeList, onOpenThread, onStartThread, onLoadTo
   const cloudThreads = useMemo(() => threads.filter((thread) => thread.agentThread !== true), [threads]);
   const groups = useMemo(() => executionGroups(cloudThreads), [cloudThreads]);
   const row = (thread: WorkspaceThread & { cwd: string }) => (
-    <RemoteThreadRow key={thread.id} thread={thread} mark={threadMark(thread, marks)} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry"
-      title={onStartThread ? `원격 호스트 ${host} 의 대화 (제한된 쓰기)` : "사용자가 만든 클라우드 대화 (읽기 전용)"} />
+    <RemoteThreadRow key={thread.id} thread={thread} mark={threadMark(thread, marks)} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry" draftKey={remoteComposerKey(endpoint, host, thread.id)}
+      title={onStartThread ? t("sidebar.remoteThread", { host }) : t("sidebar.cloudThread")} />
   );
   const rows = claudeList ? claudeList.rows.map((each) => ({ id: each.thread.id, node: <ClaudeThreadRow key={each.thread.id} row={each} pins={claudeList.pins} parents={claudeList.parents} onOpenThread={onOpenThread} onReadSessionId={onReadSessionId} /> }))
     : groups.ungrouped.map((thread) => ({ id: thread.id, node: row(thread) }));
   const isPinned = ({ id }: { id: string }) => claudeList?.pins.pinned.has(id) ?? false;
   const others = rows.filter((each) => !isPinned(each));
   const listed = open && !claudeList?.mixed;
-  const access = onStartThread ? "제한된 쓰기" : "읽기 전용";
+  const access = onStartThread ? t("sidebar.limitedWrites") : t("common.readOnly");
   return (
     <section className={poc ? "project poc-project" : "project"} data-testid="remote-host" data-host={host}>
-      <header className="project-header" title={`Gateway 호스트 ${host} (${access})`}>
+      <header className="project-header" title={t("sidebar.gatewayHost", { host, access })}>
         <button type="button" className="project-name" onClick={() => setOpen(!open)} aria-expanded={listed} disabled={claudeList?.mixed}>
           {!claudeList?.mixed && <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />}
           <Icon name="globe" size={14} />
-          <span className="project-fixed">{poc ? "ChatGPT PoC" : host === "cloud" ? "클라우드" : claude ? "Claude Code" : host}</span>
+          <span className="project-fixed">{poc ? "ChatGPT PoC" : host === "cloud" ? t("common.cloud") : claude ? "Claude Code" : host}</span>
           <span className="project-note">{access}</span>
         </button>
         {claude && (
-          <button type="button" className="icon-button" title="Claude 대화 목록 새로 고침 · 터미널에서 한 대화도 찾습니다" aria-label="Claude 대화 목록 새로 고침" disabled={phase !== "connected" || reloading}
+          <button type="button" className="icon-button" title={t("sidebar.claudeRefreshHint")} aria-label={t("sidebar.claudeRefresh")} disabled={phase !== "connected" || reloading}
             onClick={() => { setReloading(true); void onReload(host).finally(() => setReloading(false)); }} data-testid="remote-reload">
             <Icon name="refresh" size={14} />
           </button>
         )}
         {onStartThread && (
-          <button type="button" className={poc ? "poc-new" : "icon-button"} title={claude ? "지금 보는 폴더에서 새 대화 · 다른 폴더는 새 스레드 화면에서 고릅니다" : `${host} 에 새 대화`} aria-label={`${host} 에 새 대화`} disabled={phase !== "connected" || starting || toolHosts.status === "loading"}
+          <button type="button" className={poc ? "poc-new" : "icon-button"} title={claude ? t("sidebar.claudeNewHint") : t("sidebar.remoteNew", { host })} aria-label={t("sidebar.remoteNew", { host })} disabled={phase !== "connected" || starting || toolHosts.status === "loading"}
             onClick={() => { setStarting(true); void onStartThread(host, toolHosts.toolHost).finally(() => setStarting(false)); }} data-testid="remote-new-thread">
-            <Icon name="plus" size={14} />{poc && (starting ? "생성 중" : "새 대화")}
+            <Icon name="plus" size={14} />{poc && (starting ? t("sidebar.creating") : t("sidebar.newConversation"))}
           </button>
         )}
         {/* 연결됐을 때는 점만 보인다. 글자는 화면 읽기 프로그램에만 준다. 좁은 머리줄에서 "읽기 전용"과 겹치지 않는다. */}
-        <span className="connection connection-compact" title={`이 호스트의 연결 상태: ${PHASE_LABEL[phase]}`}>
+        <span className="connection connection-compact" title={t("sidebar.hostState", { state: PHASE_LABEL[phase] })}>
           <span className={`connection-dot connection-${phase}`} />
           <span className={phase === "connected" ? "visually-hidden" : undefined} data-testid="remote-phase">
             {PHASE_LABEL[phase]}
@@ -604,19 +660,19 @@ function RemoteSection({ host, claudeList, onOpenThread, onStartThread, onLoadTo
         </span>
       </header>
       {open && onStartThread && toolHosts.list && toolHosts.list.hosts.length > 0 && (
-        <label className="poc-host-picker" title="새 대화의 도구를 실행할 기계입니다. 대화를 만든 뒤에는 바꿀 수 없습니다.">
-          새 대화 실행 위치{" "}
+        <label className="poc-host-picker" title={t("sidebar.toolHostHint")}>
+          {t("sidebar.toolHost")}{" "}
           <select value={toolHosts.chosen} onChange={(event) => toolHosts.setChosen(event.target.value)} data-testid="remote-tool-host">
-            <option value="">도구 없음</option>
+            <option value="">{t("common.noTools")}</option>
             {toolHosts.list.hosts.map((choice) => <option key={choice.id} value={choice.id}>{toolHostText(choice)}</option>)}
           </select>
         </label>
       )}
       {open && onStartThread && toolHosts.status === "failed" && (
-        <p className="empty-row" data-testid="remote-tool-host-failed">도구 host 목록을 읽지 못했습니다. 새 대화는 도구 없이 시작합니다.</p>
+        <p className="empty-row" data-testid="remote-tool-host-failed">{t("sidebar.toolHostsFailed")}</p>
       )}
       {(open || claudeList?.mixed) && problem && <p className="empty-row error">{problem}</p>}
-      {listed && !problem && phase === "connected" && cloudThreads.length === 0 && <p className="empty-row">대화가 없습니다.</p>}
+      {listed && !problem && phase === "connected" && cloudThreads.length === 0 && <p className="empty-row">{t("sidebar.noConversations")}</p>}
       {listed && (
         <ul>
           {[...rows.filter(isPinned), ...(all ? others : others.slice(0, REMOTE_THREADS_SHOWN))].map(({ node }) => node)}
@@ -624,7 +680,7 @@ function RemoteSection({ host, claudeList, onOpenThread, onStartThread, onLoadTo
       )}
       {listed && others.length > REMOTE_THREADS_SHOWN && (
         <button type="button" className="empty-row subtle-button" onClick={() => setAll(!all)} data-testid="remote-show-all">
-          {all ? "접기" : `모두 보기 (${groups.ungrouped.length})`}
+          {all ? t("common.collapse") : t("sidebar.showAll", { total: groups.ungrouped.length })}
         </button>
       )}
       {open && groups.remote.map((group) => (
@@ -668,7 +724,6 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   }, [moving]);
   const { chosen, choose, clear, drop, listProps } = useThreadChoice();
   const [grouping, setGrouping] = useState(storedGrouping);
-  const diagnosticOpen = useUiStore(state => state.overlay === "diagnostics");
   const listed = useDesktopStore((state) => state.folders);
   // 원격 구역은 사용자가 켰고 Gateway 에 원격 호스트가 있을 때만 보인다.
   const remoteAgents = useUiStore((state) => state.remoteAgents);
@@ -694,7 +749,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const sections = useMemo(() => projectSections(folders), [folders]);
   const rows = useMemo(() => (frozen ? [...recent].sort(inOrder(frozen.threads, row => row.thread.id)) : recent), [frozen, recent]);
   const { pinned, toggle } = useThreadPins(connection?.endpoint ?? null, rows, threadActions?.pin);
-  const togglePin = (id: string) => void toggle(id).catch((error: unknown) => toast(`고정을 바꾸지 못했습니다: ${failure(error)}`));
+  const togglePin = (id: string) => void toggle(id).catch((error: unknown) => toast(t("sidebar.pinFailed", { reason: failure(error) })));
   const mixed = grouping === "status";
   const shownRows = useMemo(() => !mixed ? rows : frozen ? [...both].sort(inOrder(frozen.threads, row => row.thread.id)) : both, [mixed, rows, both, frozen]);
   const isPinned = ({ thread: { id } }: AttentionThread) => pinned.has(id) || claudePins.pinned.has(id);
@@ -704,7 +759,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const stillArchived = archived.filter(thread => !rows.some(row => row.thread.id === thread.id));
   const chosenRunning = useDesktopStore((state) => chosenRows.filter(row => archiveBlocked(row.thread.id, state)).length);
   /** 하나씩 보낸다. 실패한 것은 돌려주고 나머지는 계속한다. */
-  const move = async (threads: readonly WorkspaceThread[], send: (id: string) => Promise<void>, problem: string) => {
+  const move = async (threads: readonly WorkspaceThread[], send: (id: string) => Promise<void>, problem: (count: number) => string) => {
     const left: WorkspaceThread[] = [];
     let cause: unknown;
     const id = threads[0]?.id;
@@ -712,14 +767,14 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
     setMoving((count) => count + 1);
     for (const thread of threads) await send(thread.id).catch((error: unknown) => { left.push(thread); cause = error; });
     setMoving((count) => count - 1);
-    if (left.length > 0) toast(`${left.length > 1 ? `${left.length}개를 ` : ""}${problem}: ${failure(cause)}`);
+    if (left.length > 0) toast(`${problem(left.length)}: ${failure(cause)}`);
     return left;
   };
   const archive = async (targets: readonly AttentionThread[]) => {
     // 고른 것을 보관하는 동안 메뉴에서 또 시켜도 두 번 보내지 않는다.
     if (!threadActions || (moving > 0 && targets === chosenRows)) return;
     const threads = targets.map(row => row.thread).filter(thread => !archiveBlocked(thread.id, useDesktopStore.getState()));
-    const left = await move(threads, threadActions.archive, "보관하지 못했습니다");
+    const left = await move(threads, threadActions.archive, (count) => count > 1 ? t("sidebar.archiveFailedCount", { count }) : t("sidebar.archiveFailed"));
     const done = threads.filter(thread => !left.includes(thread));
     if (done.length > 0) setArchived(done);
     // 그동안 새로 고른 것은 남긴다. 실패한 것도 남겨 다시 시킬 수 있게 한다.
@@ -728,6 +783,20 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   // 줄이 아니라 여기에 둔다: AI 제목 후보를 기다리는 동안 그 줄이 짧은 목록에서 빠질 수 있다.
   const [renames, setRenames] = useState<Readonly<Record<string, boolean | string>>>({});
   const setRenaming = useCallback((id: string, value: boolean | string) => setRenames((current) => ({ ...current, [id]: value })), []);
+  // F2 는 포커스가 있는 줄의 이름을 바꾼다. 없으면 열린 스레드의 줄이다. 줄이 보이지 않으면 바꿀 칸도 없다.
+  // 이름 칸이 줄을 대신하므로, 누르고 있거나 다시 누른 F2 가 열린 스레드로 옮겨 가지 않게 한다.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "F2" || list.current?.querySelector(".thread-rename") || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !threadActions || useDesktopStore.getState().connection?.phase !== "connected"
+        || document.querySelector("dialog:modal") || (event.target instanceof Element && event.target.closest(".terminal-body"))) return;
+      const row = document.activeElement?.closest<HTMLElement>("[data-thread-id]") ?? list.current?.querySelector<HTMLElement>(".thread.selected[data-thread-id]");
+      if (!row?.dataset.threadId || !row.checkVisibility()) return;
+      event.preventDefault();
+      setRenaming(row.dataset.threadId, true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [threadActions, setRenaming]);
   const freeze = () => setFrozen({ folders: listed.map(folder => folder.cwd), threads: both.map(row => row.thread.id),
     tall: new Set(recent.filter(row => needsSecondLine(row, usual.get(row.thread.cwd))).map(row => row.thread.id)),
     groups: new Map(both.map(row => [row.thread.id, row.group])) });
@@ -747,6 +816,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
       chosen={chosen.has(row.thread.id)} many={chosen.has(row.thread.id) && chosenRows.length > 1 ? chosenRows.length - chosenRunning : null} onChoose={() => choose(row.thread.id)}
       onArchive={() => void archive(chosen.has(row.thread.id) ? chosenRows : [row])} onOpenThread={onOpenThread} />;
   const view = useUiStore((state) => state.view);
+  const akraOpened = useAkraOpened();
   const theme = useUiStore((state) => state.theme);
   const phase = connection?.phase ?? "connecting";
   const zoom = useZoomFactor("sidebar");
@@ -757,19 +827,20 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
     <nav className="sidebar" style={zoomStyle(zoom)} data-zoom-scope="sidebar" data-testid="folders">
       <div className="sidebar-drag" style={dragScale === 1 ? undefined : ({ "--drag-scale": dragScale } as React.CSSProperties)} />
       <div className="sidebar-nav">
-        <button type="button" className={view === "home" ? "nav-item selected" : "nav-item"} onClick={() => openNewThread()} data-testid="new-folder-thread">
+        <AkraEntry />
+        <button type="button" className={!akraOpened && view === "home" ? "nav-item selected" : "nav-item"} onClick={() => openNewThread()} data-testid="new-folder-thread">
           <Icon name="pencil" />
-          <span>새 스레드</span>
+          <span>{t("common.newThread")}</span>
           <kbd>{MOD_KEY}N</kbd>
         </button>
-        <button type="button" className={view === "fleet" ? "nav-item selected" : "nav-item"} onClick={() => showView("fleet")} data-testid="fleet-open">
+        <button type="button" className={!akraOpened && view === "fleet" ? "nav-item selected" : "nav-item"} onClick={() => showView("fleet")} data-testid="fleet-open">
           <Icon name="grid" />
-          <span>현황판</span>
+          <span>{t("common.fleet")}</span>
           <FleetBadge />
         </button>
         <button type="button" className="nav-item" onClick={() => useUiStore.setState({ overlay: "palette" })}>
           <Icon name="search" />
-          <span>검색과 명령</span>
+          <span>{t("common.palette")}</span>
           <kbd>{MOD_KEY}K</kbd>
         </button>
       </div>
@@ -777,17 +848,18 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
         {/* 원격 구역은 맨 위에 둔다. 로컬 스레드가 많으면 아래에 둔 구역은 스크롤해야 보여서 없는 것처럼 보인다. */}
         {accountHost && <DotsSection key={`dots:${accountHost}`} host={accountHost} onOpenThread={onOpenRemoteThread} />}
         {accountHost && <ChatsSection key={`chats:${accountHost}`} host={accountHost} onReload={onReloadChats} />}
+        <ClaudeOffer />
         {sectionHosts.map((host) => <RemoteSection key={host} host={host} claudeList={host === CLAUDE_HOST ? { rows: claudeRows, pins: claudePins, parents, mixed } : undefined} onOpenThread={onOpenRemoteThread}
           onStartThread={writeHosts.includes(host) ? onStartRemoteThread : undefined} onLoadToolHosts={onLoadToolHosts} onReload={onReloadRemoteThreads} onReadSessionId={onReadSessionId} />)}
-        {(mixed ? both : folders).length === 0 && <p className="empty-row">아직 스레드가 없습니다. 새 스레드에서 작업 폴더를 고르세요.</p>}
-        {both.length > 0 && <div className="segmented sidebar-group" role="group" aria-label="목록 묶기">
+        {(mixed ? both : folders).length === 0 && <p className="empty-row">{t(claudeRows.length > 0 ? "sidebar.noCodex" : "sidebar.empty")}</p>}
+        {both.length > 0 && <div className="segmented sidebar-group" role="group" aria-label={t("sidebar.groupBy")}>
           <button type="button" className={grouping === "project" ? "selected" : undefined}
-            aria-pressed={grouping === "project"} onClick={() => groupBy("project")}>프로젝트</button>
+            aria-pressed={grouping === "project"} onClick={() => groupBy("project")}>{t("common.project")}</button>
           <button type="button" className={grouping === "status" ? "selected" : undefined}
-            aria-pressed={grouping === "status"} onClick={() => groupBy("status")}>상태</button>
+            aria-pressed={grouping === "status"} onClick={() => groupBy("status")}>{t("common.status")}</button>
         </div>}
         {pinnedRows.length > 0 && <section className="project" data-testid="pinned-threads">
-          <header className="project-header"><span className="section-label">고정</span></header>
+          <header className="project-header"><span className="section-label">{t("common.pinned")}</span></header>
           <ul>{pinnedRows.map((row) => renderThread(row))}</ul>
         </section>}
         {grouping === "project" ? <RecentProjects sections={sections} recentRows={recentRows} rowsOf={section => rows.filter(row => section.members.includes(row.thread.cwd))}
@@ -805,39 +877,39 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
       {/* 목록 밖에 둔다. 목록 안에 두면 줄이 밀리고, 아래로 내려 보관했을 때 보이지 않는다. */}
       {threadActions && phase === "connected" && (chosenRows.length > 0 ? (
         <div className="archived-notice" role="status" data-testid="chosen-threads" data-choice>
-          <span>{chosenRows.length}개 고름{chosenRunning > 0 ? ` · ${chosenRunning}개는 진행 중` : chosenRows.length === 1 ? ` · ${CHOOSE_KEYS} 로 더 고르기` : ""}</span>
-          <button type="button" className="button" disabled={moving > 0 || chosenRunning === chosenRows.length} onClick={() => void archive(chosenRows)} data-testid="chosen-archive">{chosenRows.length - chosenRunning}개 보관</button>
-          <button type="button" className="icon-button" title="고르기 취소 (Esc)" onClick={clear}><Icon name="close" size={12} /></button>
+          <span>{t("sidebar.chosen", { count: chosenRows.length })}{chosenRunning > 0 ? ` · ${t("sidebar.chosenRunning", { count: chosenRunning })}` : chosenRows.length === 1 ? ` · ${t("sidebar.chooseMore", { keys: CHOOSE_KEYS })}` : ""}</span>
+          <button type="button" className="button" disabled={moving > 0 || chosenRunning === chosenRows.length} onClick={() => void archive(chosenRows)} data-testid="chosen-archive">{t("sidebar.archiveCount", { count: chosenRows.length - chosenRunning })}</button>
+          <button type="button" className="icon-button" title={t("sidebar.clearChoice")} onClick={clear}><Icon name="close" size={12} /></button>
         </div>
       ) : stillArchived.length > 0 && (
         <div className="archived-notice" role="status" data-testid="archived-notice">
-          <span>{stillArchived.length === 1 ? `‘${stillArchived[0]!.title}’ 을(를)` : `${stillArchived.length}개를`} 보관했습니다.</span>
+          <span>{stillArchived.length === 1 ? t("sidebar.archived", { title: stillArchived[0]!.title }) : t("sidebar.archivedCount", { count: stillArchived.length })}</span>
           {/* 되돌리지 못한 것은 남겨 다시 누를 수 있게 한다. */}
           <button type="button" className="button" data-testid="archived-undo" disabled={moving > 0}
             // 그동안 다른 스레드를 보관했으면 그 알림을 남긴다.
-            onClick={() => void move(stillArchived, threadActions.unarchive, "보관을 되돌리지 못했습니다").then((left) => setArchived((now) => (now === archived ? left : now)))}>되돌리기</button>
-          <button type="button" className="icon-button" title="닫기" onClick={() => setArchived([])}><Icon name="close" size={12} /></button>
+            onClick={() => void move(stillArchived, threadActions.unarchive, (count) => count > 1 ? t("sidebar.unarchiveFailedCount", { count }) : t("sidebar.unarchiveFailed")).then((left) => setArchived((now) => (now === archived ? left : now)))}>{t("sidebar.unarchive")}</button>
+          <button type="button" className="icon-button" title={t("common.close")} onClick={() => setArchived([])}><Icon name="close" size={12} /></button>
         </div>
       ))}
+      <LowDiskLine />
       <AccountLimitsLine />
       <footer className="sidebar-footer">
-        <button type="button" className="connection diagnostic-connection" title={["Gateway 연결 상태 · 로컬 연결 진단 저장", codexVersion, versionNote].filter(Boolean).join("\n")} aria-label="연결 진단 저장" data-testid="diagnostics-open" onClick={() => useUiStore.setState({ overlay: "diagnostics" })}>
+        <button type="button" className="connection diagnostic-connection" title={[t("sidebar.diagnosticsHint"), codexVersion, versionNote].filter(Boolean).join("\n")} aria-label={t("sidebar.diagnostics")} data-testid="diagnostics-open" onClick={() => useUiStore.setState({ overlay: "diagnostics" })}>
           <span className={`connection-dot connection-${phase}`} />
           <span data-testid="connection-phase">{PHASE_LABEL[phase]}</span>
           {phase === "connected" && codexVersion && <span className="codex-version" data-testid="codex-version"> · {codexVersion}</span>}
-          {phase === "disconnected" && connection?.retryInMs !== undefined && <span className="connection-retry"> · {Math.round(connection.retryInMs / 1000)}초 뒤 다시 연결</span>}
+          {phase === "disconnected" && connection?.retryInMs !== undefined && <span className="connection-retry"> · {t("sidebar.reconnectIn", { count: Math.round(connection.retryInMs / 1000) })}</span>}
         </button>
-        <button type="button" className="icon-button" title="단축키" onClick={() => useUiStore.setState({ overlay: "shortcuts" })}>
+        <button type="button" className="icon-button" title={t("common.shortcuts")} onClick={() => useUiStore.setState({ overlay: "shortcuts" })}>
           <Icon name="keyboard" />
         </button>
-        <button type="button" className="icon-button" title={`설정 (${MOD_KEY},)`} onClick={() => openSettings()} data-testid="settings-open">
+        <button type="button" className="icon-button" title={t("sidebar.settings", { key: MOD_KEY })} onClick={() => openSettings()} data-testid="settings-open">
           <Icon name="sliders" />
         </button>
-        <button type="button" className="icon-button" title="밝은 화면 / 어두운 화면" onClick={toggleTheme}>
+        <button type="button" className="icon-button" title={t("sidebar.theme")} onClick={toggleTheme}>
           <Icon name={theme === "dark" ? "sun" : "moon"} />
         </button>
       </footer>
-      {diagnosticOpen && <DiagnosticsDialog />}
     </nav>
   );
 }

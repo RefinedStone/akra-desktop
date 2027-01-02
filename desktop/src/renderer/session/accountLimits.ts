@@ -2,6 +2,8 @@
 // 서버가 주지 않은 값은 0 으로 채우지 않는다: 창(window)이 없으면 그 줄을 보이지 않는다.
 import { create } from "zustand";
 
+import { locale, t } from "../../shared/i18n";
+import type { ConsumeAccountRateLimitResetCreditOutcome } from "../../shared/protocol/generated/v2/ConsumeAccountRateLimitResetCreditOutcome";
 import type { RateLimitSnapshot } from "../../shared/protocol/generated/v2/RateLimitSnapshot";
 import type { RateLimitWindow } from "../../shared/protocol/generated/v2/RateLimitWindow";
 
@@ -13,9 +15,11 @@ export interface AccountLimitsState {
   /** 마지막 읽기에서 서버가 사용을 허락했는지이다. 사용률로 짐작하지 않는다. 갱신 알림은 이 값을 주지 않는다. */
   allowed: boolean | null;
   accountId: string | null;
+  /** 계정에 있는 초기화권의 수이다. 하나를 쓰면 다 쓴 한도가 바로 풀린다. */
+  resets: number;
 }
 
-const NOT_READ = { snapshot: null, allowed: null, accountId: null } as const;
+const NOT_READ = { snapshot: null, allowed: null, accountId: null, resets: 0 } as const;
 
 export const useAccountLimits = create<AccountLimitsState>(() => ({ status: "unknown", ...NOT_READ }));
 
@@ -28,9 +32,11 @@ function isSnapshot(value: unknown): value is RateLimitSnapshot {
 
 /** 읽기 응답을 반영한다. 모양이 맞지 않으면 "알 수 없음" 으로 둔다. */
 export function applyAccountLimitsRead(response: unknown): void {
-  const { rateLimits: snapshot, ordinaryUsageAllowed: allowed, accountId } = (response ?? {}) as { rateLimits?: unknown; ordinaryUsageAllowed?: unknown; accountId?: unknown };
+  const { rateLimits: snapshot, ordinaryUsageAllowed: allowed, accountId, rateLimitResetCredits } =
+    (response ?? {}) as { rateLimits?: unknown; ordinaryUsageAllowed?: unknown; accountId?: unknown; rateLimitResetCredits?: { availableCount?: unknown } | null };
+  const resets = Number(rateLimitResetCredits?.availableCount);
   useAccountLimits.setState(isSnapshot(snapshot)
-    ? { status: "ready", snapshot, allowed: typeof allowed === "boolean" ? allowed : null, accountId: typeof accountId === "string" ? accountId : null }
+    ? { status: "ready", snapshot, allowed: typeof allowed === "boolean" ? allowed : null, accountId: typeof accountId === "string" ? accountId : null, resets: resets > 0 ? resets : 0 }
     : { status: "unavailable", ...NOT_READ });
 }
 
@@ -57,22 +63,30 @@ export function setAccountLimitsStatus(status: AccountLimitsStatus): void {
 /** 창 길이의 이름이다. 300분은 "5시간", 10080분은 "주간" 이다. */
 export function windowLabel(window: RateLimitWindow): string {
   const minutes = window.windowDurationMins;
-  if (minutes === null) return "한도";
-  if (minutes === 10_080) return "주간";
-  if (minutes % 1_440 === 0) return `${minutes / 1_440}일`;
-  if (minutes % 60 === 0) return `${minutes / 60}시간`;
-  return `${minutes}분`;
+  if (minutes === null) return t("session.limit");
+  if (minutes === 10_080) return t("session.weekly");
+  if (minutes % 1_440 === 0) return t("session.windowDays", { count: minutes / 1_440 });
+  if (minutes % 60 === 0) return t("session.windowHours", { count: minutes / 60 });
+  return t("session.windowMinutes", { count: minutes });
 }
 
 /** 초기화 시각이다. 하루 안이면 시각만, 그 뒤면 날짜도 쓴다. 서버가 주지 않았으면 null 이다. */
 export function resetLabel(window: RateLimitWindow, now: Date = new Date()): string | null {
   if (window.resetsAt === null) return null;
   const at = new Date(window.resetsAt * 1_000);
-  const time = at.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
-  return at.getTime() - now.getTime() < 86_400_000 ? time : `${at.toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" })} ${time}`;
+  const time = at.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  return at.getTime() - now.getTime() < 86_400_000 ? time : `${at.toLocaleDateString(locale(), { month: "numeric", day: "numeric" })} ${time}`;
 }
 
 const isFull = (window: RateLimitWindow) => window.usedPercent >= 100;
+
+export const limitUsedUp = (snapshot: RateLimitSnapshot | null): boolean => limitWindows(snapshot).some(isFull);
+
+/** 지금 쓸 까닭이 있는 초기화권의 수이다. 한도가 남았으면 0 이다. */
+export const usableResets = ({ snapshot, resets }: AccountLimitsState): number => limitUsedUp(snapshot) ? resets : 0;
+
+/** 초기화를 부탁한 결과이다. 뒤의 둘은 보내지 않은 것이다. */
+export type LimitResetOutcome = ConsumeAccountRateLimitResetCreditOutcome | "unread" | "accountChanged";
 
 /** 다 쓴 한도가 모두 풀리는 시각이다. 다 쓴 창이 없거나 시각을 모르거나 지났으면 null 이다. */
 export function limitReleaseLabel(snapshot: RateLimitSnapshot | null, now: Date = new Date()): string | null {
@@ -82,7 +96,7 @@ export function limitReleaseLabel(snapshot: RateLimitSnapshot | null, now: Date 
 
 /** 다 썼던 한도가 다시 열렸는지이다. 같은 계정에서 서버가 사용을 허락한다고 답한 때만 그렇다. */
 export function limitReopened(now: AccountLimitsState, before: AccountLimitsState): boolean {
-  return now.allowed === true && now.accountId === before.accountId && limitWindows(before.snapshot).some(isFull) && !limitWindows(now.snapshot).some(isFull);
+  return now.allowed === true && now.accountId === before.accountId && limitUsedUp(before.snapshot) && !limitUsedUp(now.snapshot);
 }
 
 /** 서버가 새 창을 여는 시간이다. */

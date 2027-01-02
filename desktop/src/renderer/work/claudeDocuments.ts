@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { remoteHostStore } from "../session/desktopStore";
 import { openThreadWorks, useTurnEnds } from "../session/turnInWorktree";
@@ -25,7 +26,7 @@ export function useClaudeDocuments(shown: boolean, refresh: number, read: (threa
         if (!current) return;
         readAt.current = refresh;
         const documents = pullRequestDocuments(thread);
-        setState(documents ? { phase: "loaded", threadId, documents, empty: "Claude Code 가 이 대화에 적은 PR 이 없습니다. 다른 외부 문서는 찾지 않습니다." } : IDLE);
+        setState(documents ? { phase: "loaded", threadId, documents, empty: t("work.claudeNoDocuments") } : IDLE);
       },
       (error: unknown) => current && setState({ phase: "failed", threadId, message: error instanceof Error ? error.message : String(error) }),
     );

@@ -4,7 +4,10 @@ pub mod issue_creation;
  * 각 service는 domain 모델과 outbound port를 조합하고, adapter는 이 공개 진입점만 호출한다.
  */
 pub mod admin_debug_harness;
+pub mod akra_work;
 pub mod app_server_prompt_log_query;
+// handed_work 는 Akra 가 맡긴 일 조각을 저장소 kernel 의 병렬 작업으로 받는다 (plan 65 C5).
+pub mod handed_work;
 pub mod kernel_command;
 // stored_command 는 저장 명령을 planning 서비스로 실행한다 (plan 18 K4-9d).
 pub mod stored_command;
@@ -118,3 +121,7 @@ pub mod delegation_host;
 pub mod goals;
 mod host_clock;
 pub mod pr_creation_offer;
+
+pub mod engine_settings;
+
+pub mod project_context;

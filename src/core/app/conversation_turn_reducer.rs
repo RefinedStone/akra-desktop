@@ -1054,6 +1054,17 @@ impl ConversationTurnFeatureReducer {
     }
 
     /// 명령이 낸 효과에 그 연산을 묶는다 (plan 18 K4-4b). 효과의 완료가 그 명령의 끝이다.
+    pub(super) fn operation_of_steer(
+        &self,
+        correlation: super::TurnSteerCorrelation,
+    ) -> Option<i64> {
+        self.command_operations
+            .operation(&super::command_operation::CommandEffectKey::Steer(
+                correlation,
+            ))
+            .map(|operation| operation.op_id)
+    }
+
     pub(super) fn track_command_operation(
         &mut self,
         effect: super::command_operation::CommandEffectKey,

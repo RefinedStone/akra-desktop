@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { dialog } from "electron";
 
+import { t } from "../shared/i18n";
 import { chatAccountStatus } from "./delegatedChatAccount";
 import { DelegatedChatDriver, delegatedChatHome } from "./delegatedChatDriver";
 import { publishDelegatedChatEntry } from "./delegatedChatHomeRename";
@@ -34,17 +35,17 @@ export function createDelegatedWebDriver(options: {
       const remainingMs = Math.min(70_000, request.expiresAtMs - Date.now());
       if (remainingMs <= 0 || signal.aborted || window.isManual) return false;
       const current = AbortSignal.any([signal, window.automationSignal, AbortSignal.timeout(remainingMs)]);
-      const decision = choice.decision === "allow_once" ? "한 번 허용" : "거절";
+      const decision = choice.decision === "allow_once" ? t("main.allowOnce") : t("main.reject");
       const target = [request.app, request.tool].filter(Boolean).join(" · ");
       const result = await dialog.showMessageBox({
         type: "question",
-        title: "Akra 웹 도구 승인",
+        title: t("main.webToolTitle"),
         message: target,
         detail: [
           request.details,
-          "Akra가 연결된 ChatGPT 페이지에서 이 결정을 적용합니다.",
+          t("main.webToolHint"),
         ].filter(Boolean).join("\n\n"),
-        buttons: ["취소", decision],
+        buttons: [t("common.cancel"), decision],
         defaultId: 0,
         cancelId: 0,
         noLink: true,

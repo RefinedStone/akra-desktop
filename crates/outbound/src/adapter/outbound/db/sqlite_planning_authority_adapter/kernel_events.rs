@@ -43,6 +43,7 @@ fn ensure_kernel_event_table(connection: &Connection) -> Result<()> {
 }
 
 mod attention;
+pub use attention::StoredPlanning;
 mod issue_timeline;
 mod task_usage;
 #[cfg(test)]

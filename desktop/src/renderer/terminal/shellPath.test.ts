@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shellPath } from "./shellPath";
+import { onlyMineCommand, shellPath } from "./shellPath";
 
 describe("a dropped path in the terminal", () => {
   it("is one argument that the shell does not expand", () => {
@@ -13,5 +13,11 @@ describe("a dropped path in the terminal", () => {
   it("refuses a name that could run a command, and a file that is not on the disk", () => {
     expect(shellPath("/w/a\nrm -rf x", false)).toBeNull();
     expect(shellPath("", false)).toBeNull();
+  });
+
+  it("is quoted in the command that keeps a file to its owner", () => {
+    expect(onlyMineCommand("C:\\My files\\a.toml", true)).toBe("icacls 'C:\\My files\\a.toml' /inheritance:r /grant:r \"${env:USERNAME}:F\"");
+    expect(onlyMineCommand("/home/a b/a.toml", false)).toBe("chmod 600 '/home/a b/a.toml'");
+    expect(onlyMineCommand("/home/a\nb", false)).toBeNull();
   });
 });

@@ -5,6 +5,8 @@
 // localStorage, 콘솔에 쓰지 않는다. 패널을 닫으면 사라진다. 고친 글이 있으면 닫기 전에 묻는다.
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { t } from "../../shared/i18n";
+import { T } from "../design/T";
 import "./IssueDraftPanel.css";
 import "./IssueCreationPanel.css";
 import { askConfirm } from "../design/askConfirm";
@@ -27,13 +29,13 @@ import { newValidationId, ValidationCancel } from "./ValidationCancel";
 
 /** 입력이 멈춘 뒤 미리보기를 다시 만들 때까지의 시간이다. */
 const PREVIEW_DELAY_MS = 300;
-const DISCARD_QUESTION = "고친 글은 저장되지 않습니다. 닫을까요?";
-const SENT_QUESTION = "이미 보낸 게시는 닫아도 취소되지 않습니다. 고친 글은 저장되지 않습니다. 닫을까요?";
+const DISCARD_QUESTION = t("work.askDiscardEdit");
+const SENT_QUESTION = t("work.askDiscardSent");
 const REFUSED: Record<string, string> = {
-  target: "확인한 이슈가 아닙니다.",
-  shared_copy: "확인한 공유본과 지금 값이 다릅니다.",
-  policy_version: "이슈 정책이 바뀌었습니다.",
-  template_version: "템플릿이 바뀌었습니다.",
+  target: t("work.wrongIssue"),
+  shared_copy: t("work.approvalMismatch"),
+  policy_version: t("work.policyChanged"),
+  template_version: t("work.templateChanged"),
 };
 const EMPTY: IssueWriting = { title: "", sections: [], spans: [] };
 const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
@@ -137,7 +139,7 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
           // 승인은 그때의 공유본, 정책 판, 템플릿 판에 묶여 있다. 하나라도 바뀌면 다시 확인한다.
           if (shown && !(next.status === "ready" && sameApproval(shown.approval, next.approval))) {
             setReviewing(null);
-            setNotice("공유본이나 정책이 바뀌었습니다. 공유본을 다시 확인하세요.");
+            setNotice(t("work.copyOrPolicyChanged"));
           }
         },
         (cause: unknown) => { if (current) setError(errorMessage(cause)); },
@@ -166,7 +168,7 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
   const applyAdvice = (field: IssueDraftField, value: string, reviewed: IssueDraftSpan[]) => {
     write(field === "title" ? { ...writing, title: value, spans: reviewed } : { ...writing, sections: oneField(value), spans: reviewed });
     setReviewing(null);
-    setNotice("권고를 넣었습니다. 공유본을 다시 확인하세요.");
+    setNotice(t("work.adviceApplied"));
   };
 
   const settle = (next: IssuePublishStatus | IssueDraftOutcomeStatus | null) => {
@@ -174,7 +176,7 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
       setOutcome(null);
       setReviewing(null);
       setRefresh((value) => value + 1);
-      setNotice(`게시하지 않았습니다. ${REFUSED[next.reason] ?? "요청이 지금 값과 다릅니다."} 공유본을 다시 확인하세요.`);
+      setNotice(t("work.notPublished", { reason: REFUSED[next.reason] ?? t("work.valuesDiffer") }));
       return;
     }
     // 게시한 뒤에는 로컬 글을 버린다. 이어서 고치면 원격의 글에서 다시 시작한다.
@@ -211,28 +213,28 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
       const errors = published.preview.status === "ready" ? published.preview.errors : [];
       setOutcome(null);
       setBlocked(errors);
-      setNotice(cancelledByUser(errors) ? "검증을 취소해서 게시하지 않았습니다." : "검증을 통과하지 못해서 게시하지 않았습니다.");
+      setNotice(cancelledByUser(errors) ? t("work.notPublishedCancelled") : t("work.notPublishedFailed"));
     }).finally(() => setValidationId(null));
   };
 
   const recheck = () => perform(() => request<{ intent: IssueDraftIntent | null }>(ISSUE_METHOD.recheck, target), ({ intent }) => {
     const next = intentStatus(intent);
     settle(next);
-    if (next?.kind === "needs_confirmation") setNotice("아직 모릅니다. 지금 이슈의 글이 보낸 내용과 다릅니다.");
-    if (!next) { setReviewing(null); setNotice("확인할 게시가 없습니다. 다시 게시하려면 공유본을 확인하세요."); }
+    if (next?.kind === "needs_confirmation") setNotice(t("work.stillUnknown"));
+    if (!next) { setReviewing(null); setNotice(t("work.nothingToCheck")); }
   });
   const readAgain = () => perform(findSent, (sent) => {
     settle(sent);
-    if (sent?.kind === "unread") setNotice("아직 읽지 못했습니다.");
-    if (!sent) { setReviewing(null); setNotice("게시한 기록이 없습니다. 게시하려면 공유본을 다시 확인하세요."); }
+    if (sent?.kind === "unread") setNotice(t("work.notReadYet"));
+    if (!sent) { setReviewing(null); setNotice(t("work.noPublishRecord")); }
   });
   const abandon = (intentId: string) => perform(() => request(ISSUE_METHOD.abandon, { cwd: target.cwd, intentId }), () => {
     setOutcome(null);
     setReviewing(null);
-    setNotice("확인을 그만두었습니다. 다시 게시하려면 공유본을 확인하세요.");
+    setNotice(t("work.checkStopped"));
   });
 
-  const close = async () => { if (question === null || await askConfirm(question, "닫기")) onClose(); };
+  const close = async () => { if (question === null || await askConfirm(question, t("common.close"))) onClose(); };
 
   const name = "jira" in target ? target.displayKey : `${target.owner}/${target.repository}#${target.number}`;
   const ready = preview?.status === "ready" ? preview : null;
@@ -245,8 +247,8 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
   };
   /** 글은 그대로이고 정책이나 예상 라벨만 다시 본다. */
   const checkAgain = () => { setPreview(null); setError(null); setRefresh((value) => value + 1); };
-  const status = stale ? { text: "템플릿이 요구하는 섹션이 지금 칸과 다릅니다. 한 칸으로 고치면 섹션을 직접 쓸 수 있습니다.", warn: true }
-    : ready?.publishable && !dirty ? { text: "아직 고친 것이 없습니다.", warn: false } : writingStatus(preview, true, Boolean(ready?.publishable), "게시할");
+  const status = stale ? { text: t("work.sectionsDiffer"), warn: true }
+    : ready?.publishable && !dirty ? { text: t("work.nothingEdited"), warn: false } : writingStatus(preview, true, Boolean(ready?.publishable), "publish");
   const approvedNow = Boolean(reviewing && ready && sameApproval(reviewing.approval, ready.approval));
   const messages = <>
     {error && <span className="error" role="alert" data-testid="issue-draft-action-error">{error}</span>}
@@ -256,16 +258,16 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
   return (
     <aside className="issue-create" data-testid="issue-draft-panel" ref={root}>
       <header className="issue-create-head">
-        <h2>이슈 고치기 <span className="muted">{name}</span></h2>
+        <h2><T k="work.editIssueTitle" values={{ repository: <span className="muted">{name}</span> }} /></h2>
         {opened && !outcome && <ol className="issue-create-steps">
-          <li aria-current={reviewing ? undefined : "step"}>1 쓰기</li><li aria-current={reviewing ? "step" : undefined}>2 확인하고 게시</li>
+          <li aria-current={reviewing ? undefined : "step"}>{t("work.stepWrite")}</li><li aria-current={reviewing ? "step" : undefined}>{t("work.stepPublish")}</li>
         </ol>}
-        <button type="button" className="icon-button" aria-label="이슈 고치기 닫기" onClick={() => void close()} data-testid="issue-draft-close"><Icon name="close" size={15} /></button>
+        <button type="button" className="icon-button" title={t("work.closeEditIssue")} onClick={() => void close()} data-testid="issue-draft-close"><Icon name="close" size={15} /></button>
       </header>
       {!opened ? <div className="issue-create-body">
-        {error ? <><p className="error" data-testid="issue-draft-error">이슈를 읽을 수 없습니다. 로그인과 이슈 정책 파일을 확인하세요. {error}</p>
-          <button type="button" className="button" disabled={busy} onClick={() => void open(false)}>다시 시도</button></>
-          : <p className="muted">이슈를 읽는 중…</p>}
+        {error ? <><p className="error" data-testid="issue-draft-error">{t("work.issueUnreadable", { reason: error })}</p>
+          <button type="button" className="button" disabled={busy} onClick={() => void open(false)}>{t("common.retry")}</button></>
+          : <p className="muted">{t("work.readingIssue")}</p>}
       </div>
         : outcome ? <div className="issue-create-body"><div className="issue-create-outcome" data-testid="issue-draft-status" data-status={outcome.kind}>
           <IssueDraftOutcome status={outcome} name={name} busy={busy} onClose={onClose} onContinue={() => void open(false)}
@@ -277,16 +279,16 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
           : <>
             <div className="issue-create-body" ref={scroll} tabIndex={reviewing ? -1 : undefined} data-testid={reviewing ? "issue-draft-review" : "issue-draft-write"}>
               {reviewing ? <>
-                <p className="muted">이 내용이 {name} 의 제목과 본문이 됩니다.</p>
+                <p className="muted">{t("work.becomesIssue", { repository: name })}</p>
                 <SharedCopyView copy={reviewing.copy} />
                 {blocked.length > 0 && <ul className="issue-create-warn" data-testid="issue-draft-errors">
                   {blocked.map((each, index) => <li key={index}>{validationErrorText(each)}</li>)}
                 </ul>}
-                <IssueAutomationForecast label="게시한 뒤 자동화" result={preview?.readiness} pending={preview === null && error === null} labels={labelInput} disabled={busy}
+                <IssueAutomationForecast label={t("work.automationAfterPublish")} result={preview?.readiness} pending={preview === null && error === null} labels={labelInput} disabled={busy}
                   onLabelsChange={(value) => { setLabelInput(value); checkAgain(); }} onRefresh={checkAgain} />
               </> : <>
                 {remoteText && <details open className="issue-create-auto" data-testid="issue-draft-remote">
-                  <summary>지금 이슈의 글. 게시하면 내 글로 바뀝니다</summary>
+                  <summary>{t("work.currentText")}</summary>
                   <SharedCopyView copy={remoteText} />
                 </details>}
                 <IssueWriteStep opened={opened} writing={writing} body={body} preview={preview} strict disabled={busy}
@@ -298,14 +300,14 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
             <footer className="issue-create-bar">
               <div>{error || notice ? messages
                 : <span role="status" className={status.warn ? "issue-create-warn" : "muted"}>{status.text}</span>}</div>
-              {error && !preview && <button type="button" className="button" disabled={busy} onClick={checkAgain}>다시 검사</button>}
+              {error && !preview && <button type="button" className="button" disabled={busy} onClick={checkAgain}>{t("work.checkAgain")}</button>}
               {reviewing ? <>
                 <ValidationCancel validationId={validationId} request={request} testId="issue-draft-cancel-validation" />
-                <button type="button" className="button" disabled={busy} onClick={() => { setReviewing(null); setBlocked([]); setNotice(null); }} data-testid="issue-draft-back">고치기</button>
-                <button type="button" className="button primary" disabled={busy || !approvedNow || !dirty} onClick={() => publish(reviewing.approval, false)} data-testid="issue-draft-publish">{busy ? "게시하는 중…" : "이 내용으로 게시"}</button>
+                <button type="button" className="button" disabled={busy} onClick={() => { setReviewing(null); setBlocked([]); setNotice(null); }} data-testid="issue-draft-back">{t("work.revise")}</button>
+                <button type="button" className="button primary" disabled={busy || !approvedNow || !dirty} onClick={() => publish(reviewing.approval, false)} data-testid="issue-draft-publish">{busy ? t("work.publishing") : t("work.publishWithThis")}</button>
               </> : stale
-                ? <button type="button" className="button primary" disabled={busy} onClick={() => setWriting({ ...writing, sections: oneField(body) })} data-testid="issue-draft-one-field">한 칸으로 고치기</button>
-                : <button type="button" className="button primary" disabled={busy || !preview} onClick={next} data-testid="issue-draft-next">다음: 공유본 확인</button>}
+                ? <button type="button" className="button primary" disabled={busy} onClick={() => setWriting({ ...writing, sections: oneField(body) })} data-testid="issue-draft-one-field">{t("work.oneField")}</button>
+                : <button type="button" className="button primary" disabled={busy || !preview} onClick={next} data-testid="issue-draft-next">{t("work.nextCopy")}</button>}
             </footer>
           </>}
     </aside>

@@ -1,3 +1,5 @@
+import { confirmationText } from "./confirmationText";
+import { t } from "../shared/i18n";
 import type { CommandResponse } from "../shared/kernel-protocol/generated";
 import type { IssueConfirmationResponse } from "../shared/issueConfirmation";
 import type { ConfirmationControl, ConfirmationDisplay, ConfirmationKind } from "../shared/issueConfirmationProcess";
@@ -170,9 +172,14 @@ export class IssueConfirmationService {
 }
 
 function confirmationDisplay(value: unknown): ConfirmationDisplay | undefined {
-  if (!isRecord(value) || !onlyFields(value, ["message", "detail", "confirm_label"]) ||
-    !text(value.message, 8_192) || !text(value.detail, 32_768, true) || !text(value.confirm_label, 256)) return;
-  return { message: value.message, detail: value.detail, confirm_label: value.confirm_label };
+  if (!isRecord(value) || !onlyFields(value, ["message", "detail", "confirm_label", "text"]) || !fits(value)) return;
+  const own = confirmationText(value.text);
+  return own && fits(own) ? own : { message: value.message, detail: value.detail, confirm_label: value.confirm_label };
+}
+
+/** 받은 글과 이 앱이 만든 글에 같은 상한을 쓴다. */
+function fits(display: { message?: unknown; detail?: unknown; confirm_label?: unknown }): display is ConfirmationDisplay {
+  return text(display.message, 8_192) && text(display.detail, 32_768, true) && text(display.confirm_label, 256);
 }
 
 function confirmationResponse(value: unknown): IssueConfirmationResponse | undefined {
@@ -197,5 +204,5 @@ function text(value: unknown, max: number, empty = false): value is string {
   return typeof value === "string" && (empty || value.length > 0) && Buffer.byteLength(value, "utf8") <= max;
 }
 function failure(): Error {
-  return new Error("확인 요청을 완료하지 못했습니다. 상태를 다시 읽고 시도해 주세요.");
+  return new Error(t("main.confirmFailed"));
 }

@@ -131,6 +131,16 @@ try {
   await page.getByTestId("jira-connect-submit").click();
   await connectedRefresh;
   await page.getByTestId("jira-issue").waitFor();
+  // 버튼이 가장 많은 머리이다. 확대해도 버튼이 패널 밖으로 나가거나 서로 덮지 않는다.
+  await page.evaluate(() => { for (let step = 0; step < 5; step += 1) window.akra.zoom.step("panel:work", "in"); });
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('[data-testid="jira-panel"]'), edge = panel.getBoundingClientRect().right;
+    const boxes = [...panel.querySelectorAll(".work-header button")].map((button) => button.getBoundingClientRect());
+    return panel.currentCSSZoom === 2 && boxes.length === 3 && boxes.every((a, at) => a.right <= edge + 1
+      && boxes.slice(at + 1).every((b) => a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1));
+  }, undefined, { timeout: 10_000 });
+  await page.evaluate(() => window.akra.zoom.step("panel:work", "reset"));
+  await page.waitForFunction(() => document.querySelector('[data-testid="jira-panel"]').currentCSSZoom === 1);
   await page.getByRole("button",{name:"수정",exact:true}).click();
   const draft = page.getByTestId("issue-draft-panel");
   await draft.getByTestId("issue-draft-body").fill("## Steps\nfixture repro\n## Impact\nfixture only");

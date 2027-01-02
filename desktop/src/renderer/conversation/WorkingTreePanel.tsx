@@ -6,6 +6,7 @@ import { create } from "zustand";
 
 import type { GitBranchSummary, GitChangedFile, GitDiffSource, GitStatusResult } from "../../shared/bridge";
 import { MAX_DESKTOP_AGENT_REVIEW_ITEMS, type DesktopAgentReviewItem } from "../../shared/desktopAgent";
+import { t } from "../../shared/i18n";
 import { registerReviewNavigation, type ReviewLineControl } from "../agentUi/desktopAgentReview";
 import { folderName } from "../sidebar/threadStatus";
 import { Icon } from "../design/icons";
@@ -14,13 +15,14 @@ import { openAkraReference, usePendingReference } from "../session/akraReference
 import { isRemoteExecution } from "../session/akraExecution";
 import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openTerminal, toast, useUiStore } from "../session/uiStore";
+import { whenTerminalSettles } from "../terminal/terminalSettled";
 import { addToDraft } from "./addToDraft";
-import { type ActionLock, BranchCommits, type BranchState } from "./BranchCommits";
+import { type ActionLock, BranchCommits, type BranchState, type RunningAction } from "./BranchCommits";
 import { type ChangedLine, useChangeSearch } from "./changeSearch";
 import { awaitsChecks, CHECKS_RECHECK_MS } from "./checksWatch";
 import { CommitForm, useCommitRunning } from "./CommitForm";
 import { DiffCounts } from "./DiffView";
-import { setDiffStyle, useDiffStyle } from "./diffStyle";
+import { setDiffStyle, setDiffWrap, useDiffStyle, useDiffWrap } from "./diffStyle";
 import { FoundLines } from "./FoundLines";
 import { GitHubHandoff } from "./GitHubHandoff";
 import { deliveryProgress } from "./deliveryProgress";
@@ -30,6 +32,7 @@ import { isTurnInProgress } from "./transcript";
 import { isConflictStatus } from "../../shared/gitChange";
 import { NewBranch } from "./NewBranch";
 import { returnToBase, useReturnBase } from "./returnToBase";
+import { keepReviewScroll, reviewPlaces } from "./reviewPlace";
 import { useTurnEnds, useTurnInWorktree } from "../session/turnInWorktree";
 import { ReviewFolders } from "./ReviewFolders";
 import { useUnreadOnly } from "./unreadOnly";
@@ -39,12 +42,12 @@ import { filterChangedFiles, withoutReviewed } from "./workingTreeNavigation";
 
 type Comparison = Exclude<GitDiffSource, "untracked" | "worktree_file">;
 const COMPARISONS: readonly { readonly id: Comparison; readonly label: string; readonly title: string }[] = [
-  { id: "head_worktree", label: "모든 변경", title: "HEAD ↔ 작업 트리" },
-  { id: "head_index", label: "스테이지한 변경만", title: "HEAD ↔ 스테이지" },
-  { id: "index_worktree", label: "스테이지 안 한 변경만", title: "스테이지 ↔ 작업 트리" },
+  { id: "head_worktree", label: t("conversation.allChanges"), title: t("conversation.headWorktree") },
+  { id: "head_index", label: t("conversation.stagedOnly"), title: t("conversation.headIndex") },
+  { id: "index_worktree", label: t("conversation.unstagedOnly"), title: t("conversation.indexWorktree") },
 ];
-/** 변경 패널의 보기 설정이다. 새로 고쳐도 남는다. */
-interface ReviewView { readonly source: Comparison; readonly wrap: boolean }
+/** 변경 패널의 비교 기준이다. 새로 고치거나 패널을 닫았다 열어도 남는다. */
+let lastSource: Comparison = "head_worktree";
 
 type PanelState = { phase: "idle" } | { phase: "loading" } | { phase: "failed"; message: string }
   | { phase: "loaded"; cwd: string; result: GitStatusResult;
@@ -182,8 +185,10 @@ export function useWorkingTree(git: GitAccess, localOnly = false, onBranch?: (cw
     };
     if (returnUnread.current) onFocus();
     window.addEventListener("focus", onFocus);
+    // 앱 안의 터미널에서 커밋하거나 push 했을 수 있다. 출력이 이어지는 프로그램 때문에 자주 읽지는 않는다.
+    const unsettle = whenTerminalSettles((first) => { if (first) recheck(); else onFocus(); });
     const timer = awaitingChecks ? window.setInterval(() => { if (!document.hidden) recheck(); }, CHECKS_RECHECK_MS) : undefined;
-    return () => { window.removeEventListener("focus", onFocus); window.clearTimeout(returned); window.clearInterval(timer); };
+    return () => { window.removeEventListener("focus", onFocus); unsettle(); window.clearTimeout(returned); window.clearInterval(timer); };
   }, [cwd, localOnly, turnRunning, awaitingChecks]);
 
   // 턴이 끝나면 에이전트가 바꾼 파일을 반영해 다시 읽는다. 다른 앱이 옆에서 돌린 턴도 그렇다: 그때는 창으로 돌아오는 일이 없다.
@@ -208,34 +213,33 @@ export function workingTreeCounts(tree: WorkingTree): { branch: string | null; a
 }
 
 /** 비교 기준, diff 모양, 새로 고침이다. 한 번 고르고 오래 두는 것만 있다. */
-function ViewMenu({ view, onView, loading, onCollapse, onRefresh }: {
-  view: ReviewView; onView(view: ReviewView): void; loading: boolean; onCollapse(): void; onRefresh(): void;
+function ViewMenu({ source, onSource, loading, onCollapse, onRefresh }: {
+  source: Comparison; onSource(source: Comparison): void; loading: boolean; onCollapse(): void; onRefresh(): void;
 }) {
-  const style = useDiffStyle();
+  const style = useDiffStyle(), wrap = useDiffWrap();
   return (
-    <PopMenu name="보기 설정" icon="sliders" testId="review-view-menu">{(close) => <>
-      <h4>비교</h4>
-      {COMPARISONS.map(({ id, label, title }) => <MenuItem key={id} on={view.source === id} testId={`compare-${id}`} onClick={() => { onView({ ...view, source: id }); close(); }}>
+    <PopMenu name={t("conversation.viewSettings")} icon="sliders" testId="review-view-menu">{(close) => <>
+      <h4>{t("conversation.compare")}</h4>
+      {COMPARISONS.map(({ id, label, title }) => <MenuItem key={id} on={source === id} testId={`compare-${id}`} onClick={() => { onSource(id); close(); }}>
         {label}<span className="menu-hint">{title}</span>
       </MenuItem>)}
-      <h4>모양</h4>
-      <MenuItem on={style === "split"} testId="diff-style-toggle" onClick={() => setDiffStyle(style === "split" ? "unified" : "split")}>좌우로 보기</MenuItem>
-      <MenuItem on={view.wrap} testId="diff-wrap-toggle" onClick={() => onView({ ...view, wrap: !view.wrap })}>긴 줄 바꾸기</MenuItem>
+      <h4>{t("conversation.shape")}</h4>
+      <MenuItem on={style === "split"} testId="diff-style-toggle" onClick={() => setDiffStyle(style === "split" ? "unified" : "split")}>{t("conversation.twoColumns")}</MenuItem>
+      <MenuItem on={wrap} testId="diff-wrap-toggle" onClick={() => setDiffWrap(!wrap)}>{t("conversation.wrapLong")}</MenuItem>
       <hr />
-      <MenuItem icon="chevronRight" testId="review-collapse-all" onClick={() => { close(); onCollapse(); }}>파일 모두 접기</MenuItem>
-      <MenuItem icon="refresh" disabled={loading} testId="review-refresh" onClick={() => { close(); onRefresh(); }}>{loading ? "읽는 중…" : "새로 고침"}</MenuItem>
+      <MenuItem icon="chevronRight" testId="review-collapse-all" onClick={() => { close(); onCollapse(); }}>{t("conversation.collapseAll")}</MenuItem>
+      <MenuItem icon="refresh" disabled={loading} testId="review-refresh" onClick={() => { close(); onRefresh(); }}>{loading ? t("common.loading") : t("common.refresh")}</MenuItem>
     </>}</PopMenu>
   );
 }
 
-function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, collapses, onSource, onChanged }: {
+function WorkingTreeFiles({ files, revision, cwd, git, lock, review, source, collapses, onSource, onChanged }: {
   files: GitChangedFile[]; revision: number; cwd: string; git: GitAccess; lock: ActionLock; review: WorkingTree["review"];
-  view: ReviewView; /** "파일 모두 접기" 를 누른 수이다. */ collapses: number; onSource(source: Comparison): void; onChanged(): void;
+  source: Comparison; /** "파일 모두 접기" 를 누른 수이다. */ collapses: number; onSource(source: Comparison): void; onChanged(): void;
 }) {
-  const { source } = view;
   const [unreadOnly, setUnreadOnly] = useUnreadOnly();
   const [query, setQuery] = useState("");
-  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => reviewPlaces.get(cwd)?.opened ?? new Set());
   const collapsed = useRef(collapses);
   useEffect(() => {
     if (collapsed.current === collapses) return;
@@ -247,6 +251,15 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
   const [localReads, setLocalReads] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  const openedNow = useRef(opened);
+  openedNow.current = opened;
+  const kept = useRef<ReturnType<typeof keepReviewScroll>>(null);
+  useLayoutEffect(() => {
+    const scroll = kept.current = keepReviewScroll(list.current!, reviewPlaces.get(cwd)?.scroll);
+    return () => { reviewPlaces.set(cwd, { opened: openedNow.current, scroll: scroll.leave() }); };
+  }, [cwd]);
+  // 다른 곳에서 고른 파일이나 줄로 간다.
+  useLayoutEffect(() => { if (selected !== null) kept.current?.stop(); }, [selected]);
   const controls = useRef(new Map<string, ReviewLineControl>());
   const pendingLine = useRef<Omit<ChangedLine, "text"> & { source: Comparison; /** 찾은 줄이다. 표시만 한다. */ found: boolean } | null>(null);
   const revealLine = useCallback((path: string, control: ReviewLineControl) => {
@@ -254,8 +267,8 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
     if (pending?.path !== path) return;
     pendingLine.current = null;
     if (pending.found) {
-      if (!control.show(pending.side, pending.line)) toast(`파일이 커서 ${pending.line}번째 줄을 여기에서 보일 수 없습니다. 파일을 열어서 보세요.`);
-    } else if (!control.go(pending.side, pending.line)) toast("변경 후 원문에서 해당 줄을 확인할 수 없습니다.");
+      if (!control.show(pending.side, pending.line)) toast(t("conversation.lineTooFar", { line: pending.line }));
+    } else if (!control.go(pending.side, pending.line)) toast(t("conversation.lineNotFound"));
   }, []);
   const issued = useRef(new Map<string, { path: string; version: symbol; snapshotId: string | undefined }>());
   const version = useMemo(() => Symbol(), [cwd, files, query, source, unreadOnly, search.lines]);
@@ -328,7 +341,7 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
   });
   const toggleReviewed = (path: string, content: string | null, read: number) => {
     const marking = !review.reviewed.has(path);
-    if (marking && !content) { toast("지금 내용을 읽지 못해서 본 것으로 표시하지 않았습니다."); return; }
+    if (marking && !content) { toast(t("conversation.notMarkedSeen")); return; }
     review.toggle(path, content, read);
     if (!marking) return;
     // 본 파일은 접는다. 목록에서 빠지면 그 자리의 다음 파일로 간다.
@@ -364,7 +377,7 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
   };
   usePendingReference("review", true, ({ path, line }) => {
     pendingLine.current = null;
-    if (!files.some((file) => file.path === path && !file.directory)) { toast(`변경 목록에 없는 파일입니다: ${path}`); return; }
+    if (!files.some((file) => file.path === path && !file.directory)) { toast(t("conversation.notInChanges", { path })); return; }
     pendingLine.current = line ? { path, line, side: "new", source: "head_worktree", found: false } : null;
     setQuery("");
     onSource("head_worktree");
@@ -377,32 +390,33 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
   return <>
     <div className={found.length > 0 ? "review-search found" : "review-search"}>
     <div className="review-row">
-      <input aria-label="변경 파일과 바뀐 줄 찾기" placeholder="파일과 바뀐 줄 찾기" title={found.length > 0 ? "Enter 다음 줄 · Shift+Enter 이전 줄" : "Enter 다음 파일 · Shift+Enter 이전 파일"}
+      <input aria-label={t("conversation.findChangesLabel")} placeholder={t("conversation.findChanges")} title={found.length > 0 ? t("conversation.findNextLine") : t("conversation.findNextFile")}
         value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); setFoundAt(-1); }}
         onKeyDown={(event) => { if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
           event.preventDefault();
           if (found.length > 0) goToFound(event.shiftKey ? Math.max(foundAt, 0) - 1 : foundAt + 1); else move(event.shiftKey ? -1 : 1); }} />
       <button type="button" className={unreadOnly ? "chip-button selected" : "chip-button"} aria-pressed={unreadOnly} data-testid="review-unread-only"
-        onClick={() => setUnreadOnly(!unreadOnly)}>{unreadOnly && <Icon name="check" size={11} />}안 본 파일만</button>
+        onClick={() => setUnreadOnly(!unreadOnly)}>{unreadOnly && <Icon name="check" size={11} />}{t("conversation.unseenOnly")}</button>
     </div>
     <FoundLines lines={found} at={foundAt} query={query.trim()} truncated={search.truncated} error={search.error} onPick={goToFound} />
     </div>
     {visible.length === 0 && <p className="muted diff-hint" role="status" data-testid="review-no-match">
-      {search.reading ? "바뀐 줄에서 찾는 중…" : matching.length === 0 ? "맞는 파일이나 바뀐 줄이 없습니다." : query.trim() ? "맞는 파일은 모두 보았습니다." : "모두 보았습니다."}
+      {search.reading ? t("conversation.searchingLines") : matching.length === 0 ? t("conversation.noMatch") : query.trim() ? t("conversation.matchesSeen") : t("conversation.allSeen")}
     </p>}
     <div className="working-tree-files diff-file-list" ref={list}>
       {visible.map((file) => <div key={file.untracked + ":" + file.path} data-git-path={file.path}>
         <ChangedFile cwd={cwd} file={file} revision={revision} git={git} lock={lock} onChanged={onChanged} localOnly={localReads.has(file.path)} onLineControl={setLineControl}
-          open={opened.has(file.path)} source={source} wrap={view.wrap} reviewed={review.reviewed.has(file.path)}
+          open={opened.has(file.path)} source={source} reviewed={review.reviewed.has(file.path)}
           onToggleReviewed={(content, read) => toggleReviewed(file.path, content, read)}
-          onOpenChange={(open) => { if (open) setSelected(file.path); setOpen(file.path, open); }} />
+          // 이미 펼친 파일을 그릴 때도 부른다. 사람이 펼친 것만 고른 파일이다.
+          onOpenChange={(open) => { if (open && !opened.has(file.path)) setSelected(file.path); setOpen(file.path, open); }} />
       </div>)}
     </div>
   </>;
 }
 
 /** 폴더마다 지금 하는 일의 이름이다. 짧은 일은 이름이 없어서 빈 글이다. push 하는 동안 다른 탭이나 대화에 다녀와도 남는다. */
-const useActing = create<Readonly<Record<string, string | undefined>>>(() => ({}));
+const useActing = create<Readonly<Record<string, ActionLock["running"]>>>(() => ({}));
 
 export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification, onVerify }: {
   tree: WorkingTree; git: GitAccess; onOpenUrl(url: string): void; children?: React.ReactNode;
@@ -410,10 +424,11 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   onVerify?(): void;
 }) {
   const { cwd, own, panel } = tree;
-  const [reviewView, setReviewView] = useState<ReviewView>({ source: "head_worktree", wrap: false });
+  const [source, setSource] = useState(lastSource);
+  useEffect(() => { lastSource = source; }, [source]);
   const [collapses, setCollapses] = useState(0);
   const running = useActing((all) => all[cwd ?? ""]);
-  const setBusy = (acting: boolean, name = "") => useActing.setState({ [cwd ?? ""]: acting ? name : undefined });
+  const setBusy = (acting: boolean, name: RunningAction | "other" = "other") => useActing.setState({ [cwd ?? ""]: acting ? name : undefined });
   const busy = useCommitRunning(cwd) || running !== undefined;
   const lock: ActionLock = { busy, running, setBusy };
   const section = useRef<HTMLElement>(null);
@@ -425,12 +440,16 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
     !isRemoteExecution(state.transcript?.execution) && state.transcript?.cwd === cwd ? state.openThreadId : null);
   if (!cwd || !own) {
     return <p className="muted empty" role="status" data-testid="review-no-workspace">
-      {view === "remote" ? "이 대화의 변경 파일을 조회할 수 없습니다. 이 PC의 변경을 보려면 프로젝트에서 대화를 여세요."
-        : "프로젝트에서 대화를 열거나 새 스레드의 폴더를 고르면 이 PC의 해당 작업 폴더 변경을 볼 수 있습니다."}
+      {view === "remote" ? t("conversation.changesNotHere")
+        : t("conversation.changesNeedFolder")}
     </p>;
   }
   const result = panel.phase === "loaded" ? panel.result : null;
-  const failure = panel.phase === "failed" ? panel.message : result && !result.ok ? result.message : null;
+  const outsideRepository = result !== null && !result.ok && result.outsideRepository === true;
+  const failure = panel.phase === "failed" ? panel.message : result && !result.ok && !outsideRepository ? result.message : null;
+  // 두 읽기가 같은 까닭으로 실패하면 (저장소가 아닌 폴더, 지운 폴더) 한 번만 말한다.
+  const branchFailure = tree.branch.phase === "failed" ? tree.branch.message : tree.branch.phase === "loaded" && !tree.branch.summary.ok ? tree.branch.summary.message : null;
+  const saidOnce = branchFailure !== null && branchFailure === (failure ?? (result && !result.ok ? result.message : null));
   const files = result?.ok ? result.files : null;
   const reading = panel.phase === "loading" || (panel.phase === "loaded" && panel.rereading === true);
   const counts = workingTreeCounts(tree);
@@ -444,66 +463,66 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const canHandOff = inThread && threadId && prUrl && headOid && progress?.pr?.state === "OPEN";
   const summary = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary : null;
   const goBack = (base: NonNullable<typeof returnTo>, from: string, oid: string) => {
-    setBusy(true, "돌아가기");
+    setBusy(true, "goBack");
     returnToBase(git, cwd, from, oid, base)
-      .then(toast, (error: unknown) => toast(`돌아가기 실패: ${error instanceof Error ? error.message : String(error)}`))
+      .then(toast, (error: unknown) => toast(t("conversation.returnFailed", { reason: error instanceof Error ? error.message : String(error) })))
       .finally(() => { setBusy(false); tree.refresh(); });
   };
   let nextAction = null;
   if (progress && !next && returnTo && summary?.branch && summary.headOid) {
     const { branch, headOid: oid } = summary;
-    nextAction = <button type="button" className="button" disabled={busy} title={`origin 에서 새 커밋을 가져온 뒤에 갑니다. ${branch} 브랜치는 남습니다.`}
-      onClick={() => goBack(returnTo, branch, oid)}>{running === "돌아가기" ? "돌아가는 중…" : `최신 ${returnTo.name} 브랜치로 돌아가기`}</button>;
+    nextAction = <button type="button" className="button" disabled={busy} title={t("conversation.returnHint", { branch })}
+      onClick={() => goBack(returnTo, branch, oid)}>{running === "goBack" ? t("conversation.returning") : t("conversation.returnTo", { branch: returnTo.name })}</button>;
   } else if (conflicted) {
-    nextAction = <button type="button" className="button" onClick={() => openTerminal(cwd)}>충돌을 정리할 터미널 열기</button>;
+    nextAction = <button type="button" className="button" onClick={() => openTerminal(cwd)}>{t("conversation.openConflictTerminal")}</button>;
   } else if (next?.id === "review" && unreviewed) {
     nextAction = <button type="button" className="button"
-      onClick={() => openAkraReference({ kind: "review", path: unreviewed.path }, "user", useUiStore.getState().reviewFolder)}>안 본 파일 열기</button>;
+      onClick={() => openAkraReference({ kind: "review", path: unreviewed.path }, "user", useUiStore.getState().reviewFolder)}>{t("conversation.openUnseen")}</button>;
   } else if (next?.id === "branch") {
-    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("branch")}>새 브랜치 이름으로 이동</button>;
+    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("branch")}>{t("conversation.toBranchName")}</button>;
   } else if (next?.id === "commit") {
-    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("commit")}>커밋 메시지로 이동</button>;
+    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("commit")}>{t("conversation.toCommitMessage")}</button>;
   } else if (next?.id === "push" && progress?.pushAvailable) {
-    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("push")}>push 버튼으로 이동</button>;
+    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("push")}>{t("conversation.toPush")}</button>;
   } else if (next?.id === "pr" && progress?.prAvailable) {
-    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("pr")}>PR 만들기 버튼으로 이동</button>;
+    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("pr")}>{t("conversation.toCreatePr")}</button>;
   } else if (progress?.receiveFirst) {
-    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("receive")}>원격 커밋부터 받기</button>;
+    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("receive")}>{t("conversation.receiveFirst")}</button>;
   } else if (next?.id === "merge" && next.state === "blocked" && progress?.pr && progress.sameHead && result?.ok) {
     const { number, baseBranch } = progress.pr, { branch } = result;
     nextAction = <button type="button" className="button" onClick={() => addToDraft(appendText,
-      `${cwd} 의 ${branch} 브랜치가 PR #${number} 의 대상 브랜치 ${baseBranch} 와 충돌합니다. origin 에서 ${baseBranch} 를 새로 가져와 합치고 충돌을 고쳐 주세요. push 는 하지 마세요.`)}>충돌 고치기를 초안에 넣기</button>;
+      t("conversation.draftFixPrConflict", { cwd, branch: branch!, number, base: baseBranch }))}>{t("conversation.conflictToDraft")}</button>;
   } else if ((next?.id === "merge" || ((next?.state === "blocked" || next?.id === "comments") && !canHandOff)) && prUrl) {
-    nextAction = <button type="button" className="button" onClick={() => onOpenUrl(prUrl)}>GitHub에서 PR 열기</button>;
+    nextAction = <button type="button" className="button" onClick={() => onOpenUrl(prUrl)}>{t("conversation.openPrOnGithub")}</button>;
   }
   return (
     <section className="review working-tree" data-testid="working-tree" ref={section}>
       {view !== "home" && <ReviewFolders git={git} own={own} shown={cwd} />}
-      <header className="review-row review-head" data-testid="review-location" title={`이 PC · ${cwd}`}>
-        <span className="review-branch"><Icon name={result?.ok ? "branch" : "folder"} size={13} /><span>{result?.ok ? result.branch ?? "브랜치 없음" : folderName(cwd)}</span></span>
-        {result?.ok && <span className="muted" data-testid="working-tree-summary">파일 {result.files.length}개{result.truncated ? " (목록이 길어 일부만)" : ""}</span>}
-        {counts && files && files.length > 0 && <span title={`HEAD 기준 · 줄 수를 아는 파일 ${files.filter((file) => file.added !== null && file.removed !== null).length}/${files.length}개의 합계`}><DiffCounts added={counts.added} removed={counts.removed} /></span>}
-        {reviewView.source !== "head_worktree" && <button type="button" className="chip-button selected" title="모든 변경으로 돌아가기" data-testid="review-comparison"
-          onClick={() => setReviewView({ ...reviewView, source: "head_worktree" })}>
-          {COMPARISONS.find(({ id }) => id === reviewView.source)?.label}<Icon name="close" size={11} />
+      <header className="review-row review-head" data-testid="review-location" title={t("conversation.thisPcFolder", { folder: cwd })}>
+        <span className="review-branch"><Icon name={result?.ok ? "branch" : "folder"} size={13} /><span>{result?.ok ? result.branch ?? t("conversation.detached") : folderName(cwd)}</span></span>
+        {result?.ok && <span className="muted" data-testid="working-tree-summary">{result.truncated ? t("conversation.fileCountPart", { count: result.files.length }) : t("conversation.fileCount", { count: result.files.length })}</span>}
+        {counts && files && files.length > 0 && <span title={t("conversation.countsHint", { known: files.filter((file) => file.added !== null && file.removed !== null).length, total: files.length })}><DiffCounts added={counts.added} removed={counts.removed} /></span>}
+        {source !== "head_worktree" && <button type="button" className="chip-button selected" title={t("conversation.backToAll")} data-testid="review-comparison"
+          onClick={() => setSource("head_worktree")}>
+          {COMPARISONS.find(({ id }) => id === source)?.label}<Icon name="close" size={11} />
         </button>}
         <span className="bar-spacer" />
-        <ViewMenu view={reviewView} onView={setReviewView} loading={reading} onCollapse={() => setCollapses(collapses + 1)} onRefresh={() => tree.refresh()} />
+        <ViewMenu source={source} onSource={setSource} loading={reading} onCollapse={() => setCollapses(collapses + 1)} onRefresh={() => tree.refresh()} />
       </header>
       {(progress || verification) && <div className="delivery" data-testid="delivery-progress">
-        <div className="delivery-line"><ol className="delivery-steps" aria-label="전달 단계">
+        <div className="delivery-line"><ol className="delivery-steps" aria-label={t("conversation.deliverySteps")}>
           {progress?.steps.map(step => <li key={step.id} className={`delivery-${step.state}`}
             aria-current={step.id === next?.id ? "step" : undefined}>
             {step.state === "done" && <Icon name="check" size={11} />}{step.label}
           </li>)}
-          {verification && <li className={verification.missing ? "delivery-active" : "delivery-todo"} data-testid="delivery-verification">검증</li>}
+          {verification && <li className={verification.missing ? "delivery-active" : "delivery-todo"} data-testid="delivery-verification">{t("common.verification")}</li>}
         </ol>
           {/* 단추의 글이 다음 할 일이다. 단추가 없을 때만 따로 쓴다. */}
-          {progress && (!verification?.missing || next?.state === "blocked") && (nextAction ?? <span>{next ? `다음: ${next.label}` : "병합까지 끝났습니다."}</span>)}
+          {progress && (!verification?.missing || next?.state === "blocked") && (nextAction ?? <span>{next ? t("conversation.nextStep", { step: next.label }) : t("conversation.deliveryDone")}</span>)}
         </div>
         {verification && <div className="delivery-next">
-          <span>{verification.title} · {verification.state === "unavailable" ? "검증 상태 미확인" : verification.missing ? verification.missing.id : "검증 기록 있음"}</span>
-          {verification.missing && <button type="button" className="button" onClick={onVerify}>검증 맡기기</button>}
+          <span>{verification.title} · {verification.state === "unavailable" ? t("conversation.verificationUnknown") : verification.missing ? verification.missing.id : t("conversation.verificationRecorded")}</span>
+          {verification.missing && <button type="button" className="button" onClick={onVerify}>{t("conversation.requestVerification")}</button>}
         </div>}
         {canHandOff && <GitHubHandoff key={JSON.stringify([threadId, cwd, navigationRevision, prUrl, headOid, tree.generation, next?.state === "blocked"])}
           github={window.akra.github} threadId={threadId} cwd={cwd} prUrl={prUrl} headOid={headOid}
@@ -511,19 +530,22 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
       </div>}
       {failure && (
         <div className="error diff-hint" data-testid="working-tree-error">
-          작업 트리를 읽을 수 없습니다. {failure} <button type="button" className="button" onClick={() => tree.refresh()}>다시 시도</button>
+          {t("conversation.treeUnreadable", { reason: failure })} <button type="button" className="button" onClick={() => tree.refresh()}>{t("common.retry")}</button>
         </div>
       )}
-      {files && files.length === 0 && <div className="muted diff-hint" data-testid="working-tree-empty">바뀐 파일이 없습니다.</div>}
+      {outsideRepository && <div className="muted diff-hint" data-testid="working-tree-outside">
+        {t("conversation.notRepository")}
+      </div>}
+      {files && files.length === 0 && <div className="muted diff-hint" data-testid="working-tree-empty">{t("conversation.noChangedFiles")}</div>}
       {panel.phase === "loaded" && files && files.length > 0 && (
         <WorkingTreeFiles key={`files:${cwd}`} files={files} revision={panel.revision} cwd={cwd} git={git} lock={lock} review={tree.review}
-          view={reviewView} collapses={collapses} onSource={(source) => setReviewView((view) => ({ ...view, source }))} onChanged={() => tree.refresh(false)} />
+          source={source} collapses={collapses} onSource={setSource} onChanged={() => tree.refresh(false)} />
       )}
       {progress?.needsBranch && !conflicted && tree.branch.phase === "loaded" && tree.branch.summary.ok && (
         <NewBranch key={`branch:${cwd}`} cwd={cwd} summary={tree.branch.summary} git={git} lock={lock} onDone={(moved) => { tree.refresh(moved); if (moved) focusPublish("commit"); }} />
       )}
       <CommitForm key={cwd} cwd={cwd} status={result?.ok && !reading ? result : null} git={git} busy={busy} onChanged={() => tree.refresh(false)} />
-      <BranchCommits cwd={cwd} state={tree.branch} git={git} lock={lock} onChanged={() => tree.refresh()} onOpenUrl={onOpenUrl} />
+      {!saidOnce && <BranchCommits cwd={cwd} state={tree.branch} git={git} lock={lock} onChanged={() => tree.refresh()} onOpenUrl={onOpenUrl} />}
       {children}
     </section>
   );

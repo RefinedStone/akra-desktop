@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 
 import type { GitHubProject, GitHubProjectItem, GitHubPullRequest, GitHubSummary, PullRequestHandoff } from "../shared/bridge";
 import { GH_LOGIN } from "../shared/githubHandoff";
+import { t } from "../shared/i18n";
 import { branchFolder } from "./gitStatus";
 
 const GH_TIMEOUT_MS = 20_000;
@@ -42,11 +43,11 @@ export function ghFailure(stderr: string, code: number | null, env: NodeJS.Proce
   const ended = /\bHTTP 401\b/.test(text);
   // gh 는 저장한 로그인보다 환경 변수의 토큰을 먼저 쓰고, 그때에는 `gh auth login` 도 거절한다.
   const variable = env.GH_TOKEN ? "GH_TOKEN" : env.GITHUB_TOKEN ? "GITHUB_TOKEN" : null;
-  if (ended && variable) return `환경 변수 ${variable} 의 GitHub 토큰을 쓸 수 없습니다. 토큰을 바꾸거나 변수를 지운 뒤 앱을 다시 여세요.`;
+  if (ended && variable) return t("main.ghTokenInvalid", { variable });
   // 종료 코드 4 는 로그인한 계정이 없는 것이고, 401 은 끝난 로그인이다.
-  if (code === 4 || ended) return `GitHub 로그인이 필요합니다. 터미널에서 \`${GH_LOGIN}\` 을 실행한 뒤 새로 고치세요.`;
-  if (/^error connecting to |\bdial tcp\b|\bi\/o timeout\b|\bTLS handshake\b/m.test(text)) return `GitHub 에 연결하지 못했습니다. 인터넷 연결을 확인하세요. ${text}`;
-  return text || `gh 가 실패했습니다 (종료 코드 ${code}).`;
+  if (code === 4 || ended) return t("main.ghLogin", { command: GH_LOGIN });
+  if (/^error connecting to |\bdial tcp\b|\bi\/o timeout\b|\bTLS handshake\b/m.test(text)) return t("main.ghOffline", { reason: text });
+  return text || t("main.ghFailed", { code: String(code) });
 }
 
 function collectGh(args: string[], stdin?: string, tailBytes = 0, timeoutMs = GH_TIMEOUT_MS): Promise<string> {
@@ -78,7 +79,7 @@ function collectGh(args: string[], stdin?: string, tailBytes = 0, timeoutMs = GH
     });
     child.on("error", (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
-      reject(new Error(error.code === "ENOENT" ? "GitHub CLI(gh)가 없습니다. https://cli.github.com 에서 설치한 뒤 앱을 다시 여세요." : `gh 를 실행할 수 없습니다: ${error.message}`));
+      reject(new Error(error.code === "ENOENT" ? t("main.ghMissing") : t("main.ghCannotRun", { reason: error.message })));
     });
     child.on("close", (code) => {
       clearTimeout(timer);
@@ -86,7 +87,7 @@ function collectGh(args: string[], stdin?: string, tailBytes = 0, timeoutMs = GH
         const output = Buffer.concat(chunks);
         resolve((tailBytes ? output.subarray(-tailBytes) : output).toString("utf8"));
       }
-      else if (timedOut) reject(new GhTimeoutError(`gh 가 ${timeoutMs / 1000}초 안에 끝나지 않았습니다.`));
+      else if (timedOut) reject(new GhTimeoutError(t("main.ghTimeout", { seconds: timeoutMs / 1000 })));
       else reject(new Error(ghFailure(stderr, code, process.env)));
     });
     // gh 가 입력을 다 읽기 전에 끝날 수 있다. 실패는 종료 코드가 알린다.
@@ -236,7 +237,7 @@ export function parsePullRequestUrl(url: unknown): { owner: string; name: string
 }
 
 function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}…(생략)` : text;
+  return text.length > max ? text.slice(0, max) + t("main.cutOff") : text;
 }
 
 interface RawCheckContext {
@@ -275,7 +276,7 @@ export function reviewPrompt(json: string): string {
       };
     };
   }).data?.repository?.pullRequest;
-  if (!pull?.url) throw new Error("PR 을 찾을 수 없습니다.");
+  if (!pull?.url) throw new Error(t("main.pullRequestMissing"));
   const threads = pull.reviewThreads?.nodes ?? [];
   const open = threads.filter((thread) => thread.isResolved === false);
   const written = newComments(pull);
@@ -287,16 +288,16 @@ export function reviewPrompt(json: string): string {
   const ciFailed = failed.length > 0 || rollup?.state === "FAILURE" || rollup?.state === "ERROR";
   // 충돌한 PR 은 검사를 시작하지 않는다. 그래서 먼저 고친다.
   const conflict = pull.mergeable === "CONFLICTING";
-  const asks = [...(conflict ? [`대상 브랜치 ${pull.baseRefName ?? ""} 와의 충돌을 고쳐 주세요. origin 에서 새로 가져와 합치세요.`] : []), ...(ciFailed ? ["실패한 CI 검사의 원인을 찾아 고쳐 주세요."] : []), ...(open.length || written.length || !(ciFailed || conflict) ? ["해결되지 않은 리뷰 코멘트를 확인하고 반영해 주세요."] : [])];
-  const lines = [`다음 PR 의 ${asks.join(" ")}`, `PR: ${pull.url} (${pull.title ?? ""})`, ...(pull.headRefName ? [`브랜치: ${pull.headRefName}`] : []), ""];
+  const asks = [...(conflict ? [t("main.askConflict", { branch: pull.baseRefName ?? "" })] : []), ...(ciFailed ? [t("main.askChecks")] : []), ...(open.length || written.length || !(ciFailed || conflict) ? [t("main.askReviews")] : [])];
+  const lines = [t("main.askPullRequest", { requests: asks.join(" ") }), `PR: ${pull.url} (${pull.title ?? ""})`, ...(pull.headRefName ? [t("shared.branchLine", { branch: pull.headRefName })] : []), ""];
   if (ciFailed) {
-    lines.push("실패한 CI 검사:", ...(failed.length ? [] : ["(읽은 검사 중에는 없습니다. PR 에서 확인하세요.)"]), ...failed.map((check) => `- ${clip(check.name ?? check.context ?? "?", MAX_CHECK_NAME_CHARS)} ${check.detailsUrl ?? check.targetUrl ?? ""}`.trim()));
-    if ((contexts?.totalCount ?? checks.length) > checks.length) lines.push(`(검사 ${contexts?.totalCount}개 중 앞의 ${checks.length}개만 읽었습니다. 나머지는 PR 에서 확인하세요.)`);
+    lines.push(t("main.failedChecks"), ...(failed.length ? [] : [t("main.failedChecksElsewhere")]), ...failed.map((check) => `- ${clip(check.name ?? check.context ?? "?", MAX_CHECK_NAME_CHARS)} ${check.detailsUrl ?? check.targetUrl ?? ""}`.trim()));
+    if ((contexts?.totalCount ?? checks.length) > checks.length) lines.push(t("main.checksPartly", { total: contexts!.totalCount!, read: checks.length }));
     lines.push("");
   }
-  if (open.length + written.length === 0) lines.push("(해결되지 않은 리뷰 코멘트가 없습니다.)");
+  if (open.length + written.length === 0) lines.push(t("main.noOpenReviews"));
   open.forEach((thread, index) => {
-    lines.push(`${index + 1}. ${thread.path ?? "(파일 없음)"}${thread.line ? `:${thread.line}` : ""}`);
+    lines.push(`${index + 1}. ${thread.path ?? t("main.noFile")}${thread.line ? `:${thread.line}` : ""}`);
     const comments = thread.comments?.nodes ?? [];
     for (const comment of comments) {
       lines.push(`${comment.author?.login ?? "?"}: ${clip((comment.body ?? "").trim(), MAX_COMMENT_CHARS)}`);
@@ -304,18 +305,18 @@ export function reviewPrompt(json: string): string {
     // 한 번에 읽는 개수보다 많으면 빠진 것이 있다고 적는다. 에이전트가 이것이 전부라고 여기지 않게 한다.
     const total = thread.comments?.totalCount ?? comments.length;
     if (total > comments.length) {
-      lines.push(`(이 스레드의 코멘트 ${total}개 중 앞의 ${comments.length}개만 넣었습니다. 나머지는 PR 에서 확인하세요.)`);
+      lines.push(t("main.commentsPartly", { total, read: comments.length }));
     }
     lines.push("");
   });
   const totalThreads = pull.reviewThreads?.totalCount ?? threads.length;
   if (totalThreads > threads.length) {
-    lines.push(`(리뷰 스레드 ${totalThreads}개 중 앞의 ${threads.length}개만 읽었습니다. 나머지는 PR 에서 확인하세요.)`);
+    lines.push(t("main.threadsPartly", { total: totalThreads, read: threads.length }));
   }
-  if (written.length) lines.push("마지막 커밋 뒤에 온 리뷰와 댓글:");
+  if (written.length) lines.push(t("main.commentsAfterCommit"));
   for (const comment of written) lines.push(`${comment.author?.login ?? "?"}: ${clip(withoutMarkers(comment.body!), REVIEW_CHARS)}`, "");
   if ([pull.reviews, pull.comments].some((page) => page?.pageInfo?.hasPreviousPage && (page.nodes?.[0]?.createdAt ?? "") > lastCommitAt(pull))) {
-    lines.push("(최근 리뷰 10개와 댓글 10개만 읽었습니다. 나머지는 PR 에서 확인하세요.)");
+    lines.push(t("main.recentOnly"));
   }
   return clip(lines.join("\n").trim(), MAX_PROMPT_CHARS);
 }
@@ -323,7 +324,7 @@ export function reviewPrompt(json: string): string {
 /** `cwd` 는 PR 의 저장소에 맞는 작업 폴더이다. 그 저장소의 작업 트리에서 PR 의 브랜치를 꺼내 둔 폴더를 찾는다. */
 export async function readReviewPrompt(url: unknown, cwd: unknown, run: GhRunner = runGh): Promise<PullRequestHandoff> {
   const target = parsePullRequestUrl(url);
-  if (!target) throw new Error("GitHub PR 주소가 아닙니다.");
+  if (!target) throw new Error(t("main.notPullRequestUrl"));
   const json = await run([
     "api", "graphql",
     "-f", `query=${THREADS_QUERY}`,
@@ -425,7 +426,7 @@ export function parseProjectPage(json: string): ProjectPage {
       } | null;
     };
   }).data?.repositoryOwner?.projectV2;
-  if (!project) throw new Error("Project 를 찾을 수 없습니다. 주소와 `read:project` 권한을 확인하세요.");
+  if (!project) throw new Error(t("main.projectMissing"));
   const items: GitHubProjectItem[] = [];
   let closedCount = 0;
   for (const raw of project.items?.nodes ?? []) {
@@ -446,7 +447,7 @@ export function parseProjectPage(json: string): ProjectPage {
 /** Project 의 항목을 페이지를 넘기며 읽는다. 한도를 넘으면 `truncated` 이다. */
 export async function readProject(input: unknown, run: GhRunner = runGh): Promise<GitHubProject> {
   const target = parseProjectRef(input);
-  if (!target) throw new Error("Project 는 `owner/번호` 또는 github.com 의 Project 주소로 적으세요.");
+  if (!target) throw new Error(t("main.projectFormat"));
   const project: GitHubProject = { title: "", url: "", items: [], closedCount: 0, truncated: false };
   let cursor: string | null = null;
   for (let page = 0; page < MAX_PROJECT_PAGES; page += 1) {
