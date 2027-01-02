@@ -524,3 +524,105 @@ fn a_task_that_a_person_cancelled_or_removed_is_closed() {
         );
     }
 }
+
+#[test]
+fn implementation_settings_refusal_leaves_handed_work_waiting_and_redispatchable() {
+    use crate::application::port::conversation_stream::ConversationStreamSender;
+    use crate::application::port::outbound::akra_work_store_port::EngineSettingsPort;
+    use crate::application::port::outbound::parallel_agent_worker_port::{
+        ParallelAgentWorkerStartAuthorization, WorkerStartDeferred,
+    };
+    use crate::domain::akra_work::engine::EngineSettings;
+
+    // 0 = explicitly off, 1 = transient unreadable store, 2 = enabled.
+    struct Settings(AtomicUsize);
+    impl EngineSettingsPort for Settings {
+        fn load(&self) -> EngineSettings {
+            self.try_load().unwrap_or_default()
+        }
+        fn try_load(&self) -> anyhow::Result<EngineSettings> {
+            match self.0.load(Ordering::SeqCst) {
+                0 => Ok(EngineSettings {
+                    on: Vec::new(),
+                    ..EngineSettings::default()
+                }),
+                1 => anyhow::bail!("synthetic temporary settings failure"),
+                _ => Ok(EngineSettings::default()),
+            }
+        }
+        fn save(&self, _: &EngineSettings) -> anyhow::Result<()> {
+            anyhow::bail!("test changes settings explicitly")
+        }
+    }
+    struct RefusedWorker;
+    impl ParallelAgentWorkerPort for RefusedWorker {
+        fn run_authorized_isolated_new_thread_stream(
+            &self,
+            request: ParallelAgentWorkerStreamRequest<'_>,
+            event_sender: ConversationStreamSender,
+            authorization: &dyn ParallelAgentWorkerStartAuthorization,
+        ) -> anyhow::Result<ConversationTurnTerminalReceipt> {
+            event_sender.send(ConversationStreamEvent::ThreadPrepared {
+                thread_id: "deferred-thread".into(),
+                title: "Prepared without execution".into(),
+                cwd: request.cwd.into(),
+                runtime_envelope: Box::default(),
+            })?;
+            let error = authorization
+                .implementation_model()
+                .expect_err("settings must defer");
+            assert!(error.is::<WorkerStartDeferred>());
+            Err(error)
+        }
+        fn run_isolated_new_thread_stream(
+            &self,
+            _: ParallelAgentWorkerStreamRequest<'_>,
+            _: ConversationStreamSender,
+        ) -> anyhow::Result<ConversationTurnTerminalReceipt> {
+            panic!("unapproved worker must never be called")
+        }
+    }
+
+    let kernel = Kernel::new("handed-settings-deferred");
+    let task = kernel.hand_over(ATTEMPT, None).unwrap();
+    let settings = Arc::new(Settings(AtomicUsize::new(0)));
+    let service = kernel.service().with_engine_settings(settings.clone());
+    let dispatch = |worker_port: Arc<dyn ParallelAgentWorkerPort>| {
+        let (event_sender, events) = mpsc::channel();
+        let result =
+            service.run_dispatch_orchestrator_tick(ParallelModeDispatchOrchestratorTickRequest {
+                workspace_directory: kernel.workspace.clone(),
+                trigger: ParallelModeAutomationTrigger::TaskIntakeAfterEpoch,
+                epoch_id: EPOCH,
+                enqueue_trigger: None,
+                planning: planning(),
+                worker_port,
+                turn_service: ParallelModeTurnService::new(service.clone()),
+                event_sender,
+            });
+        (result.outcome.launched_task_ids, events)
+    };
+    for mode in [0, 1] {
+        settings.0.store(mode, Ordering::SeqCst);
+        let (launched, events) = dispatch(Arc::new(RefusedWorker));
+        assert_eq!(launched, std::slice::from_ref(&task));
+        finished(&events);
+        assert_eq!(
+            kernel.look(),
+            HandedWorkState::Waiting,
+            "settings mode {mode}"
+        );
+        assert!(kernel.runtime().slot_leases.is_empty());
+        assert!(kernel.runtime().task_dispatch_blocks.is_empty());
+    }
+
+    settings.0.store(2, Ordering::SeqCst);
+    let (release, held) = mpsc::channel();
+    let worker = Arc::new(HoldingParallelAgentWorkerPort::new(held));
+    let (launched, events) = dispatch(worker.clone());
+    assert_eq!(launched, std::slice::from_ref(&task));
+    assert!(worker.wait_for_captured_launch());
+    assert_eq!(kernel.look(), HandedWorkState::Running);
+    release.send(()).unwrap();
+    finished(&events);
+}

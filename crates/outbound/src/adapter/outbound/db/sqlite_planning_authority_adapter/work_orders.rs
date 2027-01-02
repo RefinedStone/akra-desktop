@@ -34,7 +34,9 @@ pub(super) use handed::{
 };
 mod validation_links;
 mod validation_recovery;
-pub(super) use control::{claim_work_order_launch, validate_cancelled_lineage};
+pub(super) use control::{
+    claim_work_order_launch, defer_unstarted_work_order_launch, validate_cancelled_lineage,
+};
 mod permits;
 pub(super) use permits::{check_work_order_permit_in_transaction, load_basis as load_permit_basis};
 

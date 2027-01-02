@@ -905,6 +905,22 @@ pub trait PlanningAuthorityPort: ParallelModeRuntimeEventLogPort + Send + Sync {
         anyhow::bail!("atomic work-order launch claims are unavailable")
     }
 
+    /// Roll back a first-attempt reservation only when the caller proved that no turn was sent.
+    /// Keep the launch seal for that generation until the slot is retired.
+    fn defer_unstarted_work_order_launch(
+        &self,
+        workspace_dir: &str,
+        expected: &ParallelModeSlotLeaseSnapshot,
+    ) -> Result<()> {
+        if self
+            .work_order_control_for_task(workspace_dir, &expected.task_id)?
+            .is_none()
+        {
+            return Ok(());
+        }
+        anyhow::bail!("atomic work-order deferral is unavailable")
+    }
+
     fn work_order_control_for_task(&self, _workspace_dir:&str, _task_id:&str)
     -> Result<Option<crate::application::port::outbound::planning_work_order_repository_port::PlanningWorkControl>>{
         Ok(None)

@@ -4,6 +4,7 @@ use crate::application::port::conversation_stream::{
 };
 use crate::application::port::outbound::parallel_agent_worker_port::{
     ParallelAgentWorkerPort, ParallelAgentWorkerResumeRequest, ParallelAgentWorkerStreamRequest,
+    WorkerStartDeferred,
 };
 use crate::application::port::outbound::parallel_mode_runtime_port::ParallelWorkerCommitDisposition;
 use crate::application::service::parallel_mode::turn::{
@@ -1123,6 +1124,26 @@ pub fn run_parallel_dispatch_worker(
             });
         }
         Ok(Ok(Err(error))) => {
+            // This typed refusal is emitted only before turn/start, including the final
+            // revalidation after acquisition. Do not classify it as a transport failure.
+            if error.is::<WorkerStartDeferred>()
+                && !stream_state.saw_turn_started
+                && !stream_state.saw_failed_event
+            {
+                notices.push(error.to_string());
+                if let Some(claim) = request.continuation.as_deref() {
+                    notices.push(turn_service.reject_unstarted_worker_continuation(
+                        &request.planning_workspace_directory,
+                        claim,
+                    ));
+                } else {
+                    notices.extend(turn_service.defer_unstarted_work_order(
+                        &request.planning_workspace_directory,
+                        &request.expected_lease,
+                    ));
+                }
+                return ParallelDispatchWorkerRunResult::launch_failed(notices);
+            }
             /*
              * A port error may happen after the event stream already emitted TurnTerminal
              * or Failed. Only synthesize a failure flag when the stream itself did not

@@ -44,13 +44,45 @@ impl std::fmt::Debug for ParallelAgentWorkerResumeRequest<'_> {
     }
 }
 
+/// A Build selection is distinct from an ordinary worker's inherited settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImplementationModelSelection {
+    Unmanaged,
+    Auto,
+    Manual(crate::domain::akra_work::engine::ModelChoice),
+}
+
+/// The model selection was not dispatchable; no model turn was requested.
+#[derive(Debug)]
+pub struct WorkerStartDeferred;
+impl std::fmt::Display for WorkerStartDeferred {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("worker start deferred: implementation settings unavailable or changed")
+    }
+}
+impl std::error::Error for WorkerStartDeferred {}
+
 /// Revalidate the application-owned claim after reattachment and immediately before turn/start.
 pub trait ParallelAgentWorkerStartAuthorization: Send + Sync {
-    /// Resolve at each turn, including reattachment. None preserves worker defaults.
-    fn implementation_model(
+    /// Resolve at each turn, including reattachment.
+    fn implementation_model(&self) -> Result<ImplementationModelSelection> {
+        Ok(ImplementationModelSelection::Unmanaged)
+    }
+
+    fn validate_implementation_model(&self, expected: &ImplementationModelSelection) -> Result<()> {
+        if self.implementation_model()? != *expected {
+            return Err(WorkerStartDeferred.into());
+        }
+        Ok(())
+    }
+
+    fn acquire_for_implementation_model(
         &self,
-    ) -> Result<Option<crate::domain::akra_work::engine::ModelChoice>> {
-        Ok(None)
+        expected: &ImplementationModelSelection,
+    ) -> Result<Box<dyn crate::application::port::agent_action::AgentActionGuard>> {
+        let guard = self.acquire()?;
+        self.validate_implementation_model(expected)?;
+        Ok(guard)
     }
 
     fn validate(&self) -> Result<()>;

@@ -1,6 +1,8 @@
 use super::turn::ParallelModeTurnService;
 use crate::application::port::agent_action::AgentActionGuard;
-use crate::application::port::outbound::parallel_agent_worker_port::ParallelAgentWorkerStartAuthorization;
+use crate::application::port::outbound::parallel_agent_worker_port::{
+    ImplementationModelSelection, ParallelAgentWorkerStartAuthorization,
+};
 use crate::application::port::outbound::planning_authority_port::PlanningWorkerContinuationClaim;
 use crate::domain::parallel_mode::ParallelModeSlotLeaseSnapshot;
 use anyhow::{Context, Result, bail};
@@ -18,9 +20,7 @@ pub(super) struct WorkerStartAuthorization {
 }
 
 impl ParallelAgentWorkerStartAuthorization for WorkerStartAuthorization {
-    fn implementation_model(
-        &self,
-    ) -> Result<Option<crate::domain::akra_work::engine::ModelChoice>> {
+    fn implementation_model(&self) -> Result<ImplementationModelSelection> {
         self.turn
             .implementation_model(&self.workspace, &self.lease.task_id)
     }
@@ -54,6 +54,14 @@ impl ParallelAgentWorkerStartAuthorization for WorkerStartAuthorization {
     }
 
     fn acquire(&self) -> Result<Box<dyn AgentActionGuard>> {
+        let expected = self.implementation_model()?;
+        self.acquire_for_implementation_model(&expected)
+    }
+
+    fn acquire_for_implementation_model(
+        &self,
+        expected: &ImplementationModelSelection,
+    ) -> Result<Box<dyn AgentActionGuard>> {
         let action = self
             .turn
             .captured_action
@@ -62,6 +70,7 @@ impl ParallelAgentWorkerStartAuthorization for WorkerStartAuthorization {
         let guard = action.acquire()?;
         self.validate()?;
         guard.validate()?;
+        self.validate_implementation_model(expected)?;
         self.acquired.store(true, Ordering::Release);
         Ok(guard)
     }
