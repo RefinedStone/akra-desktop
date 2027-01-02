@@ -9,8 +9,8 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::application::port::inbound::akra_work_host_port::{
     AkraWorkHostPort, AkraWorkRequestError, DOTS_LOOK_METHOD, DOTS_THROW_METHOD,
-    DOTS_THROWS_METHOD, WORK_ANSWER_METHOD, WORK_LISTEN_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD,
-    WORK_STOP_METHOD,
+    DOTS_THROWS_METHOD, WORK_ANSWER_METHOD, WORK_LISTEN_METHOD, WORK_PREPARE_METHOD,
+    WORK_READ_METHOD, WORK_SAY_METHOD, WORK_STOP_METHOD, WORK_WATCH_METHOD,
 };
 
 const JSON_RPC_METHOD_NOT_FOUND: i64 = -32601;
@@ -34,6 +34,8 @@ pub(super) fn is_method(method: &str) -> bool {
             | WORK_LISTEN_METHOD
             | WORK_READ_METHOD
             | WORK_SAY_METHOD
+            | WORK_PREPARE_METHOD
+            | WORK_WATCH_METHOD
             | WORK_STOP_METHOD
     )
 }

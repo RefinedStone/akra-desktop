@@ -3,9 +3,11 @@
 //! Gateway 마다 하나이다: 한 번에 하나만 보내기와 1분 간격을 `throws` 하나가 지킨다.
 mod conversation;
 mod cycle;
+pub(super) mod guard;
 mod listen;
 mod observe;
 mod plan;
+mod progress;
 mod projects;
 pub use cycle::CycleConnection;
 
@@ -28,7 +30,8 @@ use super::unclean::{Origins, may_show};
 use crate::application::port::inbound::akra_work_host_port::{
     AkraWorkHostPort, AkraWorkRequestError, AnswerRequest, DOTS_LOOK_METHOD, DOTS_THROW_METHOD,
     DOTS_THROWS_METHOD, Listening, LookRequest, ThrowRecord, ThrowRequest, ThrowsResponse,
-    WORK_ANSWER_METHOD, WORK_LISTEN_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD, WORK_STOP_METHOD,
+    WORK_ANSWER_METHOD, WORK_LISTEN_METHOD, WORK_PREPARE_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD,
+    WORK_STOP_METHOD, WORK_WATCH_METHOD,
 };
 use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotPort;
@@ -62,6 +65,8 @@ pub struct AkraWorkHost {
     cycles: cycle::Cycles,
     listener: OnceLock<listen::Listener>,
     planner: OnceLock<plan::Planner>,
+    prepared: Mutex<progress::Prepared>,
+    checking_watches: Mutex<()>,
     /// 마지막으로 봇을 부르려 할 때 본 옛 Codex 의 판이다.
     old_codex: Mutex<Option<String>>,
     observing: AtomicBool,
@@ -137,6 +142,8 @@ impl AkraWorkHost {
             cycles: cycle::Cycles::default(),
             listener: OnceLock::new(),
             planner: OnceLock::new(),
+            prepared: Mutex::default(),
+            checking_watches: Mutex::default(),
             old_codex: Mutex::default(),
             observing: AtomicBool::new(false),
             reading: AtomicBool::new(false),
@@ -401,6 +408,8 @@ impl AkraWorkHostPort for AkraWorkHost {
         Box::pin(async move {
             // 던지기는 네트워크를, 읽기는 파일을 기다린다.
             tokio::task::spawn_blocking(move || match method.as_str() {
+                WORK_PREPARE_METHOD => self.prepare_progress(parse(params)?).map_err(refused),
+                WORK_WATCH_METHOD => self.watch_request(parse(params)?).map_err(refused),
                 WORK_SAY_METHOD => {
                     let said = self.say(conversation::parse(params)?)?;
                     // 말에는 일의 id 가 없다. 사람이 PR 을 합쳤거나 설정을 고쳤을 수 있다.

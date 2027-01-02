@@ -16,7 +16,7 @@ use crate::application::service::akra_work::plan::PlanService;
 pub(super) struct Planner {
     bot: Arc<dyn AkraWorkBotPort>,
     settings: Arc<dyn EngineSettingsPort>,
-    code: Arc<dyn AkraWorkCodePort>,
+    pub(super) code: Arc<dyn AkraWorkCodePort>,
 }
 
 impl AkraWorkHost {
@@ -27,6 +27,7 @@ impl AkraWorkHost {
         settings: Arc<dyn EngineSettingsPort>,
         code: Arc<dyn AkraWorkCodePort>,
     ) {
+        let _ = self.throws.watch_code.set(code.clone());
         let planner = Planner {
             bot,
             settings,
@@ -34,6 +35,7 @@ impl AkraWorkHost {
         };
         let _ = self.planner.set(planner);
         self.find_cycles();
+        self.start_guards();
     }
 
     /// 기획의 다음 하나를 한다. 모델을 기다린다. `cancel` 은 이번 한 번만의 것이다.

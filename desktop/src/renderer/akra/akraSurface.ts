@@ -9,6 +9,8 @@ import { contextFailure, type ContextFailure, type KnownContext, projectOf } fro
 /** Reject with AkraWriteNotSent only after proving no write was dispatched. Other failures are unknown.
  * C7 must reconcile unknown writes before installing a new source, including after reconnect/restart. */
 export interface AkraSurfaceSource {
+  prepare?(workspace: string): Promise<unknown>;
+  watch?(params: import("../../shared/akraWatch").WatchRequest): Promise<import("../../shared/akraWatch").WatchCard[]>;
   getSnapshot(): ReadResult;
   subscribe(changed: () => void): () => void;
   say(params: SayParams | AssignmentParams, resendId?: string): Promise<void>;

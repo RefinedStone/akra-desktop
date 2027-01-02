@@ -2174,6 +2174,23 @@ a previous plan, so the human correction rate could not be measured. The subsequ
 Codex context on new installations (#4788) did not change this result.
 The end-to-end V3 evaluation (#4649) requires a passing V2 result and separate permission to use real repositories.
 
+## Akra progress and completed settings
+
+In multi-project mode the Desktop prepares verdicts for the selected and recent visible projects.
+A registered `docs/plan/progress.json` points to lines in committed validation documents.
+Ask `V3 어디까지 됐어?` to see the verdict, source revision, and time. Ambiguous matches ask
+which project to use. A local remote-tracking ref can lag GitHub. An old result is labelled separately.
+
+For completed work with a Codex pass on an integrated dev commit, a user can monitor one explicit
+JSON scalar. The first action only enables notifications. Review the difference in the progress
+sheet, defer it, authorize this one repair, or revoke the watch. Prior authorization for a healthy
+goal is separate. It allows up to two repairs within seven days and ten combined calls, bounded
+by the existing work budget. A one-time approval expires within a day. No grant is inherited
+by another goal. The selected Dot builds and Codex reviews. The normal PR requirements apply.
+After merge, the same check must pass at the integrated commit to confirm recovery.
+The watch checks local `origin/dev` on startup, on changes and once a minute. It does not fetch,
+execute repository scripts or verify deployed behavior. See the [V4 evaluation](../validation/akra-v4-verdict.md).
+
 ## Recovery and Limits
 
 - Invalid or conflicting planning updates pause continuation and preserve review evidence.

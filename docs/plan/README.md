@@ -87,4 +87,4 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 65 | [65. 모든 프로젝트를 아우르는 Akra: 생각은 전문 봇이 하고 Akra 는 부른다](65-borrowed-context.md) | 구현 중 | 2027-01-02 |
 | 65 | [65-D1. 맥락 저장소: 모으고, 찾고, 빌려주기](65-d1-context-store.md) | 부분 구현 | 2027-01-01 |
 | 65 | [65-D2. dot 에게 던지고 확인하기](65-d2-throw-to-dots.md) | 제안 | 2026-12-29 |
-| 66 | [66. Akra V4 · 물어보기 전에 진행 근거를 준비하고 끝난 일을 지킨다](66-akra-v4.md) | 설계 중 | 2027-01-02 |
+| 66 | [66. Akra V4 · 물어보기 전에 진행 근거를 준비하고 끝난 일을 지킨다](66-akra-v4.md) | 부분 구현 | 2027-01-02 |

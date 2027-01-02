@@ -15,6 +15,7 @@ pub mod routing;
 pub mod share;
 pub mod sheet;
 pub mod speech;
+pub mod watch;
 
 use serde::{Deserialize, Serialize};
 

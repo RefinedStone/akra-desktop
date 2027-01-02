@@ -33,6 +33,25 @@ impl AkraWorkProjectPort for Projects {
         self.context.lock_changes()
     }
 
+    fn local(&self, key: &ProjectKey) -> Result<(String, String, String), Issue> {
+        let before = self.lock_changes();
+        let project = self.selected(key)?;
+        if project.locked {
+            return Err(Issue::ProjectUnavailable);
+        }
+        let checkout = original(&project)?;
+        let root = Path::new(&checkout.root);
+        let name = target(root)?;
+        let branch = super::current_process_config_for_workspace(root)
+            .map_err(|_| Issue::BranchUnreadable)?
+            .and_then(super::chosen_branch)
+            .unwrap_or_else(|| "dev".into());
+        if before != self.lock_changes() || project != self.selected(key)? {
+            return Err(Issue::Changed);
+        }
+        Ok((name, checkout.root, branch))
+    }
+
     fn resolve(
         &self,
         key: &ProjectKey,

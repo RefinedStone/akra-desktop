@@ -42,7 +42,9 @@ const UNCHECKED: &str =
     "잠긴 프로젝트를 확인하지 못해 이 답을 보이지 않습니다. Akra 를 다시 열면 다시 확인합니다.";
 /// Desktop cursors and acknowledgements are JavaScript safe integers.
 const MAX_CURSOR: u64 = 9_007_199_254_740_991;
-const CATALOG_WAIT: Duration = Duration::from_millis(25);
+// Opening a private SQLite file and checking its ACLs can exceed one frame on
+// Windows. Still fail closed within a bounded interval if the catalog is busy.
+const CATALOG_WAIT: Duration = Duration::from_millis(if cfg!(windows) { 60 } else { 25 });
 
 impl AkraWorkHost {
     pub(super) fn say(

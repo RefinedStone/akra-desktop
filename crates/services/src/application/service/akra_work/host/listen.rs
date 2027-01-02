@@ -170,6 +170,12 @@ impl AkraWorkHost {
 
     /// 여러 프로젝트에서는 말 순서대로, 한 폴더 모드에서는 먼저 한 말의 폴더부터 듣는다.
     fn hear(self: &Arc<Self>, listener: &Listener, cancel: &AtomicBool) -> Result<()> {
+        while !cancel.load(Ordering::Acquire) && self.answer_progress(&listener.service)? {
+            self.changes.send_replace(());
+        }
+        if listener.service.owed()?.is_empty() {
+            return Ok(());
+        }
         ensure!(!self.look_at_codex(), "akra_codex_too_old");
         if let Some(projects) = self.many_projects() {
             while !cancel.load(Ordering::Acquire) && listener.allowed()? {

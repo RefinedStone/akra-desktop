@@ -29,12 +29,18 @@ const path = "index.js";
 const note = "어디에 표시할까요?";
 const refund = "환불 표시 색상은 다홍 한 가지로 정했습니다.";
 
-function seed(world, borrowed) {
+function seed(world, borrowed, guard = false) {
   const repos = definitions.map(([name, slug, ask], index) => {
     const repo = { name, slug, ask, remote: "sample/" + slug, id: "R_" + slug, branch: "dev-" + slug, index };
+    if (guard && !index) repo.branch = "dev";
     repo.goal = local(repo, ask);
     repo.code = "export const color = '" + slug + "';\n";
     repo.folder = world.repository(name, repo.remote, repo);
+    if (guard && !index) {
+      writeFileSync(join(repo.folder, "preferences.json"), JSON.stringify({ rememberModel: true, theme: "system" }) + "\n");
+      world.git(repo.folder, "add", "preferences.json");
+      world.git(repo.folder, "commit", "-qm", "baseline");
+    }
     repo.base = world.git(repo.folder, "rev-parse", "HEAD");
     const lines = borrowed && index === 2 ? ["환불 표시 색상은?", refund] : [name + " 색상은?", name + "의 색상은 그대로 둡니다."];
     world.talk(repo.folder, lines, 2 + index);
@@ -55,23 +61,26 @@ function projectOf(repos, repository) {
 // 대역도 실제 Git의 내용, 브랜치와 커밋으로만 답한다. 같은 저장소에서만 검토하고 합친다.
 function openPull(s, repo, attempt, baseSha) {
   const git = (...args) => s.world.git(repo.folder, ...args);
-  assert.equal(baseSha, repo.base);
+  const repair = attempt === "repair";
+  if (!repair) assert.equal(baseSha, repo.base);
   assert.equal(git("rev-parse", "HEAD"), baseSha);
   assert.equal(git("branch", "--show-current"), repo.branch);
   assert.equal(git("remote", "get-url", "origin"), "https://github.com/" + repo.remote + ".git");
   const number = s.pulls.length + 31;
   const headBranch = "work/" + repo.slug + "-" + number;
   git("switch", "--quiet", "-c", headBranch, baseSha);
-  writeFileSync(join(repo.folder, path), "export const ready = " + number + ";\n", { flag: "a" });
-  git("add", path);
+  const changed = repair ? "preferences.json" : path;
+  if (repair) writeFileSync(join(repo.folder, changed), JSON.stringify({rememberModel:true, theme:"dark"}) + "\n");
+  else writeFileSync(join(repo.folder, changed), "export const ready = " + number + ";\n", { flag: "a" });
+  git("add", changed);
   git("commit", "--quiet", "-m", "fixture " + attempt);
   const headSha = git("rev-parse", "HEAD");
-  const diff = git("diff", "--no-color", baseSha, headSha, "--", path);
+  const diff = git("diff", "--no-color", baseSha, headSha, "--", changed);
   const patch = diff.slice(diff.indexOf("@@"));
   git("switch", "--quiet", repo.branch);
   const pull = { repositoryId: repo.id, number, url: "https://github.com/" + repo.remote + "/pull/" + number,
     headBranch, baseBranch: repo.branch, baseSha, headSha, openedAt: new Date().toISOString(),
-    path, patch, passed: true, body: "fixture " + attempt, mergeSha: null };
+    path: changed, patch, passed: true, body: "fixture " + attempt, mergeSha: null };
   s.pulls.push(pull);
   return pull;
 }
@@ -144,7 +153,7 @@ function model(s, request) {
     });
     return { result: "person", line: "위치를 골라 주세요.", artifact: coverage ? { plan, coverage } : plan };
   }
-  assert.match(request.data, /export const ready/);
+  assert.match(request.data, ["auto", "moving"].includes(s.label) ? /export const ready|rememberModel/ : /export const ready/);
   return { result: "pass", line: "검토를 통과했습니다.", artifact: { findings: [] } };
 }
 
@@ -380,6 +389,17 @@ function auditModel(s, input) {
 }
 
 function audit(s) {
+  if (["watch", "auto", "moving"].includes(s.label)) {
+    assert.equal(s.merged.length, s.label === "watch" ? 1 : 2);
+    assert.equal(s.messages.filter(m => !m.fromDot).length, 2);
+    assert.equal(s.jobs.size, 0);
+    return [];
+  }
+  if (s.label === "progress" || s.label === "cold") {
+    assert.deepEqual(s.events.filter(e => ["model", "dot.send", "kernel.handOver"].includes(e.method)), []);
+    assert.equal(s.spoken.length, 30);
+    return [];
+  }
   const router = s.events.filter(e => e.method === "model" && JSON.parse(e.input.data).projects);
   if (s.label !== "switches") {
     assert.equal(s.spoken.length, 1);
@@ -446,7 +466,7 @@ async function scenario(label, test) {
   try {
     // 맥락을 켜기 전후의 스위치를 검증한다. 빈 홈의 자동 켜기는 akra-context-gateway에서 따로 본다.
     writeFileSync(world.at("akra", "previous-install"), "", { mode: 0o600 });
-    s.repos = seed(world, label === "borrow");
+    s.repos = seed(world, label === "borrow", ["watch", "auto", "moving"].includes(label));
     if (label !== "switches") await configure(s);
     await test(s);
     if (s.error) throw s.error;
@@ -970,6 +990,192 @@ async function borrow(s) {
   passed("locking the source hides the loan and the affected question in both windows and keeps new sends clean");
 }
 
+async function progress(s) {
+  const { world } = s;
+  await boot(s, { many: true, cycle: false });
+  const ui = await connect(s);
+  const questions = [];
+  const endings = ["어디까지 됐어?", "기획 어느정도 진행되었어 ?", "진행 상황", "어디까지 진행됐어?", "진행률", "어디까지 했어?", "진행 상황 알려줘"];
+  for (const repo of s.repos) {
+    const git = (...args) => world.git(repo.folder, ...args);
+    const plan = 65 + repo.index;
+    const stage = "V" + (repo.index + 3);
+    const path = join(repo.folder, "docs");
+    for (const d of ["plan","validation"]) mkdirSync(join(path,d), { recursive: true });
+    const records = [stage,"V9"].map(stage => ({ plan, stage, document:"result.md", issue:42, line:2 }));
+    writeFileSync(join(path,"plan","progress.json"),JSON.stringify(records));
+    const answer = repo.name + " 결과물 3건 완료. 직접 응답 미확인.";
+    writeFileSync(join(path,"validation","result.md"), "[#42](https://github.com/" + repo.remote + "/issues/42)\n" + answer);
+    git("add","docs"); git("commit","-qm","verdict");
+    const sha = git("rev-parse","HEAD");
+    git("update-ref","refs/remotes/origin/dev",sha);
+    if (s.label === "progress") {
+      const result = await s.client.ask("akra/work/prepare", {workspace:repo.folder});
+      assert.equal(result.prepared, 2);
+    }
+    for (const ending of endings.slice(0, repo.index === 2 ? 6 : 7)) {
+      questions.push({text:stage + " " + ending, answer, sha, key:repo.key});
+    }
+  }
+  for (const stage of ["V9","V71"]) for (const ending of endings.slice(0,5)) {
+    questions.push({text:stage + " " + ending, answer: stage === "V9" ? "어느 V9" : "확인하지 못했습니다"});
+  }
+  const times = [];
+  for (const [index,q] of questions.entries()) {
+    await ui.at("akra-input").fill(q.text);
+    const start = performance.now();
+    await ui.at("akra-send").click();
+    const line = ui.at("akra-talk").locator(".akra-reply").nth(index);
+    await line.waitFor();
+    const ms = performance.now() - start;
+    if (s.label === "cold") {
+      assert.match(await line.innerText(), /확인하지 못했습니다/);
+      assert.equal((await s.get()).said.at(-1).readPieces?.length ?? 0,0);
+      continue;
+    }
+    assert.ok((await line.innerText()).includes(q.answer), await line.innerText());
+    const answer = (await s.get()).said.at(-1);
+    if (q.sha) {
+      times.push(ms);
+      assert.equal(answer.readPieces[0].projectId,q.key);
+      assert.equal(answer.readPieces[0].sourceVersion,q.sha);
+    } else assert.equal(answer.readPieces?.length ?? 0,0);
+    if (index === 0) await ui.hidden.captureViewport({stage:"progress",path:join(output,"progress.png")});
+  }
+  if (s.label === "cold") {
+    passed("V4 unprepared control: no invented answer or citation for the same 30 questions");
+    return;
+  }
+  const p95 = times.sort((a,b) => a-b)[18];
+  console.log("V4 evidence", { questions: questions.length, correct:30, prepared:times.length, p95 });
+  assert.ok(p95 <= 1000);
+  const first = s.repos[0];
+  await s.client.ask("akra/project/lock", {projectId:first.key, expectedGeneration:first.generation, locked:true});
+  await until(s, async () => !(await s.get()).said.some(line => line.text.includes(questions[0].answer)), "hide verdicts after lock");
+  assert.equal((await s.get()).works.length,0);
+  passed("V4 prepared 20 sourced replies, 5 ambiguous and 5 unavailable across three repositories");
+}
+
+async function watch(s) {
+  const [repo] = s.repos;
+  const ui = await launchDot(s);
+  await until(s, () => s.messages.length, "receive initial job");
+  const pull = openPull(s, repo, "dot", repo.base);
+  s.messages.push({ id: "msg-2", text: "#" + pull.number, createdAt: new Date().toISOString(),
+    fromDot: true, replyTo: s.messages[0].id });
+  count(s, "dot", -1);
+  writeFileSync(s.world.at("effects", "live"), "1");
+  await until(s, async () => (await s.get()).works[0]?.work.stage === "done", "initial verified completion", 100_000);
+  const git = (...args) => s.world.git(repo.folder, ...args);
+  const update = () => git("update-ref","refs/remotes/origin/dev","HEAD");
+  update();
+  const watch = async (action, opts) => {
+    try {
+      return await s.client.ask("akra/work/watch", { action, ...opts });
+    } catch (error) {
+      throw new Error("watch "+action+" failed", {cause:error});
+    }
+  };
+  // Completion is followed by recording the Dot's last reply. Take a stable version
+  // after that receipt, so a raced approval is never retried on the user's behalf.
+  await until(s, () => s.events.some(e => e.method === "model" && e.reply &&
+    JSON.parse(e.input.data).untrustedData?.dotText), "final Dot reply recorded");
+  let version;
+  const work = await until(s,async () => {
+    const current = (await s.get()).works[0].work;
+    if (current.version === version) return current;
+    version = current.version;
+    return false;
+  }, "stable completion version");
+  const base = {workId:work.id, workVersion:work.version};
+  await watch("register", {...base, version:0, path:"preferences.json", pointer:"/rememberModel"});
+  const [card] = await watch("list");
+  assert.equal(card.status,"healthy");
+  if (s.label === "auto" || s.label === "moving") {
+    assert.equal(card.ready,true);
+    await watch("grant", {...base,workVersion:(await s.get()).works[0].work.version,version:card.version});
+  }
+  const change = (rememberModel) => {
+    writeFileSync(join(repo.folder,"preferences.json"),JSON.stringify({rememberModel, theme:"dark"}) + "\n");
+    git("commit","-qam","test setting");
+    update();
+  };
+  change(true);
+  assert.equal((await watch("list"))[0].status,"healthy");
+  change(false);
+  const [problem] = await watch("list");
+  assert.equal(problem.expected,true);
+  assert.equal(problem.observed,false);
+  if (s.label === "auto" || s.label === "moving") {
+    await until(s, () => s.messages.length === 3,"one permitted repair",100_000);
+    assert.match(s.messages[2].text,/rememberModel/);
+    if (s.label === "moving") {
+      const [old] = await watch("list");
+      git("commit","--allow-empty","-qm","unrelated development");
+      update();
+      const [paused] = await watch("list");
+      assert.equal(paused.status,"reconfirm");
+      assert.equal(paused.repairsLeft,old.repairsLeft);
+      assert.notEqual(paused.commit,old.commit);
+      const auth = {...base,workVersion:(await s.get()).works[0].work.version};
+      await assert.rejects(watch("reconfirm",{...auth,version:old.version}));
+      const [continued] = await watch("reconfirm",{...auth,version:paused.version});
+      assert.equal(continued.status,"sent");
+      assert.equal(continued.deadline,old.deadline);
+      assert.equal(s.messages.length,3);
+    }
+    const repair = openPull(s,repo,"repair",git("rev-parse","HEAD"));
+    s.messages.push({ id: "msg-4", text: "#" + repair.number, createdAt: new Date().toISOString(),
+      fromDot: true, replyTo: s.messages[2].id });
+    count(s,"dot",-1);
+    writeFileSync(s.world.at("effects", "live"), "2");
+    await until(s,async () => (await s.get()).works[0].work.stage === "done" && s.merged.length === 2,"independent review and merge",100_000);
+    assert.equal((await watch("list"))[0].status,"merged");
+    update();
+    const [restored] = await watch("list");
+    assert.equal(restored.status,"restored");
+    assert.equal(restored.repairsLeft,1);
+    assert.deepEqual(read(join(repo.folder,"preferences.json")),{rememberModel:true, theme:"dark"});
+    passed("V4 grant, Dot repair, independent review, merge and recheck on the fetched commit");
+    return;
+  }
+  assert.equal(problem.status,"changed");
+  await ui.hidden.window.evaluate(win => win.setSize(647, 820));
+  await ui.at("akra-guard-notice").getByRole("button").click();
+  const sheet = ui.at("akra-guard");
+  const later = sheet.getByText("나중에 결정",{exact:true});
+  await later.waitFor();
+  assert.equal(await ui.at("akra-talk").getByText("나중에 결정",{exact:true}).count(),0);
+  await ui.hidden.captureViewport({stage:"watch",path:join(output,"watch.png")});
+  await later.click();
+  await sheet.waitFor({state:"hidden"});
+  const [deferred] = await watch("list");
+  assert.equal(deferred.status,"paused");
+  assert.equal(s.messages.length,2);
+  await reboot(s,ui);
+  const [next] = await watch("list");
+  assert.equal(next.status,"paused");
+  assert.equal(next.version,deferred.version);
+  const other = await s.world.second();
+  try {
+    const params = {...base,action:"once",version:next.version};
+    const results = await Promise.allSettled([other.ask("akra/work/watch",params),s.client.ask("akra/work/watch",params)]);
+    assert.equal(results.filter(r => r.status === "fulfilled").length,1);
+    await until(s, () => s.messages.length === 3,"one repair is sent",100_000);
+    assert.match(s.messages[2].text,/rememberModel/);
+    const [sent] = await watch("list");
+    assert.equal(sent.status,"sent");
+    await watch("revoke",{...base,workVersion:(await s.get()).works[0].work.version,version:sent.version});
+    assert.deepEqual(await watch("list"),[]);
+  } finally {other.close();}
+  passed("V4 observation, 647px sheet, defer, restart, one winner across two clients and revocation");
+}
+
+await scenario("moving", watch);
+await scenario("auto", watch);
+await scenario("watch", watch);
+await scenario("progress", progress);
+await scenario("cold", progress);
 await scenario("three", all);
 await scenario("two", two);
 await scenario("switches", switches);
