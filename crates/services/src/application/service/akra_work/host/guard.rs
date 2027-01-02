@@ -21,6 +21,7 @@ mod ci;
 #[cfg(test)]
 mod moves_tests;
 mod patch;
+mod restoration;
 pub(in crate::application::service::akra_work) use patch::within_scope;
 const DAY: i64 = 86_400_000;
 const WEEK: i64 = 7 * DAY;
@@ -779,14 +780,23 @@ impl AkraWorkHost {
             reserve(&mut w, &mut r, &access, false)?;
             run = true;
         }
+        let restored = state == Some(WatchState::Passed)
+            && r.watch.history().last().is_some_and(|p| p.repair.is_some())
+            && self
+                .store
+                .attempts(Some(&w.id))
+                .ok()
+                .zip(self.store.receipts(&w.id).ok())
+                .is_some_and(|(attempts, receipts)| {
+                    restoration::verified(&w, &r, &access, &attempts, &receipts)
+                })
+            && self
+                .store
+                .work(&w.id)
+                .is_ok_and(|latest| latest.as_ref() == Some(&w));
         let mut status = match state {
-            Some(WatchState::Passed) => {
-                if r.watch.history().last().is_some_and(|p| p.repair.is_some()) {
-                    "restored"
-                } else {
-                    "healthy"
-                }
-            }
+            Some(WatchState::Passed) if restored => "restored",
+            Some(WatchState::Passed) => "healthy",
             Some(WatchState::ReproducedFailure)
                 if r.watch.problem().is_some_and(|p| p.deferred) =>
             {
@@ -796,10 +806,14 @@ impl AkraWorkHost {
             _ if r.watch.state() == WatchState::Replaced => "replaced",
             _ => "unknown",
         };
-        if let Some(id) = &r.follow_up
+        if restored {
+            r.follow_up = None;
+        } else if let Some(id) = &r.follow_up
             && let Some(c) = w.chunks.iter().find(|c| &c.id == id)
         {
-            status = if w.stage == WorkStage::Stopped || r.deadline <= now || r.dot.is_none() {
+            status = if state == Some(WatchState::Passed) {
+                "external"
+            } else if w.stage == WorkStage::Stopped || r.deadline <= now || r.dot.is_none() {
                 "stopped"
             } else if c.state == ChunkState::Merged {
                 let sha = self
@@ -817,10 +831,7 @@ impl AkraWorkHost {
                         }
                     });
                 if w.stage == WorkStage::Done && sha.is_some() && sha == access.current_head {
-                    if state == Some(WatchState::Passed) {
-                        r.follow_up = None;
-                        "restored"
-                    } else if state == Some(WatchState::ReproducedFailure) {
+                    if state == Some(WatchState::ReproducedFailure) {
                         r.failed = true;
                         r.repairs_left = 0;
                         "failed"
@@ -830,8 +841,6 @@ impl AkraWorkHost {
                 } else {
                     "merged"
                 }
-            } else if state == Some(WatchState::Passed) {
-                "external"
             } else if state != Some(WatchState::ReproducedFailure) {
                 "unknown"
             } else if r.watch.problem().is_some_and(|p| {
@@ -853,7 +862,7 @@ impl AkraWorkHost {
                 "approved"
             };
         }
-        if r.failed {
+        if r.failed && state != Some(WatchState::Passed) {
             status = "failed"
         }
         if r != old {
