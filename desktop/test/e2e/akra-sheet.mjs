@@ -723,7 +723,9 @@ try {
     await select.selectOption("stopped");
     assert.match(await page.getByTestId("akra-sheet").innerText(), /새로 말씀/);
     await select.selectOption("job-0");
-    await page.getByTestId("akra-correct").locator("summary").click();
+    const correction = page.getByTestId("akra-correct");
+    await correction.locator("summary", { hasText: "담당 프로젝트 변경" }).click();
+    await correction.getByText(/다른 프로젝트를 선택하면 현재 작업이 중단됩니다/).waitFor();
     await page.getByTestId("akra-correct").getByText("말랭이", { exact: true }).click();
     assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.calls.at(-1).params), {
       text: "말랭이", workspace: null, assignment: { partId: { number: 1, order: 0 }, version: 3,
