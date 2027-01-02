@@ -14,6 +14,7 @@ export const akra = {
   "akra.selectWork": "Select work",
   "akra.focus.fullGoal": "Original request",
   "akra.focus.activeWorks": "{count} active work items",
+  "akra.focus.otherPulls": "Other PRs ({count})",
   "akra.focus.chunks": "{merged}/{total} merged",
   "akra.focus.reviewWait": "Awaiting PR review",
   "akra.focus.showProgress": "Show progress",

@@ -59,23 +59,34 @@ function WorkSummary({ view, project, context, stage, dots, selected, select }: 
   // dotRoom is the last recorded room, not identity evidence for a new in-flight attempt.
   const lastDot = dots.find(dot => dot.id === view.dotRoom?.dotId);
   const progress = chunkProgress(view);
+  const checking = view.work.chunks.filter(c => c.state === "checking" && c.pull && !hidesText(context, view, c.id));
+  const pending = checking.find(c => view.work.questions.some(q => !q.decisionId && q.id.startsWith(`${view.work.id}/cycle/${c.id}/`)));
+  const waiting = !!pending || awaitingPullReview(view, context);
+  const lead = waiting ? pending ?? checking[0] : undefined;
+  const summarize = pulls.length > 2;
+  const current = new Set(checking.map(c => c.pull!.number));
+  const shown = summarize ? pulls.filter(number => current.has(number)) : pulls;
+  const history = pulls.filter(number => !shown.includes(number));
+  const exhausted = blocked && technical > 0 && !decisions;
   return <li className="akra-focus-work" data-testid="akra-focus-work">
     <button type="button" className="akra-focus-open" aria-pressed={selected} onClick={select}>
-      <span className="akra-focus-title">{workTitle(view, project)}</span>
-      <span className="akra-state">{stage(view)}</span>
+      <span className="akra-focus-title" title={workTitle(view, project)}>{lead ? shortLabel(lead.title) : workTitle(view, project)}</span>
+      <span className="akra-state" data-testid={waiting ? "akra-focus-review-wait" : undefined}>{exhausted ? t("akra.focus.budget") : waiting ? t("akra.focus.reviewWait") : stage(view)}</span>
     </button>
+    {!!progress.total && <progress className="akra-focus-meter" value={progress.merged} max={progress.total} aria-label={t("akra.focus.chunks", progress)} />}
     <div className="akra-focus-meta">
-      {blocked && <span data-tone="warn">{t("akra.focus.budget")}</span>}
+      {blocked && !exhausted && <span data-tone="warn">{t("akra.focus.budget")}</span>}
       {!finished(view) && !!decisions && <span>{t("akra.focus.decisionCount", { count: decisions })}</span>}
       {!finished(view) && !!technical && !blocked && <span>{t(technicalStatus(view))}</span>}
       {!!progress.total && <span data-testid="akra-focus-chunks">{t("akra.focus.chunks", progress)}</span>}
-      {awaitingPullReview(view, context) && <span data-testid="akra-focus-review-wait">{t("akra.focus.reviewWait")}</span>}
-      {pulls.map(number => <span key={number} data-testid="akra-focus-pr">{t("akra.chunk.pull", { number })}</span>)}
+      {shown.map(number => <span key={number} data-testid="akra-focus-pr">{t("akra.chunk.pull", { number })}</span>)}
     </div>
-    {!finished(view) && <div className="akra-focus-meta" data-testid="akra-focus-assignee">
+    {!!history.length && <details className="akra-focus-history"><summary>{t("akra.focus.otherPulls", { count: history.length })}</summary>
+      {history.map(number => t("akra.chunk.pull", { number })).join(" · ")}</details>}
+    {!finished(view) && !exhausted && <div className="akra-focus-meta" data-testid="akra-focus-assignee">
       {bots.length ? bots.map(bot => <span key={bot.attemptId}>{t(engineLabel[bot.engine])} · {t(`akra.bot.${bot.role}`)} · {t(botState[bot.state as keyof typeof botState])}</span>)
-        : <span>{t("akra.focus.noBot")}</span>}
-      {!!lastDot && bots.some(bot => bot.engine === "dot") && <span>{t("akra.focus.lastDot", { name: shortLabel(lastDot.name, 28) })}</span>}
+        : !lastDot && !waiting && <span>{t("akra.focus.noBot")}</span>}
+      {!!lastDot && <span>{t("akra.focus.lastDot", { name: shortLabel(lastDot.name, 28) })}</span>}
     </div>}
     {!finished(view) && view.work.chunks.filter(chunk => chunk.note && chunk.state !== "merged" && chunk.state !== "dropped" &&
       !hidesText(context, view, chunk.id)).slice(0, 1).map(chunk =>

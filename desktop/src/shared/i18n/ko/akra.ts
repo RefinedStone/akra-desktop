@@ -14,6 +14,7 @@ export const akra = {
   "akra.selectWork": "일 선택",
   "akra.focus.fullGoal": "원래 요청",
   "akra.focus.activeWorks": "진행 대상 {count}개",
+  "akra.focus.otherPulls": "다른 PR {count}개",
   "akra.focus.chunks": "병합 {merged}/{total}개",
   "akra.focus.reviewWait": "PR 검토 대기",
   "akra.focus.showProgress": "진행 보기",

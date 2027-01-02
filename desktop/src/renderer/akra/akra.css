@@ -137,6 +137,9 @@
 .akra-focus-work:has([aria-pressed="true"]) { border-color: var(--accent); }
 .akra-workspace button.akra-focus-open { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-1); padding: 0; border: 0; background: transparent; text-align: left; }
 .akra-focus-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-m); font-weight: 600; }
+.akra-focus-meter { display: block; width: 100%; height: 6px; margin: var(--space-2) 0; accent-color: var(--accent); }
+.akra-focus-history { margin-top: var(--space-1); color: var(--text-2); font-size: var(--text-s); }
+.akra-focus-history summary { cursor: pointer; }
 .akra-focus-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-1); font-size: var(--text-s); color: var(--text-2); margin-top: var(--space-half); }
 .akra-focus-meta span { max-width: 100%; border-radius: var(--radius-s); padding: var(--space-half) var(--space-1); background: var(--bg-elevated); overflow-wrap: anywhere; }
 .akra-focus-note { margin-top: var(--space-1); color: var(--text-2); font-size: var(--text-s); line-height: 1.4; }
