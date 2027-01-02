@@ -451,17 +451,26 @@ impl DotThrowService {
         let listed = port.list()?;
         let current_project = current_project(work, &listed);
         // 잠기지 않은 결정은 조각이 지워졌거나 글이 바뀌었어도 막지 않는다. 일이 정한 답을 보낸다. 이름을 가린 것은 바뀐 것이 아니다.
+        let prior = port.lends(&[attempt.to_owned()])?.lends;
         let names = listed.locked_names(None, &[]);
         let lendable = |decision: &Decision, past: &PieceRef| {
+            if decision.locked || is_locked(&listed, &past.project_id) {
+                return true;
+            }
             let answer = decision.answer.as_ref().map(|it| names.mask(it));
-            let mut pieces = listed.pieces.iter().map(|entry| &entry.piece);
-            decision.locked
-                || is_locked(&listed, &past.project_id)
-                || pieces.any(|it| {
-                    it.id == past.piece_id
-                        && it.project_id == past.project_id
-                        && answer.as_ref() == Some(&names.mask(&it.text))
-                })
+            // 같은 시도에서 다시 빌리면 목록의 새 글이 아닌 처음 빌린 글이 돌아온다.
+            // 나누어 맡긴 일이 채택했는지도 그 글과 견준다.
+            if work.project_id.is_some()
+                && let Some(saved) = prior.iter().find(|l| reference(&l.piece) == *past)
+            {
+                return answer.as_ref() == Some(&names.mask(&saved.piece.text));
+            }
+            listed.pieces.iter().any(|entry| {
+                let it = &entry.piece;
+                it.id == past.piece_id
+                    && it.project_id == past.project_id
+                    && answer.as_ref() == Some(&names.mask(&it.text))
+            })
         };
         let required: Vec<_> = kept
             .filter_map(|d| past_piece(d).filter(|past| lendable(d, past)))
@@ -476,13 +485,24 @@ impl DotThrowService {
         }) {
             return Err(BorrowError::LockedText);
         }
+        // 나누어 맡긴 일에는 다른 프로젝트가 먼저 끝내고 남긴 글도 검색된다.
+        // 실행자는 그중 이 조각이 지키기로 한 결정만 받는다. 기획 때의 출처와 잠금 검사는 그대로 거친다.
+        let in_scope = |piece: &PieceRef| {
+            work.project_id.is_none()
+                || required.contains(piece)
+                || (current_project.as_ref() == Some(&piece.project_id)
+                    && seen_by_writer(&piece.piece_id).next().is_none())
+        };
         let mut pieces = required.clone();
         // 허락을 기다리거나 전송을 재시도하는 사이 원문이 바뀌어도 이미 기록한 조각을 빠뜨리지 않는다.
-        let prior = port.lends(&[attempt.to_owned()])?.lends;
         if resend && prior.is_empty() {
             return Err(BorrowError::Unavailable);
         }
         let recorded = prior.iter().map(|l| reference(&l.piece));
+        // 이전 버전이 범위 밖의 글을 이미 빌렸다면 같은 시도의 내용을 바꾸거나 다시 보내지 않는다.
+        if !recorded.clone().all(|piece| in_scope(&piece)) {
+            return Err(BorrowError::Unavailable);
+        }
         if resend {
             pieces.extend(recorded);
         } else {
@@ -492,7 +512,12 @@ impl DotThrowService {
                 current_project: current_project.clone(),
                 granted_projects: vec![],
             })?;
-            let found = found.pieces.iter().map(reference).chain(recorded);
+            let found = found
+                .pieces
+                .iter()
+                .map(reference)
+                .filter(in_scope)
+                .chain(recorded);
             pieces.extend(found.filter(|piece| !corrected(work, piece)));
         }
         // 허락은 조각의 프로젝트마다 묻는다. 그 글을 쓴 봇이 본 다른 프로젝트가 잠겼으면 물을 수 없으므로 빼고 보낸다.

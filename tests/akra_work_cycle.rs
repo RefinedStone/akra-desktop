@@ -2,6 +2,7 @@
 use akra_domain::domain::akra_work::attempt::*;
 use akra_domain::domain::akra_work::engine::{Engine, EngineSettings};
 use akra_domain::domain::akra_work::observation::{Observation, PendingNudge};
+use akra_domain::domain::akra_work::speech::ProjectKey;
 use akra_domain::domain::akra_work::{
     Budget, Chunk, ChunkState, DecidedBy, Decision, Said, Speaker, Work, WorkStage,
 };
@@ -103,6 +104,10 @@ struct Ledger {
 }
 
 impl AkraWorkStorePort for Ledger {
+    fn many(&self) -> Option<&dyn ManyProjectStore> {
+        self.db.many()
+    }
+
     fn say(&self, said: &Said) -> Result<u64, AkraWorkStoreError> {
         self.db.say(said)
     }
@@ -484,6 +489,10 @@ fn chunk(id: &str, needs: &[&str]) -> Chunk {
 
 impl World {
     fn new(chunks: Vec<Chunk>) -> Self {
+        Self::with_project(chunks, None)
+    }
+
+    fn with_project(chunks: Vec<Chunk>, project: Option<ProjectKey>) -> Self {
         let home = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -495,6 +504,7 @@ impl World {
         )
         .unwrap();
         work.version = 0;
+        work.project_id = project;
         work.project = "acme/widgets".into();
         work.sheet.clear();
         work.chunks = chunks;
