@@ -189,6 +189,36 @@ impl ManyProjectStore for SqliteAkraWorkStore {
         })
     }
 
+    fn watch_for_work(&self, work_id: &str) -> StoreResult<Option<WatchRecord>> {
+        self.write(|tx| {
+            if schema_version(tx)? < WITH_WATCH {
+                return Ok(None);
+            }
+            let mut found = rows::<WatchRecord>(
+                tx,
+                "SELECT payload FROM work_watch WHERE work_id=?1",
+                [work_id],
+            )?;
+            let Some(row) = found.pop() else {
+                return Ok(None);
+            };
+            // The SQL key is unique; a mismatched serialized identity is
+            // corruption, not an absent watch or an ordinary merge request.
+            ensure!(
+                found.is_empty() && row.work_id == work_id,
+                AkraWorkStoreError::Stale
+            );
+            if let Some(context) = &self.1
+                && forgotten_watch(&row, &context.forgotten()?)
+            {
+                tx.execute("DELETE FROM work_watch WHERE work_id=?1", [work_id])?;
+                rewrite_watch_table(tx)?;
+                return Ok(None);
+            }
+            Ok(Some(row))
+        })
+    }
+
     fn set_watch(
         &self,
         work: &Work,

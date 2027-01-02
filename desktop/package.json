@@ -19,7 +19,7 @@
     "test": "vitest run",
     "posttest": "node --test \"scripts/*.test.mjs\" \"test/fixtures/*.test.mjs\"",
     "test:delegated-chat-window": "node test/fixtures/run-delegated-chat-window.mjs",
-    "e2e:akra-v4": "electron-vite build && node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/e2e/akra-many-projects.mjs cold progress watch auto moving",
+    "e2e:akra-v4": "electron-vite build && node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/e2e/akra-many-projects.mjs cold progress watch auto moving atomic-race atomic-unsupported atomic-lost",
     "e2e:publish": "electron-vite build && node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/e2e/branch-publish.mjs",
     "e2e:hunks": "electron-vite build && node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/e2e/hunk-actions.mjs",
     "e2e:jira": "electron-vite build && node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/e2e/jira-versions.mjs",

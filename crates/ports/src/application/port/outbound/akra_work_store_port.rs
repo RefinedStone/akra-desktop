@@ -92,6 +92,20 @@ pub trait ManyProjectStore: Send + Sync {
     fn watches(&self) -> StoreResult<Vec<WatchRecord>> {
         Ok(Vec::new())
     }
+    /// Read only the watch belonging to this work. Stores should implement a
+    /// keyed lookup, so corrupt records of unrelated work do not affect it.
+    fn watch_for_work(&self, work_id: &str) -> StoreResult<Option<WatchRecord>> {
+        let mut rows = self
+            .watches()?
+            .into_iter()
+            .filter(|row| row.work_id == work_id);
+        let row = rows.next();
+        if rows.next().is_some() {
+            return Err(AkraWorkStoreError::Stale);
+        }
+        Ok(row)
+    }
+
     /// The prior row version and work version must both match. Save a new repair and its grant together.
     fn set_watch(
         &self,

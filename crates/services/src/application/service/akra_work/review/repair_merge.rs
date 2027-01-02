@@ -28,14 +28,14 @@ pub(super) fn route(
     builder: &Attempt,
     permit: &MergePermit,
 ) -> Route {
-    let rows = match ledger.many() {
-        Some(store) => match store.watches() {
-            Ok(rows) => rows,
+    let row = match ledger.many() {
+        Some(store) => match store.watch_for_work(&work.id) {
+            Ok(row) => row,
             Err(_) => return Route::Denied,
         },
-        None => Vec::new(),
+        None => None,
     };
-    classify(work, builder, permit, &rows)
+    classify(work, builder, permit, row.as_slice())
 }
 
 fn classify(work: &Work, builder: &Attempt, permit: &MergePermit, rows: &[WatchRecord]) -> Route {
@@ -346,6 +346,8 @@ mod tests {
         ordinary: HeadOnly,
         sends: AtomicUsize,
         current: std::sync::Mutex<Option<GithubExactRepairMergeRequest>>,
+        authority: std::sync::atomic::AtomicBool,
+        revoke_at_boundary: std::sync::atomic::AtomicBool,
     }
     impl GithubPullRequestPort for Atomic {
         fn find_opened_since(
@@ -372,6 +374,9 @@ mod tests {
             request: &GithubExactRepairMergeRequest,
             allowed: &dyn Fn() -> bool,
         ) -> Result<Outcome, GithubPrValidationError> {
+            if self.revoke_at_boundary.swap(false, Ordering::AcqRel) {
+                self.authority.store(false, Ordering::Release);
+            }
             if !allowed() {
                 return Ok(Outcome::BlockedByRules);
             }
@@ -434,6 +439,18 @@ mod tests {
             dispatch(&github, Route::ExactRepair, &request(), &|| false).unwrap(),
             Outcome::BlockedByRules
         );
+        // The provider reaches the actual dispatch callback only after the
+        // simulated revoked/locked authority has changed.
+        github.authority.store(true, Ordering::Release);
+        github.revoke_at_boundary.store(true, Ordering::Release);
+        assert_eq!(
+            dispatch(&github, Route::ExactRepair, &request(), &|| github
+                .authority
+                .load(Ordering::Acquire))
+            .unwrap(),
+            Outcome::BlockedByRules
+        );
+        assert!(!github.authority.load(Ordering::Acquire));
         assert_eq!(github.sends.load(Ordering::Relaxed), 0);
         assert!(matches!(
             dispatch(&github, Route::ExactRepair, &request(), &|| true).unwrap(),
