@@ -557,7 +557,7 @@ describe("project context", () => {
       expect(html(context).split(copy)).toHaveLength(2);
       expect(html(context)).toContain("보기 전에 쓴 글");
       expect(html(context).split("이전 답변을 표시할 수 없어 관련 내용도 숨겼습니다.")).toHaveLength(7);
-      expect(html(context)).toContain("이전 답변을 표시할 수 없어 이 질문도 숨겼습니다.");
+      expect(html(context)).toContain("이전 답변을 표시할 수 없어 이 질문도 숨겼습니다. 맥락이 켜져 있는지, 프로젝트가 잠겨 있는지 확인해 주세요.");
       expect(html(context)).not.toContain("akra-pick-");
     }
   });
