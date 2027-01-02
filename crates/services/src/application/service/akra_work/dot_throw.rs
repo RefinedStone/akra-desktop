@@ -1466,6 +1466,11 @@ impl DotThrowService {
     }
 
     fn check_gap(&self, attempts: &[Attempt], last_try: i64) -> Result<(), DotThrowError> {
+        let last_try = attempts
+            .iter()
+            .filter(|a| a.engine == Engine::Dot && a.throw.is_none() && a.role != Role::Build)
+            .map(|a| a.started_at)
+            .fold(last_try, i64::max);
         let last = attempts
             .iter()
             .filter_map(|attempt| Some((attempt.started_at, attempt.throw.as_ref()?)))

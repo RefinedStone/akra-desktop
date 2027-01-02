@@ -110,22 +110,12 @@ impl DotThrowService {
         })
     }
 
-    pub(in crate::application::service::akra_work) fn require_independent_review(
-        &self,
-    ) -> Result<()> {
-        ensure!(
-            self.settings.try_load()?.allows(Engine::Codex, None),
-            "independent review unavailable"
-        );
-        Ok(())
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(in crate::application::service::akra_work) fn run_specialist(
         &self,
         job: Job,
         work: &Work,
-        attempt: &Attempt,
+        attempt: &mut Attempt,
         cancel: &AtomicBool,
         timeout: Duration,
         valid: &dyn Fn() -> Result<()>,
@@ -134,6 +124,7 @@ impl DotThrowService {
         let g = self.specialist.get().context("missing grant")?;
         let account = (self.account)().context("missing account")?;
         let room = ready_room(&self.dots.list_dots()?, &g.dot_id)?;
+        let member = self.dots.specialist_member(&room, &account)?;
         let check = || -> Result<()> {
             ensure!(
                 !cancel.load(Ordering::Acquire)
@@ -155,13 +146,13 @@ impl DotThrowService {
         for (i, part) in job.parts.iter().enumerate() {
             loop {
                 check()?;
-                if self.ready_at()?.is_some() {
-                    std::thread::sleep(Duration::from_millis(500));
-                    continue;
-                }
                 let mut last = self.turn();
-                let attempts = self.store.attempts(None)?;
+                let mut attempts = self.store.attempts(None)?;
+                ensure!(attempts.contains(attempt), "specialist attempt changed");
+                attempts.retain(|a| a.id != attempt.id);
                 if self.check_gap(&attempts, *last).is_err() {
+                    drop(last);
+                    std::thread::sleep(Duration::from_millis(500));
                     continue;
                 }
                 ensure!(
@@ -169,11 +160,10 @@ impl DotThrowService {
                         .iter()
                         .filter(|a| super::Place::held_by(a) == Some(super::Place::Dot))
                         .count()
-                        <= super::MAX_OPEN_THROWS,
+                        < super::MAX_OPEN_THROWS,
                     "too many dot requests"
                 );
-                ensure!(attempts.contains(attempt), "specialist attempt changed");
-                let current = self.store.work(&work.id)?.context("missing work")?;
+                let mut current = self.store.work(&work.id)?.context("missing work")?;
                 ensure!(
                     current.revision == work.revision
                         && current.stage == work.stage
@@ -184,9 +174,23 @@ impl DotThrowService {
                     ready_room(&self.dots.list_dots()?, &g.dot_id)? == room,
                     "specialist room changed"
                 );
+                ensure!(
+                    self.dots.specialist_member(&room, &account)? == member,
+                    "specialist member changed"
+                );
                 valid()?;
                 check()?;
                 *last = (self.now)();
+                // Persist the dispatch time of each part before making an uncertain send.
+                attempt.started_at = *last;
+                self.store.save(
+                    &mut current,
+                    crate::application::port::outbound::akra_work_store_port::WorkChange {
+                        attempts: std::slice::from_ref(attempt),
+                        ..Default::default()
+                    },
+                )?;
+                check()?;
                 let id = request_id(&attempt.id, &format!("specialist-{}-{i}", job.key));
                 let receipt = self.dots.send_room_request(&room, part, &id, &account)?;
                 ensure!(
@@ -202,11 +206,12 @@ impl DotThrowService {
             check()?;
             let page = self.dots.room_messages_after(&room, &cursor)?;
             check()?;
-            let [member] = page.dot_member_ids.as_slice() else {
+            let [observed] = page.dot_member_ids.as_slice() else {
                 anyhow::bail!("ambiguous specialist room")
             };
+            ensure!(observed == &member, "specialist sender changed");
             for m in &page.messages {
-                if let Some(body) = answer(m, member, &job.key, &sent) {
+                if let Some(body) = answer(m, &member, &job.key, &sent) {
                     ensure!(
                         self.store.attempts(Some(&work.id))?.contains(attempt),
                         "stale specialist answer"

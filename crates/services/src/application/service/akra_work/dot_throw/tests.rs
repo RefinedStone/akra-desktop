@@ -238,6 +238,12 @@ fn rfc3339(at: i64) -> String {
 }
 
 impl DotsPort for FakeDots {
+    fn specialist_member(&self, room: &str, account: &str) -> Result<String> {
+        assert_eq!(room, ROOM);
+        assert_eq!(account, ACCOUNT);
+        Ok("member".into())
+    }
+
     fn list_dots(&self) -> Result<Vec<DotSummary>> {
         Ok(vec![self.dot.lock().unwrap().clone()])
     }
@@ -1187,7 +1193,7 @@ fn context_connection_is_optional_single_assignment_and_does_not_enable_it() {
 
 #[test]
 fn specialist_requires_the_granted_repository_and_correlated_dot_answer() {
-    let world = World::new();
+    let mut world = World::new();
     let mut w = work();
     let mut a = super::super::give_back::reader(&w, "read-1".into(), START);
     let schema = serde_json::json!({});
@@ -1208,7 +1214,7 @@ fn specialist_requires_the_granted_repository_and_correlated_dot_answer() {
         world.service.run_specialist(
             job(&w, &a).unwrap(),
             &w,
-            &a,
+            &mut a.clone(),
             &AtomicBool::new(cancel),
             std::time::Duration::from_secs(2),
             &|| Ok(()),
@@ -1220,4 +1226,6 @@ fn specialist_requires_the_granted_repository_and_correlated_dot_answer() {
     assert_eq!(world.dots.calls(), 1);
     world.settings.now.lock().unwrap().on = vec![Engine::Codex];
     assert!(job(&w, &a).is_none());
+    world.restart();
+    assert_eq!(world.service.ready_at().unwrap(), Some(START + MIN_GAP_MS));
 }

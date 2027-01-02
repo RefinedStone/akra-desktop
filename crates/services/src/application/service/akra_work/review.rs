@@ -252,7 +252,7 @@ impl ReviewService<'_> {
             .attempts
             .iter()
             .any(|a| a.id == first && a.state == AttemptState::Failed);
-        let id = if retried {
+        let mut id = if retried {
             format!("{first}/retry")
         } else {
             first
@@ -265,6 +265,23 @@ impl ReviewService<'_> {
         }) {
             return Ok(ReviewOutcome::Next(Next::Wait));
         }
+        // A Dot can request changes, but cannot authorize its own integration.
+        // A separate reservation keeps the same head binding and a fresh Codex slot.
+        if current.attempts.iter().any(|a| {
+            a.id == id
+                && a.engine == Engine::Dot
+                && a.role == Role::Review
+                && a.state == AttemptState::Passed
+        }) && self
+            .specialist
+            .ledger
+            .receipts(request.work_id)?
+            .iter()
+            .any(|r| r.attempt_id == id && r.result == ReceiptResult::Pass)
+        {
+            id.push_str("/independent");
+        }
+        let retried = retried || id.ends_with("/independent");
         let previous = current.attempts.iter().find(|a| a.id == id);
         let prepaid = previous.is_some_and(|a| a.state == AttemptState::Deferred);
         let receipt = if let Some(existing) = previous.filter(|_| !prepaid) {
@@ -504,6 +521,9 @@ impl ReviewService<'_> {
         let Next::CheckMerge(pull) = action else {
             return Ok(ReviewOutcome::Next(action));
         };
+        if review.engine == Engine::Dot {
+            return Ok(ReviewOutcome::Next(Next::RetryFresh(Role::Review)));
+        }
         let (decision, patch) = current.decision(
             fresh,
             self.policy.kind(&fresh.pull_request.base_branch),
