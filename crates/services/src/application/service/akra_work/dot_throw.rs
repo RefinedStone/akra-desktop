@@ -1199,6 +1199,7 @@ impl DotThrowService {
             .check_still_chosen(&throw.dot_id)
             .and_then(|()| self.check_dispatch(&attempt, message))
             .and_then(|()| materials.verify(self).map_err(DotThrowError::Context))
+            .and_then(|()| self.check_remote_repair(&attempt, message, materials))
         {
             Err(refused) => refused,
             Ok(()) => {
@@ -1302,6 +1303,89 @@ impl DotThrowService {
             return Ok(attempt);
         }
         self.record_sent(&attempt.work_id, &attempt.id, &found)
+    }
+
+    /// A locally fetched failure is evidence to propose a repair, not authority
+    /// to send one after the actual remote dev branch has moved.
+    fn check_remote_repair(
+        &self,
+        attempt: &Attempt,
+        message: &ThrowMessage,
+        materials: &Materials,
+    ) -> Result<(), DotThrowError> {
+        use super::host::guard::dispatch::{basis, is_repair_chunk};
+        if message.kind == MessageKind::Stop
+            || !attempt.chunk_id.as_deref().is_some_and(is_repair_chunk)
+        {
+            return Ok(());
+        }
+        let work = self.work(&attempt.work_id)?;
+        let row = basis(self.store.as_ref(), &work)
+            .map_err(|_| DotThrowError::WorkEnded)?
+            .filter(|row| row.follow_up == attempt.chunk_id)
+            .ok_or(DotThrowError::WorkEnded)?;
+        let repository = work
+            .repository
+            .as_ref()
+            .ok_or(DotThrowError::Missing("repository"))?;
+        let code = self.watch_code.get().ok_or(DotThrowError::WorkEnded)?;
+        let projects = self.projects.get().ok_or(DotThrowError::WorkEnded)?;
+        let epoch = projects.lock_changes();
+        self.check_repair_authority(attempt, message, materials, &work, &row, epoch)?;
+        let head = code
+            .remote_dev_head(repository)
+            .map_err(|_| DotThrowError::DotNotReady("akra_repository_unreadable"))?;
+        if head != row.last_commit {
+            return Err(DotThrowError::DotNotReady("akra_repository_changed"));
+        }
+        // The remote lookup can be slow. A fresh proof is only usable for
+        // precisely the same local reservation, with all authority still live.
+        self.check_repair_authority(attempt, message, materials, &work, &row, epoch)
+    }
+
+    fn check_repair_authority(
+        &self,
+        attempt: &Attempt,
+        message: &ThrowMessage,
+        materials: &Materials,
+        work: &Work,
+        row: &crate::application::port::outbound::akra_work_store_port::WatchRecord,
+        epoch: u64,
+    ) -> Result<(), DotThrowError> {
+        let throw = attempt
+            .throw
+            .as_ref()
+            .ok_or(DotThrowError::Missing("throw"))?;
+        self.check_still_chosen(&throw.dot_id)?;
+        self.check_dispatch(attempt, message)?;
+        materials.verify(self).map_err(DotThrowError::Context)?;
+        let latest = self.work(&work.id)?;
+        let fresh_row = super::host::guard::dispatch::basis(self.store.as_ref(), &latest)
+            .map_err(|_| DotThrowError::WorkEnded)?;
+        let attempts = self.store.attempts(Some(&work.id))?;
+        let settings = self
+            .settings
+            .try_load()
+            .map_err(|_| DotThrowError::DotOff)?;
+        let now = (self.now)();
+        if latest != *work
+            || fresh_row.as_ref() != Some(row)
+            || !attempts.iter().any(|known| known == attempt)
+            || !settings.allows(Engine::Dot, Some(&throw.dot_id))
+            || !settings.allows(Engine::Codex, None)
+            || self
+                .projects
+                .get()
+                .is_none_or(|p| p.lock_changes() != epoch)
+            || now >= row.deadline
+            || now >= latest.budget.until
+        {
+            return Err(DotThrowError::WorkEnded);
+        }
+        if (self.account)().as_deref() != Some(&throw.account) {
+            return Err(DotThrowError::AccountChanged);
+        }
+        Ok(())
     }
 
     /// The reservation is durable, but another work edit may have invalidated it before dispatch.
