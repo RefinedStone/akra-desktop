@@ -419,6 +419,7 @@ fn reserve(w: &mut Work, row: &mut Row, access: &WatchAccess, once: bool) -> Res
         "check is notification-only"
     );
     let now = access.now;
+    ensure!(row.watch.budget().can_send(now), "watch budget exhausted");
     let builder = access
         .allowed_dots
         .first()
@@ -727,6 +728,7 @@ impl AkraWorkHost {
                                     && r.repairs_left == 0
                                     && r.follow_up.is_none()
                                     && !r.failed
+                                    && r.watch.budget().can_send(now)
                                     && dot.is_some(),
                                 "cannot grant"
                             );
@@ -883,6 +885,7 @@ impl AkraWorkHost {
             && r.follow_up.is_none()
             && w.stage == WorkStage::Done
             && state == Some(WatchState::ReproducedFailure)
+            && r.watch.budget().can_send(now)
             && dot.is_some()
             && r.dot == dot
             && r.watch
@@ -1009,7 +1012,7 @@ impl AkraWorkHost {
                         &c.id == id && !matches!(c.state, ChunkState::Merged | ChunkState::Dropped)
                     })
             } else {
-                w.stage == WorkStage::Done
+                w.stage == WorkStage::Done && r.watch.budget().can_send(now)
             };
         Ok(
             json!({"expected":r.expected,"observed":observed,"workId":w.id,"version":r.version,"status":status,"path":visible_path,"pointer":r.pointer,

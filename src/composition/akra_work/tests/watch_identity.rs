@@ -9,12 +9,16 @@ use crate::application::port::outbound::akra_work_code_port::{
 use crate::application::port::outbound::akra_work_project_port::{
     AkraWorkProjectPort, RepositoryIssue,
 };
-use crate::application::port::outbound::akra_work_store_port::WorkChange;
+use crate::application::port::outbound::akra_work_store_port::{WatchRecord, WorkChange};
 use crate::composition::project_context::tests::World as ContextWorld;
 use crate::domain::akra_work::attempt::{
     Attempt, MessageKind, Receipt, ReceiptTarget, Role, SentMessage, Throw, ThrowMessage,
 };
 use crate::domain::akra_work::speech::ProjectKey;
+use crate::domain::akra_work::watch::{
+    CheckOutcome, RecheckResult, RepairMode, Watch, WatchAccess, WatchEvent, WatchPolicy,
+    WatchState,
+};
 use crate::domain::akra_work::{ChunkState, Work, WorkStage};
 use std::time::Duration;
 
@@ -34,6 +38,20 @@ impl AkraWorkBotPort for Paused {
 #[derive(Default)]
 struct Code {
     healthy: AtomicBool,
+    head_reads: AtomicUsize,
+    read_head: tokio::sync::Notify,
+}
+
+impl Code {
+    async fn wait_for_head_read(&self, previous: usize) {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while self.head_reads.load(Ordering::SeqCst) <= previous {
+                self.read_head.notified().await;
+            }
+        })
+        .await
+        .expect("the actual background watch scanner must begin");
+    }
 }
 impl AkraWorkCodePort for Code {
     fn paths(&self, _: &WorkRepository) -> Result<Vec<String>> {
@@ -50,6 +68,8 @@ impl AkraWorkCodePort for Code {
         let failed = "b".repeat(40);
         let healthy = "c".repeat(40);
         let sha = if revision == "origin/dev" {
+            self.head_reads.fetch_add(1, Ordering::SeqCst);
+            self.read_head.notify_one();
             if self.healthy.load(Ordering::SeqCst) {
                 healthy.clone()
             } else {
@@ -65,7 +85,7 @@ impl AkraWorkCodePort for Code {
         };
         Ok(Some(PinnedFile {
             commit: sha,
-            text: json!({"flag":value,"other":value}).to_string(),
+            text: json!({"flag":value,"other":value,"stable":true}).to_string(),
         }))
     }
 }
@@ -395,6 +415,245 @@ async fn setup() -> (World, ContextWorld, Arc<Projects>, Arc<Code>) {
     );
 
     (world, context, projects, code)
+}
+
+// Simulate a long-running watch close to its call limit without doing 511
+// homogeneous reads. Construct the domain transitions, not a malformed JSON
+// budget. The current adopted check and its proof remain exactly the same.
+fn bounded_healthy_watch(row: &WatchRecord, calls: u32) -> Watch {
+    let check = row.watch.check().clone();
+    let target = row.watch.target().clone();
+    let observation = row.watch.observation().unwrap().clone();
+    let access = WatchAccess {
+        target: target.clone(),
+        decision: check.decision.clone(),
+        policy_version: 1,
+        readable_projects: vec![target.project.clone()],
+        enabled: true,
+        cycle_enabled: true,
+        allowed_dots: vec!["dot-1".into()],
+        current_head: observation.head.clone(),
+        current_sources: observation.sources.clone(),
+        now: observation.at,
+    };
+    let mut watch = Watch::new(
+        target,
+        check,
+        WatchPolicy {
+            version: 1,
+            read: true,
+            recheck: true,
+            until: i64::MAX,
+            calls,
+            repair: RepairMode::Notify,
+        },
+    )
+    .unwrap();
+    watch
+        .apply(watch.version(), &access, WatchEvent::Observe(observation))
+        .unwrap();
+    watch
+        .apply(
+            watch.version(),
+            &access,
+            WatchEvent::ReserveRecheck {
+                request_id: "fixture-budget-healthy".into(),
+            },
+        )
+        .unwrap();
+    let ticket = watch.pending().unwrap().clone();
+    watch
+        .apply(
+            watch.version(),
+            &access,
+            WatchEvent::Rechecked(RecheckResult {
+                ticket,
+                outcome: CheckOutcome::Passed,
+                evidence: access.current_head.as_ref().unwrap().clone(),
+                at: access.now,
+            }),
+        )
+        .unwrap();
+    assert_eq!(watch.budget().sends_left, calls - 1);
+    watch
+}
+
+fn set_bounded_watch(world: &World, calls: u32) -> WatchRecord {
+    let mut row = watched(world);
+    let version = row.version;
+    row.watch = bounded_healthy_watch(&row, calls);
+    row.version += 1;
+    world
+        .ledger()
+        .many()
+        .unwrap()
+        .set_watch(&live_work(world), version, Some(&row), false)
+        .unwrap();
+    row
+}
+
+async fn another_healthy_watch(world: &World) -> String {
+    let mut other = live_work(world);
+    other.id = "z-unrelated-watch".into(); // second in the SQL scan
+    other.version = 0;
+    let proof = Attempt {
+        id: "unrelated-integrated-review".into(),
+        work_id: other.id.clone(),
+        role: Role::Review,
+        revision: other.revision,
+        ..cycle::attempt()
+    };
+    let receipt = integrated(&proof, "a".repeat(40), ReceiptResult::Pass);
+    world
+        .ledger()
+        .save(
+            &mut other,
+            WorkChange {
+                attempts: &[proof],
+                receipt: Some(&receipt),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let cards: Value = ask(
+        world.host(),
+        WORK_WATCH_METHOD,
+        json!({"action":"register","workId":other.id,"version":0,
+            "workVersion":other.version,"path":PATH,"pointer":"/stable"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(cards.as_array().unwrap().len(), 2);
+    other.id
+}
+
+#[tokio::test]
+async fn last_recheck_is_published_without_reserving_repair_or_starving_the_next_watch() {
+    let (mut world, context, projects, code) = setup().await;
+    code.healthy.store(true, Ordering::SeqCst);
+    action(&world, "register", Some("/flag")).await;
+    action(&world, "grant", None).await;
+    let other_id = another_healthy_watch(&world).await;
+    world.stop().await;
+    let before = set_bounded_watch(&world, 2);
+    assert_eq!(before.repairs_left, 2);
+    assert_eq!(before.watch.budget().sends_left, 1);
+    let work = live_work(&world);
+    let previous = code.head_reads.load(Ordering::SeqCst);
+    code.healthy.store(false, Ordering::SeqCst);
+    open(
+        &mut world,
+        context.context(),
+        projects.clone(),
+        code.clone(),
+    );
+    // Wait for the actual automatic scan, not a manual list (which would
+    // otherwise consume the final recheck itself and hide the failure).
+    code.wait_for_head_read(previous).await;
+    world.stop().await;
+    let observed = watched(&world);
+    let other = world
+        .ledger()
+        .many()
+        .unwrap()
+        .watches()
+        .unwrap()
+        .into_iter()
+        .find(|row| row.work_id == other_id)
+        .unwrap();
+    assert_eq!(
+        (
+            observed.watch.state(),
+            observed.watch.budget().sends_left,
+            observed.last_commit.as_str(),
+            other.watch.state(),
+            other.last_commit.as_str(),
+        ),
+        (
+            WatchState::ReproducedFailure,
+            0,
+            "b".repeat(40).as_str(),
+            WatchState::Passed,
+            "b".repeat(40).as_str(),
+        ),
+        "last recheck must persist and the next watch must still be observed"
+    );
+    assert!(observed.follow_up.is_none());
+    assert!(observed.repairs_left <= before.repairs_left);
+    assert!(observed.deadline <= before.deadline);
+    assert_eq!(live_work(&world), work);
+    assert_eq!(world.dots.sends(), 0);
+
+    open(&mut world, context.context(), projects, code);
+    let cards = action(&world, "list", None).await;
+    assert_eq!(cards.as_array().unwrap().len(), 2);
+    let exhausted = cards
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["workId"] == ID)
+        .unwrap();
+    assert_eq!(exhausted["status"], "changed");
+    assert_eq!(exhausted["ready"], false);
+    for name in ["once", "grant"] {
+        let attempt: Result<Value, String> =
+            ask(world.host(), WORK_WATCH_METHOD, request(&world, name, None)).await;
+        assert!(
+            attempt.is_err(),
+            "{name} must not recharge an exhausted watch"
+        );
+    }
+    assert_eq!(watched(&world), observed);
+    assert_eq!(live_work(&world), work);
+    assert_eq!(world.dots.sends(), 0);
+}
+
+#[tokio::test]
+async fn a_passing_watch_with_no_calls_cannot_obtain_an_automatic_grant() {
+    let (mut world, context, projects, code) = setup().await;
+    code.healthy.store(true, Ordering::SeqCst);
+    action(&world, "register", Some("/flag")).await;
+    world.stop().await;
+    let before = set_bounded_watch(&world, 1);
+    assert_eq!(before.watch.budget().sends_left, 0);
+    assert_eq!(before.repairs_left, 0);
+    open(&mut world, context.context(), projects, code);
+    let card = action(&world, "list", None).await;
+    let attempt: Result<Value, String> = ask(
+        world.host(),
+        WORK_WATCH_METHOD,
+        request(&world, "grant", None),
+    )
+    .await;
+    assert_eq!((&card[0]["ready"], attempt.is_err()), (&json!(false), true));
+    assert_eq!(watched(&world), before);
+    assert_eq!(world.dots.sends(), 0);
+}
+
+#[tokio::test]
+async fn the_last_call_already_reserved_for_repair_does_not_close_the_active_repair() {
+    let (mut world, context, projects, code) = setup().await;
+    code.healthy.store(true, Ordering::SeqCst);
+    action(&world, "register", Some("/flag")).await;
+    world.stop().await;
+    let before = set_bounded_watch(&world, 3);
+    assert_eq!(before.watch.budget().sends_left, 2);
+    open(&mut world, context.context(), projects, code.clone());
+    code.healthy.store(false, Ordering::SeqCst);
+    let changed = action(&world, "list", None).await;
+    assert_eq!(changed[0]["status"], "changed");
+    assert_eq!(changed[0]["ready"], true);
+    assert_eq!(watched(&world).watch.budget().sends_left, 1);
+    let reserved = action(&world, "once", None).await;
+    let row = watched(&world);
+    assert_eq!(row.watch.budget().sends_left, 0);
+    assert!(row.follow_up.is_some());
+    assert_eq!(live_work(&world).stage, WorkStage::Doing);
+    assert_eq!(reserved[0]["status"], "approved");
+    assert_eq!(reserved[0]["ready"], true);
+    assert_eq!(action(&world, "list", None).await, reserved);
+    assert_eq!(watched(&world), row);
+    assert_eq!(world.dots.sends(), 0);
 }
 
 /// Seed an already-sent attempt and its matching message in the synthetic
