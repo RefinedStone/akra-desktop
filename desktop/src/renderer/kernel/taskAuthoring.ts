@@ -1,4 +1,6 @@
+import { t } from "../../shared/i18n";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
+import { noteUnsavedText } from "../session/unsavedEdits";
 import { KERNEL_ERROR, KERNEL_METHOD, type CommandRequest, type CommandResponse, type KernelQueryAnswer, type TaskFields } from "./protocol";
 
 export type TaskListAnswer = Extract<KernelQueryAnswer, { type: "list_tasks" }>;
@@ -32,17 +34,21 @@ interface SaveAttempt {
   running: Promise<TaskSaveOutcome> | null;
 }
 
-const UNCERTAIN = "저장 결과를 확인하지 못했습니다. 같은 요청으로 결과를 다시 확인하세요.";
-const SCOPE_CHANGED = "저장소 연결이 바뀌었습니다. 원래 저장소에서 결과를 확인하세요.";
+const LOCKED = t("kernel.taskLockedSave");
+const UNCERTAIN = t("kernel.saveUnknown");
+const SCOPE_CHANGED = t("kernel.repositoryMoved");
+
+/** 결과를 아직 모르는 저장이다. 요청의 내용과 멱등 키가 여기에만 있어서, 앱을 끄면 결과를 확인할 수 없다. */
+const unsettled = (attempt: SaveAttempt): boolean => attempt.running !== null || !attempt.outcome || attempt.outcome.kind === "uncertain";
 
 export function taskCriteriaError(fields: TaskFields): string | null {
-  if (!fields.title.trim()) return "작업 제목을 입력하세요.";
+  if (!fields.title.trim()) return t("kernel.titleMissing");
   const ids = new Set<string>();
   for (const criterion of fields.acceptance ?? []) {
-    if (!criterion.id.trim() || !criterion.scenario.trim()) return "완료 기준 내용을 입력하세요.";
-    if (ids.has(criterion.id.trim())) return "완료 기준 ID가 중복되었습니다.";
+    if (!criterion.id.trim() || !criterion.scenario.trim()) return t("kernel.criterionMissing");
+    if (ids.has(criterion.id.trim())) return t("kernel.criterionRepeated");
     ids.add(criterion.id.trim());
-    if (criterion.verification_recipe && criterion.channel !== "command") return "Akra 의 확인은 명령으로 확인하는 기준에만 쓸 수 있습니다.";
+    if (criterion.verification_recipe && criterion.channel !== "command") return t("kernel.recipeCommandOnly");
   }
   return null;
 }
@@ -57,13 +63,13 @@ export class TaskAuthoringController {
   pending(workspace: string): TaskSaveOutcome | null {
     const attempt = this.attempts.get(workspace);
     if (!attempt) return null;
-    return attempt.outcome ?? { kind: "uncertain", message: "저장 요청의 결과를 기다리는 중입니다." };
+    return attempt.outcome ?? { kind: "uncertain", message: t("kernel.saveWaiting") };
   }
 
   /** 사용자가 별개의 새 초안을 연다. 결과가 미확정인 이전 쓰기는 버리지 않는다. */
   beginDraft(workspace: string): void {
     const attempt = this.attempts.get(workspace);
-    if (attempt && (attempt.running || !attempt.outcome || attempt.outcome.kind === "uncertain")) return;
+    if (attempt && unsettled(attempt)) return;
     this.attempts.delete(workspace);
   }
 
@@ -72,7 +78,7 @@ export class TaskAuthoringController {
     const answer = await this.bounded(this.rpc.request<TaskListAnswer>(KERNEL_METHOD.query, { query: { type: "list_tasks" } }));
     this.requireSameContext(before);
     if (answer.type !== "list_tasks" || !answer.available || answer.planning_revision === null) {
-      throw new Error("작업 원본을 읽을 수 없습니다. 저장소 상태를 확인하고 다시 읽으세요.");
+      throw new Error(t("kernel.taskSourceUnreadable"));
     }
     return answer;
   }
@@ -88,7 +94,7 @@ export class TaskAuthoringController {
     const answer = await this.bounded(this.rpc.request<TaskResultAnswer>(KERNEL_METHOD.query, { query: { type: "task_result", task_id: taskId } }));
     this.requireSameContext(before);
     if (answer.type !== "task_result" || answer.task_id !== taskId
-      || (answer.status === "available" && answer.task?.task_id !== taskId)) throw new Error("요청한 작업 ID의 결과를 확인하지 못했습니다.");
+      || (answer.status === "available" && answer.task?.task_id !== taskId)) throw new Error(t("kernel.taskIdUnconfirmed"));
     return answer;
   }
 
@@ -96,11 +102,11 @@ export class TaskAuthoringController {
     const context = this.requireContext(workspace);
     const validation = taskCriteriaError(fields);
     if (validation) return Promise.resolve({ kind: "rejected", message: validation });
-    if (fields.status === "in_progress") return Promise.resolve({ kind: "rejected", message: "진행 중인 작업은 완료 기준을 수정할 수 없습니다." });
-    if (taskId && planningRevision === null) return Promise.resolve({ kind: "rejected", message: "최신 작업을 다시 읽으세요." });
+    if (fields.status === "in_progress") return Promise.resolve({ kind: "rejected", message: t("kernel.criteriaLocked") });
+    if (taskId && planningRevision === null) return Promise.resolve({ kind: "rejected", message: t("kernel.readLatest") });
     const command = taskId
       ? { type: "update_task" as const, task_id: taskId, task: structuredClone(fields), expected_planning_revision: planningRevision! }
-      : { type: "create_task" as const, task: { ...structuredClone(fields), status: "awaiting_user" as const } };
+      : { type: "create_task" as const, task: { ...structuredClone(fields), status: fields.status ?? "awaiting_user" as const } };
     const commandJson = JSON.stringify(command);
     const prior = this.attempts.get(workspace);
     // 확정 거절은 바뀐 것이 없다. 거절한 이유가 풀렸을 수 있으므로 같은 내용도 새 요청으로 보낸다.
@@ -120,7 +126,7 @@ export class TaskAuthoringController {
 
   recover(workspace: string): Promise<TaskSaveOutcome> {
     const attempt = this.attempts.get(workspace);
-    if (!attempt) return Promise.resolve({ kind: "rejected", message: "확인할 저장 요청이 없습니다." });
+    if (!attempt) return Promise.resolve({ kind: "rejected", message: t("kernel.nothingToSettle") });
     return this.execute(attempt);
   }
 
@@ -133,9 +139,15 @@ export class TaskAuthoringController {
       attempt.outcome = outcome;
       this.requireSameContext(before);
       return outcome;
-    }).finally(() => { attempt.running = null; });
+    }).finally(() => { attempt.running = null; this.noteUnsettled(); });
     attempt.running = running;
+    this.noteUnsettled();
     return running;
+  }
+
+  /** 앱을 끄기 전에 묻게 한다. 작업 창을 닫아도 이 저장은 남는다. */
+  private noteUnsettled(): void {
+    noteUnsavedText("taskSave", [...this.attempts.values()].some(unsettled), this);
   }
 
   private async perform(attempt: SaveAttempt): Promise<TaskSaveOutcome> {
@@ -144,14 +156,14 @@ export class TaskAuthoringController {
       if (attempt.outcome?.kind === "uncertain") {
         const opId = attempt.operationId ?? await this.findRecordedOperation(attempt);
         if (opId === null && await this.provenUnsaved(attempt)) {
-          return { kind: "rejected", message: "이전 저장 요청은 저장소에 닿지 않았고 바뀐 작업이 없습니다. 필요하면 다시 저장하세요." };
+          return { kind: "rejected", message: t("kernel.saveNotReceived") };
         }
-        if (opId === null) return { kind: "uncertain", message: "기록에서 이전 저장 요청을 확인하지 못했습니다. 작업 목록을 확인하세요. 중복 생성을 막기 위해 저장 요청을 다시 보내지 않았습니다." };
+        if (opId === null) return { kind: "uncertain", message: t("kernel.saveNotFound") };
         attempt.operationId = opId;
         return await this.recoverOperation(attempt, opId);
       }
       const response = await this.bounded(this.rpc.request<CommandResponse>(KERNEL_METHOD.command, attempt.request));
-      if (response.rejection) return { kind: "rejected", message: response.rejection.message };
+      if (response.rejection) return { kind: "rejected", message: response.rejection.reason === "planning_locked" ? LOCKED : response.rejection.message };
       if (response.processed && response.operation) attempt.operationId = response.operation.op_id;
       const result = response.result;
       const expectedType = attempt.request.command.type === "create_task" ? "task_created" : "task_updated";
@@ -215,7 +227,7 @@ export class TaskAuthoringController {
       if (sequence <= admitted.sequence) continue;
       // 확정 거절은 변경이 없었으므로 잠금을 풀고 최신 작업으로 새 요청을 만들게 한다.
       if (event.kind === "command_rejected" && event.op_id === opId && answer.state === "rejected") {
-        return { kind: "rejected", message: `저장 요청이 거절되었습니다(${event.reason}). 최신 작업을 다시 읽고 새로 저장하세요.` };
+        return { kind: "rejected", message: t("kernel.saveRejected", { reason: event.reason }) };
       }
       if (event.kind !== "command_completed" || event.op_id !== opId) continue;
       if (event.result !== "done" || !event.task_mutation) return { kind: "uncertain", message: event.detail ?? UNCERTAIN };
@@ -228,7 +240,7 @@ export class TaskAuthoringController {
 
   private requireContext(workspace: string): TaskAuthoringContext {
     const context = this.context();
-    if (!context.attached || context.workspace !== workspace || !context.kernel) throw new Error("이 저장소 커널에 연결한 뒤 다시 시도하세요.");
+    if (!context.attached || context.workspace !== workspace || !context.kernel) throw new Error(t("kernel.attachAndRetry"));
     return context;
   }
 

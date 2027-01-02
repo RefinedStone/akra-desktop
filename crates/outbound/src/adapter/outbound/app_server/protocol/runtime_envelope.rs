@@ -5,8 +5,7 @@ use serde_json::{Map, Value};
 
 use super::super::{MAX_STREAM_IDENTIFIER_BYTES, MAX_STREAM_METADATA_BYTES, bounded_stream_text};
 use super::{
-    ApprovalPolicyValue, ApprovalsReviewerValue, ReasoningEffortValue, SandboxModeValue,
-    ThreadRecord, ThreadStatus,
+    ApprovalPolicyValue, ApprovalsReviewerValue, SandboxModeValue, ThreadRecord, ThreadStatus,
 };
 use crate::domain::conversation_runtime_envelope::{
     ConversationRuntimeApprovalPolicy, ConversationRuntimeApprovalsReviewer,
@@ -36,7 +35,7 @@ pub(in crate::adapter::outbound::app_server) fn to_runtime_envelope(
 
 pub(in crate::adapter::outbound::app_server) fn runtime_configuration_request(
     model: Option<&str>,
-    effort: Option<ReasoningEffortValue>,
+    effort: Option<&str>,
     cwd: Option<&str>,
     approval_policy: Option<ApprovalPolicyValue>,
     approvals_reviewer: Option<ApprovalsReviewerValue>,
@@ -44,10 +43,7 @@ pub(in crate::adapter::outbound::app_server) fn runtime_configuration_request(
 ) -> ConversationRuntimeConfigurationRequest {
     ConversationRuntimeConfigurationRequest {
         model: requested_string(model, MAX_STREAM_IDENTIFIER_BYTES),
-        reasoning_effort: requested_string(
-            effort.map(ReasoningEffortValue::label),
-            MAX_STREAM_IDENTIFIER_BYTES,
-        ),
+        reasoning_effort: requested_string(effort, MAX_STREAM_IDENTIFIER_BYTES),
         cwd: requested_string(cwd, MAX_STREAM_METADATA_BYTES),
         approval_policy: requested_value(approval_policy.map(ApprovalPolicyValue::runtime_policy)),
         approvals_reviewer: requested_value(

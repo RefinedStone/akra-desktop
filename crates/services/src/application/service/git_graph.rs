@@ -66,7 +66,9 @@ impl GitGraphPort for GitGraphService {
             self.read_commits(&request.repository_dir, &refs, skip, limit)?
         };
         let has_more = commits.len() > limit;
-        let mut rows = place_rows(&mut lanes, commits, limit);
+        // 자리는 git 이 준 커밋을 센다. stash 의 안쪽 커밋은 줄이 되지 않아도 읽은 것이다.
+        let read = commits.len().min(limit);
+        let mut rows = place_rows(&mut lanes, commits, limit, &refs.stash_internals);
         if filtered && !hide {
             let matches = self.history.matches_on_page(
                 &request.repository_dir,
@@ -89,7 +91,7 @@ impl GitGraphPort for GitGraphService {
         }
         let next = has_more.then(|| GitGraphCursor {
             filter: binding.cloned(),
-            skip: skip.saturating_add(rows.len()),
+            skip: skip.saturating_add(read),
             lanes,
             refs_digest: page_digest.clone(),
         });
@@ -177,12 +179,26 @@ fn place_rows(
     lanes: &mut GitGraphLaneState,
     commits: Vec<GitGraphCommit>,
     limit: usize,
+    stash_internals: &[String],
 ) -> Vec<GitGraphRow> {
     commits
         .into_iter()
         .take(limit)
-        .map(|commit| lanes.place(commit))
+        .filter(|commit| !stash_internals.contains(&commit.id))
+        .map(|commit| lanes.place(without_parents(commit, stash_internals)))
         .collect()
+}
+
+/// `hidden` 인 부모로는 선을 긋지 않는다. 커밋의 실제 부모는 그대로 둔다.
+fn without_parents(mut commit: GitGraphCommit, hidden: &[String]) -> GitGraphCommit {
+    if commit.parents.iter().any(|parent| hidden.contains(parent)) {
+        let mut shown = commit
+            .graph_parents
+            .unwrap_or_else(|| commit.parents.clone());
+        shown.retain(|parent| !hidden.contains(parent));
+        commit.graph_parents = Some(shown);
+    }
+    commit
 }
 
 fn empty_page(repository: bool, stale: bool, head: Option<String>) -> GitGraphPage {
@@ -286,6 +302,7 @@ mod tests {
                 head: Some(head.to_string()),
                 branch: Some("main".to_string()),
             }],
+            stash_internals: Vec::new(),
         }
     }
 
@@ -520,6 +537,44 @@ mod tests {
     }
 
     #[test]
+    fn the_inner_commit_of_a_stash_has_no_row_and_no_line() {
+        let mut history = FakeHistory::linear(2);
+        let stash_commit = |id: &str, parents: &[&str]| GitGraphCommit {
+            id: id.to_string(),
+            parents: parents.iter().map(|parent| parent.to_string()).collect(),
+            graph_parents: None,
+            author_name: "author".to_string(),
+            author_time: 9,
+            subject: id.to_string(),
+        };
+        history.commits.splice(
+            0..0,
+            [
+                stash_commit("wip", &["c2", "index"]),
+                stash_commit("index", &["c2"]),
+            ],
+        );
+        history
+            .refs
+            .get_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .stash_internals = vec!["index".to_string()];
+        let service = GitGraphService::new(Arc::new(history));
+
+        // 첫 쪽이 안쪽 커밋에서 끝난다. 다음 쪽은 그 뒤에서 이어진다.
+        let first = service.graph_page(request(2, None)).unwrap();
+        assert_eq!(first.rows.len(), 1);
+        assert_eq!(first.rows[0].parents, ["c2", "index"]);
+        assert_eq!(first.rows[0].lanes_out, vec![0]);
+        let second = service.graph_page(request(2, first.next)).unwrap();
+        let ids: Vec<&str> = second.rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["c2", "c1"]);
+        assert!(second.rows.iter().all(|row| row.lane == 0));
+    }
+
+    #[test]
     fn commit_detail_refuses_text_that_is_not_a_sha() {
         let service = GitGraphService::new(Arc::new(FakeHistory::linear(1)));
 
@@ -565,6 +620,7 @@ mod tests {
             head: None,
             refs: Vec::new(),
             worktrees: Vec::new(),
+            stash_internals: Vec::new(),
         });
         let page = GitGraphService::new(history.clone())
             .graph_page(request(10, None))

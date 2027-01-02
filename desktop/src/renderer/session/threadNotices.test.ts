@@ -53,6 +53,35 @@ describe("thread notices", () => {
     expect(shown()).toHaveLength(1);
   });
 
+  const hook = (eventName: string, status: string, text = "", turnId = "a", displayOrder = 0) => applyThreadNotice("t1", "hook/completed", { threadId: "t1", turnId,
+    run: { id: `${eventName}:${turnId}`, eventName, displayOrder, sourcePath: "/home/hooks.json", status, entries: text ? [{ kind: "context", text: "ignored" }, { kind: "error", text }] : [] } });
+
+  it("keeps a hook that failed until the same hook runs well", () => {
+    hook("userPromptSubmit", "failed", "hook exited with code 1");
+    hook("userPromptSubmit", "completed", "", "a", 1);
+    expect(shown()).toMatchObject([{ text: "UserPromptSubmit hook 이 실패했습니다. Codex 는 이 hook 없이 계속합니다.", detail: "hook exited with code 1\n/home/hooks.json" }]);
+    dismissNotices(shown());
+    hook("userPromptSubmit", "failed", "hook exited with code 1", "b");
+    expect(shown()).toEqual([]);
+    hook("userPromptSubmit", "failed", "hook timed out after 5s", "c");
+    expect(shown()).toHaveLength(1);
+    hook("userPromptSubmit", "completed", "", "d");
+    expect(shown()).toEqual([]);
+  });
+
+  it("tells every time that a hook refused a message, but not what the model answers for", () => {
+    hook("preToolUse", "blocked", "no rm");
+    hook("stop", "blocked", "write the tests");
+    expect(shown()).toEqual([]);
+    hook("userPromptSubmit", "blocked", "no secrets");
+    expect(shown()).toMatchObject([{ text: expect.stringContaining("이 말을 막았습니다"), detail: "no secrets\n/home/hooks.json" }]);
+    dismissNotices(shown());
+    hook("userPromptSubmit", "blocked", "no secrets", "b");
+    expect(shown()).toHaveLength(1);
+    mcp("docs", "failed", "program not found");
+    expect(noticeSummary(shown())).toMatch(/^UserPromptSubmit hook 이 이 말을 막았습니다.* 외 1개$/);
+  });
+
   it("says in one line what is wrong", () => {
     applyThreadNotice("t1", "warning", { threadId: "t1", message: "Codex is ignoring 1 setting.\n  user: `x` is ignored." });
     expect(noticeSummary(shown())).toBe("Codex is ignoring 1 setting.");

@@ -14,7 +14,7 @@ const listed = loadReplayTable(APPROVAL_THREAD_LIST_RECORDING).get("thread/list"
 const sourceThread = { ...listed, id: "title-fixture", name: null, preview: "", turns: [], status: { type: "idle" } };
 const historyThread = { ...listed, name: "Listed fixture", turns: [], status: { type: "idle" } };
 /** 제목을 다시 만들 대화보다 새로운 대화이다. 다섯 개가 넘으면 그 대화는 열려 있을 때만 목록에 보인다. */
-const newerThreads = Array.from({ length: 6 }, (_, index) => ({ ...historyThread, id: "newer-" + index, name: "새 대화 " + index, updatedAt: Math.floor(Date.now() / 1000) + 3_600 + index }));
+const newerThreads = Array.from({ length: 20 }, (_, index) => ({ ...historyThread, id: "newer-" + index, name: "새 대화 " + index, updatedAt: Math.floor(Date.now() / 1000) + 3_600 + index }));
 let heldTitle = null;
 const turns = [], generated = [], renamed = [];
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
@@ -79,7 +79,7 @@ try {
   heldTitle = Promise.withResolvers();
   await (await menuItem()).click();
   // 기다리는 동안 다른 대화를 열면 이 대화는 포인터가 떠날 때 짧은 목록에서 빠진다. 후보가 오면 그 줄이 돌아온다.
-  await page.getByTestId("thread-entry").filter({ hasText: "새 대화 5" }).click();
+  await page.getByTestId("thread-entry").filter({ hasText: "새 대화 19" }).click();
   await page.mouse.move(900, 400);
   await entry.waitFor({ state: "detached", timeout: 10_000 });
   const input = page.getByTestId("thread-rename-input");

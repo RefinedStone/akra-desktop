@@ -23,7 +23,13 @@ const turns = [
   // 멀리 올리면 둘째 턴이 화면에서 빠지게 하는 턴들이다.
   ...Array.from({ length: 8 }, (_, index) => turn(`사이${index}`, paragraphs(20))),
   turn("둘째", `${wideTable}\n\n${paragraphs(20)}\n\n\`\`\`\n${"x".repeat(200)} ${"긴글".repeat(15)} ${"x".repeat(200)} 바늘\n\`\`\``),
-  turn("셋째", `바늘 끝\n\n${paragraphs(30)}`),
+  { ...turn("과정", "끝났습니다."), items: [turn("과정", "").items[0],
+    { type: "agentMessage", id: "과정-w", text: "먼저 `접힌()` **작업** 글을 봅니다.", phase: "commentary" },
+    { type: "commandExecution", id: "과정-l", command: `cd /work\n${"echo 긴 명령\n".repeat(30)}node 숨은파일.mjs`, cwd: "/work", processId: null, source: "agent", status: "completed", commandActions: [], aggregatedOutput: "출력에만", exitCode: 0, durationMs: 1 },
+    { type: "fileChange", id: "과정-f", status: "completed", changes: [...Array.from({ length: 12 }, (_, i) => `/work/src/screens/panel${i}.tsx`), "/work/src/deep/잘린파일.ts"].map((path) => ({ path, kind: { type: "update", move_path: null }, diff: "" })) },
+    { type: "commandExecution", id: "과정-c", command: "rg x", cwd: "/work", processId: null, source: "agent", status: "completed", commandActions: [], aggregatedOutput: "x", exitCode: 0, durationMs: 1 },
+    { type: "agentMessage", id: "과정-a", text: "끝났습니다.", phase: "final_answer" }] },
+  turn("셋째", `바늘 끝\n\n${paragraphs(30)}\n\n- 먼저 **굵은 글**과 \`code()\` 를\n  [링크](https://example.com) 다음에 둔다.`),
 ];
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
@@ -70,12 +76,75 @@ try {
   await find.press("Enter");
   assert.equal(await seen("턴 1/3 · 3/3"), "바늘 셋");
   console.log("PASS Enter goes to each place in one turn");
+  // 찾기 칸을 떠나서도 F3 으로 이어서 찾는다.
+  await input.press("Shift+F3");
+  assert.equal(await seen("턴 1/3 · 2/3"), "바늘 둘");
+  await input.press("F3");
+  assert.equal(await seen("턴 1/3 · 3/3"), "바늘 셋");
+  console.log("PASS F3 and Shift+F3 step through the places from the message box");
 
   await find.press("Enter");
   assert.equal(await seen("턴 2/3 · 1/2"), "바늘");
   await find.press("Enter");
   assert.match(await seen("턴 2/3 · 2/2"), /바늘$/);
   console.log("PASS a place at the side of a wide table and of a long line of code comes into view");
+
+  // 화면에 보이는 대로 넣으면, 문법 글자와 줄바꿈이 사이에 있어도 찾아서 모두 표시한다.
+  await find.fill("굵은 글과 code() 를 링크 다음에");
+  await seen("턴 1/1");
+  assert.equal(await page.evaluate(() => [...CSS.highlights.get("akra-find-current")][0].toString().replace(/\s/g, " ")), "굵은 글과 code() 를 링크 다음에");
+  // 접힌 작업 과정에만 있으면 그것을 편다.
+  await find.fill("접힌() 작업 글");
+  await seen("턴 1/1");
+  assert.equal(await page.evaluate(() => [...CSS.highlights.get("akra-find-current")][0].toString()), "접힌() 작업 글");
+  await find.fill("바늘");
+  assert.equal(await seen("턴 1/3 · 1/3"), "바늘 하나");
+  console.log("PASS a phrase over bold text, code, a line break, and a link is found and marked");
+
+  // 답에 없는 글이 작업 단계에 있으면 그렇다고 말하고, Enter 나 단추로 그 단계를 펴서 보인다.
+  const inWork = page.getByTestId("find-work"), row = page.locator('[data-turn-id="과정"]');
+  await find.fill("숨은파일");
+  await page.getByTestId("find-count").filter({ hasText: /^답에 없음$/ }).waitFor();
+  assert.equal(await inWork.innerText(), "작업 과정 1턴");
+  assert.equal(await row.getByTestId("item-command").count(), 0);
+  await find.press("Enter");
+  assert.equal(await seen("턴 1/1"), "일.mjs");
+  assert.equal(await row.getByTestId("item-command").count(), 1, "only the step that has the text opens");
+  // 출력에서는 찾지 않는다.
+  await find.fill("출력에만");
+  await page.getByTestId("find-count").filter({ hasText: /^없음$/ }).waitFor();
+  await find.fill("숨은파일");
+  await seen("턴 1/1");
+  // 한 줄에서 잘린 파일은 그 경로를 보인다.
+  await find.fill("잘린파일");
+  assert.equal(await seen("턴 1/1"), "파일.ts");
+  await find.fill("숨은파일");
+  await seen("턴 1/1");
+  // 찾기를 닫아도 찾은 명령은 보이고, 다시 접을 수 있다. 같은 단계의 기록이 새로 와도 그대로이다.
+  await find.press("Escape");
+  await find.waitFor({ state: "detached" });
+  const hidden = turns.find(({ id }) => id === "과정").items.find(({ id }) => id === "과정-l");
+  gateway.sendAppServerNotification("item/completed", { threadId: "find", turnId: "과정", completedAtMs: 1, item: { ...hidden, durationMs: 7_000 } });
+  await row.locator(".step-duration").filter({ hasText: "7.0초" }).waitFor();
+  await row.locator(".step-command").filter({ hasText: "숨은파일.mjs" }).waitFor();
+  await row.getByTestId("item-command").locator(".step-line").click();
+  await row.locator(".step-command").waitFor({ state: "detached" });
+  await row.getByTestId("turn-work").click();
+  await row.getByTestId("item-command").waitFor({ state: "detached" });
+  await page.keyboard.press("F3");
+  // 패널을 열어 대화가 좁아도 단추는 막대 안에 있다.
+  const outside = await page.evaluate(() => {
+    const wrap = document.querySelector(".conversation-wrap"), bar = document.querySelector(".find-bar");
+    wrap.style.width = "360px";
+    const box = bar.getBoundingClientRect(), out = [...bar.children].filter((child) => child.getBoundingClientRect().right > box.right || child.getBoundingClientRect().bottom > box.bottom).length;
+    wrap.style.width = "";
+    return out;
+  });
+  assert.equal(outside, 0);
+  await inWork.click();
+  await page.waitForFunction(() => document.activeElement?.hasAttribute("data-find-input"));
+  await page.getByTestId("find-count").filter({ hasText: /^답에 없음$/ }).waitFor();
+  console.log("PASS a word that is only in a command is found when the person asks for it");
 
   // 상자의 절반보다 긴 글도 잘리지 않는다.
   await find.fill("긴글".repeat(15));

@@ -25,6 +25,8 @@ const MIN_WIDTH = 480;
 const MIN_HEIGHT = 320;
 /** 창의 이만큼이 화면 안에 있어야 사용자가 창을 잡아 옮길 수 있다. */
 const MIN_VISIBLE_PX = 80;
+/** 창의 이만큼이 보이면 옮기지 않는다. Windows 가 화면 끝에 붙인 창은 보이지 않는 테두리만큼 화면을 넘는다. */
+const MOSTLY_VISIBLE = 0.97;
 
 function parseBounds(input: unknown): WindowBounds | null {
   const raw = (input ?? {}) as Record<string, unknown>;
@@ -41,7 +43,8 @@ export function parseWindowState(input: unknown): WindowState {
 
 /**
  * 저장된 자리가 지금 있는 화면에 보이면 그 자리를 돌려준다. 화면을 뺐거나 해상도가 바뀌어서 창이 화면 밖이면 null 이다:
- * 그때는 기본 자리에 연다. `workAreas` 는 화면마다의 작업 영역이다.
+ * 그때는 기본 자리에 연다. 일부만 보이면 가장 많이 겹친 화면 안으로 옮기고 줄인다. 입력창이 있는 아래쪽이 화면 밖에
+ * 남지 않게 한다. `workAreas` 는 화면마다의 작업 영역이다.
  */
 export function visibleBounds(bounds: WindowBounds | null, workAreas: readonly WindowBounds[]): WindowBounds | null {
   if (!bounds) return null;
@@ -51,7 +54,26 @@ export function visibleBounds(bounds: WindowBounds | null, workAreas: readonly W
     const top = bounds.y >= area.y && bounds.y <= area.y + area.height - MIN_VISIBLE_PX;
     return width >= MIN_VISIBLE_PX && top;
   });
-  return visible ? bounds : null;
+  if (!visible) return null;
+  // 화면끼리는 겹치지 않으므로 더하면 여러 화면에 걸친 창의 보이는 넓이이다.
+  const shown = workAreas.reduce((sum, area) => sum + overlap(bounds, area), 0);
+  if (shown >= bounds.width * bounds.height * MOSTLY_VISIBLE) return bounds;
+  const area = workAreas.reduce((best, next) => (overlap(bounds, next) > overlap(bounds, best) ? next : best));
+  const width = Math.min(bounds.width, area.width);
+  const height = Math.min(bounds.height, area.height);
+  return {
+    x: Math.min(Math.max(bounds.x, area.x), area.x + area.width - width),
+    y: Math.min(Math.max(bounds.y, area.y), area.y + area.height - height),
+    width,
+    height,
+  };
+}
+
+/** 두 사각형이 겹친 넓이이다. */
+function overlap(a: WindowBounds, b: WindowBounds): number {
+  const width = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const height = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return Math.max(width, 0) * Math.max(height, 0);
 }
 
 export function loadWindowState(path: string): WindowState {

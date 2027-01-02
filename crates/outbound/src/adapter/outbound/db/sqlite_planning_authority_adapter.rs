@@ -88,6 +88,8 @@ mod telegram_issue_notifications;
 mod telegram_global_runner_lease;
 // workspace path를 canonical repo root와 authority DB 위치로 해석하는 모듈이다.
 mod workspace_paths;
+pub use kernel_events::StoredPlanning;
+pub(crate) use workspace_paths::ListedRepositoryIdentity;
 pub use workspace_paths::legacy_diagnosis::PlanningLegacyNamespaceAdapter;
 
 use self::active_documents::{
@@ -1365,6 +1367,23 @@ impl ParallelModeRuntimeEventLogPort for SqlitePlanningAuthorityAdapter {
 }
 
 impl PlanningAuthorityPort for SqlitePlanningAuthorityAdapter {
+    fn handed_work_for_task(
+        &self,
+        workspace: &str,
+        task_id: &str,
+    ) -> Result<Option<crate::domain::handed_work::HandedWork>> {
+        work_orders::load_handed_work(workspace, task_id)
+    }
+
+    fn fail_handed_work(
+        &self,
+        workspace: &str,
+        task_id: &str,
+        reason: crate::domain::handed_work::HandedWorkFailure,
+    ) -> Result<()> {
+        work_orders::fail_handed_work(workspace, task_id, reason)
+    }
+
     fn worker_action_identity_for_task(
         &self,
         workspace: &str,
@@ -1471,6 +1490,14 @@ impl PlanningAuthorityPort for SqlitePlanningAuthorityAdapter {
     fn claim_work_order_launch(&self,workspace_dir:&str,expected:&ParallelModeSlotLeaseSnapshot)
     -> Result<Vec<crate::application::port::outbound::planning_work_order_repository_port::PlanningWorkInstruction>>{
         work_orders::claim_work_order_launch(workspace_dir, expected)
+    }
+
+    fn defer_unstarted_work_order_launch(
+        &self,
+        workspace_dir: &str,
+        expected: &ParallelModeSlotLeaseSnapshot,
+    ) -> Result<()> {
+        work_orders::defer_unstarted_work_order_launch(workspace_dir, expected)
     }
 
     fn work_order_link_reference_for_task(
@@ -2069,6 +2096,10 @@ impl PlanningTaskRepositoryPort for SqlitePlanningAuthorityAdapter {
         workspace_dir: &str,
     ) -> Result<Option<PlanningTaskAuthoritySnapshot>> {
         Self::load_task_authority_snapshot(workspace_dir)
+    }
+
+    fn handed_task_ids(&self, workspace_dir: &str) -> Result<std::collections::BTreeSet<String>> {
+        work_orders::handed_task_ids(workspace_dir)
     }
 
     // task authority commit port를 task row와 queue projection의 원자적 저장 helper에 연결한다.

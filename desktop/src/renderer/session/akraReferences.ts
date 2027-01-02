@@ -4,7 +4,7 @@ import type { AkraReference } from "../../shared/akraReference";
 import type { ViewingLocation } from "../conversation/viewingLabel";
 import { isPanelId, type PanelId } from "../extensions/panelDefinitions";
 import { useDesktopStore } from "./desktopStore";
-import { openingPanel, openPanel } from "./uiStore";
+import { openingPanel, openPanel, type ReviewFolder, useUiStore } from "./uiStore";
 
 type Located = Extract<AkraReference, { kind: "review" | "commit" | "task" }>;
 const PANEL_OF: Record<Located["kind"], PanelId> = { review: "review", commit: "graph", task: "kernel" };
@@ -37,9 +37,9 @@ export function referencePanel(reference: AkraReference): PanelId | null {
 
 /**
  * 옆 패널과 패널 안의 위치를 연다. 패널 안의 위치는 패널이 준비되면 가져간다. 스레드는 열지 않는다: 본문 보기는
- * 사람이 바꾼다. 열지 못하면 false 이다.
+ * 사람이 바꾼다. 열지 못하면 false 이다. 변경 파일의 경로는 대화의 작업 폴더에서 시작한다. 다른 저장소의 파일이면 `reviewFolder` 를 준다.
  */
-export function openAkraReference(reference: AkraReference, origin: ReferenceOrigin = "user"): boolean {
+export function openAkraReference(reference: AkraReference, origin: ReferenceOrigin = "user", reviewFolder: ReviewFolder | null = null): boolean {
   switch (reference.kind) {
     case "thread":
       return false;
@@ -51,6 +51,7 @@ export function openAkraReference(reference: AkraReference, origin: ReferenceOri
       const { openThreadId: threadId } = useDesktopStore.getState();
       openingPanel(PANEL_OF[reference.kind], () => {
         pending = { reference, at: Date.now(), threadId, origin };
+        if (reference.kind === "review") useUiStore.setState({ reviewFolder });
         openPanel(PANEL_OF[reference.kind]);
         window.dispatchEvent(new Event(PENDING_EVENT));
       });

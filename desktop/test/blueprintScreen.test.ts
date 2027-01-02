@@ -4,9 +4,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { PendingApproval } from "../src/renderer/conversation/approvals";
 import { findTurns } from "../src/renderer/conversation/find";
 import { applyNotification, contextPercent, type Transcript } from "../src/renderer/conversation/transcript";
-import { activitySummary, advisoryResult, formatDuration, stepDetail, stepKind, stepLabel, stepStatus, stepSummary, stepTestId, type StepItem, turnBlocks, writtenText } from "../src/renderer/conversation/turnBlocks";
+import { activitySummary, advisoryResult, formatDuration, stepDetail, stepKind, stepLabel, stepStatus, stepSummary, webResults, stepTestId, type StepItem, turnBlocks, writtenText } from "../src/renderer/conversation/turnBlocks";
 import { useDesktopStore, type WorkspaceThread } from "../src/renderer/session/desktopStore";
-import { allThreads, relativeAge, threadMark } from "../src/renderer/sidebar/threadStatus";
+import { turnInWorktree } from "../src/renderer/session/turnInWorktree";
+import { attentionThreads } from "../src/renderer/sidebar/threadAttention";
+import { allThreads, archiveBlocked, isJustNow, relativeAge, threadMark } from "../src/renderer/sidebar/threadStatus";
 import type { ThreadItem } from "../src/shared/protocol/generated/v2/ThreadItem";
 
 const item = (fields: Record<string, unknown>) => fields as unknown as ThreadItem;
@@ -25,7 +27,7 @@ describe("turnBlocks", () => {
       item({ type: "mcpToolCall", id: "m1", server: "notion", tool: "search", status: "failed" }),
       item({ type: "plan", id: "p1", text: "계획" }),
     ]);
-    expect(blocks.map((block) => block.type)).toEqual(["user", "reasoning", "activity", "agent", "activity", "other"]);
+    expect(blocks.map((block) => block.type)).toEqual(["user", "reasoning", "activity", "agent", "activity", "agent"]);
     expect(blocks[0]).toMatchObject({ text: "고쳐줘", attachments: [
       { image: "data:image/png;base64,AA==" }, { label: "이미지" }, { label: "이미지 · a.png", detail: "C:\\shots\\a.png" }, { label: "스킬 · deliver" },
     ] });
@@ -78,6 +80,19 @@ describe("turnBlocks", () => {
     expect(activitySummary([search, open])).toBe("웹 검색 2회");
   });
 
+  it("names the pages that a web search opened, and takes only web addresses", () => {
+    const page = (title: unknown, url: unknown) => ({ type: "text_result", ref_id: "r", domain: "d", snippet: "Total lines: 9", title, url });
+    const web = (action: unknown, results: unknown[], query = "") => item({ type: "webSearch", id: "w", query, action, results }) as StepItem;
+    const pages = [page("안내", "https://www.example.com/a"), page("안내", "https://www.example.com/a"), page("", "http://b.example/"), page("나쁜 것", "javascript:alert(1)"), page("빈 것", undefined), null, "text"];
+    const open = web({ type: "openPage", url: "https://www.example.com/a" }, pages);
+    expect(webResults(open)).toEqual([{ title: "안내", url: "https://www.example.com/a", host: "example.com", snippet: "" }, { title: "http://b.example/", url: "http://b.example/", host: "b.example", snippet: "" }]);
+    expect([stepLabel(open), stepDetail(open).output]).toEqual(["안내 · example.com 외 1건", null]);
+    expect(stepLabel(web({ type: "findInPage", url: null, pattern: "영업" }, pages.slice(0, 1)))).toBe("영업 · 안내 · example.com");
+    expect(stepLabel(web({ type: "other" }, pages.slice(2)))).toBe("http://b.example/");
+    expect(webResults(web({ type: "search", query: "q", queries: null }, pages, "q"))[0]?.snippet).toBe("Total lines: 9");
+    expect(stepDetail(web({ type: "other" }, []))).toEqual({ output: null, error: null });
+  });
+
   it("shows a declined step as failed", () => {
     expect(stepStatus(command("c", { status: "inProgress" }), "inProgress")).toBe("running");
     expect(stepStatus(command("c", { status: "declined" }), "completed")).toBe("failed");
@@ -90,6 +105,10 @@ describe("turnBlocks", () => {
     expect(stepStatus(running, "failed")).toBe("unknown");
     expect(stepStatus(command("c"), "interrupted")).toBe("ok");
     expect(stepStatus(command("c", { status: "failed" }), "interrupted")).toBe("failed");
+    const search = (fields: Record<string, unknown>) => command("c", { status: "failed", exitCode: 1, command: "/bin/zsh -lc 'rg foo'", commandActions: [{ type: "search", command: "rg foo", query: "foo", path: null }], ...fields });
+    expect([stepStatus(search({}), "completed"), stepDetail(search({}))]).toMatchObject(["ok", { error: null, note: expect.stringContaining("종료 코드 1") }]);
+    expect(stepStatus(search({ exitCode: 2 }), "completed")).toBe("failed");
+    expect(stepStatus(search({ aggregatedOutput: "rg: nope: No such file or directory (os error 2)" }), "completed")).toBe("failed");
     expect(stepStatus(item({ type: "collabAgentToolCall", id: "a", tool: "wait", status: "interrupted" }) as StepItem, "completed")).toBe("interrupted");
   });
 
@@ -97,7 +116,7 @@ describe("turnBlocks", () => {
     const dynamic = item({ type: "dynamicToolCall", id: "d", namespace: "akra", tool: "plan", status: "completed", contentItems: [{ type: "inputText", text: "ok" }] }) as StepItem;
     const collab = item({ type: "collabAgentToolCall", id: "a", tool: "spawnAgent", status: "inProgress" }) as StepItem;
     expect(turnBlocks([dynamic, collab])).toMatchObject([{ type: "activity", steps: [{ id: "d" }, { id: "a" }] }]);
-    expect([stepKind(dynamic), stepSummary(dynamic), stepKind(collab), stepSummary(collab)]).toEqual(["tool", "akra.plan", "tool", "spawnAgent"]);
+    expect([stepKind(dynamic), stepSummary(dynamic), stepKind(collab), stepSummary(collab)]).toEqual(["tool", "akra.plan", "agent", "시작함"]);
     expect(stepDetail(dynamic)).toEqual({ output: "ok", error: null });
   });
 
@@ -198,8 +217,8 @@ describe("turnBlocks", () => {
   });
 
   it("keeps the stored output and error for the open card (#2378)", () => {
-    expect(stepDetail(command("c", { aggregatedOutput: "1 failed", exitCode: 1 }))).toEqual({ output: "$ npm test\n1 failed", error: "종료 코드 1" });
-    expect(stepDetail(command("c", { exitCode: 0 }))).toEqual({ output: "$ npm test", error: null });
+    expect(stepDetail(command("c", { aggregatedOutput: "1 failed", exitCode: 1 }))).toEqual({ command: "npm test", output: "1 failed", error: "종료 코드 1" });
+    expect(stepDetail(command("c", { exitCode: 0 }))).toEqual({ command: "npm test", output: null, error: null });
     const mcp = item({ type: "mcpToolCall", id: "m", server: "notion", tool: "search", status: "failed", result: null, error: { message: "timeout" } }) as StepItem;
     expect(stepDetail(mcp)).toEqual({ output: null, error: "timeout" });
     expect(stepDetail(item({ type: "fileChange", id: "f", changes: [], status: "completed" }) as StepItem)).toEqual({ output: null, error: null });
@@ -213,7 +232,7 @@ describe("turnBlocks", () => {
 
 describe("thread marks", () => {
   const thread = (id: string, fields: Partial<WorkspaceThread> = {}): WorkspaceThread => ({ id, title: id, updatedAt: 0, branch: null, failed: false, ...fields });
-  const approval = (threadId: string) => ({ threadId }) as PendingApproval;
+  const approval = (threadId: string) => ({ threadId, kind: "command" }) as PendingApproval;
 
   it("puts approval before running, failed and unread", () => {
     const all = { activeThreadIds: ["t"], unreadThreadIds: ["t"], pendingApprovals: [approval("t")] };
@@ -236,6 +255,7 @@ describe("thread marks", () => {
     const now = 1_000_000_000;
     const age = (secondsAgo: number) => relativeAge(now / 1000 - secondsAgo, now);
     expect([age(5), age(180), age(7200), age(3 * 86_400)]).toEqual(["방금", "3분", "2시간", "3일"]);
+    expect([0, 59, 60].map((secondsAgo) => isJustNow(now / 1000 - secondsAgo, now))).toEqual([true, true, false]);
   });
 });
 
@@ -273,6 +293,68 @@ describe("unread threads", () => {
     store.setThreadActive("t1", false);
     store.setThreadActive("t2", false);
     expect(useDesktopStore.getState().unreadThreadIds).toEqual([]);
+  });
+});
+
+describe("a thread that another app runs", () => {
+  it("is running in every list, blocks its folder and its archive, and says where", async () => {
+    useDesktopStore.setState({ activeThreadIds: [], elsewhereThreadIds: [], unreadThreadIds: [], openThreadId: null, transcript: null,
+      folders: [{ cwd: "/w", threads: [{ id: "a", title: "a", updatedAt: 1 } as never] }] });
+    const store = useDesktopStore.getState();
+    expect(await turnInWorktree("/w", [{ path: "/w" }])).toBe(false);
+    store.setElsewhere("a", true);
+    store.setElsewhere("b", false);
+    const state = useDesktopStore.getState();
+    expect(attentionThreads(state.folders, state, [])).toMatchObject([{ mark: "running", group: "working", reason: "다른 앱에서 작업 중" }]);
+    expect(await turnInWorktree("/w", [{ path: "/w" }])).toBe(true);
+    expect(archiveBlocked("a", state)).toBe(true);
+    store.setElsewhere("a", true);
+    expect(useDesktopStore.getState().elsewhereThreadIds).toBe(state.elsewhereThreadIds);
+    store.setElsewhere("a", false);
+    expect(useDesktopStore.getState().elsewhereThreadIds).toEqual([]);
+  });
+
+  it("goes to the front with the time when its turn ended", () => {
+    const thread = (id: string, updatedAt: number) => ({ id, title: id, updatedAt }) as never;
+    useDesktopStore.setState({ elsewhereThreadIds: ["long"], folders: [{ cwd: "/w", threads: [thread("short", 500), thread("long", 100)] }] });
+    const times = () => useDesktopStore.getState().folders[0]?.threads.map(({ id, updatedAt }) => [id, updatedAt]);
+    useDesktopStore.getState().setElsewhere("long", false, 900);
+    expect([times(), useDesktopStore.getState().elsewhereThreadIds]).toEqual([[["long", 900], ["short", 500]], []]);
+    const before = useDesktopStore.getState().folders;
+    useDesktopStore.getState().setElsewhere("long", false, 900);
+    expect(useDesktopStore.getState().folders).toBe(before); // 같은 답이면 다시 그리지 않는다.
+  });
+});
+
+describe("unread marks from the read state of Codex", () => {
+  beforeEach(() => useDesktopStore.setState({ activeThreadIds: [], unreadThreadIds: [], receiptUnreadIds: [], openThreadId: null, threadVisible: true, folders: [] }));
+  const unread = () => useDesktopStore.getState().unreadThreadIds;
+
+  it("clears the marks that Codex has too, and keeps the others", () => {
+    const store = useDesktopStore.getState();
+    store.syncUnread(["a", "b", "c"], []);
+    store.markThreadUnread("b"); // 사용자가 그 위에 직접 표시했다.
+    store.setThreadActive("c", true);
+    store.setThreadActive("c", false);
+    store.markThreadUnread("d");
+    store.syncUnread(["d"], []); // 사용자의 표시가 Codex 에도 적혔다. 이제 그쪽에서 읽으면 지운다.
+    store.setThreadActive("d", true);
+    store.setThreadActive("d", false);
+    store.setThreadActive("e", true);
+    store.setThreadActive("e", false); // 이 창에서 끝난 답을 다른 앱에서 읽었다.
+    expect(unread()).toEqual(["a", "b", "c", "d", "e"]);
+    store.syncUnread([], ["a", "b", "c", "d", "e"]);
+    expect(unread()).toEqual(["b"]);
+  });
+
+  it("does not mark the conversation on the screen, and opening clears every mark", () => {
+    const store = useDesktopStore.getState();
+    store.setOpenThread("a");
+    store.syncUnread(["a", "b"], []);
+    expect(unread()).toEqual(["b"]);
+    store.setOpenThread("b");
+    expect(unread()).toEqual([]);
+    expect(useDesktopStore.getState().showAnswer).toBe(true);
   });
 });
 

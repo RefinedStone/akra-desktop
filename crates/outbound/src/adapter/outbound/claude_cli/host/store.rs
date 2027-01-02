@@ -1,5 +1,6 @@
 //! Claude host 의 JSONL 저장소이다 (plan 17 R7 §9 의 2). 한 줄이 기록 하나이다. 같은 id 는 마지막 줄이 이긴다.
 //! 이 host 가 실행하고 stream-json 으로 받은 턴만 둔다. 터미널의 턴은 `super::records` 가 Claude 의 기록에서 읽는다.
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -20,7 +21,9 @@ pub(super) struct ThreadRecord {
     pub updated_at: i64,
     pub cwd: String,
     pub preview: String,
-    pub model: Option<String>,
+    /// 이 대화에서 고른 값이다. 없으면 사용자의 터미널 설정을 따른다.
+    pub chosen_model: Option<String>,
+    pub chosen_effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,18 +65,28 @@ pub(super) enum StoreRecord {
 pub(super) struct StoredTurn {
     pub record: TurnRecord,
     pub items: Vec<Value>,
+    /// 아이템의 id 가 있는 자리이다. 한 턴의 아이템은 수천 개일 수 있다.
+    places: HashMap<String, usize>,
 }
 
 impl StoredTurn {
+    pub(super) fn new(record: TurnRecord) -> Self {
+        Self {
+            record,
+            items: Vec::new(),
+            places: HashMap::new(),
+        }
+    }
+
     /// 같은 id 의 아이템은 제자리에서 바꾼다.
     pub(super) fn put_item(&mut self, item: Value) {
-        match self
-            .items
-            .iter_mut()
-            .find(|known| known["id"] == item["id"])
-        {
-            Some(known) => *known = item,
-            None => self.items.push(item),
+        let id = item["id"].as_str().unwrap_or_default();
+        match self.places.get(id) {
+            Some(&at) => self.items[at] = item,
+            None => {
+                self.places.insert(id.to_string(), self.items.len());
+                self.items.push(item);
+            }
         }
     }
 }
@@ -83,6 +96,10 @@ pub(super) struct StoredThread {
     pub record: ThreadRecord,
     /// Claude 의 기록에 있는 제목이다. 파일에 쓰지 않는다.
     pub name: Option<String>,
+    /// 사용자가 자리를 비운 사이에 Claude Code 가 쓴 한 줄 요약이다. 그 뒤에 일이 있었으면 없다. 파일에 쓰지 않는다.
+    pub recap: Option<String>,
+    /// 사람이나 Claude 가 마지막으로 말한 때이다. `updated_at` 은 터미널을 열거나 닫을 때와 요약을 쓸 때에도 바뀐다. 파일에 쓰지 않는다.
+    pub said_at: Option<i64>,
     pub turns: Vec<StoredTurn>,
 }
 
@@ -160,6 +177,8 @@ impl ClaudeHostStore {
                 None => self.threads.push(StoredThread {
                     record,
                     name: None,
+                    recap: None,
+                    said_at: None,
                     turns: Vec::new(),
                 }),
             },
@@ -173,10 +192,7 @@ impl ClaudeHostStore {
                     .find(|turn| turn.record.id == record.id)
                 {
                     Some(turn) => turn.record = record,
-                    None => thread.turns.push(StoredTurn {
-                        record,
-                        items: Vec::new(),
-                    }),
+                    None => thread.turns.push(StoredTurn::new(record)),
                 }
             }
             StoreRecord::Item {

@@ -107,6 +107,29 @@ pub(super) fn repeats_failure(
     repeated
 }
 
+/// A stored pass can outlive the workspace it checked. A failed automatic confirmation
+/// must also retire that pass, otherwise every tick would select the same step.
+pub(super) fn recheck_limit(verifier: &dyn GoalVerifierPort, g: &mut Goal, room: &Room) -> bool {
+    let task = &g.tasks[g.index];
+    let Some(index) = task
+        .criteria()
+        .position(|c| matches!(c, GoalCriterion::ChangesOnly(_)))
+    else {
+        return true;
+    };
+    let result = check(verifier, task, g.changes.as_ref(), room);
+    if result == Evidence::Pass {
+        return true;
+    }
+    if let Some(record) = &mut g.verification {
+        record.status = CriterionStatus::from(&result);
+        if let Some(row) = record.criteria.iter_mut().find(|row| row.index == index) {
+            row.status = record.status;
+        }
+    }
+    false
+}
+
 /// `NeedsReview` without a limit: the caller has no such criterion to fill in.
 pub(super) fn check(
     verifier: &dyn GoalVerifierPort,
@@ -114,11 +137,10 @@ pub(super) fn check(
     changes: Option<&StepChanges>,
     room: &Room,
 ) -> Evidence {
-    let Some(allowed) = task
-        .acceptance_criteria
-        .iter()
-        .find_map(|criterion| allowed_paths(criterion))
-    else {
+    let Some(allowed) = task.criteria().find_map(|c| match c {
+        GoalCriterion::ChangesOnly(paths) => paths,
+        _ => None,
+    }) else {
         return Evidence::NeedsReview;
     };
     let Some(changes) =
@@ -162,6 +184,15 @@ fn changed_paths(
             before.entry(path).or_insert_with(|| span.from.clone());
         }
         previous_end = Some(end);
+    }
+    // A closed last span can be checked again while another step owns the workspace.
+    // Treat that trailing gap like the gaps between spans, not as this step's work.
+    if let Some(end) = changes.spans.last().and_then(|span| span.to.as_deref()) {
+        for path in verifier.changed_paths(room, end, &now)? {
+            if before.remove(&path).is_some() {
+                taken_over.insert(path);
+            }
+        }
     }
     // A step may undo its own change.
     for tree in before.values().cloned().collect::<BTreeSet<_>>() {

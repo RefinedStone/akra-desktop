@@ -1,8 +1,10 @@
 // 원문은 이 패널의 메모리 안에만 존재한다. 생성 의도의 재개는 Gateway의 공유본 기록으로 한다.
 // 두 단계이다 (plan 55): 쓰고, 공유본을 보고 만든다. 만들기가 보내는 승인은 지금 화면에 보이는 공유본의 값이다.
 import { useEffect, useRef, useState } from "react";
+import { t } from "../../shared/i18n";
 import { askConfirm } from "../design/askConfirm";
 import { Icon } from "../design/icons";
+import { T } from "../design/T";
 import { useUnsavedEditsHold } from "../session/unsavedEdits";
 import { IssueCreationOutcome, SharedCopyView } from "./IssueCreationOutcome";
 import {
@@ -22,20 +24,20 @@ import "./IssueDraftPanel.css";
 import "./IssueCreationPanel.css";
 
 const REFUSED: Record<string, string> = {
-  approval_mismatch: "확인한 공유본과 지금 값이 다릅니다.",
-  repository_changed: "저장소 식별자가 바뀌었습니다. 이 화면을 닫고 다시 여세요.",
-  intent_not_current: "더 최근의 기록이 있습니다. 만든 기록을 다시 읽으세요.",
-  intent_abandoned: "이미 끝낸 기록입니다. 이 화면을 닫고 다시 여세요.",
-  intent_requires_confirmation: "이미 보냈을 수 있는 요청입니다. 만든 기록을 먼저 확인하세요.",
-  frozen_approval_changed: "기록된 승인과 지금 정책이 다릅니다.",
-  target: "승인한 저장소와 요청 대상이 다릅니다.",
-  intent: "승인한 기록과 요청이 다릅니다.",
-  shared_copy: "승인한 공유본과 요청 내용이 다릅니다.",
-  policy_version: "이슈 정책이 바뀌었습니다.",
-  template_version: "템플릿이 바뀌었습니다.",
+  approval_mismatch: t("work.approvalMismatch"),
+  repository_changed: t("work.repositoryChanged"),
+  intent_not_current: t("work.newerRecord"),
+  intent_abandoned: t("work.recordClosed"),
+  intent_requires_confirmation: t("work.maybeSent"),
+  frozen_approval_changed: t("work.frozenChanged"),
+  target: t("work.targetDiffers"),
+  intent: t("work.intentDiffers"),
+  shared_copy: t("work.copyDiffers"),
+  policy_version: t("work.policyChanged"),
+  template_version: t("work.templateChanged"),
 };
-const CHANGED_ELSEWHERE = "다른 곳에서 이 이슈의 기록이 바뀌었습니다. 쓰던 글을 복사한 뒤 이 화면을 닫고 다시 여세요.";
-const DISCARD_QUESTION = "쓰던 이슈는 저장되지 않습니다. 닫을까요?";
+const CHANGED_ELSEWHERE = t("work.changedElsewhere");
+const DISCARD_QUESTION = t("work.askDiscardNew");
 const EMPTY: IssueWriting = { title: "", sections: [], spans: [] };
 const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const startWriting = ({ intent, title, body, template, requiredSections }: IssueCreationOpened): IssueWriting => intent.state === "prepared"
@@ -138,7 +140,7 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
           const shown = reviewingRef.current;
           if (shown && (!next.approval || !sameCreationApproval(shown.approval, next.approval))) {
             setReviewing(null);
-            setNotice("공유본이나 정책이 바뀌었습니다. 공유본을 다시 확인하세요.");
+            setNotice(t("work.copyOrPolicyChanged"));
           }
         },
         (cause: unknown) => { if (current) setError(errorMessage(cause)); },
@@ -198,14 +200,14 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
       if (published.status === "blocked") {
         const errors = published.preview.preview.status === "ready" ? published.preview.preview.errors : [];
         setBlocked(errors);
-        setNotice(cancelledByUser(errors) ? "검증을 취소해서 만들지 않았습니다." : "검증을 통과하지 못해 만들지 않았습니다.");
+        setNotice(cancelledByUser(errors) ? t("work.notCreatedCancelled") : t("work.notCreatedFailed"));
       } else if (published.status === "refused") {
         setRefresh((value) => value + 1);
         const recoverIntent = published.reason === "intent_not_current" || published.reason === "intent_requires_confirmation";
         // 거절은 이 글을 보내지 않았다는 답이다. 쓰던 글은 복사할 수 있게 남긴다.
         if (recoverIntent && !editable) loseRequest(); else setReviewing(null);
-        setNotice("만들지 않았습니다. " + (recoverIntent && editable ? CHANGED_ELSEWHERE
-          : (REFUSED[published.reason] ?? "요청이 지금 기록과 다릅니다.") + (recoverIntent ? "" : " 공유본을 다시 확인하세요.")));
+        setNotice([t("work.notCreated"), recoverIntent && editable ? CHANGED_ELSEWHERE : REFUSED[published.reason] ?? t("work.requestDiffers"),
+          !recoverIntent && t("work.checkCopyAgain")].filter(Boolean).join(" "));
       } else {
         installIntent(published.intent);
       }
@@ -237,7 +239,7 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
     setOpened(next);
     keepWriting(next);
   });
-  const close = async () => { if (!dirty || await askConfirm(DISCARD_QUESTION, "닫기")) onClose(); };
+  const close = async () => { if (!dirty || await askConfirm(DISCARD_QUESTION, t("common.close"))) onClose(); };
 
   const name = target.owner + "/" + target.repository;
   const draft = preview?.preview ?? null;
@@ -251,7 +253,7 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
     setTried(true);
     root.current?.querySelector<HTMLElement>(".issue-create-field:has(b, i) :is(input, textarea, select), .issue-create-asks")?.focus();
   };
-  const status = stale ? { text: "쓰는 동안 템플릿이 바뀌었습니다. 다시 읽어도 쓰던 글은 남습니다.", warn: true } : writingStatus(draft, strict, canReview, "만들");
+  const status = stale ? { text: t("work.templateChangedWriting"), warn: true } : writingStatus(draft, strict, canReview, "create");
   const approvedNow = Boolean(reviewing && preview?.approval && sameCreationApproval(reviewing.approval, preview.approval));
   const blockedReasons = blocked.length > 0 && <ul className="issue-create-warn" data-testid="issue-draft-errors">
     {blocked.map((each, index) => <li key={index}>{validationErrorText(each)}</li>)}
@@ -264,40 +266,40 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
   return (
     <aside className="issue-create" data-testid="issue-create-panel" ref={root}>
       <header className="issue-create-head">
-        <h2>새 이슈 <span className="muted">{name}</span></h2>
+        <h2><T k="work.newIssueTitle" values={{ repository: <span className="muted">{name}</span> }} /></h2>
         {editable && <ol className="issue-create-steps">
-          <li aria-current={reviewing ? undefined : "step"}>1 쓰기</li><li aria-current={reviewing ? "step" : undefined}>2 확인하고 만들기</li>
+          <li aria-current={reviewing ? undefined : "step"}>{t("work.stepWrite")}</li><li aria-current={reviewing ? "step" : undefined}>{t("work.stepCreate")}</li>
         </ol>}
-        <button type="button" className="icon-button" aria-label="새 이슈 닫기" onClick={() => void close()} data-testid="issue-create-close"><Icon name="close" size={15} /></button>
+        <button type="button" className="icon-button" title={t("work.closeNewIssue")} onClick={() => void close()} data-testid="issue-create-close"><Icon name="close" size={15} /></button>
       </header>
       {!opened || !intent ? <div className="issue-create-body">
-        {error ? <><p className="error" data-testid="issue-create-error">{error}</p><button type="button" className="button" onClick={() => void reopen()} disabled={busy}>다시 시도</button></>
-          : <p className="muted">템플릿을 읽는 중…</p>}
+        {error ? <><p className="error" data-testid="issue-create-error">{error}</p><button type="button" className="button" onClick={() => void reopen()} disabled={busy}>{t("common.retry")}</button></>
+          : <p className="muted">{t("work.readingTemplate")}</p>}
       </div>
         : !editable ? <div className="issue-create-body"><div className="issue-create-outcome" data-testid="issue-create-status" data-status={unknownRequest ? "needs_confirmation" : creationStatus(intent)}>
           <IssueCreationOutcome key={intent.intentId} intent={intent} name={name} unknownRequest={unknownRequest} busy={busy}
             sharedOnly={!preview ? "checking" : preview.approval ? "allowed" : "policy_changed"}
             onReopen={() => void reopen()} onRecheck={() => void recheck()} onConfirm={(url) => void confirm(url)} onRestart={(known) => void restart(known)}
             onSharedOnly={() => { if (preview?.approval) publish(preview.approval, true); }} onOpenUrl={(url) => void openExternal(url)} />
-          {replaced && <label className="issue-create-warn">다른 곳에서 새 이슈를 쓰기 시작했습니다. GitHub 에서 앞의 이슈가 만들어졌는지 확인하세요. 이 글이 더 필요하면 복사한 뒤 이 화면을 닫으세요.
+          {replaced && <label className="issue-create-warn">{t("work.startedElsewhere")}
             <textarea readOnly rows={8} value={title + "\n\n" + body} data-testid="issue-create-kept" />
           </label>}
           <ValidationCancel validationId={validationId} request={request} testId="issue-create-cancel-validation" />
           {messages}
           {blockedReasons}
-          {error && resumable && !preview && <button type="button" className="button" onClick={() => setRefresh((value) => value + 1)}>다시 검사</button>}
+          {error && resumable && !preview && <button type="button" className="button" onClick={() => setRefresh((value) => value + 1)}>{t("work.checkAgain")}</button>}
         </div></div>
           : <>
             <div className="issue-create-body" ref={reviewBody} tabIndex={reviewing ? -1 : undefined} data-testid={reviewing ? "issue-create-review" : "issue-create-write"}>
               {reviewing ? <>
-                <p className="muted">이 내용이 {name} 에 그대로 올라갑니다.</p>
+                <p className="muted">{t("work.goesTo", { repository: name })}</p>
                 <SharedCopyView copy={reviewing.copy} />
                 {blockedReasons}
-                <IssueAutomationForecast label="만든 뒤 자동화" result={draft?.readiness} pending={preview === null && error === null} labels={labelInput} disabled={busy}
+                <IssueAutomationForecast label={t("work.automationAfterCreate")} result={draft?.readiness} pending={preview === null && error === null} labels={labelInput} disabled={busy}
                   onLabelsChange={(value) => { setPreview(null); setLabelInput(value); }}
                   onRefresh={() => { setPreview(null); setRefresh((value) => value + 1); }} />
               </> : <>
-                {intent.predecessorIntentId && <p className="muted" data-testid="issue-create-predecessor">앞에 쓴 이슈와 별도의 새 이슈를 만듭니다.</p>}
+                {intent.predecessorIntentId && <p className="muted" data-testid="issue-create-predecessor">{t("work.separateIssue")}</p>}
                 <IssueWriteStep opened={opened} writing={writing} body={body} preview={draft} strict={strict} disabled={busy}
                   onTitle={editTitle} onSection={editSection} onSpans={changeSpans} onNotice={setNotice} />
               </>}
@@ -305,14 +307,14 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
             <footer className="issue-create-bar" data-testid="issue-create-status" data-status={creationStatus(intent)}>
               <div>{error || notice ? messages
                 : <span role="status" className={status.warn ? "issue-create-warn" : "muted"}>{status.text}</span>}</div>
-              {error && !preview && <button type="button" className="button" disabled={busy} onClick={() => setRefresh((value) => value + 1)} data-testid="issue-create-retry">다시 검사</button>}
+              {error && !preview && <button type="button" className="button" disabled={busy} onClick={() => setRefresh((value) => value + 1)} data-testid="issue-create-retry">{t("work.checkAgain")}</button>}
               {reviewing ? <>
                 <ValidationCancel validationId={validationId} request={request} testId="issue-create-cancel-validation" />
-                <button type="button" className="button" disabled={busy} onClick={() => { setReviewing(null); setBlocked([]); setNotice(null); }} data-testid="issue-create-back">고치기</button>
-                <button type="button" className="button primary" disabled={busy || !approvedNow} onClick={() => publish(reviewing.approval, false)} data-testid="issue-create-publish">{busy ? "만드는 중…" : "이 내용으로 이슈 만들기"}</button>
+                <button type="button" className="button" disabled={busy} onClick={() => { setReviewing(null); setBlocked([]); setNotice(null); }} data-testid="issue-create-back">{t("work.revise")}</button>
+                <button type="button" className="button primary" disabled={busy || !approvedNow} onClick={() => publish(reviewing.approval, false)} data-testid="issue-create-publish">{busy ? t("work.creating") : t("work.createWithThis")}</button>
               </> : stale
-                ? <button type="button" className="button primary" disabled={busy} onClick={() => void refreshTemplate()} data-testid="issue-create-refresh-template">템플릿 새로 고침</button>
-                : <button type="button" className="button primary" disabled={busy || !preview} onClick={next} data-testid="issue-create-next">다음: 공유본 확인</button>}
+                ? <button type="button" className="button primary" disabled={busy} onClick={() => void refreshTemplate()} data-testid="issue-create-refresh-template">{t("work.refreshTemplate")}</button>
+                : <button type="button" className="button primary" disabled={busy || !preview} onClick={next} data-testid="issue-create-next">{t("work.nextCopy")}</button>}
             </footer>
           </>}
     </aside>

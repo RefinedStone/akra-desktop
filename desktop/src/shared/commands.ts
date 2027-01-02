@@ -1,5 +1,6 @@
 // 앱 명령 표이다 (#2840). 팔레트, 단축키 창, renderer 의 단축키 처리, main 의 앱 메뉴가 이 표 하나를 읽는다.
 // 명령 하나를 더하면 세 곳에 함께 나온다. 동작(무엇을 하는지)은 각 프로세스가 id 로 정한다.
+import { t } from "./i18n";
 
 export type CommandId =
   | "palette"
@@ -8,6 +9,7 @@ export type CommandId =
   | "right-panel"
   | "terminal"
   | "find"
+  | "composer"
   | "back"
   | "forward"
   | "fleet"
@@ -24,7 +26,10 @@ export type CommandId =
   | "saved-views"
   | "docs"
   | "skills"
+  | "new-features"
   | "theme"
+  | "shortcuts"
+  | "diagnostics"
   | "settings"
   | "new-window"
   | "zoom-in"
@@ -53,44 +58,56 @@ export interface CommandSpec {
 }
 
 export const COMMANDS: readonly CommandSpec[] = [
-  { id: "palette", title: "검색과 명령", keys: ["KeyK"], keyLabel: "K" },
-  { id: "new-thread", title: "새 스레드", paletteIcon: "pencil", keys: ["KeyN"], keyLabel: "N", words: "새 대화 new chat" },
-  { id: "sidebar", title: "사이드바 열기 / 닫기", keys: ["KeyB"], keyLabel: "B" },
-  { id: "right-panel", title: "오른쪽 패널 열기 / 닫기", keys: ["Backslash"], keyLabel: "\\" },
-  { id: "terminal", title: "터미널 열기 / 닫기", paletteIcon: "terminal", keys: ["KeyJ", "Backquote"], keyLabel: "J", words: "셸 콘솔 shell console" },
-  { id: "settings", title: "설정", paletteTitle: "설정 (글자 크기, 알림, 잠자기 방지)", paletteIcon: "sliders", accelerator: "CmdOrCtrl+,", keyLabel: ",", words: "환경설정 preferences 글꼴 font 알림 확장" },
-  { id: "back", title: "뒤로 (마우스 뒤로 단추)", keys: ["BracketLeft"], keyLabel: "[" },
-  { id: "forward", title: "앞으로 (마우스 앞으로 단추)", keys: ["BracketRight"], keyLabel: "]" },
-  { id: "find", title: "대화 안 찾기 (⏎ 다음, ⇧⏎ 이전)", keys: ["KeyF"], keyLabel: "F" },
-  { id: "zoom-in", title: "포커스한 영역 확대", accelerator: "CmdOrCtrl+Plus", keyLabel: "+" },
-  { id: "zoom-out", title: "포커스한 영역 축소", accelerator: "CmdOrCtrl+-", keyLabel: "−" },
-  { id: "zoom-reset", title: "포커스한 영역 실제 크기", accelerator: "CmdOrCtrl+0", keyLabel: "0" },
-  { id: "new-window", title: "새 창", accelerator: "CmdOrCtrl+Shift+N", keyLabel: "⇧N" },
-  { id: "next-attention", title: "다음 할 일", paletteIcon: "message", keys: ["KeyY"], keyLabel: "Y", words: "승인 질문 답변 대기" },
-  { id: "fleet", title: "현황판 열기", paletteIcon: "grid", words: "할 일 dashboard board" },
-  { id: "review", title: "변경 검토 패널", paletteIcon: "diff", keyLabel: "\\", words: "리뷰 diff git" },
-  { id: "graph-actions", title: "선택한 커밋 작업", paletteIcon: "branch", keys: ["KeyG"], keyLabel: "G", words: "commit git" },
-  { id: "graph", title: "커밋 그래프 패널", paletteIcon: "branch", words: "git 이력 history 브랜치 branch" },
-  { id: "kernel", title: "Akra 커널 패널", paletteIcon: "bolt", words: "작업 task 병렬" },
-  { id: "issues", title: "이슈 자동화 패널", paletteIcon: "eye", words: "issue 결정" },
-  { id: "browser", title: "브라우저 패널", paletteIcon: "globe", words: "웹 web 미리보기 preview" },
-  { id: "tunnel", title: "Tunnel 패널 (연결, 위임 켜기)", paletteIcon: "panel", words: "원격 remote" },
-  { id: "work", title: "업무 패널 (GitHub, Jira, Notion)", paletteIcon: "briefcase", words: "linear projects pr 풀 리퀘스트 리뷰 요청 이슈 issue" },
-  { id: "delegation", title: "위임 패널 (꺼져 있으면 Tunnel 을 연다)", paletteIcon: "message", words: "chatgpt" },
-  { id: "saved-views", title: "저장한 보기 패널", paletteIcon: "grid", words: "필터 filter" },
-  { id: "docs", title: "문서 패널", paletteIcon: "book", words: "markdown 계획 plan" },
-  { id: "skills", title: "설치된 스킬 패널 (출처, 업데이트)", paletteIcon: "stack", words: "skill" },
-  { id: "theme", title: "밝은 화면 / 어두운 화면", paletteIcon: "sun", words: "테마 다크 모드 dark light" },
+  { id: "palette", title: t("common.palette"), keys: ["KeyK"], keyLabel: "K" },
+  { id: "new-thread", title: t("common.newThread"), paletteIcon: "pencil", keys: ["KeyN"], keyLabel: "N", words: t("commands.newThreadWords") },
+  { id: "sidebar", title: t("commands.sidebar"), paletteIcon: "panel", keys: ["KeyB"], keyLabel: "B" },
+  { id: "right-panel", title: t("commands.rightPanel"), paletteIcon: "panel", keys: ["Backslash"], keyLabel: "\\" },
+  { id: "terminal", title: t("commands.terminal"), paletteIcon: "terminal", keys: ["KeyJ", "Backquote"], keyLabel: "J", words: t("commands.terminalWords") },
+  { id: "settings", title: t("common.settings"), paletteTitle: t("commands.settings"), paletteIcon: "sliders", accelerator: "CmdOrCtrl+,", keyLabel: ",", words: t("commands.settingsWords") },
+  { id: "back", title: t("commands.back"), keys: ["BracketLeft"], keyLabel: "[" },
+  { id: "forward", title: t("commands.forward"), keys: ["BracketRight"], keyLabel: "]" },
+  { id: "find", title: t("commands.findInPlace"), keys: ["KeyF"], keyLabel: "F" },
+  { id: "composer", title: t("commands.composer"), keys: ["KeyL"], keyLabel: "L" },
+  { id: "zoom-in", title: t("commands.zoomIn"), accelerator: "CmdOrCtrl+Plus", keyLabel: "+" },
+  { id: "zoom-out", title: t("commands.zoomOut"), accelerator: "CmdOrCtrl+-", keyLabel: "−" },
+  { id: "zoom-reset", title: t("commands.zoomReset"), accelerator: "CmdOrCtrl+0", keyLabel: "0" },
+  { id: "new-window", title: t("commands.newWindow"), paletteIcon: "popOut", words: t("commands.newWindowWords"), accelerator: "CmdOrCtrl+Shift+N", keyLabel: "⇧N" },
+  { id: "next-attention", title: t("commands.nextToSee"), paletteIcon: "message", keys: ["KeyY"], keyLabel: "Y", words: t("commands.nextToSeeWords") },
+  { id: "fleet", title: t("commands.fleet"), paletteIcon: "grid", words: t("commands.fleetWords") },
+  { id: "review", title: t("commands.review"), paletteIcon: "diff", keyLabel: "\\", words: t("commands.reviewWords") },
+  { id: "graph-actions", title: t("commands.graphActions"), paletteIcon: "branch", keys: ["KeyG"], keyLabel: "G", words: "commit git" },
+  { id: "graph", title: t("commands.graph"), paletteIcon: "branch", words: t("commands.graphWords") },
+  { id: "kernel", title: t("commands.kernel"), paletteIcon: "bolt", words: t("commands.kernelWords") },
+  { id: "issues", title: t("commands.issues"), paletteIcon: "eye", words: t("commands.issuesWords") },
+  { id: "browser", title: t("commands.browser"), paletteIcon: "globe", words: t("commands.browserWords") },
+  { id: "tunnel", title: t("commands.tunnel"), paletteIcon: "panel", words: t("commands.tunnelWords") },
+  { id: "work", title: t("commands.work"), paletteIcon: "briefcase", words: t("commands.workWords") },
+  { id: "delegation", title: t("commands.delegation"), paletteIcon: "message", words: "chatgpt" },
+  { id: "saved-views", title: t("commands.savedViews"), paletteIcon: "grid", words: t("commands.savedViewsWords") },
+  { id: "docs", title: t("commands.docs"), paletteIcon: "book", words: t("commands.docsWords") },
+  { id: "skills", title: t("commands.skills"), paletteIcon: "stack", words: "skill" },
+  { id: "new-features", title: t("commands.newFeatures"), paletteIcon: "sparkle", words: t("commands.newFeaturesWords") },
+  { id: "theme", title: t("commands.theme"), paletteIcon: "sun", words: t("commands.themeWords") },
+  { id: "shortcuts", title: t("common.shortcuts"), paletteIcon: "keyboard", words: t("commands.shortcutsWords") },
+  { id: "diagnostics", title: t("sidebar.diagnostics"), paletteIcon: "globe", words: t("commands.diagnosticsWords") },
 ];
 
 /** 팔레트에 보이는 명령의 순서이다. 이전 팔레트와 같은 순서이다. */
 export const PALETTE_ORDER: readonly CommandId[] = [
-  "new-thread", "fleet", "next-attention", "review", "graph", "graph-actions", "docs", "kernel", "issues", "work", "delegation", "saved-views", "browser", "tunnel", "skills", "terminal", "theme", "settings",
+  "new-thread", "fleet", "next-attention", "review", "graph", "graph-actions", "docs", "kernel", "issues", "work", "delegation", "saved-views", "browser", "tunnel", "skills", "terminal", "new-features", "theme", "settings",
 ];
+
+/** 팔레트에서 글을 쳐야 나오는 명령이다. 처음 목록을 늘리지 않는다. */
+export const PALETTE_SEARCHED: readonly CommandId[] = ["shortcuts", "diagnostics", "sidebar", "right-panel", "new-window"];
 
 /** 팔레트와 입력창의 / 명령이 같이 쓰는 찾기이다. `needle` 은 소문자이다. */
 export function commandMatches(spec: CommandSpec, needle: string): boolean {
-  return spec.id.startsWith(needle) || [spec.title, spec.paletteTitle, spec.words].some((text) => text?.toLowerCase().includes(needle));
+  return spec.id.startsWith(needle) || commandText(spec).toLowerCase().includes(needle);
+}
+
+/** 명령을 찾는 글이다: 이름과 다른 말. */
+export function commandText(spec: CommandSpec): string {
+  return [spec.title, spec.paletteTitle, spec.words].filter(Boolean).join("\n");
 }
 
 export function command(id: CommandId): CommandSpec {
@@ -98,6 +115,13 @@ export function command(id: CommandId): CommandSpec {
   if (!found) throw new Error(`unknown command ${id}`);
   return found;
 }
+
+/**
+ * 터미널에 포커스가 있어도 앱이 받는 Ctrl 조합이다. 다른 조합은 셸의 것이다. Ctrl+J 는 셸에서 Enter 와 같다. 터미널을 연 글쇠로
+ * 닫으려다 쓰던 명령을 실행하지 않게 한다. 터미널을 여닫는 글쇠가 ⌘J 인 macOS 와, Ctrl+J 로 줄을 바꾸는 Claude Code 의 탭은
+ * Ctrl+J 를 그대로 쓴다.
+ */
+export const shellGivesUp = (code: string, keepsCtrlJ: boolean): boolean => code === "Backquote" || (code === "KeyJ" && !keepsCtrlJ);
 
 /** `Cmd/Ctrl` + 글쇠의 명령이다. 없으면 null 이다. */
 export function commandForKey(code: string): CommandId | null {

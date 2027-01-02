@@ -40,7 +40,7 @@ mod tests {
         assert_eq!(
             crate::adapter::outbound::app_server::codex_thread::CodexThreadBackend::default()
                 .readiness(),
-            Err("codex_unavailable")
+            Err("codex_unavailable".into())
         );
     }
 }

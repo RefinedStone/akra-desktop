@@ -1,4 +1,5 @@
 //! Desktop 확인을 검증한 뒤 커널에 넘기는 계약이다. raw proof/token은 이 타입에 없다.
+use crate::domain::issue_automation::confirmation::IssueConfirmationText;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -210,6 +211,21 @@ pub struct IssueConfirmationDisplay {
     pub message: String,
     pub detail: String,
     pub confirm_label: String,
+    /// 위의 세 글을 만든 값이다. 옛 Gateway 는 보내지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<IssueConfirmationText>,
+}
+
+impl From<IssueConfirmationText> for IssueConfirmationDisplay {
+    fn from(text: IssueConfirmationText) -> Self {
+        let [message, detail, confirm_label] = text.english();
+        Self {
+            message,
+            detail,
+            confirm_label,
+            text: Some(text),
+        }
+    }
 }
 
 /// Gateway가 main 전용 broker에서 검증한 행동이다.

@@ -13,7 +13,11 @@ async fn main() -> std::process::ExitCode {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Endpoint discovery must stay read-only, including when a caller adds invalid arguments.
-    if args.iter().any(|arg| arg == "--print-endpoint") {
+    // A stop request also comes from a program that reads one word, so it starts no recording either.
+    if args
+        .iter()
+        .any(|arg| arg == "--print-endpoint" || arg == "--stop")
+    {
         return match akra_ade::adapter::inbound::gateway::run_with_args(args).await {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(error) => {

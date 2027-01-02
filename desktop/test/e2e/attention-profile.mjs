@@ -46,7 +46,9 @@ async function choices(view, marked) {
   assert.equal(await view.getByTestId("fleet-badge").count(), marked ? 0 : 1);
 }
 async function choose(view, name) {
-  await view.getByTestId("fleet-menu").click();
+  // 다른 곳에 고른 글이 있어도 줄의 메뉴를 연다.
+  await view.evaluate(() => getSelection().selectAllChildren(document.querySelector(".sidebar h1, .sidebar h2, .sidebar-nav")));
+  await view.getByTestId("fleet-row").first().click({ button: "right", position: { x: 40, y: 10 } });
   await view.getByRole("button", {name, exact:true}).click();
 }
 let app;

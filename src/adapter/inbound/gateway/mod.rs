@@ -5,7 +5,9 @@
 //! 순수 중계는 application use case 가 아니므로 inbound port 없이 composition 이 조립한 outbound port 를
 //! 쓴다. Telegram 입구가 `TelegramBotPort` 를 쓰는 것과 같은 구조이다.
 
+mod akra_work;
 mod auxiliary_sources;
+mod change_notices;
 mod chat_page_driver;
 mod chats;
 mod confirmation;
@@ -14,6 +16,7 @@ mod delegation;
 pub(crate) use delegation::{DelegationRoute, Delegations};
 mod conversation_workspace;
 mod dots;
+mod engine_settings;
 mod evidence_preview;
 mod git;
 mod git_operator;
@@ -30,6 +33,7 @@ mod recorder;
 mod restart;
 mod router;
 mod session;
+pub(super) use session::websocket_config;
 mod storage_context;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -51,7 +55,7 @@ pub(crate) use self::mcp::GatewayMcpHub;
 use self::recorder::GatewayRecorder;
 use crate::composition::repository_kernel::RepositoryKernelRegistry;
 use crate::composition::{claude_host, production};
-use crate::gateway_endpoint::INSTANCE_LOCK_FILE_NAME;
+use crate::gateway_endpoint::{INSTANCE_LOCK_FILE_NAME, RUN_DIRECTORY_NAME};
 
 const USAGE: &str = "\
 Usage: akra-gateway
@@ -65,6 +69,7 @@ user-private endpoint and are relayed to a Gateway-owned codex app-server.
 Options:
   -h, --help        Show this help
   --print-endpoint  Print the local endpoint without starting or changing the profile
+  --stop            Ask the local daemon to exit. Prints stopped, or busy when it goes on
 ";
 /// macOS 의 `sun_path` 는 NUL 을 포함해 104 바이트이다.
 #[cfg(unix)]
@@ -79,6 +84,7 @@ enum GatewayCommand {
     Run,
     Help,
     PrintEndpoint,
+    Stop,
     DesktopAgentBridge,
     DesktopAgentConnect(String),
     DesktopBrowserBridge,
@@ -150,6 +156,15 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             println!("{endpoint}");
             return Ok(());
         }
+        GatewayCommand::Stop => {
+            let answer = match tokio::task::spawn_blocking(production::stop_local_gateway).await? {
+                Ok(_) => "stopped",
+                Err(error) if error.code == "gateway_busy" => "busy",
+                Err(error) => return Err(error.into()),
+            };
+            println!("{answer}");
+            return Ok(());
+        }
         GatewayCommand::DesktopAgentBridge => {
             return super::desktop_agent_bridge::run().await;
         }
@@ -205,9 +220,12 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         GatewayCommand::Run => {}
     }
     let akra_home = crate::configuration::akra_home_dir()?;
-    let run_dir = akra_home.join(crate::gateway_endpoint::RUN_DIRECTORY_NAME);
-    crate::private_directory::ensure_private_directory(&run_dir)?;
-    let instance_lock = acquire_instance_lock(&run_dir)?;
+    let run_dir = akra_home.join(RUN_DIRECTORY_NAME);
+    let instance_lock = start_instance(
+        &akra_home,
+        crate::configuration::current_process_config().is_some(),
+        crate::composition::project_context::enable_initial_context,
+    )?;
     leave_start_folder(&run_dir)?;
     let providers = crate::composition::provider_credentials::build()?;
     let recovering = providers.credentials.clone();
@@ -243,12 +261,15 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         git_graph,
         git_operations,
         turn_activity,
+        project_context,
         conversation_workspaces,
         issue_handoff,
         dots,
+        akra_work,
         chats,
         issue_drafts,
         delegations,
+        engine_settings,
     } = production::build_gateway_backend(&run_dir, providers)?;
     println!("akra-gateway listening on {}", listener.endpoint());
     let _ = std::io::stdout().flush();
@@ -276,11 +297,13 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             stop: None,
             mcp_hub: Some(mcp_hub.clone()),
             work_context: Some(work_context),
+            project_context: Some(project_context.clone()),
             providers: Some(providers),
             auxiliary: None,
             configured_auxiliary: Some(Arc::default()),
             web_conversation,
             delegations,
+            engine_settings: Some(engine_settings),
             goals,
             git_graph: Some(git_graph),
             git_operations: Some(git_operations),
@@ -288,6 +311,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             conversation_workspaces: Some(conversation_workspaces),
             issue_handoff: Some(issue_handoff),
             dots,
+            akra_work,
             chats,
             issue_drafts: Some(issue_drafts),
         },
@@ -295,6 +319,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         idle_interval(),
     )
     .await;
+    let _ = tokio::task::spawn_blocking(move || project_context.shutdown()).await;
     let _ = tokio::task::spawn_blocking(move || stopping_credentials.shutdown()).await;
     migration.shutdown().await;
     finish_gateway(hosts, kernels, mcp_hub, instance_lock, stop).await;
@@ -311,7 +336,10 @@ async fn finish_gateway(
 ) {
     stop_backend(hosts, kernels, mcp_hub).await;
     // Stop is confirmed only after repository locks, backend and instance lock are released.
-    drop(instance_lock);
+    // 같은 순간에 fork 한 자식이 exec 까지 이 파일을 쥘 수 있으므로, 닫기만 하면 잠금이 남는다.
+    if let Err(error) = instance_lock.unlock() {
+        tracing::warn!(error = %error, "gateway instance lock release failed");
+    }
     if let Some(stop) = stop {
         stop.confirm().await;
     }
@@ -337,6 +365,7 @@ fn parse_args(args: &[String]) -> Result<GatewayCommand> {
     match args {
         [] => Ok(GatewayCommand::Run),
         [flag] if flag == "--print-endpoint" => Ok(GatewayCommand::PrintEndpoint),
+        [flag] if flag == "--stop" => Ok(GatewayCommand::Stop),
         [command] if command == "desktop-agent-bridge" => Ok(GatewayCommand::DesktopAgentBridge),
         [command, endpoint] if command == "desktop-agent-connect" => {
             Ok(GatewayCommand::DesktopAgentConnect(endpoint.clone()))
@@ -387,6 +416,32 @@ fn leave_start_folder(run_dir: &Path) -> Result<()> {
     let run_dir = crate::trusted_executable::windows_process_argument_path(run_dir)?;
     crate::trusted_executable::leave_start_folder(Path::new(&run_dir))
         .context("failed to leave the Gateway start folder")
+}
+
+/// 실행 폴더가 생기기 전에는 빈 홈인지 읽기만 한다. 실행 잠금을 얻은 Gateway 만
+/// 자기 실행 폴더와 잠금 파일 외에 아무것도 생기지 않았는지 확인하고 서비스를 만들기 전에 설정을 쓴다.
+pub(crate) fn start_instance(
+    home: &Path,
+    configured: bool,
+    initialize: impl FnOnce(&Path),
+) -> Result<File> {
+    let empty = configured
+        && std::fs::symlink_metadata(home).is_ok_and(|m| m.is_dir())
+        && std::fs::read_dir(home).is_ok_and(|mut entries| entries.next().is_none());
+    let run = home.join(RUN_DIRECTORY_NAME);
+    crate::private_directory::ensure_private_directory(&run)?;
+    let owner = acquire_instance_lock(&run)?;
+    if empty && only_entry(home, RUN_DIRECTORY_NAME) && only_entry(&run, INSTANCE_LOCK_FILE_NAME) {
+        initialize(home);
+    }
+    Ok(owner)
+}
+
+fn only_entry(folder: &Path, name: &str) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|mut entries| {
+        matches!(entries.next(), Some(Ok(item)) if item.file_name() == name)
+            && entries.next().is_none()
+    })
 }
 
 /// 같은 프로필의 두 번째 Gateway 는 시작하지 않는다. 잠금은 프로세스가 끝나면 OS 가 푼다.
@@ -592,3 +647,5 @@ fn ensure_endpoint_path_fits(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+mod project_context;

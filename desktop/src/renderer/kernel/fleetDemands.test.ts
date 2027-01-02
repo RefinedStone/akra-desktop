@@ -35,6 +35,14 @@ describe("fleetDemands", () => {
     expect(list({ marks: marks({ pendingApprovals: [approval("t1", "userInput")], askThreadIds: ["t4"] }) })).toEqual(["stopped question t1", "check failure t2", "stopped question t4"]);
   });
 
+  it("터미널의 Claude 가 기다리면 할 일이고, 이 창의 물음이 먼저이다", () => {
+    const terminals = { t1: "approval", t3: "question", t4: "running" } as const;
+    const waiting = (value: Partial<ThreadMarkSource>) => fleetDemands({ folders, marks: marks({ terminals, ...value }), goals: [], repositories: [] })
+      .flatMap((each) => each.kind === "question" ? [[each.thread.id, each.terminal]] : []);
+    expect(waiting({})).toEqual([["t1", "approval"], ["t3", "question"]]);
+    expect(waiting({ askThreadIds: ["t1"] })).toEqual([["t1", undefined], ["t3", "question"]]);
+  });
+
   it("확인할 목표만 할 일이 된다", () => {
     const goal = (id: string, phase: Goal["phase"]) => ({ id, phase, revision: 1, events: [] }) as unknown as Goal;
     expect(list({ folders: [], goals: [goal("g1", "blocked"), goal("g2", "running")] })).toEqual(["stopped goal g1"]);

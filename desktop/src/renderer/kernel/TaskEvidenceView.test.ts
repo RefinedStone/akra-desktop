@@ -1,11 +1,13 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { taskEvidenceFixture } from "../../../test/fixtures/taskEvidence";
 import type { PlanningEvidenceFreshness } from "./kernelConnection";
-import { TaskEvidenceView } from "./TaskEvidenceView";
+import { criteriaSummary, TaskEvidenceView } from "./TaskEvidenceView";
 import { isTaskEvidenceState } from "./taskEvidenceValidation";
+
+vi.mock("../session/uiStore", () => ({ setDraft: vi.fn(), useUiStore: (select: (state: object) => unknown) => select({ drafts: {} }) }));
 
 const fixture = () => structuredClone(taskEvidenceFixture());
 
@@ -13,6 +15,9 @@ function render(snapshot: unknown, freshness: PlanningEvidenceFreshness = "curre
   if (snapshot != null && !isTaskEvidenceState(snapshot)) throw new Error("The test must use valid kernel evidence metadata.");
   return renderToStaticMarkup(createElement(TaskEvidenceView, { taskId, snapshot, freshness }));
 }
+
+const count = (snapshot: unknown, freshness: PlanningEvidenceFreshness = "current", taskId = "task-1") =>
+  criteriaSummary({ snapshot: snapshot as Parameters<typeof criteriaSummary>[0]["snapshot"], freshness }, taskId);
 
 function statusBadge(html: string): string {
   const badge = html.match(/<span\b[^>]*data-testid="task-evidence-status"[^>]*>.*?<\/span>/s);
@@ -50,7 +55,7 @@ describe("task evidence view", () => {
     const html = render(fixture());
     expect(html).toContain('data-testid="task-evidence"');
     expect(html).toContain('data-task-id="task-1"');
-    expect(html).toContain("완료 기준 1개 가운데 0개 확인");
+    expect(count(fixture())).toEqual({ text: "기준 0/1", total: 1, failed: 0 });
     expect(html).toContain("The expected output exists.");
     expect(html).toContain("criterion with spaces");
     expect(html).toContain("명령으로 확인");
@@ -80,7 +85,9 @@ describe("task evidence view", () => {
     const html = render(snapshot);
     expect(statusBadge(html)).toContain(label);
     expect(tone(html)).toBe(expected);
-    expect(html.includes("1개 실패")).toBe(expected === "failed");
+    expect(count(snapshot, "current")?.failed).toBe(expected === "failed" ? 1 : 0);
+    // 지금 값이 아니면 실패의 수를 말하지 않는다.
+    expect(count(snapshot, "stale")).toEqual({ text: "마지막 조회: 기준 0/1", total: 1, failed: 0 });
   });
 
   it("shows pending criteria without inventing a report", () => {
@@ -145,7 +152,7 @@ describe("task evidence view", () => {
     expect(missing).not.toContain('data-testid="task-evidence-empty"');
     snapshot.tasks[0]!.criteria = [];
     const empty = render(snapshot);
-    expect(empty).toContain("완료 기준 없음");
+    expect(count(snapshot, "current")).toBeNull();
     expect(empty).toContain('data-testid="task-evidence-empty"');
   });
 
@@ -197,6 +204,12 @@ describe("task evidence view", () => {
     expect(statusBadge(html)).toContain("마지막 조회: ");
     expect(statusBadge(html)).toContain("사람이 면제");
     expect(html).toContain("이전 사람 면제");
+  });
+
+  it("says so when the count cannot be known", () => {
+    expect(count({ unavailable: "invalid", tasks: [], truncated: false })?.text).toBe("기준 확인 불가");
+    expect(count({ ...fixture(), truncated: true }, "current", "task-2")?.text).toBe("기준 조회 범위 밖");
+    expect(count(null)).toBeNull();
   });
 
   it("escapes source text and preserves long Korean scenarios and full hashes", () => {

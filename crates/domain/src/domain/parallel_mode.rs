@@ -185,6 +185,8 @@ pub struct ParallelModeSlotLeaseRequest {
     pub task_title: String,
     pub agent_id: String,
     pub task_slug: String,
+    /// An immutable commit to continue on a new owned branch; never a source branch name.
+    pub start_commit_sha: Option<String>,
 }
 
 impl ParallelModeSlotLeaseRequest {
@@ -199,7 +201,13 @@ impl ParallelModeSlotLeaseRequest {
             task_title: task_title.into(),
             agent_id: agent_id.into(),
             task_slug: task_slug.into(),
+            start_commit_sha: None,
         }
+    }
+
+    pub fn with_start_commit_sha(mut self, commit_sha: impl Into<String>) -> Self {
+        self.start_commit_sha = Some(commit_sha.into());
+        self
     }
 
     pub fn from_task_identity(task_id: impl AsRef<str>, task_title: impl AsRef<str>) -> Self {
@@ -311,6 +319,13 @@ pub struct ParallelModeSlotLeaseSnapshot {
     pub running_started_at: Option<String>,
     #[serde(default)]
     pub delivery_target: Option<ParallelModeDeliveryTargetSnapshot>,
+    /// Separate from the integration PR base. Preserved with the lease across restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_commit_sha: Option<String>,
+    /// Merge-base of the explicit start and the frozen integration target.
+    /// The entire delivery range includes inherited changes from before the start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_range_base_commit_sha: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -353,8 +368,40 @@ impl ParallelModeSlotLeaseSnapshot {
             leased_at: leased_at.into(),
             running_started_at,
             delivery_target: None,
+            start_commit_sha: None,
+            source_range_base_commit_sha: None,
             lease_generation: None,
             owner_process: None,
+        }
+    }
+
+    pub fn with_start_commit_sha(mut self, commit_sha: Option<String>) -> Self {
+        self.start_commit_sha = commit_sha;
+        self
+    }
+
+    pub fn with_source_range_base_commit_sha(mut self, commit_sha: Option<String>) -> Self {
+        self.source_range_base_commit_sha = commit_sha;
+        self
+    }
+
+    /// An explicit execution must stay descended from the exact inherited commit.
+    pub fn execution_base_commit_sha(&self) -> Option<&str> {
+        self.delivery_target.as_ref().map(|target| {
+            self.start_commit_sha
+                .as_deref()
+                .unwrap_or(&target.integration_base_commit_sha)
+        })
+    }
+
+    /// The frozen merge-base of the full source range, not the PR target tip.
+    /// Legacy leases have no explicit start or range base and keep their original base.
+    pub fn frozen_source_base_commit_sha(&self) -> Option<&str> {
+        let target = self.delivery_target.as_ref()?;
+        match (&self.start_commit_sha, &self.source_range_base_commit_sha) {
+            (Some(_), Some(base)) => Some(base),
+            (None, None) => Some(&target.integration_base_commit_sha),
+            _ => None,
         }
     }
 
@@ -399,6 +446,8 @@ impl ParallelModeSlotLeaseSnapshot {
             && self.worktree_path == other.worktree_path
             && self.leased_at == other.leased_at
             && self.delivery_target == other.delivery_target
+            && self.start_commit_sha == other.start_commit_sha
+            && self.source_range_base_commit_sha == other.source_range_base_commit_sha
             && self.lease_generation == other.lease_generation
     }
 

@@ -94,9 +94,10 @@ try {
   await page.getByTestId("new-folder-thread").click();
   const resume = page.getByTestId("resume-threads");
   const resumeRows = resume.getByRole("button");
-  await resume.getByText("최근 스레드",{exact:true}).waitFor();
+  await resumeRows.nth(3).waitFor();
   assert.deepEqual(await resumeRows.locator(".recent-title .thread-reason").allTextContents(),
-    [await pinned.getByTestId("thread-reason").innerText(), "읽지 않음", "작업 진행 중", "최근 스레드"]);
+    [await pinned.getByTestId("thread-reason").innerText(), "읽지 않음", "작업 진행 중"], "a thread with nothing to do has one line");
+  assert.equal(await resumeRows.nth(3).locator(".thread-reason").count(), 0);
   await page.getByRole("button", {name:/현황판/}).click();
   const fleet = page.getByTestId("fleet");
   const row = fleet.getByTestId("fleet-row").filter({hasText:"Kernel-supplied reason"});
@@ -135,6 +136,20 @@ try {
   sendApproval("dashboard-deny","Decline the second request");
   const deny = approvalCard.filter({hasText:"Decline the second request"});
   await deny.getByRole("button",{name:"거부",exact:true}).click();
+  await deny.waitFor({state:"detached"});
+  sendApproval("dashboard-one","Click twice");
+  sendApproval("dashboard-two","Click twice");
+  const twice = approvalCard.filter({hasText:"Click twice"});
+  await twice.nth(1).waitFor();
+  const first = twice.first().getByRole("button",{name:"허용",exact:true});
+  await first.click({trial:true});
+  const spot = await first.boundingBox();
+  await page.mouse.dblclick(spot.x + spot.width / 2, spot.y + spot.height / 2);
+  await first.click({trial:true});
+  assert.equal(await twice.count(), 1, "a double click answers only one request");
+  await first.click();
+  await twice.waitFor({state:"detached"});
+  gateway.answeredRequests.splice(-2);
   sendApproval("dashboard-resolved","Answered in another window");
   const resolved = approvalCard.filter({hasText:"Answered in another window"});
   const staleButton = await resolved.getByRole("button",{name:"허용",exact:true}).elementHandle();
@@ -177,7 +192,7 @@ try {
   await failure.getByText("Exact last answer",{exact:true}).waitFor();
   assert.equal(await failure.getByText("First answer",{exact:true}).count(),0);
   await handOff();
-  await page.getByText("스레드 초안에 실패 기록을 추가했습니다.",{exact:true}).waitFor();
+  await page.getByText("대화 초안에 실패 기록을 추가했습니다.",{exact:true}).waitFor();
   await failureRow.getByRole("button",{name:"대화 열기"}).click();
   const composer = page.getByTestId("composer-input");
   await composer.waitFor();

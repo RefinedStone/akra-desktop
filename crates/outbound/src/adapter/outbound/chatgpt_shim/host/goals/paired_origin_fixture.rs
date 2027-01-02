@@ -117,7 +117,7 @@ fn paired_native_prompt_candidate_requires_the_verified_owner_and_actual_origin(
         };
     assert!(check(&state, driver_account, driver_host, &ready).is_none());
     state
-        .mark_send(thread, request, true, Some(driver_host))
+        .mark_send(thread, request, true, Some((driver_host, None)))
         .map_err(|e| anyhow!(e))?;
     assert_eq!(
         check(&state, driver_account, driver_host, &ready),

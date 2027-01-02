@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { command, COMMANDS, commandForKey, commandMatches, PALETTE_ORDER, type CommandSpec } from "../src/shared/commands";
+import { command, COMMANDS, commandForKey, commandMatches, PALETTE_ORDER, PALETTE_SEARCHED, shellGivesUp, type CommandSpec } from "../src/shared/commands";
 import { availablePanels } from "../src/renderer/extensions/panelDefinitions";
 
 /**
@@ -27,18 +27,56 @@ describe("command table (#2840)", () => {
   });
 
   it("lists every palette command once with an icon", () => {
-    expect(new Set(PALETTE_ORDER).size).toBe(PALETTE_ORDER.length);
-    for (const id of PALETTE_ORDER) {
+    const listed = [...PALETTE_ORDER, ...PALETTE_SEARCHED];
+    expect(new Set(listed).size).toBe(listed.length);
+    for (const id of listed) {
       expect(COMMANDS.find((spec) => spec.id === id)?.paletteIcon, id).toBeTruthy();
     }
   });
+
+  it("offers new-window in palette searches without changing its native accelerator", () => {
+    expect(PALETTE_SEARCHED.filter(id => id === "new-window")).toEqual(["new-window"]);
+    expect(PALETTE_ORDER).toEqual([
+      "new-thread", "fleet", "next-attention", "review", "graph", "graph-actions", "docs", "kernel", "issues", "work", "delegation", "saved-views", "browser", "tunnel", "skills", "terminal", "new-features", "theme", "settings",
+    ]);
+    expect(command("new-window")).toMatchObject({ paletteIcon: "popOut", accelerator: "CmdOrCtrl+Shift+N" });
+    expect(commandMatches(command("new-window"), "new-window")).toBe(true);
+  });
+
+  it.each([["ko", "새 창"], ["ko", "new window"], ["en", "새 창"], ["en", "new window"]] as const)(
+    "finds exactly one new-window command in %s with %s", async (language, query) => {
+      // 명령의 이름과 검색어는 시작 언어로 모듈을 읽을 때 정한다.
+      vi.resetModules();
+      const { setLanguage } = await import("../src/shared/i18n");
+      setLanguage(language);
+      try {
+        const localized = await import("../src/shared/commands");
+        const ids = [...localized.PALETTE_ORDER, ...localized.PALETTE_SEARCHED];
+        expect(ids.filter(id => localized.commandMatches(localized.command(id), query))).toEqual(["new-window"]);
+      } finally {
+        setLanguage("ko");
+      }
+    },
+  );
 
   it("finds a command by its id, its name, and the words people use", () => {
     const found = (needle: string) => PALETTE_ORDER.filter((id) => commandMatches(command(id), needle));
     expect(found("다크")).toEqual(["theme"]);
     expect(found("linear")).toEqual(["work"]);
     expect(found("kern")).toEqual(["kernel"]);
+    expect([found("새 대화"), found("새 스레드"), found("new thread")]).toEqual([["new-thread"], ["new-thread"], ["new-thread"]]);
     expect(found("없는 낱말")).toEqual([]);
+  });
+
+  it("finds the graph command by the English name of its button, and a new conversation by its old name", async () => {
+    // 명령의 글은 모듈을 읽을 때 정한다. 영어로 시작한 앱처럼 새로 읽는다.
+    vi.resetModules();
+    const { setLanguage, t } = await import("../src/shared/i18n");
+    setLanguage("en");
+    const english = await import("../src/shared/commands");
+    expect(t("git.cleanup")).toBe("Clean up branches");
+    expect(english.PALETTE_ORDER.filter((id) => english.commandMatches(english.command(id), t("git.cleanup").toLowerCase()))).toEqual(["graph"]);
+    expect(english.PALETTE_ORDER.filter((id) => english.commandMatches(english.command(id), "new thread"))).toEqual(["new-thread"]);
   });
 
   it("offers only the panels that are on", () => {
@@ -53,5 +91,8 @@ describe("command table (#2840)", () => {
     expect(commandForKey("KeyK")).toBe("palette");
     expect(commandForKey("Backquote")).toBe("terminal");
     expect(commandForKey("KeyQ")).toBeNull();
+    // 터미널 안에서는 여닫는 글쇠만 앱의 것이다. Ctrl+J 를 쓰는 곳에서는 Ctrl+` 만 받는다.
+    expect(["KeyJ", "Backquote", "KeyK", "KeyN"].filter((code) => shellGivesUp(code, false))).toEqual(["KeyJ", "Backquote"]);
+    expect(["KeyJ", "Backquote", "KeyK", "KeyN"].filter((code) => shellGivesUp(code, true))).toEqual(["Backquote"]);
   });
 });

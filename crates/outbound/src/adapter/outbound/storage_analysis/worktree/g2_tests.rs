@@ -179,22 +179,23 @@ fn storage_analysis_g2_stat_and_repository_ignore_match_real_git_without_mutatio
                 vec![StorageEvidence {
                     code: "active_session".into(),
                     detail: "fixture active session".into(),
+                    text: None,
                     observed_at: "fixture".into(),
                 }]
             }),
         });
     let node = f.scan("stat-ignore");
     let changes = &reason(&node, "worktree_stat_changes").detail;
-    assert!(changes.contains("없음 1"), "{changes}");
-    assert!(changes.contains("크기 1"), "{changes}");
+    assert!(changes.contains("Missing: 1,"), "{changes}");
+    assert!(changes.contains("size: 1,"), "{changes}");
     assert!(
-        changes.contains("추적 경로 3개"),
+        changes.contains("differences to check: 3"),
         "unchanged and special index paths must not become dirty: {changes}"
     );
     assert!(
         reason(&node, "worktree_stat_unknown")
             .detail
-            .contains("2개")
+            .contains("compared: 2.")
     );
     for code in [
         "main_checkout",
@@ -233,13 +234,13 @@ fn storage_analysis_g2_stat_and_repository_ignore_match_real_git_without_mutatio
     assert!(
         reason(&node, "untracked_files")
             .detail
-            .contains(&format!("{count}개"))
+            .contains(&format!("repository: {count}."))
     );
     assert_eq!(count, 4);
     assert!(
         reason(&node, "ignore_rules_observed")
             .detail
-            .contains("전역 exclude는 읽지 않았")
+            .contains("global exclude file of the user was not read")
     );
     assert_eq!(index, fs::read(f.source.join(".git/index")).unwrap());
     assert_eq!(config, fs::read(f.source.join(".git/config")).unwrap());
@@ -269,7 +270,7 @@ fn storage_analysis_g2_reads_stat_when_working_file_data_reads_are_denied() {
     assert!(
         reason(&node, "worktree_stat_changes")
             .detail
-            .contains("크기 1")
+            .contains("size: 1,")
     );
     assert!(
         !node

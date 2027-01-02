@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import type { AttentionItem } from "../../shared/kernel-protocol/generated";
 import { ApprovalDetails } from "../conversation/ApprovalPrompt";
 import type { PendingApproval } from "../conversation/approvals";
@@ -15,7 +16,7 @@ export function FleetApproval({ approval, cwd }: { approval: PendingApproval; cw
     <div className="fleet-approval" data-testid="fleet-approval">
       {approval.cwd !== null && approval.cwd !== cwd && <span className="approval-cwd">{approval.cwd}</span>}
       <ApprovalDetails approval={approval} />
-      {!approval.reason && <p className="muted">요청에 이유가 없습니다.</p>}
+      {!approval.reason && <p className="muted">{t("views.noReason")}</p>}
     </div>
   );
 }
@@ -53,13 +54,13 @@ export function FleetFailure({ reader: { preview, show } }: { reader: FailureRea
   const open = typeof preview === "object";
   return <div className="fleet-failure" data-testid="fleet-failure">
     <button type="button" className="fleet-toggle" onClick={() => show(false)} disabled={preview === "loading"} aria-expanded={open}>
-      <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />실패한 까닭 보기</button>
-    {preview === "loading" && <p role="status">실패한 응답을 읽는 중…</p>}
-    {preview === "unavailable" && <p role="status">현재 실패 기록을 확인하지 못했습니다.</p>}
+      <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />{t("views.failureReason")}</button>
+    {preview === "loading" && <p role="status">{t("views.failureLoading")}</p>}
+    {preview === "unavailable" && <p role="status">{t("views.failureUnknown")}</p>}
     {open && <div className="fleet-peek">
       <p>{preview.cwd}</p>
       {preview.error && <p>{preview.error}</p>}
-      <p>{preview.answer || "실패한 턴에 응답 본문이 없습니다."}</p>
+      <p>{preview.answer || t("views.failureEmpty")}</p>
     </div>}
   </div>;
 }

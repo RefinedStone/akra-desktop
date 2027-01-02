@@ -1,6 +1,6 @@
 // 화면 시험 (plan 26 U2): 설정 화면을 열고, 글자 크기·알림·잠자기 방지를 바꾸고, 저장과 적용을 확인한다.
 // 실제 codex 와 턴은 쓰지 않는다 (가짜 Gateway). userData 는 임시 폴더를 쓴다.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,7 +14,8 @@ const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fake
 
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-settings-"));
 const endpoint = fake.uniqueTestEndpoint();
-const gateway = await fake.startFakeGateway(endpoint, [fake.BASIC_RECORDING]);
+const hosts = [];
+const gateway = await fake.startFakeGateway(endpoint, [fake.BASIC_RECORDING], { hosts });
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 
@@ -89,6 +90,17 @@ try {
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById("open-settings")?.click());
   await page.getByTestId("settings").waitFor({ timeout: 5_000 });
   check("the app menu opens the settings", true);
+  // 이 시험의 Gateway 는 앱이 시작한 것이 아니다. 끄면 다시 띄울 수 없으므로 끄지 않고 그렇게 말한다.
+  await page.getByTestId("settings-search").fill("Akra Gateway");
+  const gatewayRow = page.getByTestId("settings-row-gateway");
+  await gatewayRow.getByRole("button", { name: "다시 시작", exact: true }).click();
+  await gatewayRow.getByRole("status").filter({ hasText: "이 앱이 시작한 Gateway 가 아니라서 다시 시작하지 못합니다." }).waitFor();
+  check("a Gateway of someone else is not restarted, and its long answer fits the row",
+    await gatewayRow.evaluate((row) => row.scrollWidth <= row.clientWidth + 1 && row.firstElementChild.getBoundingClientRect().width > 200));
+  if (process.env.SHOT_GATEWAY) {
+    await page.waitForTimeout(6_000);
+    writeFileSync(process.env.SHOT_GATEWAY, Buffer.from(await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64")), "base64"));
+  }
   await page.getByTestId("settings-search").fill("다음 입력 예측");
   const prediction = page.getByTestId("settings-row-next-prompt");
   await prediction.waitFor();
@@ -147,6 +159,10 @@ try {
   await detail.getByRole("button",{name:"자세히",exact:true}).click();
   check("main saves detailed conversation view", await savedWhen(page, settings => settings.conversationDetail === "detailed"));
 
+  check("Enter sends at first", (await page.getByTestId("settings-send-key").locator(".selected").getAttribute("data-value")) === "enter");
+  await page.getByTestId("settings-send-key").getByRole("button").last().click();
+  check("main saves the send key", await savedWhen(page, settings => settings.sendKey === "mod-enter"));
+
   // 글자 크기: 대화 글자를 두 단계 키운다.
   const reading = page.getByTestId("settings-font-reading");
   await reading.getByRole("button", { name: "대화 글자 크기 늘리기" }).click();
@@ -170,7 +186,13 @@ try {
 
   // 알림과 잠자기 방지.
   await page.getByTestId("settings-notify-mode").locator('[data-value="always"]').click();
-  await page.getByTestId("settings-notify-sound").uncheck();
+  // 글을 눌러도 켜고 끈다. "자세히" 는 켜고 끄지 않는다.
+  await page.getByTestId("settings-row-notify-sound").getByText("알림 소리", { exact: true }).click();
+  check("the words of a switch turn it off", !(await page.getByTestId("settings-notify-sound").isChecked()));
+  const agentUi = await page.getByTestId("settings-agent-ui").isChecked();
+  await page.getByTestId("settings-row-agent-ui").locator(".settings-more").click();
+  check("the details of a switch do not turn it", (await page.getByTestId("settings-agent-ui").isChecked()) === agentUi
+    && (await page.getByTestId("settings-row-agent-ui").locator(".settings-detail").count()) === 1);
   await page.getByTestId("settings-keep-awake").locator('[data-value="working"]').click();
   check(
     "main saves the settings in the userData folder",
@@ -202,6 +224,40 @@ try {
   const window = await app.browserWindow(page);
   const [fullWidth, fullHeight] = await window.evaluate((own) => own.getSize());
   await window.evaluate((own) => own.setSize(800, 600));
+  // 고르지 않았으면 운영체제를 따른다. 켜진 동안 바뀌어도 따라가고, 고른 뒤에는 따라가지 않는다.
+  const theme = page.getByTestId("settings-theme"), chosen = () => theme.locator('[aria-checked="true"], [aria-pressed="true"]').getAttribute("data-value");
+  const shows = (value) => page.waitForFunction((expected) => document.documentElement.dataset.theme === expected, value, { timeout: 5_000 }).then(() => true, () => false);
+  /** 창의 바탕, 제목 막대와 운영체제의 메뉴도 고른 밝기이다. */
+  const native = async (source, background) => {
+    let now;
+    for (let tries = 0; tries < 100; tries += 1) {
+      now = await app.evaluate(({ BrowserWindow, nativeTheme }) => [nativeTheme.themeSource, BrowserWindow.getAllWindows()[0].getBackgroundColor()].join(" "));
+      if (now === `${source} ${background}`) return true;
+      await page.waitForTimeout(50);
+    }
+    console.log("native theme:", now);
+    return false;
+  };
+  check("without a choice the theme is the one of the system", (await chosen()) === "system");
+  await page.emulateMedia({ colorScheme: "dark" });
+  check("the app turns dark together with the system", await shows("dark") && await native("system", "#111214"));
+  await theme.locator('[data-value="light"]').click();
+  check("a choice wins over the system", await shows("light") && await native("light", "#FFFFFF"));
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  check("a choice stays when the system changes", (await page.evaluate(() => new Promise(requestAnimationFrame).then(() => document.documentElement.dataset.theme))) === "light");
+  await theme.locator('[data-value="system"]').click();
+  check("the person can go back to the system", await shows("dark") && (await page.evaluate(() => localStorage.getItem("akra.theme"))) === null);
+  await page.emulateMedia({ colorScheme: null });
+  // 흉내 없이도 되돌아온다. 고른 밝기가 운영체제의 값을 덮고 있다가 늦게 풀린다.
+  await theme.locator('[data-value="light"]').click();
+  check("the window is light before the choice goes away", await native("light", "#FFFFFF"));
+  await theme.locator('[data-value="system"]').click();
+  const system = await app.evaluate(async ({ nativeTheme }) => {
+    for (let tries = 0; tries < 200 && nativeTheme.themeSource !== "system"; tries += 1) await new Promise((done) => setTimeout(done, 20));
+    return nativeTheme.shouldUseDarkColors ? "dark" : "light";
+  });
+  check("back at the system the page and the window have its real theme", await shows(system) && await native("system", system === "dark" ? "#111214" : "#FFFFFF"));
   await page.getByTestId("settings-theme").locator('[data-value="dark"]').click();
   await page.evaluate(async () => {
     await window.akra.settings.set({ fonts: { ui: 24 } });
@@ -229,12 +285,42 @@ try {
   await window.evaluate((own, [width, height]) => own.setSize(width, height), [fullWidth, fullHeight]);
 
   // 설정 찾기.
-  await page.getByTestId("settings-search").fill("터미널");
+  await page.getByTestId("settings-search").fill("터미널 글자");
   check("search keeps only the matching setting", (await page.locator('[data-testid^="settings-row-"]').count()) === 1 && (await page.getByTestId("settings-row-font-terminal").count()) === 1);
+  await page.getByTestId("settings-search").fill("터미널 글ㅈ");
+  check("search keeps the setting while a Korean word is typed", (await page.getByTestId("settings-row-font-terminal").count()) === 1);
+  await page.getByTestId("settings-search").fill("폰트");
+  check("search finds a setting by another word for it", (await page.locator('[data-testid^="settings-row-"]').count()) === 4);
   await page.getByTestId("settings-search").fill("akra-no-such-setting");
   check("search reports no match", (await page.locator('[data-testid^="settings-row-"]').count()) === 0);
   await page.keyboard.press("Escape");
   check("escape closes the settings", (await page.getByTestId("settings").count()) === 0);
+
+  // ChatGPT 가 없는 Gateway 에서 목표를 시작하면, 켜는 방법과 다시 시작하는 단추만 한 화면에 있다.
+  await page.keyboard.press((process.platform === "darwin" ? "Meta" : "Control") + "+n");
+  await page.getByTestId("home").getByRole("button", { name: "목표 시작" }).click();
+  await page.locator(".chat-setup").filter({ hasText: "Gateway에 ChatGPT가 없습니다." }).waitFor();
+  check("the setup without ChatGPT keeps only the restart of the Gateway",
+    (await page.locator('[data-testid^="settings-row-"]').evaluateAll((rows) => rows.map((row) => row.dataset.testid).join())) === "settings-row-gateway");
+  await page.getByTestId("settings-gateway-restart").click();
+  await page.getByTestId("settings-row-gateway").getByText("다시 시작하지 못합니다.").waitFor();
+  check("a refused restart stays in the setup", (await page.locator(".chat-setup").count()) === 1);
+  // 다시 시작한 Gateway 에 ChatGPT 가 있으면 같은 화면이 쓰기 허용으로 바뀐다. 허용은 사용자가 누른다.
+  hosts.push("chatgpt-poc");
+  gateway.disconnectClients();
+  const permission = page.getByTestId("settings-remote-write-chatgpt-poc");
+  await permission.waitFor({ timeout: 30_000 });
+  check("the setup goes on to the permission without giving it", !(await permission.isChecked()));
+  await page.waitForFunction(() => document.activeElement?.dataset.testid === "settings-remote-write-chatgpt-poc", null, { timeout: 5_000 });
+  await page.keyboard.press("Space");
+  await page.locator(".chat-setup").filter({ hasNotText: "아래에서 쓰기를 허용하면" }).waitFor();
+  check("the keyboard gives the permission in the same place", await permission.isChecked());
+  await permission.uncheck();
+  // 찾으면 보통 설정이다. 글을 지워도 돌아가지 않는다.
+  await page.getByTestId("settings-search").fill("테마");
+  await page.getByTestId("settings-search").fill("");
+  check("a search leaves the setup", (await page.locator(".chat-setup").count()) === 0 && (await page.getByTestId("settings-row-theme").count()) === 1);
+  await page.keyboard.press("Escape");
 
   // 다시 실행하면 저장한 값으로 시작한다.
   await quit(app);

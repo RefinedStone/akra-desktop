@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { captureSelection, checkBundle, fileMessage, parseFileMessage } from "./fileAttachment";
+import { captureSelection, checkBundle, type FileAttachment, fileMessage, handoffText, parseFileMessage } from "./fileAttachment";
 import { saveDraft, storedDraftRecords } from "../session/draftStorage";
 import type { GitFileDiff } from "../../shared/bridge";
 
@@ -62,4 +62,16 @@ it("reads back only the messages that it wrote", async () => {
   }
   expect(parseFileMessage("look")).toBeNull();
   expect(parseFileMessage('{\n  "instruction": broken')).toBeNull();
+});
+
+it("writes the draft and the line comments as text for another app", () => {
+  const file = (values: object) => ({ filePath: "src/a.ts", startLine: 3, endLine: 4, side: "new", sourceKind: "index_worktree", selected: "a\nb\n", feedback: " 이름을 바꿔 주세요. ", included: true, ...values }) as FileAttachment;
+  expect(handoffText("", [])).toBe("");
+  expect(handoffText("두 곳을 고쳐 줘\n", [file({}), file({ included: false }), file({ side: "old", startLine: 9, endLine: 9, selected: "c", feedback: "" })])).toBe([
+    "두 곳을 고쳐 줘", "", "src/a.ts 3–4번째 줄 (변경 후)", "```", "a", "b", "```", "", "이름을 바꿔 주세요.", "", "src/a.ts 9번째 줄 (변경 전)", "```", "c", "```",
+  ].join("\n"));
+  expect(handoffText("", [file({ sourceKind: "worktree_file", feedback: "" })])).toMatch(/^src\/a\.ts 3–4번째 줄\n/);
+  // 바뀐 코드에 대한 의견이다. 보내기 전에 묻던 것이 글에 남는다.
+  expect(handoffText("", [file({ staleReason: "바뀌었습니다." })])).toMatch(/^src\/a\.ts 3–4번째 줄 \(변경 후, 고른 뒤에 바뀐 코드\)\n/);
+  expect(handoffText("", [file({ sourceKind: "worktree_file", staleReason: "바뀌었습니다." })])).toMatch(/^src\/a\.ts 3–4번째 줄 \(고른 뒤에 바뀐 코드\)\n/);
 });

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { _electron as electron } from "playwright-core";
 
+import { everyFolderExists } from "./fixtures/folders.mjs";
 import * as fake from "../fake-gateway/fakeGateway.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -18,6 +19,8 @@ const now = Math.floor(Date.now() / 1000);
 // 짝수는 shop, 홀수는 billing 이다. 번호가 클수록 오래됐다. shop 의 30번은 일하는 중이다. 1번과 2번만 다른 브랜치이다.
 const data = Array.from({ length: 40 }, (_, index) => ({ ...listed, id: `thread-${index}`, name: `작업 ${index}번`, cwd: index % 2 ? "/work/billing" : "/work/shop",
   updatedAt: now - index * 3_600, gitInfo: { branch: index === 1 || index === 2 ? `feat/work-${index}` : "main", sha: null, originUrl: null }, status: index === 30 ? { type: "active", activeFlags: [] } : { type: "idle" } }));
+// Codex 앱은 프로젝트를 고르지 않은 대화마다 폴더를 만든다.
+data.push(...["fix-it", "what-is"].map((name, index) => ({ ...listed, id: name, name, cwd: `/home/u/Documents/Codex/2026-12-2${index}/${name}`, updatedAt: now - 200 * 3_600, gitInfo: null, status: { type: "idle" } })));
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : data, nextCursor: null, backwardsCursor: null } };
@@ -33,14 +36,35 @@ try {
   app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(10_000);
+  await everyFolderExists(app, page);
   const folder = (name) => page.locator("section.project").filter({ has: page.getByTestId("project-toggle").filter({ hasText: name }) });
   const rows = (name) => folder(name).locator(".thread-title").allInnerTexts();
   await folder("shop").getByTestId("threads-show-all").waitFor({ timeout: 30_000 });
-  assert.deepEqual(await rows("shop"), ["작업 0번", "작업 2번", "작업 4번", "작업 6번", "작업 8번", "작업 30번"], "the running thread stays in the short list");
-  assert.deepEqual(await rows("billing"), ["작업 1번", "작업 3번", "작업 5번", "작업 7번", "작업 9번"]);
+  assert.deepEqual(await rows("shop"), ["작업 0번", "작업 2번", "작업 4번", "작업 6번", "작업 8번", "작업 10번", "작업 30번"], "the running thread stays in the short list");
+  assert.deepEqual(await rows("billing"), ["작업 1번", "작업 3번", "작업 5번", "작업 7번", "작업 9번", "작업 11번"]);
+
+  // 글자 크기를 바꿔도 점과 시간이 제목 줄의 가운데에 있고, 아이콘이 글자를 따라 커진다.
+  const line = folder("shop").getByTestId("thread-entry").filter({ hasText: "작업 30번" });
+  const middle = async (part) => { const box = await line.locator(part).boundingBox(); return box.y + box.height / 2; };
+  const sized = async (ui) => {
+    await page.evaluate((size) => window.akra.settings.set({ fonts: { ui: size } }), ui);
+    await page.waitForFunction((size) => getComputedStyle(document.documentElement).getPropertyValue("--text-m") === `${size}px`, ui);
+    const title = await middle(".thread-title");
+    for (const part of [".status-mark", ".thread-age"]) assert.ok(Math.abs(await middle(part) - title) <= 1.5, `${ui}px: ${part} is beside the title: ${await middle(part)} ${title}`);
+    return (await folder("shop").locator(".project-name .icon").nth(1).boundingBox()).width;
+  };
+  assert.deepEqual([await sized(10), await sized(24), await sized(13)].map(Math.round), [14, 20, 14]);
+  console.log("PASS marks, times and icons follow the text size");
+
+  assert.deepEqual(await page.getByTestId("project-toggle").allInnerTexts(), ["shop", "billing", "프로젝트 없음"], "chats without a project are one group");
+  assert.deepEqual(await rows("프로젝트 없음"), ["fix-it", "what-is"]);
+  assert.equal(await folder("프로젝트 없음").getByTestId("new-thread").count(), 0);
+  await page.getByTestId("home").locator(".home-pickers .picker > button").first().click();
+  assert.deepEqual(await page.getByTestId("home").locator(".home-pickers .menu .picker-path").allInnerTexts(), ["/work/shop", "/work/billing"], "their folders are not places to start in");
+  await page.keyboard.press("Escape");
 
   const lines = (section) => section.getByTestId("thread-entry").evaluateAll((entries) => entries.map((entry) => entry.querySelector(".thread-sub")?.innerText.replace(/\s+/g, " ") ?? ""));
-  assert.deepEqual(await lines(folder("shop")), ["", "feat/work-2", "", "", "", ""], "a row shows its branch only when the folder uses another one");
+  assert.deepEqual(await lines(folder("shop")), ["", "feat/work-2", "", "", "", "", ""], "a row shows its branch only when the folder uses another one");
   assert.match(await folder("shop").getByTestId("thread-entry").first().getAttribute("title"), /브랜치 main/);
 
   const all = folder("billing").getByTestId("threads-show-all");
@@ -63,7 +87,7 @@ try {
   await page.waitForFunction(() => document.querySelector("section.project .thread-title")?.textContent === "작업 25번");
   await folder("shop").getByTestId("thread-entry").first().click();
   await page.mouse.move(900, 400);
-  assert.deepEqual(await rows("billing"), ["작업 25번", "작업 1번", "작업 3번", "작업 5번", "작업 7번"], "a thread that just finished stays in the short list");
+  assert.deepEqual(await rows("billing"), ["작업 25번", "작업 1번", "작업 3번", "작업 5번", "작업 7번", "작업 9번"], "a thread that just finished stays in the short list");
   console.log("PASS a thread that just worked is a recent thread");
 
   // 위의 줄에 둘째 줄이 생겨도 포인터 밑의 줄은 제자리에 있다. 포인터가 떠나면 둘째 줄이 보인다.
@@ -106,28 +130,130 @@ try {
   await folder("billing").getByTestId("thread-entry").filter({ hasText: "작업 39번" }).waitFor({ state: "detached" });
   console.log("PASS a row that goes away waits until the pointer leaves the list");
 
+  // 접으면 연 스레드와 일하는 스레드(30번)만 남는다. 접은 폴더의 스레드에 볼 일이 생기면 그 줄이 보이고, 볼 일이 끝나면 사라진다.
+  const opened = await folder("shop").locator(".thread.selected .thread-title").innerText();
+  const only = (...names) => page.waitForFunction(([wanted]) => {
+    const section = [...document.querySelectorAll("section.project")].find((each) => each.querySelector(".project-name")?.textContent.startsWith("shop"));
+    return JSON.stringify([...section.querySelectorAll(".thread-title")].map((title) => title.textContent).sort()) === wanted;
+  }, [JSON.stringify([...names, "작업 30번"].sort())]);
   await folder("shop").getByTestId("project-toggle").click();
-  await folder("shop").getByTestId("thread-entry").first().waitFor({ state: "detached" });
+  await only(opened);
+  assert.equal(await folder("shop").getByTestId("threads-show-all").count(), 0);
+  await page.mouse.move(900, 400);
   gateway.sendServerRequest("local", { id: "approval-1", method: "item/commandExecution/requestApproval",
     params: { threadId: "thread-38", turnId: "turn", itemId: "command", startedAtMs: Date.now(), command: "npm test", cwd: "/work/shop", reason: null } });
-  await folder("shop").getByTitle("내 차례인 스레드 1개").waitFor();
+  await only(opened, "작업 38번");
   gateway.sendAppServerNotification("serverRequest/resolved", { threadId: "thread-38", requestId: "approval-1" });
-  await folder("shop").getByTitle("내 차례인 스레드 1개").waitFor({ state: "detached" });
+  await only(opened);
+  status("thread-36", "active");
+  await only(opened, "작업 36번");
+  status("thread-36", "idle");
+  await folder("shop").locator(".status-mark-unread").waitFor();
+  await folder("shop").getByTestId("thread-entry").filter({ hasText: "작업 36번" }).click();
+  await page.mouse.move(900, 400);
+  await only("작업 36번");
   await page.reload();
   await folder("billing").getByTestId("threads-show-all").waitFor({ timeout: 30_000 });
   assert.equal(await folder("shop").getByTestId("project-toggle").getAttribute("aria-expanded"), "false");
-  assert.equal(await folder("shop").getByTestId("thread-entry").count(), 0, "a folded folder stays folded after a restart of the window");
+  await only();
   await folder("shop").getByTestId("project-toggle").click();
-  assert.equal((await rows("shop")).length, 6);
+  assert.equal((await rows("shop")).length, 7);
   console.log("PASS a folded folder stays folded");
+
+  // 프로젝트가 많으면 30일 넘게 쓰지 않은 것을 한 줄로 모은다. 볼 일이 있거나 연 것은 남는다. 모두 오래되어도 10개는 보인다.
+  const own = data.length;
+  const ages = data.map(({ updatedAt }) => updatedAt);
+  data.forEach((thread) => { thread.updatedAt -= 90 * 86_400; });
+  data.push(...Array.from({ length: 9 }, (_, index) => ({ ...listed, id: `quiet-${index}`, name: `쉰 작업 ${index}번`, cwd: `/work/quiet-${index}`,
+    updatedAt: now - 120 * 86_400 - index * 3_600, gitInfo: null, status: { type: "idle" } })));
+  await page.reload();
+  await page.getByTestId("projects-show-all").waitFor({ timeout: 30_000 });
+  assert.equal(await page.getByTestId("project-toggle").count(), 10, "ten projects stay when all of them are old");
+  assert.equal(await page.getByTestId("projects-show-all").innerText(), "오래된 프로젝트 보기 (2)");
+  // 포인터가 있는 동안 나타난 프로젝트는 포인터가 떠날 때 빠진다.
+  await page.getByTestId("projects-show-all").hover();
+  gateway.sendServerRequest("local", { id: "approval-2", method: "item/commandExecution/requestApproval",
+    params: { threadId: "quiet-8", turnId: "turn", itemId: "command", startedAtMs: Date.now(), command: "npm test", cwd: "/work/quiet-8", reason: null } });
+  await folder("quiet-8").locator(".status-mark-approval").waitFor();
+  gateway.sendAppServerNotification("serverRequest/resolved", { threadId: "quiet-8", requestId: "approval-2" });
+  await folder("quiet-8").locator(".status-mark-approval").waitFor({ state: "detached" });
+  assert.equal(await folder("quiet-8").count(), 1, "a project does not go away under the pointer");
+  await page.mouse.move(900, 400);
+  await folder("quiet-8").waitFor({ state: "detached" });
+  data.length = own;
+  data.forEach((thread, index) => { thread.updatedAt = ages[index]; });
+  data.push(...Array.from({ length: 14 }, (_, index) => ({ ...listed, id: `old-${index}`, name: `옛 작업 ${index}번`, cwd: `/work/old-${index}`,
+    updatedAt: now - (index < 8 ? 20 : 60) * 86_400 - index * 3_600, gitInfo: null, status: index === 12 ? { type: "active", activeFlags: [] } : { type: "idle" } })));
+  await page.reload();
+  const quiet = page.getByTestId("projects-show-all"), projects = page.getByTestId("project-toggle");
+  await quiet.waitFor({ timeout: 30_000 });
+  assert.deepEqual((await projects.allInnerTexts()).slice(3), [0, 1, 2, 3, 4, 5, 6, 7, 12].map((index) => `old-${index}`), "used in 30 days, or working");
+  assert.equal(await quiet.innerText(), "오래된 프로젝트 보기 (5)");
+  await quiet.click();
+  assert.equal(await projects.count(), 17);
+  await folder("old-13").getByTestId("thread-entry").click();
+  await folder("old-13").locator(".thread.selected").waitFor();
+  await quiet.click();
+  await page.mouse.move(900, 400);
+  assert.deepEqual((await projects.allInnerTexts()).slice(-2), ["old-12", "old-13"], "the project of the open thread stays");
+  assert.equal(await quiet.innerText(), "오래된 프로젝트 보기 (4)");
+  // 최근에 쓴 것이 고정한 스레드뿐인 프로젝트도 최근에 쓴 프로젝트이다. 앞의 10개에 들지 않을 만큼 오래된 것으로 한다.
+  data.push({ ...data.at(-2), id: "old-12-new", name: "고정한 작업", updatedAt: now - 25 * 86_400, status: { type: "idle" } });
+  data.at(-3).status = { type: "idle" };
+  await page.reload();
+  await folder("old-12").waitFor({ timeout: 30_000 });
+  await folder("old-12").getByTestId("thread-entry").filter({ hasText: "고정한 작업" }).click({ button: "right" });
+  await page.getByTestId("thread-menu-pin").click();
+  await page.getByTestId("pinned-threads").getByText("고정한 작업").waitFor();
+  await page.mouse.move(900, 400);
+  assert.deepEqual(await rows("old-12"), ["옛 작업 12번"], "a pinned thread keeps its project in the list");
+  data.length = own;
+  await page.reload();
+  await folder("billing").getByTestId("threads-show-all").waitFor({ timeout: 30_000 });
+  assert.equal(await quiet.count(), 0);
+  console.log("PASS projects that were not used for 30 days are one row");
 
   await page.getByRole("button", { name: "상태", exact: true }).click();
   const rest = page.locator('[data-attention-group="rest"]');
-  assert.equal(await rest.getByTestId("thread-entry").count(), 5);
-  assert.equal(await rest.getByTestId("threads-show-all").innerText(), "모두 보기 (39)");
+  // 아래로 밀릴 폴더가 없으므로 더 많이 보인다.
+  assert.equal(await rest.getByTestId("thread-entry").count(), 20);
+  // 읽지 않은 대화는 창을 다시 열어도 자기 묶음에 남는다.
+  assert.equal(await page.locator('[data-attention-group]:not([data-attention-group="rest"]) .status-mark-unread').count(), 1);
+  assert.equal(await rest.getByTestId("threads-show-all").innerText(), "모두 보기 (40)");
   const named = await lines(rest);
   assert.ok(named.includes("shop") && named.includes("billing") && named.includes("billing feat/work-1"), `rows outside a folder name their folder: ${named}`);
-  console.log("PASS the state list is short too");
+  // 뒤에 아무것도 없으면 폴더 이름이 줄의 끝까지 쓴다.
+  await rest.getByTestId("threads-show-all").click();
+  await page.evaluate(() => window.akra.settings.set({ fonts: { ui: 24 } }));
+  await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue("--text-m") === "24px");
+  const alone = rest.locator(".thread-folder:only-child").filter({ hasText: "프로젝트 없음" }).first();
+  // 글꼴마다 이름의 폭이 다르다. 긴 이름으로 바꾸어 줄의 끝까지 쓰는지 본다.
+  assert.deepEqual(await alone.evaluate((element) => {
+    const whole = element.scrollWidth <= element.clientWidth;
+    element.firstChild.data = "긴 이름 ".repeat(20);
+    return [whole, element.parentElement.clientWidth * 0.7 < element.clientWidth];
+  }), [true, true], "the folder name is not cut beside empty space");
+  await page.evaluate(() => window.akra.settings.set({ fonts: { ui: 13 } }));
+  console.log("PASS the state list shows more rows, with whole folder names");
+  await page.reload();
+  await rest.getByTestId("thread-entry").first().waitFor({ timeout: 20_000 });
+  assert.equal(await page.getByRole("button", { name: "상태", exact: true }).getAttribute("aria-pressed"), "true", "the chosen list stays after a restart of the window");
+  console.log("PASS the chosen list stays");
+
+  // 드라이브에 남은 공간이 적을 때만 한 줄로 말한다. 진짜 드라이브는 보지 않는다.
+  const freeSpace = async (gigabytes) => {
+    await app.evaluate(({ ipcMain }, free) => {
+      ipcMain.removeHandler("akra:free-space");
+      ipcMain.handle("akra:free-space", () => ({ drive: "C:", free }));
+    }, gigabytes * 1024 ** 3);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  };
+  const lowDisk = page.getByTestId("low-disk");
+  await freeSpace(1.9);
+  await lowDisk.filter({ hasText: "C: 에 남은 공간 1.9 GB" }).waitFor({ timeout: 10_000 });
+  await freeSpace(50);
+  await lowDisk.waitFor({ state: "detached", timeout: 10_000 });
+  console.log("PASS a nearly full drive is one line in the sidebar");
 } finally {
   await app?.close();
   await gateway.close();

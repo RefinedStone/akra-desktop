@@ -12,7 +12,7 @@ export const scenario: Scenario = {
   ui: { homeCwd: WORKSPACE, panel: "kernel" },
   // 처음 열었을 때, 작업을 고칠 때, 끝난 작업의 결과를 볼 때이다.
   stages: [stage("list", [], "task-editor-list"), stage("edit", ["task-editor-row"], "task-criterion"),
-    stage("result", ["task-editor-closed", "task-editor-row", "task-editor-tab-result"], "task-result-criteria")],
+    stage("result", ["task-editor-closed", "task-editor-row", "task-editor-tab-result"], "task-evidence-criteria")],
   answer,
   variants: [{ id: "A", label: "A · 목록과 편집", slots: { "task-editor": TaskA } }],
 };

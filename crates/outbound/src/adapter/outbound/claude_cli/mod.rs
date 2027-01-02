@@ -16,7 +16,7 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::json;
 
 use self::host::ApprovalInbox;
-pub use self::host::{ClaudeGatewayUpstream, PERMISSION_COMMAND, ask_permission};
+pub use self::host::{ClaudeGatewayUpstream, ClaudeTalks, PERMISSION_COMMAND, ask_permission};
 pub(crate) use self::planning::ClaudePlanningThreadLauncher;
 use self::process::{ClaudeProcess, ProcessOutput};
 use self::stream::{ClaudeEvent, ClaudeResult, ClaudeToolUse};
@@ -52,6 +52,7 @@ use crate::domain::turn_terminal::{
 const INIT_TIMEOUT: Duration = Duration::from_secs(60);
 /// 프로젝트 설정을 읽지 않으므로 저장소의 지시 파일도 자동으로 들어오지 않는다.
 const REPOSITORY_GUIDE_INSTRUCTION: &str = "Before you change files, read AGENTS.md and CLAUDE.md in the working directory when they exist, and follow them.";
+const NO_SANDBOX: &str = "이 컴퓨터의 Claude Code 가 sandbox 를 켤 수 없어서 턴을 시작하지 않았습니다. Akra 는 sandbox 없이 명령을 실행하지 않습니다.";
 
 pub struct ClaudeCliWorkerAdapter {
     /// 시험만 정한다. 없으면 실행할 때 PATH 에서 찾는다. `claude` 가 없어도 Codex 작업자는 돌아야 한다.
@@ -86,6 +87,8 @@ struct Turn<'a> {
     continuation_permit: Option<PostTurnContinuationPermit>,
     /// 지켜보는 사람이 있을 때만 있다. 없으면 물어야 하는 호출은 거절된다.
     approvals: Option<&'a ApprovalInbox>,
+    /// `--restricted` 인 실행에도 쓸 사용자의 설정이다. 권한을 넓히는 값은 부르는 쪽이 넣지 않는다.
+    user_settings: Option<&'a serde_json::Value>,
 }
 
 impl Turn<'_> {
@@ -278,6 +281,10 @@ impl ClaudeCliWorkerAdapter {
                 if let Some(approvals) = turn.approvals {
                     approvals.configure(&mut settings)?;
                 }
+                let user = turn.user_settings.and_then(|user| user.as_object());
+                for (name, value) in user.into_iter().flatten() {
+                    settings[name] = value.clone();
+                }
                 args.extend(["--settings".to_string(), settings.to_string()]);
                 args
             }
@@ -321,6 +328,9 @@ impl ClaudeCliWorkerAdapter {
                                 }
                                 process::ensure_same_directory(cwd, &observed_cwd)?;
                                 return Ok(model);
+                            }
+                            ClaudeEvent::Result(_) if stream::sandbox_unavailable(&line) => {
+                                bail!(NO_SANDBOX);
                             }
                             ClaudeEvent::Result(ClaudeResult { outcome, .. }) => {
                                 bail!(
@@ -624,6 +634,7 @@ impl ParallelAgentWorkerPort for ClaudeCliWorkerAdapter {
                 environment: Vec::new(),
                 continuation_permit: None,
                 approvals: None,
+                user_settings: None,
             },
             &event_sender,
             Some(start_authorization),
@@ -651,5 +662,6 @@ fn new_turn<'a>(request: &ParallelAgentWorkerStreamRequest<'a>) -> Turn<'a> {
         environment: Vec::new(),
         continuation_permit: None,
         approvals: None,
+        user_settings: None,
     }
 }

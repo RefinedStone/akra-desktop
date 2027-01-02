@@ -416,7 +416,7 @@ impl ExtensionService {
         extension: &str,
     ) -> Result<()> {
         if self.lock().durable.activations[extension].desired_enabled {
-            return Ok(());
+            return self.settle_if_clean(extension);
         }
         let jobs = self
             .lock()
@@ -433,26 +433,35 @@ impl ExtensionService {
         for job in jobs {
             self.cleanup_job(context, &job)?;
         }
-        self.finish_disable_if_clean(extension)
+        self.settle_if_clean(extension)
     }
 
-    pub(super) fn finish_disable_if_clean(&self, extension: &str) -> Result<()> {
+    /// Moves the activation to the state that the user asked for when no cleanup blocks it.
+    /// An error must not outlive its failed cleanup: `configure` refuses to enable an extension in error.
+    pub(super) fn settle_if_clean(&self, extension: &str) -> Result<()> {
         let mut state = self.lock();
-        if state.durable.activations[extension].desired_enabled {
-            return Ok(());
-        }
-        if state.durable.jobs.values().any(|j| {
-            j.extension == extension
-                && (j.state.active() || j.cleanup != ExtensionCleanupState::Complete)
-        }) {
-            return Ok(());
-        }
-        if state.durable.activations[extension].lifecycle == ExtensionLifecycle::Disabled {
+        let activation = &state.durable.activations[extension];
+        let desired_enabled = activation.desired_enabled;
+        let settled = if desired_enabled {
+            ExtensionLifecycle::Enabled
+        } else {
+            ExtensionLifecycle::Disabled
+        };
+        // An enabled extension keeps the results of finished jobs, so only a failed cleanup blocks it.
+        let blocked = |job: &ExtensionJob| {
+            job.extension == extension
+                && if desired_enabled {
+                    job.cleanup == ExtensionCleanupState::Failed
+                } else {
+                    job.state.active() || job.cleanup != ExtensionCleanupState::Complete
+                }
+        };
+        if activation.lifecycle == settled || state.durable.jobs.values().any(blocked) {
             return Ok(());
         }
         let mut next = state.durable.clone();
         let activation = next.activations.get_mut(extension).expect("activation");
-        activation.lifecycle = ExtensionLifecycle::Disabled;
+        activation.lifecycle = settled;
         activation.error = None;
         activation.revision += 1;
         self.persist(&mut state, next)?;

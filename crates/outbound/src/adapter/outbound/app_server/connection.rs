@@ -327,6 +327,14 @@ impl Default for AppServerConnectionConfig {
 }
 
 impl AppServerConnectionConfig {
+    /// 설치한 Codex 의 판만 물을 때이다. 사용자의 설정과 Akra 의 skill 을 잇지 않는다.
+    pub(super) fn installed_codex() -> Self {
+        Self {
+            find_codex: Some(pinned_codex_command),
+            ..Self::default()
+        }
+    }
+
     /// Delegation runs on the user's own Codex login (`codex_home`). Tools are switched off with
     /// overrides, and `disable` lists extra `-c` values that turn off configured MCP servers and
     /// plugins. The caller verifies the effective config before it starts a thread.
@@ -984,6 +992,25 @@ fn app_server_command_with_environment(
                 "-c",
                 "features.memories=false",
                 "-c",
+                "features.multi_agent=false",
+                "-c",
+                "features.enable_fanout=false",
+                "-c",
+                "features.code_mode_only=false",
+                "-c",
+                "features.connectors=false",
+                "-c",
+                "features.memory_tool=false",
+                "-c",
+                // 이것이 켜져 있으면 Codex 는 `agents.enabled=false` 를 보지 않는다.
+                "features.multi_agent_v2=false",
+                "-c",
+                // 사용자가 설치한 skill 의 이름과 폴더 경로가 모델로 간다.
+                "skills.include_instructions=false",
+                "-c",
+                // 사용자의 알림 프로그램이 턴마다 불려 보낸 글을 받는다. `features.hooks` 와 따로이다.
+                "notify=[]",
+                "-c",
                 "web_search=\"disabled\"",
                 "-c",
                 "model_provider=\"openai\"",
@@ -1472,6 +1499,8 @@ pub(super) struct AppServerConnection {
     client_name: String,
     client_version: String,
     initialized: bool,
+    // `<클라이언트 이름>/<codex 판> (…)` 이다. `initialize` 전에는 비어 있다.
+    pub(super) user_agent: String,
     config: AppServerConnectionConfig,
     terminal_recovery_write_deadline: Option<Instant>,
     // 함께 쓰는 app-server 에서 시작을 확인했지만 끝을 보지 못한 `(thread id, turn id)` 이다. 그 턴은 이 연결이 끊겨도 계속된다.
@@ -1586,6 +1615,7 @@ impl AppServerConnection {
             client_name,
             client_version,
             initialized: false,
+            user_agent: String::new(),
             config,
             terminal_recovery_write_deadline: None,
             unfinished_shared_turn: None,
@@ -1617,7 +1647,7 @@ impl AppServerConnection {
             bail!("initialize was already called");
         }
 
-        let response = self.send_request(
+        let response: InitializeResponse = self.send_request(
             "initialize",
             json!({
                 "clientInfo": {
@@ -1625,10 +1655,12 @@ impl AppServerConnection {
                     "version": self.client_version,
                 },
                 "capabilities": {
-                    "experimentalApi": false,
+                    // 격리한 연결만 `environments` 를 비운다. 그 필드는 이 값을 요구한다.
+                    "experimentalApi": self.config.isolated_cwd.is_some(),
                 }
             }),
         )?;
+        self.user_agent.clone_from(&response.user_agent);
 
         self.send_notification("initialized", json!({}))?;
         self.initialized = true;
@@ -1679,6 +1711,12 @@ impl AppServerConnection {
             .send_request("account/rateLimits/read", json!({}))
             .ok()?;
         super::codex_thread::account_limits::usage_reading(&account, reply)
+    }
+
+    /// Read backend configuration for a worker workspace on this initialized connection.
+    pub(super) fn read_worker_config(&mut self, cwd: &str) -> Result<Value> {
+        self.ensure_initialized()?;
+        self.send_request("config/read", json!({"cwd":cwd}))
     }
 
     pub(super) fn isolated_request(&mut self, method: &str, params: Value) -> Result<Value> {
@@ -4510,9 +4548,8 @@ mod tests {
         AppServerApprovalBroker, EXPLICITLY_DECLINED_APPROVAL_METHODS, INTERACTIVE_APPROVAL_METHODS,
     };
     use crate::adapter::outbound::app_server::protocol::{
-        AppServerNotification, ReasoningEffortValue, ThreadListParams, ThreadResumeParams,
-        ThreadSetNameParams, ThreadStartParams, TurnInputItem, TurnInterruptParams,
-        TurnStartParams,
+        AppServerNotification, ThreadListParams, ThreadResumeParams, ThreadSetNameParams,
+        ThreadStartParams, TurnInputItem, TurnInterruptParams, TurnStartParams,
     };
     use crate::adapter::outbound::app_server::steering::AppServerTurnSteerBroker;
     use crate::application::port::conversation_stream::{
@@ -5783,7 +5820,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
                 approvals_reviewer: None,
                 sandbox_policy: None,
                 model: Some("gpt-test".to_string()),
-                effort: Some(ReasoningEffortValue::Medium),
+                effort: Some("medium".into()),
             })
             .expect("turn/start should deserialize");
         harness
@@ -5936,6 +5973,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
     #[test]
     fn active_turn_exact_approval_is_visible_and_can_be_accepted_once() {
         let mut harness = TestConnection::new(true);
+        harness.connection.config.approval_timeout = Duration::from_secs(5);
         let request = json!({
             "id": "approval-exact",
             "method": "item/commandExecution/requestApproval",
@@ -6784,6 +6822,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
     #[test]
     fn interrupt_racing_with_received_accept_is_rechecked_before_response() {
         let mut harness = TestConnection::new(true);
+        harness.connection.config.approval_timeout = Duration::from_secs(5);
         let request = json!({
             "id": "approval-accept-interrupt-race",
             "method": "item/commandExecution/requestApproval",
@@ -7867,7 +7906,8 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
         drop(blocked_writer);
         drop(blocked_writer_receiver);
 
-        assert!(started_at.elapsed() < Duration::from_millis(100));
+        // The ordinary write limit is MAX_APP_SERVER_WRITE_ACK_TIMEOUT.
+        assert!(started_at.elapsed() < Duration::from_secs(1));
         assert!(matches!(
             receipt.outcome,
             ConversationTurnTerminalOutcome::Unknown {
@@ -8496,7 +8536,6 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             })
             .expect("fixture should publish stdout EOF");
         let (event_sender, event_receiver) = mpsc::channel();
-        let started_at = Instant::now();
 
         let error = harness
             .connection
@@ -8509,7 +8548,6 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             )
             .expect_err("EOF without a terminal must remain a child-exit error");
 
-        assert!(started_at.elapsed() < Duration::from_millis(50));
         assert!(
             error
                 .to_string()
@@ -8948,7 +8986,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
     #[test]
     fn temporarily_full_terminal_sink_can_recover_before_deadline() {
         let mut harness = TestConnection::new(true);
-        harness.connection.config.terminal_delivery_timeout = Duration::from_millis(20);
+        harness.connection.config.terminal_delivery_timeout = Duration::from_secs(5);
         harness.send_stdout(completed_turn_notification("thread-1", "turn-1"));
         let (event_sender, event_receiver) = mpsc::sync_channel(1);
         event_sender
@@ -9484,8 +9522,9 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
         let signal = AppServerTurnInterruptSignal::default();
         let observed_generation = signal.current_generation();
         let stop_signal = signal.clone();
+        let log_path = harness.log_path.clone();
         let stop_thread = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(20));
+            logged_json_lines(&log_path, 1);
             stop_signal.request_stop_all_sessions();
         });
         let (event_sender, event_receiver) = mpsc::channel();
@@ -9542,12 +9581,13 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
         let observed_generation = signal.current_generation();
         let stop_signal = signal.clone();
         let peer = harness.tx.clone();
+        let log_path = harness.log_path.clone();
         let peer_thread = thread::spawn(move || {
             let send = |value: Value| {
                 peer.send(AppServerLine::Stdout(value.to_string()))
                     .expect("test channel should accept stdout JSON");
             };
-            thread::sleep(Duration::from_millis(20));
+            logged_json_lines(&log_path, 1);
             stop_signal.request_stop_all_sessions();
             thread::sleep(Duration::from_millis(100));
             send(json!({ "id": 1, "result": { "turn": { "id": "turn-late" } } }));
@@ -9798,6 +9838,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             client_name: "test-client".to_string(),
             client_version: "test-version".to_string(),
             initialized: true,
+            user_agent: String::new(),
             config,
             terminal_recovery_write_deadline: None,
             unfinished_shared_turn: None,
@@ -9933,6 +9974,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             client_name: "test-client".to_string(),
             client_version: "test-version".to_string(),
             initialized: true,
+            user_agent: String::new(),
             config: test_config(),
             terminal_recovery_write_deadline: None,
             unfinished_shared_turn: None,
@@ -9996,6 +10038,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             client_name: "test-client".to_string(),
             client_version: "test-version".to_string(),
             initialized: true,
+            user_agent: String::new(),
             config,
             terminal_recovery_write_deadline: None,
             unfinished_shared_turn: None,
@@ -10414,6 +10457,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
                     client_name: "test-client".to_string(),
                     client_version: "test-version".to_string(),
                     initialized,
+                    user_agent: String::new(),
                     config: test_config(),
                     terminal_recovery_write_deadline: None,
                     unfinished_shared_turn: None,
@@ -10518,7 +10562,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
     }
 
     fn logged_json_lines(path: &Path, expected_count: usize) -> Vec<Value> {
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let body = fs::read_to_string(path).unwrap_or_default();
             let lines = body

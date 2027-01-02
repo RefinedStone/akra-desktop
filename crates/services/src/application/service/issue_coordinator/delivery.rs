@@ -350,24 +350,21 @@ fn delivery_definition(
     issue: &IssueReference,
     assessment: &IssueDeliveryAssessment,
 ) -> Result<IssueDecisionDefinition> {
-    let text = |value: &str| IssueDecisionSharedText::new_shared(value);
     Ok(IssueDecisionDefinition {
         subject: IssueDecisionSubject::Issue(issue.clone()),
         gate: IssueAutomationGate::Delivery,
         kind: IssueDecisionKind::RiskException,
-        question: text("이 변경 결과를 제출할까요?")?,
+        question: IssueDecisionText::DeliveryQuestion.shared()?,
         options: vec![
             IssueDecisionOption {
                 id: "deliver".into(),
-                label: text("이 범위 제출 승인")?,
-                effect: text(
-                    "표시된 고정 커밋 범위의 push와 PR 생성을 허용합니다. 통합에는 별도 사람 리뷰가 필요합니다.",
-                )?,
+                label: IssueDecisionText::Deliver.shared()?,
+                effect: IssueDecisionText::DeliverEffect.shared()?,
             },
             IssueDecisionOption {
                 id: "hold".into(),
-                label: text("제출 보류")?,
-                effect: text("이 변경 결과의 push와 PR 생성을 허용하지 않습니다.")?,
+                label: IssueDecisionText::HoldDelivery.shared()?,
+                effect: IssueDecisionText::HoldDeliveryEffect.shared()?,
             },
         ],
         recommended: None,

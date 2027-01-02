@@ -1,7 +1,10 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::domain::issue_automation::timeline::{IssueTimelineEntry, IssueTimelineProjection};
+use crate::domain::issue_automation::execution::IssueExecutionAttempts;
+use crate::domain::issue_automation::timeline::{
+    IssueTimelineCode, IssueTimelineEntry, IssueTimelineProjection,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
@@ -19,7 +22,12 @@ pub struct IssueTimelineEntryState {
     pub sequence: i64,
     pub recorded_at: String,
     pub kind: String,
+    /// `code` 를 모르는 화면을 위한 영어이다.
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<IssueTimelineCode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<IssueExecutionAttempts>,
 }
 
 impl From<&IssueTimelineProjection> for IssueTimelineState {
@@ -40,7 +48,17 @@ impl From<&IssueTimelineEntry> for IssueTimelineEntryState {
             sequence: entry.sequence,
             recorded_at: entry.recorded_at.clone(),
             kind: entry.kind.clone(),
-            summary: entry.summary.clone(),
+            summary: match entry.attempts {
+                Some(attempts) => format!(
+                    "{} Runs: {} · Verifications: {}",
+                    entry.code.english(),
+                    attempts.execution,
+                    attempts.verification
+                ),
+                None => entry.code.english().to_owned(),
+            },
+            code: Some(entry.code),
+            attempts: entry.attempts,
         }
     }
 }
@@ -48,6 +66,29 @@ impl From<&IssueTimelineEntry> for IssueTimelineEntryState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_sends_its_code_and_an_english_text_with_separate_counts() {
+        for code in IssueTimelineCode::ALL {
+            assert!(code.english().is_ascii());
+        }
+        let entry = IssueTimelineEntryState::from(&IssueTimelineEntry {
+            sequence: 1,
+            recorded_at: "2026-12-28T00:00:00Z".into(),
+            kind: "issue_execution_progressed".into(),
+            code: IssueTimelineCode::InReview,
+            attempts: Some(IssueExecutionAttempts {
+                execution: 2,
+                verification: 7,
+                publication: 99,
+            }),
+        });
+        assert_eq!(entry.code, Some(IssueTimelineCode::InReview));
+        assert_eq!(
+            entry.summary,
+            "The PR verification is in progress. Runs: 2 · Verifications: 7"
+        );
+    }
 
     #[test]
     fn issue_timeline_wire_distinguishes_empty_history_from_unavailable() {

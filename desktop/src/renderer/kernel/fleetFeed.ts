@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { create } from "zustand";
 import { useDesktopStore, type WorkspaceFolder } from "../session/desktopStore";
 import { useGoalFeed } from "../session/goalFeed";
-import { useThreadMarks } from "../sidebar/threadMarks";
+import { currentPcThreads, usePcThreads } from "../sidebar/pcThreads";
+import { allThreads, threadMark } from "../sidebar/threadStatus";
 import type { GatewayRequest } from "../work/notionHub";
 import type { AttentionItem } from "../../shared/kernel-protocol/generated";
 import { isAttentionPreferenceEvent, readAttentionPreference } from "./attentionPreferences";
@@ -15,7 +16,7 @@ import { KERNEL_METHOD, type FleetAttention } from "./protocol";
 export const FLEET_READ_MS = 60_000;
 
 interface Feed {
-  /** 값이 없으면 아직 읽지 않았고, null 이면 커널이 답하지 않았다. */
+  /** 값이 없으면 아직 읽지 않았고, null 이면 커널이 답하지 않았다. `kernel` 이 null 이면 커널이 있었던 적이 없어서 할 일도 없다. */
   reads: ReadonlyMap<string, FleetAttention | null>;
   /** 처음 읽거나 사용자가 시킨 읽기이다. 정해진 간격의 읽기는 알리지 않는다. */
   reading: boolean;
@@ -63,7 +64,7 @@ export function observeFleet(request: GatewayRequest): () => void {
       let read: FleetAttention | null = null;
       try {
         const answer = await request<FleetAttention>(KERNEL_METHOD.fleet_attention, { workspace: path });
-        if (answer && typeof answer.kernel === "string" && answer.kernel && Array.isArray(answer.items)) read = answer;
+        if (answer && (answer.kernel === null || (typeof answer.kernel === "string" && answer.kernel)) && Array.isArray(answer.items)) read = answer;
       } catch { /* 멈춘 커널이나 옛 Gateway 는 할 일이 없다고 확인해 주지 못한다. */ }
       if (run !== epoch) return;
       if (!isLive(path)) put(path, read);
@@ -81,7 +82,9 @@ export function observeFleet(request: GatewayRequest): () => void {
     const state = useDesktopStore.getState();
     if (!connected(state)) return;
     lastAll = Date.now();
-    read(paths(state.folders), shown);
+    const { reads } = useFleetFeed.getState();
+    // shortcut: 커널이 있었던 적이 없는 폴더(목록의 대부분이다)는 간격마다 묻지 않는다. 다른 창이 그 저장소의 첫 커널을 켜면 현황판을 열거나 다시 읽을 때 안다.
+    read(paths(state.folders).filter((path) => shown || reads.get(path)?.kernel !== null), shown);
   };
   const unread = (state: DesktopState) => read(paths(state.folders).filter((path) => !useFleetFeed.getState().reads.has(path) && !pending.has(path)), true);
   const mirror = ({ kernel }: DesktopState) => {
@@ -123,7 +126,7 @@ export interface FleetRow { demand: FleetDemand; pinned: boolean; snoozed: boole
 /** 답을 읽은 저장소이다. 연결된 저장소가 앞이다. */
 function readRepositories(attached: string | null, folders: readonly WorkspaceFolder[], reads: Feed["reads"]): RepositoryItems[] {
   return [...new Set([...(attached ? [attached] : []), ...paths(folders)])]
-    .flatMap((workspace) => { const read = reads.get(workspace); return read ? [{ ...read, workspace }] : []; });
+    .flatMap((workspace) => { const read = reads.get(workspace); return read?.kernel ? [{ workspace, kernel: read.kernel, items: read.items }] : []; });
 }
 
 function useRepositories(): RepositoryItems[] {
@@ -145,21 +148,22 @@ function toRow(demand: FleetDemand): FleetRow {
   return { demand, pinned, snoozed: snoozedUntil !== null && snoozedUntil > Date.now() };
 }
 
-/** 지금의 할 일이다. 화면 밖에서 (단축키) 쓴다. `complete` 가 아니면 할 일이 없다고 말하지 않는다. */
-export function currentFleet(): { rows: FleetRow[]; complete: boolean } {
+/** 지금의 할 일과, 끝났지만 읽지 않은 대화이다 (최근 것이 앞). 화면 밖에서 (단축키) 쓴다. `complete` 가 아니면 할 일이 없다고 말하지 않는다. */
+export function currentFleet(): { rows: FleetRow[]; unread: string[]; complete: boolean } {
   const state = useDesktopStore.getState();
   const { reads, reading } = useFleetFeed.getState();
   const repositories = readRepositories(state.kernel.workspace, state.folders, reads);
+  const threads = currentPcThreads();
   return {
-    rows: fleetDemands({ folders: state.folders, marks: state, goals: useGoalFeed.getState().goals ?? [], repositories }).map(toRow),
-    complete: connected(state) && !reading && [state.kernel.workspace, ...paths(state.folders)].every((path) => !path || reads.get(path)),
+    rows: fleetDemands({ ...threads, goals: useGoalFeed.getState().goals ?? [], repositories }).map(toRow),
+    unread: allThreads(threads.folders).filter((thread) => threadMark(thread, threads.marks) === "unread").map(({ id }) => id),
+    complete: connected(state) && !threads.claudeUnknown && !reading && [state.kernel.workspace, ...paths(state.folders)].every((path) => !path || reads.get(path)),
   };
 }
 
 /** 할 일의 줄이다. 배지의 수는 미루지 않은 줄의 수이고, 현황판의 "할 일 N개" 와 같다. */
 export function useFleetRows(): { rows: FleetRow[]; repositories: RepositoryItems[] } {
-  const folders = useDesktopStore((state) => state.folders);
-  const marks = useThreadMarks();
+  const threads = usePcThreads();
   const goals = useGoalFeed((state) => state.goals);
   const preferences = useFleetFeed((state) => state.preferences);
   const repositories = useRepositories();
@@ -171,7 +175,7 @@ export function useFleetRows(): { rows: FleetRow[]; repositories: RepositoryItem
     const timer = window.setInterval(() => redraw((value) => value + 1), 30_000);
     return () => { window.removeEventListener("storage", changed); window.clearInterval(timer); };
   }, []);
-  const demands = useMemo(() => fleetDemands({ folders, marks, goals: goals ?? [], repositories }), [folders, marks, goals, repositories]);
+  const demands = useMemo(() => fleetDemands({ ...threads, goals: goals ?? [], repositories }), [threads, goals, repositories]);
   const rows = useMemo(() => demands.map(toRow), [demands, preferences, clock]);
   return { rows, repositories };
 }

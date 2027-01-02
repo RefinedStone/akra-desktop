@@ -141,6 +141,23 @@ try {
   assert.ok(await left() <= 2, `the bottom stays when the window gets narrow: ${await left()}`);
   console.log("PASS the bottom that a person chose stays when the text gets taller");
 
+  // 여러 줄을 쓰면 입력창이 위로 자란다. 맨 아래를 보고 있었으면 답의 끝이 가려지지 않고, 위를 읽고 있었으면 그 자리에 있다.
+  const tall = await conversation.evaluate((element) => element.clientHeight);
+  const shrunk = () => page.waitForFunction((before) => document.querySelector("[data-testid=conversation]").clientHeight < before - 60, tall, { polling: 100 });
+  await page.getByTestId("composer-input").fill("줄\n".repeat(8));
+  await shrunk();
+  await frames(6);
+  assert.ok(await left() <= 2, `a tall draft does not hide the end of the answer: ${await left()}`);
+  await page.getByTestId("composer-input").fill("");
+  await conversation.evaluate((element) => { element.scrollTop -= 400; });
+  const reading = await place("보던 답의 50번째 설명");
+  await page.getByTestId("composer-input").fill("줄\n".repeat(8));
+  await shrunk();
+  const kept = await place("보던 답의 50번째 설명");
+  assert.ok(Math.abs(kept.top - reading.top) <= 2, `a tall draft does not move the reading place: ${reading.top} ${kept.top}`);
+  await page.getByTestId("composer-input").fill("");
+  console.log("PASS a tall draft keeps the end of the answer or the reading place");
+
   // 최소화한 창에는 프레임이 오지 않는다. 끝난 턴이 기록에 반영되기 전에 알림을 눌러도 같다.
   await open("hidden");
   await page.getByText("hidden-1 코드를 찾습니다.").waitFor();

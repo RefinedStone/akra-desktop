@@ -31,6 +31,7 @@ use crate::application::port::outbound::planning_authority_port::{
 };
 // parallel mode의 slot lease와 agent session은 domain 타입이므로,
 // 여기서는 DB row를 도메인이 이해하는 스냅샷 값으로 복원하는 역할만 맡는다.
+use crate::domain::handed_work::{HandedWorkFailure, HandedWorkState};
 use crate::domain::parallel_mode::{
     ParallelModeAgentSessionDetailSnapshot, ParallelModeDispatchCommandSnapshot,
     ParallelModeDispatchCommandState, ParallelModePoolResetReport, ParallelModeRuntimeEventEntry,
@@ -2751,6 +2752,7 @@ impl SqlitePlanningAuthorityAdapter {
             .is_some_and(|previous| previous.same_generation_as(lease));
         // An intervention fences new claims, but does not interrupt an already running turn.
         if !same_generation {
+            super::work_orders::require_handed_base(&transaction, lease)?;
             let decision = super::work_orders::check_work_order_permit_in_transaction(
                 &transaction,
                 &lease.task_id,
@@ -3076,6 +3078,7 @@ impl SqlitePlanningAuthorityAdapter {
         let slot_rows = transaction
             .execute("DELETE FROM runtime_slot_leases", [])
             .context("failed to clear runtime slot leases")?;
+        super::work_orders::settle_removed_handed_work(&transaction, |_| true)?;
         let invalid_rows = transaction
             .execute("DELETE FROM runtime_invalid_slot_leases", [])
             .context("failed to clear invalid runtime slot leases")?;
@@ -3255,6 +3258,14 @@ impl SqlitePlanningAuthorityAdapter {
                 .with_context(|| format!("failed to clear invalid reset slot lease `{slot_id}`"))?;
         }
 
+        super::work_orders::settle_removed_handed_work(&transaction, |key| {
+            report
+                .reset_session_keys
+                .iter()
+                .chain(&report.reset_queue_item_ids)
+                .any(|removed| removed == key)
+        })?;
+
         for session_key in &report.reset_session_keys {
             session_rows += transaction
                 .execute(
@@ -3424,6 +3435,17 @@ impl SqlitePlanningAuthorityAdapter {
                     block.task_id
                 )
             })?;
+        if block.reason
+            == crate::domain::parallel_mode::ParallelModeDispatchBlockReason::StartupFailedUntilTaskChanges
+        {
+            super::work_orders::settle_handed_work(
+                &transaction,
+                &block.task_id,
+                &HandedWorkState::Failed {
+                    reason: HandedWorkFailure::StartupFailed,
+                },
+            )?;
+        }
         if changed_rows > 0 {
             append_runtime_event(
                 &transaction,
@@ -3494,6 +3516,7 @@ impl SqlitePlanningAuthorityAdapter {
         if changed == 0 {
             return Ok(false);
         }
+        super::work_orders::settle_handed_pull(&transaction, replacement)?;
         super::work_orders::link_validation_source_in_transaction(
             &transaction,
             &replacement.queue_item_id,
@@ -3547,6 +3570,7 @@ impl SqlitePlanningAuthorityAdapter {
             &record.queue_item_id,
             &record.task_id,
         )?;
+        super::work_orders::settle_handed_pull(&transaction, record)?;
         // projection 변경 시각을 갱신해 외부 polling이 queue snapshot을 다시 읽을 수 있게 한다.
         upsert_authority_metadata(&transaction, &location, "last_runtime_projection_at")?;
         // queue_item_id가 같은 row는 최신 상태로 덮어쓴다.
@@ -3724,7 +3748,7 @@ fn read_runtime_pr_validation_revision(connection: &Connection) -> Result<i64> {
 
 // runtime projection 테이블들을 한 번씩 읽어 application port가 요구하는 snapshot 구조로 조립한다.
 // 저장 함수들은 table별 current row를 유지하고, 이 함수는 그 row들을 domain/application 타입으로 되돌리는 반대편이다.
-fn load_runtime_projection_snapshot(
+pub(super) fn load_runtime_projection_snapshot(
     // 호출자가 이미 authority DB를 열어 전달한다. 이 helper는 위치 해석을 모르고 row 조립에만 집중한다.
     connection: &Connection,
 ) -> Result<PlanningAuthorityRuntimeProjectionSnapshot> {

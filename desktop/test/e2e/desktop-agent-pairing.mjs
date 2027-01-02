@@ -275,7 +275,7 @@ try {
     { item_id: loaded.item_id, line: 2, status: "selected" });
   const context = snapshot.getByTestId("snapshot-context");
   await context.getByText("private new content", { exact: true }).waitFor();
-  assert.equal(await snapshot.getByLabel("선택 시작 행").inputValue(), "2");
+  assert.equal(await snapshot.getByLabel("고를 첫 줄").inputValue(), "2");
   assert.deepEqual(await readFile(index), beforeIndex, "CLI review leaves the Git index byte-for-byte intact");
 
   await pickFile(page, page.getByTestId("git-file"), "git-parts");
@@ -377,7 +377,7 @@ try {
   assert.equal((await thread.read()).status, "done");
   const targetThread = { thread_id: "01a1abfb-8f0a-7581-a8e4-c2953347f470" };
   const preparedThread = await prepare(thread, "thread/prepare", targetThread);
-  assert.equal(preparedThread.detail, "현재: 열린 로컬 스레드 없음\n적용: Run node --version");
+  assert.equal(preparedThread.detail, "현재: 열린 로컬 대화 없음\n적용: Run node --version");
   assert.equal(await page.locator('[data-testid="thread-entry"].selected').count(), 0);
   await app.evaluate(() => globalThis.testConfirmation.finish(0));
   await page.locator('[data-testid="thread-entry"].selected').waitFor();

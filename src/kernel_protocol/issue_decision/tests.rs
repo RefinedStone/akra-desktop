@@ -1,6 +1,7 @@
 use super::*;
 use crate::application::port::inbound::stored_command_port::{StoredCommand, StoredCommandResult};
 use crate::domain::issue_automation::IssueAutomationBindingId;
+use crate::domain::issue_automation::agent_question::IssueAgentAsk;
 use crate::domain::issue_automation::collection::{IssueCollectionDetail, IssueCollectionItem};
 use crate::domain::issue_automation::decision::*;
 use crate::domain::issue_automation::policy::IssueAutomationGate;
@@ -636,4 +637,50 @@ fn arbiter_wait_is_projected_only_for_the_exact_open_decision_without_changing_i
     ] {
         assert!(serde_json::from_value::<IssueArbiterWaitState>(invalid).is_err());
     }
+}
+
+#[test]
+fn a_text_of_the_kernel_is_sent_as_a_code_and_english_and_a_written_text_as_it_is() {
+    let mut definition = request().definition().clone();
+    definition.question = IssueDecisionText::StartQuestion.shared().unwrap();
+    definition.options[0].effect = IssueDecisionText::StartEffect.shared().unwrap();
+    let stored = StoredIssueDecision {
+        request: IssueDecisionRequest::new(IssueDecisionId::new("decision-2").unwrap(), definition)
+            .unwrap(),
+        revision: 1,
+    };
+    let state = serde_json::to_value(IssueDecisionRequestState::from(&stored)).unwrap();
+    assert_eq!(state["question"], "Start work on this issue?");
+    assert_eq!(state["question_code"], "start_question");
+    let option = &state["options"][0];
+    assert_eq!(option["effect_code"], "start_effect");
+    assert_eq!(option["label"], "계속");
+    assert_eq!(option.get("label_code"), None);
+}
+
+#[test]
+fn a_question_of_an_agent_stays_as_written_when_it_equals_a_text_of_the_kernel() {
+    let mut definition = request().definition().clone();
+    definition.kind = IssueDecisionKind::AgentQuestion;
+    definition.question = IssueDecisionText::StartQuestion.shared().unwrap();
+    definition.options[0].label = IssueDecisionText::Start.shared().unwrap();
+    definition.options[0].effect = IssueDecisionText::AgentOptionEffect.shared().unwrap();
+    definition.evidence = IssueAgentAsk {
+        task_id: "task-1".into(),
+        thread_id: "thread-1".into(),
+        lease_generation: "1".into(),
+    }
+    .evidence();
+    let id = IssueDecisionId::new("decision-3").unwrap();
+    let stored = StoredIssueDecision {
+        request: IssueDecisionRequest::new(id, definition).unwrap(),
+        revision: 1,
+    };
+    let state = serde_json::to_value(IssueDecisionRequestState::from(&stored)).unwrap();
+    assert_eq!(state["question"], "이 이슈 작업을 시작할까요?");
+    assert_eq!(state.get("question_code"), None);
+    let option = &state["options"][0];
+    assert_eq!(option["label"], "시작");
+    assert_eq!(option.get("label_code"), None);
+    assert_eq!(option["effect_code"], "agent_option_effect");
 }

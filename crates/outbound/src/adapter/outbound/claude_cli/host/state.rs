@@ -8,15 +8,19 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::PendingTurn;
 use super::approvals::{ApprovalInbox, ToolRequest};
+use super::input::{Image, UserInput};
 use super::items::ItemEvent;
 use super::records::{AutomatedTurn, ClaudeRecords, RecordThread};
+use super::search::Search;
+use super::settings::TerminalSettings;
 use super::store::{
     ClaudeHostStore, StoreRecord, StoredThread, StoredTurn, ThreadRecord, TurnRecord, TurnStatus,
 };
 use super::wire;
+use super::{Pending, PendingTurn};
 use crate::adapter::outbound::app_server::new_uuid;
+use crate::domain::host_text::{HostText, HostTextCode};
 use crate::domain::parallel_agent_profile::{claude_session_id, claude_thread_id};
 
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -26,9 +30,8 @@ const INTERNAL_ERROR: i64 = -32603;
 pub(super) const MAX_MESSAGE_BYTES: usize = 128 << 20;
 const MAX_PAGE_BYTES: usize = 64 << 20;
 const MAX_PAGE_ENTRIES: usize = 100;
-const MAX_PREVIEW_CHARS: usize = 512;
-const RESTARTED: &str = "Gateway 가 다시 시작되어 턴이 끊겼습니다.";
-const CLOSING: &str = "Gateway 가 종료하는 중입니다.";
+/// 저장하는 글이다. 보낼 때 `wire::turn` 이 code 와 영어로 바꾼다.
+pub(super) const RESTARTED: &str = "Gateway 가 다시 시작되어 턴이 끊겼습니다.";
 
 type ConnectionId = u64;
 
@@ -44,6 +47,8 @@ pub(super) struct HostState {
     next_connection: ConnectionId,
     connections: HashMap<ConnectionId, UnboundedSender<String>>,
     subscribers: HashMap<String, HashSet<ConnectionId>>,
+    /// 접속마다 마지막으로 찾은 요청의 id 이다.
+    searches: HashMap<ConnectionId, Value>,
     /// thread id 마다 하나이다. 한 세션에 두 프로세스가 쓰면 Claude 의 기록이 어긋난다.
     running: HashMap<String, RunningTurn>,
     approvals: Vec<PendingApproval>,
@@ -63,6 +68,7 @@ struct PendingApproval {
 struct RequestError {
     code: i64,
     message: String,
+    text: Option<HostTextCode>,
 }
 
 /// 응답과, 응답 뒤에 할 일이다.
@@ -90,6 +96,7 @@ impl From<anyhow::Error> for RequestError {
         Self {
             code: INTERNAL_ERROR,
             message: format!("{error:#}"),
+            text: None,
         }
     }
 }
@@ -100,6 +107,14 @@ fn invalid(message: impl Into<String>) -> RequestError {
     RequestError {
         code: INVALID_PARAMS,
         message: message.into(),
+        text: None,
+    }
+}
+
+fn refused(text: HostTextCode) -> RequestError {
+    RequestError {
+        text: Some(text.clone()),
+        ..invalid(text.english())
     }
 }
 
@@ -129,11 +144,27 @@ impl HostState {
             next_connection: 0,
             connections: HashMap::new(),
             subscribers: HashMap::new(),
+            searches: HashMap::new(),
             running: HashMap::new(),
             approvals: Vec::new(),
             allowed: HashSet::new(),
             closing: false,
         })
+    }
+
+    /// 이 host 가 시작했거나 이은 대화이다. 세션의 id 와 대화의 id 이다.
+    pub(super) fn sessions(&self) -> HashMap<String, String> {
+        let threads = self.store.threads().iter().map(|thread| &thread.record);
+        threads
+            .map(|record| (record.session_id.clone(), record.id.clone()))
+            .collect()
+    }
+
+    /// 이 host 가 시작한 턴이다. 시작한 차례대로이다.
+    pub(super) fn own_turns(&self, thread_id: &str) -> Vec<TurnRecord> {
+        let thread = self.store.thread(thread_id).into_iter();
+        let turns = thread.flat_map(|thread| &thread.turns);
+        turns.map(|turn| turn.record.clone()).collect()
     }
 
     pub(super) fn connect(&mut self, outbox: UnboundedSender<String>) -> ConnectionId {
@@ -144,6 +175,7 @@ impl HostState {
 
     pub(super) fn disconnect(&mut self, connection: ConnectionId) {
         self.connections.remove(&connection);
+        self.searches.remove(&connection);
         for subscribers in self.subscribers.values_mut() {
             subscribers.remove(&connection);
         }
@@ -161,18 +193,25 @@ impl HostState {
         }
     }
 
-    /// 요청 하나에 답한다. 알림은 버린다. 돌려준 턴은 부른 쪽이 실행한다.
-    pub(super) fn handle_text(
-        &mut self,
-        connection: ConnectionId,
-        text: &str,
-    ) -> Option<PendingTurn> {
+    /// 요청 하나에 답한다. 알림은 버린다. 돌려준 일은 부른 쪽이 상태를 잠그지 않고 한다.
+    pub(super) fn handle_text(&mut self, connection: ConnectionId, text: &str) -> Option<Pending> {
         let message: Value = serde_json::from_str(text).ok()?;
         let id = message.get("id")?;
         let Some(method) = message["method"].as_str() else {
             self.answer_approval(id, &message["result"]["decision"]);
             return None;
         };
+        if method == "thread/search"
+            && let Some(search) = self.search(&message["params"])
+        {
+            let id = id.clone();
+            self.searches.insert(connection, id.clone());
+            return Some(Pending::Search {
+                connection,
+                id,
+                search,
+            });
+        }
         let reply = match self.dispatch(connection, method, &message["params"]) {
             Ok(reply) => reply,
             Err(error) => {
@@ -195,7 +234,30 @@ impl HostState {
         for (thread_id, notification) in reply.notifications {
             self.broadcast(&thread_id, &notification);
         }
-        reply.turn
+        reply.turn.map(Pending::Turn)
+    }
+
+    fn search(&mut self, params: &Value) -> Option<Search> {
+        let mut listed = self.list_threads(params);
+        let threads = listed["data"].as_array_mut()?.drain(..);
+        let recorded = threads.filter_map(|thread| {
+            let path = self.records.path(thread["sessionId"].as_str()?)?;
+            Some((thread, path))
+        });
+        Search::new(params, recorded.collect())
+    }
+
+    /// 같은 접속이 다시 찾거나 끊기면 앞의 검색은 필요 없다.
+    pub(super) fn wants_search(&self, connection: ConnectionId, id: &Value) -> bool {
+        self.searches.get(&connection) == Some(id)
+    }
+
+    pub(super) fn answer_search(&self, connection: ConnectionId, id: &Value, found: Option<Value>) {
+        let response = match found {
+            Some(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string(),
+            None => error_response(id, &invalid("replaced by a newer search")),
+        };
+        self.send(connection, response);
     }
 
     fn dispatch(
@@ -206,12 +268,22 @@ impl HostState {
     ) -> RequestResult {
         match method {
             "initialize" => Ok(wire::initialize(&self.home).into()),
-            // 모델은 사용자의 `claude` 기본값이다. 고를 목록이 없다.
-            "model/list" => Ok(json!({ "data": [], "nextCursor": null }).into()),
+            "model/list" => Ok(self.records.terminal_settings().model_list().into()),
             "thread/list" => Ok(self.list_threads(params).into()),
+            "thread/search" => Err(invalid("missing `searchTerm`")),
+            "thread/loaded/list" => Ok(self.list_terminals().into()),
             "thread/read" => {
                 let include_turns = params["includeTurns"] == Value::Bool(true);
-                let thread = wire::thread(&self.view(thread_id(params)?)?, include_turns);
+                let stored = self.view(thread_id(params)?)?;
+                let mut thread = wire::thread(&stored, include_turns);
+                // Desktop 이 이 세션을 터미널에서 이어도 되는지 본다. 턴을 거절하는 것과 같은 검사이다.
+                thread["akraOpenPid"] =
+                    json!(self.records.open_elsewhere(&stored.record.session_id));
+                let record = self.records.read(&stored.record.session_id);
+                // 기록이 없는 세션은 `--session-id` 로 시작하고, 있는 세션은 `--resume` 으로만 열린다.
+                thread["akraRecorded"] = json!(record.is_some());
+                thread["akraPullRequests"] =
+                    json!(record.map_or_else(Vec::new, |record| record.pull_requests));
                 Ok(json!({ "thread": thread }).into())
             }
             "thread/turns/list" => self.list_turns(params).map(Reply::from),
@@ -220,7 +292,8 @@ impl HostState {
             "thread/resume" => {
                 let thread = self.view(thread_id(params)?)?;
                 let include_turns = params["excludeTurns"] != Value::Bool(true);
-                let session = wire::thread_session(&thread, include_turns);
+                let settings = self.records.terminal_settings().resolve(&thread.record);
+                let session = wire::thread_session(&thread, include_turns, &settings);
                 let id = thread.record.id;
                 let waiting = self.approvals.iter().filter(|known| known.thread_id == id);
                 let requests = waiting.map(|known| known.message.clone()).collect();
@@ -236,8 +309,40 @@ impl HostState {
             _ => Err(RequestError {
                 code: METHOD_NOT_FOUND,
                 message: format!("the Claude host does not support `{method}`"),
+                text: None,
             }),
         }
+    }
+
+    /// 터미널에 열려 있는 대화와 그 상태이다. 상태는 Claude Code 가 적은 글 그대로이다.
+    fn list_terminals(&self) -> Value {
+        let terminals: Vec<Value> = self
+            .records
+            .terminals()
+            .filter_map(|session| {
+                let session_id = session["sessionId"].as_str()?;
+                let mut stored = self.store.threads().iter();
+                let id = stored
+                    .find(|thread| thread.record.session_id == session_id)
+                    .map_or_else(
+                        || claude_thread_id(session_id),
+                        |thread| thread.record.id.clone(),
+                    );
+                Some(json!({
+                    "threadId": id,
+                    "status": session["status"],
+                    "waitingFor": session["waitingFor"],
+                    "statusAtMs": session["statusUpdatedAt"],
+                    "promptedAtMs": session["promptedAt"],
+                    "recordedAtMs": self.records.changed_at_ms(session_id),
+                }))
+            })
+            .collect();
+        let ids: Vec<&Value> = terminals
+            .iter()
+            .map(|terminal| &terminal["threadId"])
+            .collect();
+        json!({ "data": ids, "nextCursor": null, "akraTerminals": terminals })
     }
 
     /// 이 host 의 대화와, 터미널에서 한 최근 대화이다.
@@ -276,6 +381,8 @@ impl HostState {
                 let bare = StoredThread {
                     record: stored.record.clone(),
                     name: None,
+                    recap: None,
+                    said_at: None,
                     turns: stored.turns.iter().map(bare_turn).collect(),
                 };
                 Some((id, without_items(&merge(bare, &record))))
@@ -337,14 +444,12 @@ impl HostState {
         let cwd = params["cwd"]
             .as_str()
             .filter(|cwd| Path::new(cwd).is_absolute() && Path::new(cwd).is_dir())
-            .ok_or_else(|| {
-                invalid("Claude 대화에는 있는 작업 폴더의 절대 경로(`cwd`)가 필요합니다.")
-            })?;
+            .ok_or_else(|| refused(HostText::FolderRequired.with(&[])))?;
         refuse_settings(params)?;
         let session_id = new_uuid();
         let id = claude_thread_id(&session_id);
         let now = now_millis() / 1000;
-        self.store.append(StoreRecord::Thread(ThreadRecord {
+        let mut record = ThreadRecord {
             id: id.clone(),
             session_id,
             session_started: false,
@@ -352,16 +457,18 @@ impl HostState {
             updated_at: now,
             cwd: cwd.to_string(),
             preview: String::new(),
-            model: None,
-        }))?;
+            chosen_model: None,
+            chosen_effort: None,
+        };
+        TerminalSettings::choose(&mut record, params).map_err(invalid)?;
+        let settings = self.records.terminal_settings().resolve(&record);
+        self.store.append(StoreRecord::Thread(record))?;
         self.subscribe(connection, id.clone());
         let thread = self.stored_thread(&id)?;
-        let started = wire::notification(
-            "thread/started",
-            json!({ "thread": wire::thread(thread, false) }),
-        );
+        let session = wire::thread_session(thread, false, &settings);
+        let started = wire::notification("thread/started", json!({ "thread": session["thread"] }));
         Ok(Reply {
-            result: wire::thread_session(thread, false),
+            result: session,
             requests: Vec::new(),
             notifications: vec![(id, started)],
             turn: None,
@@ -370,10 +477,10 @@ impl HostState {
 
     fn start_turn(&mut self, connection: ConnectionId, params: &Value) -> RequestResult {
         if self.closing {
-            return Err(invalid(CLOSING));
+            return Err(refused(HostText::HostClosing.with(&[])));
         }
         refuse_settings(params)?;
-        let prompt = text_input(&params["input"])?;
+        let prompt = user_input(&params["input"])?;
         let id = thread_id(params)?;
         let mut thread = match self.store.thread(id) {
             Some(thread) => thread.record.clone(),
@@ -390,15 +497,16 @@ impl HostState {
             ));
         }
         if !Path::new(&thread.cwd).is_dir() {
-            return Err(invalid(format!(
-                "이 대화의 작업 폴더가 없습니다: {}",
-                thread.cwd
-            )));
+            return Err(refused(HostText::FolderMissing.with(&[&thread.cwd])));
         }
         if let Some(pid) = self.records.open_elsewhere(&thread.session_id) {
-            return Err(invalid(format!(
-                "이 대화는 다른 Claude Code (pid {pid}) 에 열려 있습니다. 그쪽을 끝낸 다음 보내세요."
-            )));
+            return Err(refused(HostText::OpenElsewhere.with(&[&pid.to_string()])));
+        }
+        TerminalSettings::choose(&mut thread, params).map_err(invalid)?;
+        let settings = self.records.terminal_settings().resolve(&thread);
+        if !thread.session_started {
+            let record = self.records.read(&thread.session_id);
+            thread.session_started = record.is_some_and(|record| used_in_terminal(&record));
         }
         // 시작하다 멈춘 실행이 그 id 를 이미 썼을 수 있다. `claude` 는 쓴 id 를 새 세션으로 받지 않는다.
         if !thread.session_started {
@@ -406,7 +514,7 @@ impl HostState {
         }
         thread.updated_at = now_millis() / 1000;
         if thread.preview.is_empty() {
-            thread.preview = prompt.chars().take(MAX_PREVIEW_CHARS).collect();
+            thread.preview = prompt.preview();
         }
         let turn = TurnRecord {
             id: new_uuid(),
@@ -439,6 +547,7 @@ impl HostState {
             json!({ "threadId": thread.id, "turn": turn_value }),
         );
         let notifications = [
+            wire::settings_updated(&thread.id, &thread.cwd, &settings),
             self.status_changed(&thread.id),
             started,
             item_notification("item/started", &turn, &user_message),
@@ -458,6 +567,7 @@ impl HostState {
                 session_started: thread.session_started,
                 cwd: thread.cwd,
                 prompt,
+                settings,
                 stop,
             }),
         })
@@ -478,13 +588,12 @@ impl HostState {
     }
 
     /// 이 세션은 이제 `--resume` 으로 잇는다.
-    pub(super) fn session_started(&mut self, thread_id: &str, model: Option<String>) {
+    pub(super) fn session_started(&mut self, thread_id: &str) {
         let Some(thread) = self.store.thread(thread_id) else {
             return;
         };
         let mut record = thread.record.clone();
         record.session_started = true;
-        record.model = model.or(record.model);
         self.append_or_remember(|| StoreRecord::Thread(record.clone()));
     }
 
@@ -633,7 +742,7 @@ impl HostState {
             return claude_session_id(id)
                 .and_then(|session_id| self.records.read(session_id))
                 .filter(|record| !record.automated)
-                .map(|record| record.thread.clone())
+                .map(|record| record.thread)
                 .ok_or_else(|| invalid(format!("unknown thread `{id}`")));
         };
         let thread = stored.clone();
@@ -730,15 +839,14 @@ fn without_items(thread: &StoredThread) -> StoredThread {
     StoredThread {
         record: thread.record.clone(),
         name: None,
+        recap: None,
+        said_at: None,
         turns: thread.turns.last().map(bare_turn).into_iter().collect(),
     }
 }
 
 fn bare_turn(turn: &StoredTurn) -> StoredTurn {
-    StoredTurn {
-        record: turn.record.clone(),
-        items: Vec::new(),
-    }
+    StoredTurn::new(turn.record.clone())
 }
 
 /// 이 host 의 턴과, 터미널에서 이어 간 턴을 시간 순서로 합친다.
@@ -778,31 +886,38 @@ fn take_own_turns<'a>(
     own
 }
 
+/// 사용자가 이 host 의 대화를 터미널에서 시작했거나 이었다.
+fn used_in_terminal(record: &RecordThread) -> bool {
+    let by_host = |id: &str| record.automated_turns.iter().any(|run| run.id == id);
+    let mut turns = record.thread.turns.iter();
+    turns.any(|turn| !by_host(&turn.record.id))
+}
+
 /// 제목과 첫 글은 Claude 의 기록이 먼저이다. 저장소는 이 host 에서 보낸 첫 글만 안다.
 fn describe(thread: &mut StoredThread, record: &StoredThread) {
     thread.name = record.name.clone();
+    thread.recap = record.recap.clone();
     thread.record.preview = record.record.preview.clone();
+    // 이 host 의 턴은 기록에 말을 남기기 전에 실패할 수 있다.
+    let started = thread
+        .turns
+        .last()
+        .map(|turn| turn.record.started_at_ms / 1000);
+    thread.said_at = record.said_at.max(started);
     thread.record.updated_at = thread.record.updated_at.max(record.record.updated_at);
 }
 
 fn error_response(id: &Value, error: &RequestError) -> String {
-    json!({
-        "jsonrpc": "2.0", "id": id,
-        "error": { "code": error.code, "message": error.message },
-    })
-    .to_string()
+    let mut body = json!({ "code": error.code, "message": error.message });
+    if let Some(text) = &error.text {
+        body["data"] = json!({ "hostText": text });
+    }
+    json!({ "jsonrpc": "2.0", "id": id, "error": body }).to_string()
 }
 
-/// 이 host 는 모델과 권한을 바꾸지 못한다. 바뀐 것처럼 보이지 않게 거절한다.
+/// 이 host 는 권한을 바꾸지 못한다. 바뀐 것처럼 보이지 않게 거절한다.
 fn refuse_settings(params: &Value) -> RequestResult<()> {
-    const FIXED: [&str; 6] = [
-        "model",
-        "effort",
-        "approvalPolicy",
-        "sandbox",
-        "sandboxPolicy",
-        "permissions",
-    ];
+    const FIXED: [&str; 4] = ["approvalPolicy", "sandbox", "sandboxPolicy", "permissions"];
     match FIXED.into_iter().find(|name| !params[name].is_null()) {
         Some(name) => Err(invalid(format!(
             "the Claude host does not support `{name}`"
@@ -812,17 +927,27 @@ fn refuse_settings(params: &Value) -> RequestResult<()> {
 }
 
 /// 글만 받는다. 다른 입력은 버리지 않고 거절한다.
-fn text_input(input: &Value) -> RequestResult<String> {
-    let texts: Option<Vec<&str>> = input.as_array().and_then(|entries| {
-        entries
-            .iter()
-            .map(|entry| entry["text"].as_str().filter(|_| entry["type"] == "text"))
-            .collect()
-    });
-    texts
-        .map(|texts| texts.join("\n\n"))
-        .filter(|text| !text.trim().is_empty())
-        .ok_or_else(|| invalid("Claude 대화에는 글만 보낼 수 있습니다."))
+fn user_input(input: &Value) -> RequestResult<UserInput> {
+    let refused = || refused(HostText::InputKinds.with(&[]));
+    let (mut texts, mut images) = (Vec::new(), Vec::new());
+    for entry in input.as_array().ok_or_else(refused)? {
+        let field = |name: &str| entry[name].as_str().ok_or_else(refused);
+        match field("type")? {
+            "text" => texts.push(field("text")?),
+            "image" => images.push(Image::from_data_url(field("url")?).ok_or_else(refused)?),
+            _ => return Err(refused()),
+        }
+    }
+    let text = texts.join("\n\n");
+    let text = if text.trim().is_empty() {
+        String::new()
+    } else {
+        text
+    };
+    if text.is_empty() && images.is_empty() {
+        return Err(refused());
+    }
+    Ok(UserInput { text, images })
 }
 
 fn ended(mut turn: TurnRecord, status: TurnStatus, error: Option<String>) -> TurnRecord {

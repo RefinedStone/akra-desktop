@@ -217,6 +217,10 @@ struct EpochClosingTaskRepository {
 }
 
 impl PlanningTaskRepositoryPort for EpochClosingTaskRepository {
+    fn handed_task_ids(&self, workspace_dir: &str) -> Result<std::collections::BTreeSet<String>> {
+        self.inner.handed_task_ids(workspace_dir)
+    }
+
     fn load_direction_authority_snapshot(
         &self,
         workspace_dir: &str,

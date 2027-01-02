@@ -118,6 +118,7 @@ try {
   const view = entry.getByTestId("snapshot-diff");
   // The controls leave the panel to the diff (plan 49): head, delivery, search, one folded file, and this file's head.
   await view.locator("[data-line]").first().waitFor();
+  assert.match(await view.locator("[data-line]").first().evaluate((line) => getComputedStyle(line).fontFamily), /"Malgun Gothic", monospace$/, "the diff draws Hangul with the code font of the app");
   const diffTop = await view.locator(".diff-lines").evaluate(diff => {
     const panel = diff.closest('[data-zoom-scope="panel:review"]');
     return diff.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - diff.closest("[data-git-path]").offsetTop + panel.querySelector(".working-tree-files").offsetTop;
@@ -125,36 +126,36 @@ try {
   assert.ok(diffTop < 240, `the first diff starts ${diffTop}px below the panel top`);
   await view.locator('[data-deletions] [data-column-number="40"]').click();
   await view.locator('[data-deletions] [data-column-number="41"]').click({ modifiers: ["Shift"] });
-  assert.equal(await view.getByLabel("선택 시작 행").inputValue(), "40");
-  assert.equal(await view.getByLabel("선택 끝 행").inputValue(), "41");
+  assert.equal(await view.getByLabel("고를 첫 줄").inputValue(), "40");
+  assert.equal(await view.getByLabel("고를 끝 줄").inputValue(), "41");
   await view.locator('[data-deletions] [data-column-number="41"]').hover();
   await page.mouse.down();
   await view.locator('[data-deletions] [data-column-number="43"]').hover();
   await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(resolveFrame)));
   await page.mouse.up();
-  await page.waitForFunction(() => document.querySelector('input[aria-label="선택 끝 행"]')?.value === "43");
-  assert.equal(await view.getByLabel("선택 면").inputValue(), "old");
-  assert.equal(await view.getByLabel("선택 끝 행").inputValue(), "43");
+  await page.waitForFunction(() => document.querySelector('input[aria-label="고를 끝 줄"]')?.value === "43");
+  assert.equal(await view.getByLabel("고를 쪽").inputValue(), "old");
+  assert.equal(await view.getByLabel("고를 끝 줄").inputValue(), "43");
   await openDiffTools(page, entry);
-  await view.getByLabel("선택 면").selectOption("old");
-  await view.getByLabel("읽은 파일 변경 내용 찾기").fill("INDEX_ONLY");
+  await view.getByLabel("고를 쪽").selectOption("old");
+  await view.getByLabel("이 파일의 변경에서 찾기").fill("INDEX_ONLY");
   await view.getByRole("button", { name: "다음 결과", exact: true }).click();
   const snippet = view.getByTestId("snapshot-context");
   await snippet.locator('[data-context-line="40"] code').filter({ hasText: "INDEX_ONLY" }).waitFor();
   console.log("STEP old-context");
-  await snippet.getByRole("button", { name: "앞뒤 10행 더 보기" }).click();
+  await snippet.getByRole("button", { name: "앞뒤 10줄 더 보기" }).click();
   await snippet.locator('[data-context-line="20"] code').filter({ hasText: "const unchanged_20 = 20;" }).waitFor();
   await pickView(page, "diff-style-toggle");
   await view.locator('[data-diff-style="unified"]').waitFor();
   assert.equal(await snippet.locator('[data-context-line="40"]').getAttribute("data-selected"), "true");
   await pickView(page, "diff-wrap-toggle");
-  await view.getByLabel("원문 공백 표시").check();
+  await view.getByLabel("공백 표시").check();
   assert.ok((await snippet.locator('[data-context-line="40"] code').textContent()).includes("INDEX_ONLY"));
-  await view.getByLabel("원문 공백 표시").uncheck();
+  await view.getByLabel("공백 표시").uncheck();
   assert.equal(await entry.getByRole("button", { name: "다음 변경" }).count(), 0, "one change needs no stepper");
-  await view.getByLabel("선택 시작 행").fill("40");
-  await view.getByLabel("선택 끝 행").fill("40");
-  await view.getByRole("button", { name: "원문 범위 보기" }).press("Enter");
+  await view.getByLabel("고를 첫 줄").fill("40");
+  await view.getByLabel("고를 끝 줄").fill("40");
+  await view.getByRole("button", { name: "이 줄 보기" }).press("Enter");
   await snippet.locator('[data-context-line="40"] code').filter({ hasText: "INDEX_ONLY" }).waitFor();
   const panel = page.getByTestId("right-panel");
   const returnToThread = async () => {
@@ -199,8 +200,8 @@ try {
   await page.evaluate(() => window.akra.zoom.step("panel:review", "reset"));
   console.log("STEP screenshots");
   await writeFile(join(root, "context.ts"), content(context, true).replace("WORKTREE_40", "LATER_FILE"));
-  await snippet.getByRole("button", { name: "앞뒤 10행 더 보기" }).click();
-  await snippet.getByRole("status").filter({ hasText: "선택 후 변경됨" }).waitFor();
+  await snippet.getByRole("button", { name: "앞뒤 10줄 더 보기" }).click();
+  await snippet.getByRole("status").filter({ hasText: "고른 뒤에 파일이나 비교하는 커밋이 바뀌었습니다" }).waitFor();
   assert.ok((await snippet.locator('[data-context-line="40"] code').textContent()).includes("INDEX_ONLY"));
   await page.getByRole("button", { name: "나란히 보기", exact: true }).click();
   // Switching comparison removes the old selection and its in-flight context.
@@ -229,7 +230,7 @@ try {
   const switchCallMs = [];
   for (let index = 0; index < 20; index += 1) {
     // 찾기 칸의 Enter 가 다음 파일을 연다.
-    const next = page.getByLabel("변경 파일 경로 찾기");
+    const next = page.getByLabel("변경 파일과 바뀐 줄 찾기");
     await next.evaluate(button => {
       button.dataset.measureNext = "true";
       delete button.dataset.frameMs;
@@ -262,24 +263,24 @@ try {
   await refreshReview(page);
   const fallback = fileEntry("fallback.txt");
   await fallback.locator("summary").first().click();
-  await fallback.getByRole("status").filter({ hasText: "면과 행 번호를 사용하십시오" }).waitFor();
-  await fallback.getByRole("button", { name: "다음 표시 구간", exact: true }).waitFor();
+  await fallback.getByRole("status").filter({ hasText: "줄 번호를 적어서 고르세요" }).waitFor();
+  await fallback.getByRole("button", { name: "뒤의 1,000줄", exact: true }).waitFor();
   assert.equal(await fallback.locator(".diff-line").count(), 1000);
-  await fallback.getByRole("button", { name: "다음 표시 구간", exact: true }).click();
+  await fallback.getByRole("button", { name: "뒤의 1,000줄", exact: true }).click();
   assert.equal(await fallback.locator(".diff-line").count(), 1000);
   // 줄을 직접 고를 수 없는 표시에서는 줄 범위의 칸이 처음부터 보인다.
-  assert.ok(await fallback.getByLabel("선택 시작 행").isVisible());
-  await fallback.getByLabel("선택 시작 행").fill("");
-  assert.equal(await fallback.getByRole("button", { name: "원문 범위 보기" }).isEnabled(), false);
-  await fallback.getByLabel("선택 시작 행").fill("6000");
-  await fallback.getByLabel("선택 끝 행").fill("6000");
-  await fallback.getByRole("button", { name: "원문 범위 보기" }).click();
+  assert.ok(await fallback.getByLabel("고를 첫 줄").isVisible());
+  await fallback.getByLabel("고를 첫 줄").fill("");
+  assert.equal(await fallback.getByRole("button", { name: "이 줄 보기" }).isEnabled(), false);
+  await fallback.getByLabel("고를 첫 줄").fill("6000");
+  await fallback.getByLabel("고를 끝 줄").fill("6000");
+  await fallback.getByRole("button", { name: "이 줄 보기" }).click();
   await fallback.locator('[data-context-line="6000"] code').filter({ hasText: "fallback 6000" }).waitFor();
   await fallback.locator('[data-context-line="6000"]').scrollIntoViewIfNeeded();
   await captureViewport({ path: join(evidence, "bounded-fallback.png"), animations: "disabled", stage: "bounded-fallback capture" });
   const oversized = fileEntry("oversized.txt");
   await oversized.locator("summary").first().click();
-  await oversized.getByRole("status").filter({ hasText: "파일 크기 제한" }).waitFor();
+  await oversized.getByRole("status").filter({ hasText: "파일이 1 MiB 보다 큽니다" }).waitFor();
   assert.ok(await page.locator('[data-zoom-scope="panel:review"]').evaluate(element =>
     element.scrollWidth <= element.clientWidth + 1), "Oversized source must scroll inside its code view, not the whole panel.");
   const binary = fileEntry("binary.bin");
@@ -294,8 +295,10 @@ try {
   assert.equal(await location.getAttribute("title"), `이 PC · ${root.replaceAll("\\", "/")}`);
   assert.match(await location.innerText(), /main/);
   await page.getByTestId("new-folder-thread").click();
-  await page.getByTestId("review-no-workspace").waitFor();
-  assert.equal(await page.getByTestId("git-file").count(), 0);
+  // 새 스레드 화면도 같은 폴더를 고른다. 패널은 그 폴더의 변경을 계속 보인다.
+  await page.getByTestId("home-folder-state").getByText(/^main · /).waitFor();
+  await page.getByTestId("git-file").first().waitFor();
+  assert.match(await location.innerText(), /main/);
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("git-file").first().waitFor();
   assert.match(await location.innerText(), /main/);

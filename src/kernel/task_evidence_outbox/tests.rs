@@ -1,7 +1,9 @@
 use super::*;
 use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
+use crate::application::port::outbound::kernel_event_log_port::KernelEventLogPort;
 use crate::application::port::outbound::planning_authority_port::NoopPlanningAuthorityPort;
 use crate::application::port::outbound::task_evidence_repository_port::*;
+use crate::domain::kernel_event::RecordedKernelEvent;
 use crate::domain::kernel_event::{sample_task_evidence_events, sample_task_verification_event};
 use crate::domain::planning::evidence::*;
 use anyhow::Result;
@@ -80,6 +82,7 @@ impl TaskEvidenceRepositoryPort for Outbox {
 pub(crate) struct Log {
     records: Mutex<Vec<RecordedKernelEvent>>,
     fail_append_once: AtomicBool,
+    lose_append_reply_once: AtomicBool,
 }
 
 impl KernelEventLogPort for Log {
@@ -94,6 +97,9 @@ impl KernelEventLogPort for Log {
                 "sequence collision"
             );
             stored.push(record.clone());
+        }
+        if self.lose_append_reply_once.swap(false, Ordering::SeqCst) {
+            anyhow::bail!("append committed but reply lost");
         }
         Ok(())
     }
@@ -138,24 +144,35 @@ pub(crate) fn fixture(
     (service, outbox, Arc::new(Log::default()))
 }
 
+fn live(log: Arc<Log>, last: i64) -> KernelJournal {
+    let mut journal = KernelJournal::default();
+    journal.attach(log, "/workspace", last);
+    journal
+}
+
 #[test]
 fn append_failure_preserves_pending_events_and_ack_loss_does_not_publish_twice() {
     let (service, outbox, log) = fixture(sample_task_evidence_events().to_vec());
     log.fail_append_once.store(true, Ordering::SeqCst);
-    let mut sequence = 8;
-    let failed = drain(&service, log.as_ref(), "/workspace", &mut sequence);
+    let mut journal = live(log.clone(), 8);
+    let failed = drain(&service, &mut journal);
     assert!(failed.retry);
-    assert!(failed.records.is_empty());
+    assert!(journal.take_published().is_empty());
     assert_eq!(outbox.acknowledgements.load(Ordering::SeqCst), 0);
     assert_eq!(outbox.events.lock().unwrap().len(), 2);
     outbox.fail_ack_once.store(true, Ordering::SeqCst);
-    let ack_lost = drain(&service, log.as_ref(), "/workspace", &mut sequence);
+    let ack_lost = drain(&service, &mut journal);
     assert!(ack_lost.retry);
-    assert_eq!(ack_lost.records.len(), 1);
-    let recovered = drain(&service, log.as_ref(), "/workspace", &mut sequence);
+    assert_eq!(journal.take_published().len(), 1);
+    drop(journal);
+    let mut journal = live(
+        log.clone(),
+        log.last_kernel_event_sequence("/workspace").unwrap(),
+    );
+    let recovered = drain(&service, &mut journal);
     assert!(!recovered.retry);
     assert_eq!(
-        recovered.records.len(),
+        journal.take_published().len(),
         1,
         "the first committed event is not published twice"
     );
@@ -182,12 +199,12 @@ fn a_reused_event_id_with_changed_payload_never_acknowledges_the_outbox() {
         recorded_at: "2026-11-23T00:00:00Z".into(),
         event: changed,
     });
-    let mut sequence = 1;
-    let result = drain(&service, log.as_ref(), "/workspace", &mut sequence);
+    let mut journal = live(log.clone(), 1);
+    let result = drain(&service, &mut journal);
     assert!(result.retry);
-    assert!(result.records.is_empty());
+    assert!(journal.take_published().is_empty());
     assert_eq!(outbox.acknowledgements.load(Ordering::SeqCst), 0);
-    assert_eq!(sequence, 1);
+    assert_eq!(journal.last_sequence(), 1);
 }
 
 #[test]
@@ -195,24 +212,25 @@ fn host_verification_ack_loss_retries_without_republishing_or_reusing_issue_iden
     let event = sample_task_verification_event();
     let (service, outbox, log) = fixture(vec![event.clone()]);
     outbox.fail_ack_once.store(true, Ordering::SeqCst);
-    let mut sequence = 8;
-    let first = drain(&service, log.as_ref(), "/workspace", &mut sequence);
+    let mut journal = live(log.clone(), 8);
+    let first = drain(&service, &mut journal);
     assert!(first.retry);
-    assert_eq!(first.records.len(), 1);
-    assert_eq!(first.records[0].event.kind(), "task_verification_finished");
+    let published = journal.take_published();
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0].event.kind(), "task_verification_finished");
     assert_eq!(
-        first.records[0].event.task_evidence_event_id(),
+        published[0].event.task_evidence_event_id(),
         Some(event.event_id())
     );
-    assert!(first.records[0].event.issue_work_event_id().is_none());
+    assert!(published[0].event.issue_work_event_id().is_none());
     assert_eq!(outbox.events.lock().unwrap().len(), 1);
 
-    let recovered = drain(&service, log.as_ref(), "/workspace", &mut sequence);
+    let recovered = drain(&service, &mut journal);
     assert!(!recovered.retry);
-    assert!(recovered.records.is_empty());
+    assert!(journal.take_published().is_empty());
     assert!(outbox.events.lock().unwrap().is_empty());
     assert_eq!(log.records.lock().unwrap().len(), 1);
-    assert_eq!(sequence, 9);
+    assert_eq!(journal.last_sequence(), 9);
     assert_eq!(outbox.acknowledgements.load(Ordering::SeqCst), 2);
 }
 
@@ -238,13 +256,13 @@ fn host_verification_changed_execution_fact_cannot_ack_an_existing_event_id() {
         recorded_at: "2026-11-23T00:00:00Z".into(),
         event: changed,
     });
-    let mut sequence = 1;
-    let result = drain(&service, log.as_ref(), "/workspace", &mut sequence);
+    let mut journal = live(log.clone(), 1);
+    let result = drain(&service, &mut journal);
     assert!(result.retry);
-    assert!(result.records.is_empty());
+    assert!(journal.take_published().is_empty());
     assert_eq!(outbox.acknowledgements.load(Ordering::SeqCst), 0);
     assert_eq!(outbox.events.lock().unwrap().len(), 1);
-    assert_eq!(sequence, 1);
+    assert_eq!(journal.last_sequence(), 1);
 }
 
 #[test]
@@ -322,4 +340,49 @@ fn live_boot_recovery_continues_full_pages_with_bounded_work_per_cycle() {
         TASK_EVIDENCE_OUTBOX_BATCH + 1
     );
     assert_eq!(runtime.next_deadline(due), None);
+}
+
+#[test]
+fn ambiguous_append_never_acks_early_and_command_only_recovery_never_appends_again() {
+    let (service, outbox, log) = fixture(vec![sample_task_verification_event()]);
+    log.lose_append_reply_once.store(true, Ordering::SeqCst);
+    let mut journal = live(log.clone(), 0);
+    assert!(drain(&service, &mut journal).retry);
+    assert_eq!(outbox.acknowledgements.load(Ordering::SeqCst), 0);
+    assert!(journal.take_published().is_empty());
+    assert_eq!(log.records.lock().unwrap().len(), 1);
+    drop(journal);
+    let mut restarted = KernelJournal::command_only(log.clone(), "/workspace").unwrap();
+    assert!(!drain(&service, &mut restarted).retry);
+    assert_eq!(restarted.last_sequence(), 1);
+    assert!(restarted.take_published().is_empty());
+    assert_eq!(log.records.lock().unwrap().len(), 1);
+    assert_eq!(outbox.acknowledgements.load(Ordering::SeqCst), 1);
+    assert!(outbox.events.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_failed_outbox_write_is_not_acknowledged_by_a_later_successful_observation() {
+    let (service, outbox, log) = fixture(vec![sample_task_verification_event()]);
+    let mut journal = live(log.clone(), 0);
+    log.fail_append_once.store(true, Ordering::SeqCst);
+    assert!(drain(&service, &mut journal).retry);
+    journal.record(vec![KernelEvent::AutoFollowConfigured {
+        max_auto_turns: 1,
+        continuation_paused: false,
+    }]);
+    let until = Instant::now() + Duration::from_secs(5);
+    while !journal.is_caught_up() {
+        assert!(Instant::now() < until);
+        std::thread::yield_now();
+    }
+    assert_eq!(outbox.acknowledgements.load(Ordering::SeqCst), 0);
+    assert!(!drain(&service, &mut journal).retry);
+    let published = journal.take_published();
+    assert_eq!(
+        published.iter().map(|r| r.sequence).collect::<Vec<_>>(),
+        [2, 3]
+    );
+    assert_eq!(published, *log.records.lock().unwrap());
+    assert_eq!(outbox.acknowledgements.load(Ordering::SeqCst), 1);
 }

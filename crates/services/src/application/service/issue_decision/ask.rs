@@ -9,11 +9,11 @@ use crate::application::port::inbound::stored_command_port::{
 };
 use crate::domain::issue_automation::IssueAutomationState;
 use crate::domain::issue_automation::agent_question::{
-    AGENT_QUESTION_OPTION_EFFECT, IssueAgentAsk, MAX_OPEN_AGENT_QUESTIONS_PER_ISSUE,
-    WORKER_REPLY_OPTION,
+    IssueAgentAsk, MAX_OPEN_AGENT_QUESTIONS_PER_ISSUE, WORKER_REPLY_OPTION,
 };
 use crate::domain::issue_automation::decision::{
-    IssueDecisionKind, IssueDecisionOption, IssueDecisionSubject, IssueDecisionTimeout,
+    IssueDecisionKind, IssueDecisionOption, IssueDecisionSubject, IssueDecisionText,
+    IssueDecisionTimeout,
 };
 use crate::domain::issue_automation::policy::IssueAutomationGate;
 use crate::domain::kernel_spec::ReasonCode;
@@ -136,7 +136,10 @@ impl IssueDecisionService {
         {
             bail!("the option id `{WORKER_REPLY_OPTION}` is reserved");
         }
-        let effect = shared_text(AGENT_QUESTION_OPTION_EFFECT, &policy)?;
+        let effect = shared_text(
+            IssueDecisionText::AgentOptionEffect.shared()?.as_str(),
+            &policy,
+        )?;
         let options = request
             .options
             .into_iter()

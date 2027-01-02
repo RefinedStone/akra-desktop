@@ -9,8 +9,8 @@ import { describe, expect, it } from "vitest";
 import { contextMenuItems, type ContextTarget } from "../src/main/contextMenuItems";
 import { loadWindowState, parseWindowState, saveWindowState, visibleBounds } from "../src/main/windowState";
 import type { PendingApproval } from "../src/renderer/conversation/approvals";
-import { addPrompt, isSendKey, recallCursor } from "../src/renderer/conversation/composerKeys";
-import { findTurns, matchOffsets, matchRanges } from "../src/renderer/conversation/find";
+import { addPrompt, isNewLineKey, isReserveKey, isSendKey, recallCursor } from "../src/renderer/conversation/composerKeys";
+import { findTurns, findWork, foundLine, matchOffsets, matchRanges } from "../src/renderer/conversation/find";
 import type { TurnView } from "../src/renderer/conversation/transcript";
 import { attentionEvents } from "../src/renderer/session/attention";
 import type { DesktopState } from "../src/renderer/session/desktopStore";
@@ -78,6 +78,23 @@ describe("window state", () => {
     expect(visibleBounds({ ...bounds, y: -300 }, [screenArea])).toBeNull();
     expect(visibleBounds({ ...bounds, x: 2000 }, [screenArea, { x: 1440, y: 0, width: 1920, height: 1080 }])).not.toBeNull();
     expect(visibleBounds(null, [screenArea])).toBeNull();
+  });
+
+  it("moves and shrinks a window that a smaller display shows only partly", () => {
+    const small = { x: 0, y: 0, width: 1280, height: 672 };
+    // 큰 화면에서 쓰던 창이다. 아래쪽의 입력창이 화면 밖에 남지 않는다.
+    expect(visibleBounds({ x: 300, y: 100, width: 1200, height: 900 }, [small])).toEqual({ x: 80, y: 0, width: 1200, height: 672 });
+    expect(visibleBounds({ x: -200, y: 40, width: 900, height: 600 }, [small])).toEqual({ x: 0, y: 40, width: 900, height: 600 });
+    // 화면 끝에 붙인 창의 보이지 않는 테두리와, 두 화면에 걸친 창은 그대로 둔다.
+    const snapped = { x: -7, y: 0, width: 654, height: 679 };
+    expect(visibleBounds(snapped, [small])).toEqual(snapped);
+    const spanning = { x: 900, y: 20, width: 1000, height: 640 };
+    expect(visibleBounds(spanning, [small, { x: 1280, y: 0, width: 1920, height: 1032 }])).toEqual(spanning);
+    // 양옆의 큰 화면에는 보여도 가운데의 작은 화면에서 아래가 잘리면 옮긴다.
+    const [left, middle, right] = [{ x: 0, y: 0, width: 1280, height: 1032 }, { x: 1280, y: 0, width: 1280, height: 672 }, { x: 2560, y: 0, width: 1280, height: 1032 }];
+    expect(visibleBounds({ x: 1000, y: 100, width: 1800, height: 900 }, [left, middle, right])).toEqual({ x: 1280, y: 0, width: 1280, height: 672 });
+    // 두 번째 화면 아래로 나간 창은 많이 겹친 그 화면에 맞춘다.
+    expect(visibleBounds({ x: 1200, y: 400, width: 1200, height: 800 }, [small, { x: 1280, y: 0, width: 1920, height: 1032 }])).toEqual({ x: 1280, y: 232, width: 1200, height: 800 });
   });
 
   it("validates the file and survives a missing or broken file", () => {
@@ -177,11 +194,37 @@ describe("find in conversation", () => {
     expect(findTurns(turns, "없는 글")).toEqual([]);
   });
 
+  it("finds the words on the screen across bold text, code, links, and line breaks, but not across blocks", () => {
+    const answer = turn([{ type: "agentMessage", id: "a", text: "**Read** `status()` in [the panel](a.ts)\nand stop.\n\nNext *item*\n\nSee ![the chart](https://example.com/x.png) and ![](C:/out/shot.png)" }]);
+    expect(["read status() in the panel and stop.", "NEXT ITEM", "see the chart and shot.png", "stop. next", "](a.ts)", "**"].map((query) => findTurns([answer], query).length)).toEqual([1, 1, 1, 0, 0, 0]);
+  });
+
   it("finds a card answer by the words on the screen, not by its JSON", () => {
     const answer = agentAnswerMessage({ kind: "ask", id: "a-1", values: { confirm: true } });
     const answered = [turn([{ type: "userMessage", id: "u", clientId: null, content: [{ type: "text", text: answer, text_elements: [] }] }])];
     expect(findTurns(answered, "confirm: 예")).toEqual([0]);
     expect(findTurns(answered, "akra_answer")).toEqual([]);
+  });
+
+  it("finds a command, a changed file, and a tool in the work steps, but not their output or a question card", () => {
+    const work = turn([
+      { type: "commandExecution", id: "c", command: "cd /work\nnpm run Build:all", cwd: "/work", processId: null, source: "agent", status: "completed", commandActions: [], aggregatedOutput: "secret output", exitCode: 0, durationMs: 1 },
+      { type: "fileChange", id: "f", status: "completed", changes: [{ path: "/work/src/panel.tsx", kind: { type: "update", move_path: null }, diff: "+added line" }] },
+      { type: "mcpToolCall", id: "m", server: "tracker", tool: "search_issues", status: "completed", arguments: {}, result: null, error: null, durationMs: 1 },
+    ] as unknown as TurnView["items"]);
+    expect(["build:all", "panel.tsx", "search_issues"].map((query) => findWork([work], query))).toEqual([[0], [0], [0]]);
+    expect(["secret output", "added line", " "].map((query) => findWork([work], query))).toEqual([[], [], []]);
+    expect(findTurns([work], "build:all")).toEqual([]);
+  });
+
+  it("finds a file that the line of a big change cuts off, and shows its path", () => {
+    const files = [...Array.from({ length: 12 }, (_, index) => `C:\\work\\src\\screens\\panel${index}.tsx`), "C:\\work\\src\\deep\\Needle.ts"];
+    const change = { type: "fileChange", id: "f", status: "completed", changes: files.map((path, index) => ({ path, kind: { type: "update", move_path: index === 0 ? "C:\\work\\src\\moved.tsx" : null }, diff: "" })) };
+    const step = change as unknown as Parameters<typeof foundLine>[0];
+    expect(["needle.ts", "src/deep/needle", "src\\deep\\needle", "moved.tsx", "missing.ts"].map((query) => findWork([turn([change])], query).length)).toEqual([1, 1, 1, 1, 0]);
+    expect(foundLine(step, "needle.ts")).toBe("C:/work/src/deep/Needle.ts");
+    expect(foundLine(step, "src\\deep")).toBe("C:\\work\\src\\deep\\Needle.ts");
+    expect(foundLine({ ...step, changes: change.changes.slice(1, 3) } as typeof step, "panel1")).toBe("screens/panel1.tsx, screens/panel2.tsx");
   });
 
   it("lists every start offset without overlap", () => {
@@ -191,13 +234,20 @@ describe("find in conversation", () => {
 });
 
 describe("composer keys", () => {
-  const key = (fields: Record<string, unknown> = {}) => ({ key: "Enter", shiftKey: false, ctrlKey: false, metaKey: false, keyCode: 13, nativeEvent: { isComposing: false }, ...fields });
+  const key = (fields: Record<string, unknown> = {}) => ({ key: "Enter", altKey: false, shiftKey: false, ctrlKey: false, metaKey: false, keyCode: 13, nativeEvent: { isComposing: false }, ...fields });
 
   it("does not send on the Enter that ends an IME composition", () => {
-    expect(isSendKey(key())).toBe(true);
-    expect(isSendKey(key({ shiftKey: true }))).toBe(false);
-    expect(isSendKey(key({ nativeEvent: { isComposing: true } }))).toBe(false);
-    expect(isSendKey(key({ keyCode: 229 }))).toBe(false);
+    expect(isSendKey(key(), "enter")).toBe(true);
+    expect(isSendKey(key({ nativeEvent: { isComposing: true } }), "enter")).toBe(false);
+    expect(isSendKey(key({ keyCode: 229 }), "enter")).toBe(false);
+  });
+
+  it("gives each Enter one meaning for both send keys", () => {
+    const meaning = (sendKey: "enter" | "mod-enter", fields = {}) =>
+      [isSendKey(key(fields), sendKey) && "send", isReserveKey(key(fields), sendKey) && "reserve", isNewLineKey(key(fields), sendKey) && "line"].filter(Boolean).join();
+    const presses = [{}, { shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { ctrlKey: true, shiftKey: true }, { altKey: true }, { ctrlKey: true, altKey: true }];
+    expect(presses.map((fields) => meaning("enter", fields))).toEqual(["send", "line", "reserve", "reserve", "", "", ""]);
+    expect(presses.map((fields) => meaning("mod-enter", fields))).toEqual(["line", "line", "send", "send", "reserve", "", ""]);
   });
 
   it("walks the sent prompts from the newest to the oldest and back to an empty input", () => {
@@ -217,7 +267,7 @@ describe("attention events", () => {
   type Source = Parameters<typeof attentionEvents>[0];
   const connected = { phase: "connected", endpoint: "" } as DesktopState["connection"];
   const state = (fields: Partial<Source>): Source => ({ connection: connected, activeThreadIds: [], activeRefills: 0, pendingApprovals: [], questionIds: {}, folders: [], ...fields });
-  const approval = (requestId: number, threadId: string) => ({ requestId, threadId }) as unknown as PendingApproval;
+  const approval = (requestId: number, threadId: string) => ({ requestId, threadId, kind: "command" }) as unknown as PendingApproval;
 
   it("reports a finished turn, a failed turn and a new approval request", () => {
     const failedFolder = [{ cwd: "/w", threads: [{ id: "b", title: "B", updatedAt: 0, branch: null, failed: true }] }];
@@ -226,6 +276,7 @@ describe("attention events", () => {
       { kind: "failed", threadId: "b" },
     ]);
     expect(attentionEvents(state({ pendingApprovals: [approval(1, "a")] }), state({ pendingApprovals: [approval(1, "a"), approval(2, "b")] }))).toEqual([{ kind: "approval", threadId: "b" }]);
+    expect(attentionEvents(state({}), state({ pendingApprovals: [{ ...approval(3, "c"), kind: "userInput" }] }))).toEqual([{ kind: "question", threadId: "c" }]);
   });
 
   it("reports each question once, also in a thread that already has one", () => {

@@ -221,6 +221,13 @@ fn control(p: Value) -> Result<Request> {
     } else if action == "rework" && p["confirmed"] == true {
         fields.push("confirmed");
     }
+    if action == "confirm" && p.get("unavailableConfirmed").is_some() {
+        ensure!(
+            p["unavailableConfirmed"].is_boolean(),
+            "expected boolean unavailableConfirmed"
+        );
+        fields.push("unavailableConfirmed");
+    }
     allow(&p, &fields)?;
     Ok(Request::Control(p))
 }
@@ -264,6 +271,27 @@ fn confirm_human_choice(p: &Value) -> Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn unavailable_file_attestation_requires_the_confirm_action_and_a_boolean() {
+        let parse_stdin = |p: &Value| {
+            parse(
+                &["control".into(), "-".into()],
+                &mut p.to_string().as_bytes(),
+            )
+        };
+        let mut p = json!({"action":"confirm","id":"g","revision":7,
+            "requestKey":"cli-unavailable-01","confirmed":true,"unavailableConfirmed":true});
+        assert!(parse_stdin(&p).is_ok());
+        p["unavailableConfirmed"] = json!("true");
+        assert!(parse_stdin(&p).is_err());
+        p["unavailableConfirmed"] = json!(true);
+        p["confirmed"] = json!(false);
+        assert!(parse_stdin(&p).is_err());
+        p["confirmed"] = json!(true);
+        p["action"] = json!("confirmProcesses");
+        assert!(parse_stdin(&p).is_err());
+    }
 
     #[test]
     fn status_accepts_only_one_exact_goal_id_and_never_supplies_a_write_key() {
@@ -347,7 +375,14 @@ mod tests {
             p["requestKey"] = Value::Null;
             assert!(parse_stdin(&p).is_err(), "{action}");
         }
-        for extra in ["threadId", "caller", "advice", "approved", "confirmed"] {
+        for extra in [
+            "threadId",
+            "caller",
+            "advice",
+            "approved",
+            "confirmed",
+            "unavailableConfirmed",
+        ] {
             let mut p =
                 json!({"action":"resume","id":"g","revision":7,"requestKey":"cli-goal-change-01"});
             p[extra] = json!("forged");

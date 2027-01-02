@@ -43,8 +43,10 @@ export function selectRootTests(plan,inventory,ignored=[]) {
     const parts=module.split('::').filter(Boolean);
     let chosen=false;
     while(parts.length>=plan.rootModuleMinimumDepth) {
-      const prefix=parts.join('::')+'::';
-      const matches=allowed(available.filter(n=>n.startsWith(prefix)));
+      const prefix=parts.join('::')+'::',beside=[...parts.slice(0,-1),'tests',parts.at(-1)].join('::')+'::';
+      // Tests inside a/b.rs must not hide its tests in a/tests/b.rs. Without them the parent module covers both.
+      const inside=allowed(available.filter(n=>n.startsWith(prefix)));
+      const matches=inside.length?allowed(available.filter(n=>n.startsWith(prefix)||n.startsWith(beside))):[];
       if(matches.length>plan.rootMaximumDirectTests) {
         deferred.push({module,reason:'module-exceeds-dev-budget',matchingTests:matches.length});chosen=true;break;
       }

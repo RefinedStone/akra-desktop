@@ -19,7 +19,9 @@ const [a,b] = await Promise.all(["first", "second"].map(async name => {
 const records = (await readFile(APPROVAL_THREAD_LIST_RECORDING,"utf8")).trim().split("\n").map(line => JSON.parse(line));
 const reply = JSON.parse(records.at(-1).text);
 const thread = reply.result.data[0];
-reply.result.data = [{...thread,cwd:a},{...thread,cwd:b,id:"other-thread"}];
+// 셋째 폴더에는 커널이 있었던 적이 없다. 모르는 저장소로 세지 않는다.
+const never = join(root,"never");
+reply.result.data = [{...thread,cwd:a},{...thread,cwd:b,id:"other-thread"},{...thread,cwd:never,id:"never-thread"}];
 records.at(-1).text = JSON.stringify(reply);
 const listing = join(root,"listing.jsonl");
 await writeFile(listing,records.map(record => JSON.stringify(record)).join("\n")+"\n");
@@ -35,6 +37,7 @@ const gateway = await startFakeGateway(endpoint,[listing,INTERRUPTED_TURN_RECORD
     return {result:{protocol_version:1,client_id:"1",kernel:key(active)}};
   }
   if (method === "akra/kernel/fleet_attention") {
+    if (params.workspace === never) return {result:{kernel:null,items:[]}};
     assert([a,b].includes(params.workspace));
     return (failed && params.workspace === b) || (aSilent && params.workspace === a) ? {error:{code:-32013,message:"unavailable"}} :
       {result:{kernel:key(params.workspace),items:bDone && params.workspace === b ? [] : [item(params.workspace)]}};
@@ -73,8 +76,12 @@ try {
   await pin(other);
   await other.getByText(/^고정 · /).waitFor();
   assert.equal(await selected.getByText(/^고정 · /).count(),0,"a preference belongs to one kernel");
+  // 마우스가 목록 위에 있는 동안에는 줄의 차례가 바뀌지 않는다.
+  await page.mouse.move(0, 0);
   await page.getByTestId("fleet-row").first().and(other).waitFor();
-  await page.getByRole("group",{name:"저장소로 거르기"}).getByRole("button",{name:/^first 1/}).click();
+  const chips = page.getByRole("group",{name:"저장소로 거르기"}).getByRole("button");
+  assert.deepEqual(await chips.allTextContents(),["전체 2","first 1","second 1"],"the filters keep their places when the work changes its order");
+  await chips.filter({hasText:/^first 1/}).click();
   assert.equal(await other.count(),0);
   // 거른 동안 다른 저장소의 할 일이 끝나도 거르기를 풀 수 있다.
   bDone = true;
@@ -89,7 +96,7 @@ try {
   await page.getByRole("button",{name:"전체 2"}).waitFor();
   failed = changed = true;
   await page.getByRole("button",{name:"새로 고침",exact:true}).click();
-  await unknown.getByText("second 의 할 일은 모릅니다. 커널이 답하지 않습니다.").waitFor();
+  await unknown.getByText("second 의 할 일은 모릅니다. 연결하면 읽습니다.").waitFor();
   await total.getByText("할 일 1개").waitFor();
   await badge.filter({hasText:/^1$/}).waitFor();
   assert.equal(await other.count(),0,"an unanswered repository is unknown, not an old list");
@@ -102,7 +109,7 @@ try {
   await page.getByRole("button",{name:"새로 고침",exact:true}).click();
   await total.getByText("할 일 2개").waitFor();
   await nextDemand();
-  await page.getByText("다른 할 일이 없습니다.").waitFor();
+  await page.getByText("다른 할 일이나 새 답이 없습니다.").waitFor();
   // 저장소를 옮기는 동안 떠난 저장소는 다시 읽히지 않는다. 마지막으로 확인한 목록이 남아야 한다.
   aSilent = true;
   await other.getByRole("button",{name:"작업 열기"}).click();

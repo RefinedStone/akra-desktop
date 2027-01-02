@@ -10,6 +10,7 @@ import { _electron as electron } from "playwright-core";
 
 import { BASIC_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
 import { closePop, openPop, option } from "./fixtures/composerBar.mjs";
+import { everyFolderExists } from "./fixtures/folders.mjs";
 
 const desktopDir = resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const userData = await mkdtemp(join(tmpdir(), "akra-first-turn-"));
@@ -19,6 +20,7 @@ const thread = (id, cwd) => ({ ...template, id, name: id, cwd, turns: [] });
 const model = (id, efforts, isDefault = false) => ({ model: id, displayName: id, hidden: false, isDefault, defaultReasoningEffort: efforts[0],
   supportedReasoningEfforts: efforts.map((reasoningEffort) => ({ reasoningEffort, description: reasoningEffort })) });
 const starts = [], turns = [], reads = [];
+let sandboxMode = "workspace-write";
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [BASIC_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : [thread("listed", "/w/app"), thread("other", "/w/other")], nextCursor: null } };
@@ -26,7 +28,7 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [BASIC_RECORDING], 
     if (method === "config/read") {
       reads.push(params.cwd);
       return { result: { origins: {}, layers: null, config: params.cwd === "/w/other" ? { model: "model-b", model_reasoning_effort: "high", approval_policy: null, sandbox_mode: null }
-        : { model: null, model_reasoning_effort: null, approval_policy: "on-request", sandbox_mode: "workspace-write" } } };
+        : { model: null, model_reasoning_effort: null, approval_policy: "on-request", sandbox_mode: sandboxMode } } };
     }
     if (method === "thread/start") {
       starts.push(params);
@@ -50,11 +52,12 @@ try {
   page.setDefaultTimeout(15_000);
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").nth(1).waitFor();
+  await everyFolderExists(app, page);
   const chip = (name) => page.getByTestId(`next-turn-${name}`);
   const pickFolder = async (cwd) => {
     const picker = page.getByTestId("home").locator(".home-pickers .picker").first();
     await picker.locator(":scope > button").click();
-    await picker.getByRole("option", { name: cwd, exact: true }).click();
+    await picker.getByRole("option").filter({ hasText: cwd }).click();
   };
 
   // 폴더를 고르지 않고 넓은 권한을 골랐다. 보내면 폴더부터 고르고, 그 폴더의 기본값으로 확인한다.
@@ -81,6 +84,13 @@ try {
   await chip("effort").filter({ hasText: "low" }).waitFor();
   await chip("policy").filter({ hasText: "작업 폴더 쓰기" }).waitFor();
   assert.deepEqual(reads.slice(-2), ["/w/other", "/w/app"]);
+  // 화면을 켜 둔 채 Codex 앱에서 기본 권한을 바꾸고 돌아왔다.
+  sandboxMode = "read-only";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await chip("policy").filter({ hasText: "읽기 전용" }).waitFor();
+  sandboxMode = "workspace-write";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await chip("policy").filter({ hasText: "작업 폴더 쓰기" }).waitFor();
   console.log("PASS the new-thread screen shows the Codex defaults of the folder");
 
   await option(await openPop(page, "next-turn-model"), "model-b").click();
@@ -89,6 +99,14 @@ try {
   await closePop(page, "next-turn-effort");
   await option(await openPop(page, "next-turn-policy"), "dangerFullAccess").click();
   await closePop(page, "next-turn-policy");
+  // 기본값이 바뀌고 돌아와도 고른 값은 남는다. 보낼 때의 값은 아래에서 본다.
+  sandboxMode = "read-only";
+  const before = reads.length;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  for (let i = 0; reads.length === before; i += 1) { assert.ok(i < 100, "the defaults were not read again"); await page.waitForTimeout(50); }
+  await chip("model").filter({ hasText: "model-b" }).waitFor();
+  await chip("effort").filter({ hasText: "high" }).waitFor();
+  await chip("policy").filter({ hasText: "전체 접근" }).waitFor();
   await page.getByTestId("composer-input").fill("첫 메시지");
   await page.getByTestId("composer-send").click();
   await page.locator(".composer-area .error").waitFor();

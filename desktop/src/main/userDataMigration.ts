@@ -56,6 +56,13 @@ export function migrateUserData(appData: string, current: string, fs: Fs = realF
 }
 
 /**
+ * 숨긴 창과 블루프린트는 자기 폴더를 받아야 한다. 두 앱이 사용자의 폴더를 함께 열면 Chromium 이 화면 저장소(테마, 핀, 초안)를
+ * 지우고 새로 만든다.
+ */
+export const needsUserData = (env: NodeJS.ProcessEnv): boolean =>
+  !env.AKRA_DESKTOP_USER_DATA && (env.AKRA_DESKTOP_HIDDEN === "1" || env.AKRA_DESKTOP_BLUEPRINT === "1");
+
+/**
  * Electron 의 userData 경로를 정한다. app ready 전에, userData 를 읽는 어떤 코드보다 먼저 불러야 한다.
  * `getPath("userData")` 는 폴더를 만들므로 이전을 정하기 전에는 부르지 않는다. 대상은 appData 에서 계산한다.
  */

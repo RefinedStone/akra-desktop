@@ -1,3 +1,5 @@
+import { t } from "../../shared/i18n";
+
 type ViewStorage = {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -12,6 +14,16 @@ export interface GraphFilter {
   readonly hide: boolean;
 }
 export const ALL_HISTORY: GraphFilter = { branch: { kind: "all" }, author: "", path: "", message: "", hide: false };
+
+export const branchName = (ref: string): string => ref.replace(/^refs\/(heads|remotes)\//, "");
+
+/** 지금 걸린 필터를 한 줄로 쓴다. 커밋을 거르는 것이 없으면 null 이다. */
+export function filterSummary({ branch, author, path, message, hide }: GraphFilter): string | null {
+  const branches = { all: "", local: t("git.myBranches"), thread: t("git.threadBranch") };
+  const parts = [branch.kind === "branch" ? t("git.filterBranch", { branch: branchName(branch.name) }) : branches[branch.kind],
+    path && t("git.filterPath", { path }), author && t("git.filterAuthor", { author }), message && t("git.filterMessage", { message })].filter(Boolean);
+  return parts.length === 0 ? null : [...parts, hide && t("git.matchesOnly")].filter(Boolean).join(" · ");
+}
 
 const key = (cwd: string) => "akra.git.graph-view.v1:" + cwd;
 

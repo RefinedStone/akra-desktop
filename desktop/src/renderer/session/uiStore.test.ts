@@ -26,6 +26,100 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
+describe("theme", () => {
+  const stored = new Map<string, string>();
+  const system = { matches: false, listener: () => {} };
+  let onStorage: (event: { key: string }) => void, stop: () => void, writable = true;
+  const turnSystem = (dark: boolean) => { system.matches = dark; system.listener(); };
+  const now = () => { const { theme, themeChoice, themeRevision } = ui.useUiStore.getState(); return { theme, themeChoice, themeRevision }; };
+  beforeEach(() => {
+    stored.clear();
+    writable = true;
+    Object.assign(window, {
+      localStorage: { getItem: (key: string) => stored.get(key) ?? null, removeItem: (key: string) => stored.delete(key),
+        setItem: (key: string, value: string) => { if (!writable) throw new Error("full"); stored.set(key, value); } },
+      matchMedia: () => ({ matches: system.matches, addEventListener: (_: string, run: () => void) => { system.listener = run; }, removeEventListener: () => { system.listener = () => {}; } }),
+      addEventListener: (_: string, run: typeof onStorage) => { onStorage = run; }, removeEventListener: () => {},
+    });
+    system.matches = false;
+    stop = ui.followOtherWindows();
+  });
+  afterEach(() => { stop(); Object.assign(window, { localStorage: { getItem: () => null }, matchMedia: () => ({ matches: false }) }); });
+
+  it("follows the system until the person picks, and again after the person goes back", () => {
+    turnSystem(true);
+    expect(now()).toMatchObject({ theme: "dark", themeChoice: "system" });
+    ui.setTheme("light");
+    turnSystem(false);
+    turnSystem(true);
+    expect(now()).toMatchObject({ theme: "light", themeChoice: "light" });
+    ui.setTheme("system");
+    expect(now()).toMatchObject({ theme: "dark", themeChoice: "system" });
+    expect(stored.size).toBe(0);
+  });
+
+  it("counts a new choice of the same colour, so that an older prepared change is refused", () => {
+    ui.setTheme("light");
+    const before = now().themeRevision;
+    ui.setTheme("light");
+    expect(now().themeRevision).toBe(before);
+    ui.setTheme("system");
+    expect(now()).toEqual({ theme: "light", themeChoice: "system", themeRevision: before + 1 });
+  });
+
+  it("keeps a choice that could not be saved, and takes the choice of another window", () => {
+    writable = false;
+    ui.setTheme("light");
+    onStorage({ key: "akra.other" });
+    turnSystem(true);
+    expect(now()).toMatchObject({ theme: "light", themeChoice: "light" });
+    stored.set("akra.theme", "dark");
+    onStorage({ key: "akra.theme" });
+    expect(now()).toMatchObject({ theme: "dark", themeChoice: "dark" });
+  });
+});
+
+describe("notices", () => {
+  const focus = { hasFocus: () => true };
+  const shown = () => ui.useUiStore.getState().toasts.map(({ text }) => text);
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("document", focus);
+    Object.assign(window, { setInterval: (run: () => void, ms: number) => setInterval(run, ms), clearInterval: (id: never) => clearInterval(id) });
+  });
+  afterEach(() => {
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+    focus.hasFocus = () => true;
+  });
+
+  it("stay long enough to read and count only while the window is watched", () => {
+    const failure = "push 실패: ".padEnd(100, "가");
+    ui.toast("복사했습니다");
+    focus.hasFocus = () => false;
+    vi.advanceTimersByTime(600_000);
+    expect(shown()).toEqual(["복사했습니다"]);
+    focus.hasFocus = () => true;
+    ui.toast(failure);
+    vi.advanceTimersByTime(3_000);
+    expect(shown()).toEqual([failure]);
+    vi.advanceTimersByTime(7_000);
+    expect(shown()).toEqual([failure]);
+    vi.advanceTimersByTime(1_000);
+    expect(shown()).toEqual([]);
+  });
+
+  it("can be closed, and keep only the last five", () => {
+    for (let index = 0; index < 7; index += 1) ui.toast(`알림 ${index}`);
+    expect(shown()).toEqual(["알림 2", "알림 3", "알림 4", "알림 5", "알림 6"]);
+    ui.dismissToast(ui.useUiStore.getState().toasts[0]!.id);
+    expect(shown()).toEqual(["알림 3", "알림 4", "알림 5", "알림 6"]);
+    focus.hasFocus = () => false;
+    vi.advanceTimersByTime(200);
+    expect(vi.getTimerCount()).toBe(4);
+  });
+});
+
 describe("navigation out of a maximized issues panel", () => {
   it.each(["thread-a", "thread-b"])("reveals the selected conversation %s while keeping the issues panel open", (threadId) => {
     ui.visit({ view: "thread", threadId: "thread-a" });
@@ -166,6 +260,25 @@ describe("drafts that survive a restart (#2839)", () => {
     }
   });
 
+  it("removes every draft of a deleted conversation, also what another window wrote", () => {
+    const storage = memory();
+    const original = window.localStorage;
+    Object.assign(window, { localStorage: storage });
+    try {
+      ui.setDraft("deleted-1", "mine");
+      ui.setDraft("kept-1", "stays");
+      const theirs = (id: string, key: string) => storage.setItem(`akra.draft-record:${id}`, JSON.stringify({ schemaVersion: 1, key, text: "theirs", attachments: [], revision: Date.now() + 1_000 }));
+      theirs("a", "deleted-1");
+      theirs("b", JSON.stringify(["file-draft-v1", "host", "/work", "deleted-1"]));
+      ui.forgetDrafts("deleted-1");
+      expect(ui.storedDrafts()).toEqual({ "kept-1": "stays" });
+      expect([...storage.values.values()].filter((value) => /mine|theirs/.test(value))).toEqual([]);
+      expect(ui.useUiStore.getState().drafts["deleted-1"]).toBe("");
+    } finally {
+      Object.assign(window, { localStorage: original });
+    }
+  });
+
   it("keeps the newest 50 drafts and skips a huge one", () => {
     const storage = memory();
     const original = window.localStorage;
@@ -254,6 +367,48 @@ describe("drafts that survive a restart (#2839)", () => {
     } finally { Object.assign(window, { localStorage: original }); }
   });
 
+  it("keeps the draft of another window when the handed text and comment go", () => {
+    const storage = memory();
+    const original = window.localStorage;
+    Object.assign(window, { localStorage: storage });
+    try {
+      const comment = (id: string, included: boolean) => ({ attachmentId: id, included, filePath: "a.ts", startLine: 1, endLine: 1, before: "", selected: "x", after: "", diffExcerpt: "", feedback: "" }) as never;
+      // 빼 둔 의견(2)은 넘기지 않았으므로 이 창에 남는다. 그때에도 다른 창의 글을 덮지 않는다.
+      for (const kept of [[], [comment("2", false)]]) {
+        storage.values.clear();
+        ui.setDraft("handed", "copied here");
+        ui.setFileList("handed", [comment("1", true), ...kept]);
+        const mine = JSON.parse([...storage.values].at(-1)![1]);
+        storage.setItem("akra.draft-record:other-window", JSON.stringify({ ...mine, text: "typed in the other window", attachments: [], revision: mine.revision + 1 }));
+        ui.clearHandedDraft("handed");
+        const { drafts, fileLists } = ui.useUiStore.getState();
+        expect([drafts.handed, fileLists.handed]).toEqual(["", kept]);
+        expect(ui.storedDrafts()).toEqual({ handed: "typed in the other window" });
+      }
+    } finally { Object.assign(window, { localStorage: original }); }
+  });
+
+  it("removes only what was sent and never writes this window's text over the other window's", async () => {
+    const storage = memory();
+    const original = window.localStorage;
+    Object.assign(window, { localStorage: storage });
+    try {
+      const comment = (attachmentId: string, included: boolean) => ({ schemaVersion: 1, attachmentId, included, draftRevision: 1, createdAt: "", repositoryId: "", worktreeId: "", snapshotId: "",
+        manifestId: "", fingerprint: "", origin: { hostId: "h", threadId: "t", worktree: "/w" }, side: "new", sourceKind: "index_worktree", filePath: "a.ts", startLine: 1, endLine: 1,
+        before: "", selected: "x", after: "", diffExcerpt: "", feedback: "", partial: false, truncated: false, useOriginal: false, turnId: null, oldPath: null, headOid: null, staleReason: null }) as const;
+      const [sent, added, excluded] = [comment("1", true), comment("2", true), comment("3", false)];
+      ui.setFileList("sent", [sent, added, excluded]);
+      ui.setDraft("sent", "typed after sending");
+      ui.clearSentDraft("sent", "typed after sending", [sent]);
+      expect(ui.useUiStore.getState().fileLists.sent).toEqual([added, excluded]);
+      expect((await import("./draftStorage")).storedDraftRecords()).toMatchObject([{ key: "sent", text: "typed after sending", attachments: [added, excluded] }]);
+      const mine = JSON.parse([...storage.values].at(-1)![1]);
+      storage.setItem("akra.draft-record:other-window", JSON.stringify({ ...mine, text: "typed in the other window", attachments: [], revision: mine.revision + 1 }));
+      ui.clearSentDraft("sent", "typed after sending", [added]);
+      expect(ui.storedDrafts()).toEqual({ sent: "typed in the other window" });
+    } finally { Object.assign(window, { localStorage: original }); }
+  });
+
   it("keeps a form in the same store and reads an unreadable record as no form", () => {
     const storage = memory();
     const original = window.localStorage;
@@ -317,6 +472,21 @@ describe("remote host writes (plan 37 A2)", () => {
     expect(ui.useUiStore.getState().remoteWriteHosts).toEqual([]);
     expect(ui.shownRemoteHosts(false, [], "cloud,chatgpt-poc")).toEqual([]);
     expect(ui.shownRemoteHosts(true, [], "cloud,chatgpt-poc")).toEqual(["cloud", "chatgpt-poc"]);
+  });
+
+  it("shows the Claude Code of this computer only after its own switch", () => {
+    expect(ui.shownRemoteHosts(true, [], "cloud,claude")).toEqual(["cloud"]);
+    expect(ui.shownRemoteHosts(true, ["claude"], "cloud,claude")).toEqual(["cloud", "claude"]);
+    expect(ui.shownRemoteHosts(false, ["claude"], "cloud,claude")).toEqual(["claude"]);
+    // 사이드바가 닫힌 동안 설정에서 켜고 꺼도 다시 권하지 않는다.
+    expect(ui.useUiStore.getState().claudeOfferDone).toBe(false);
+    const original = window.localStorage, stored = new Map<string, string>();
+    Object.assign(window, { localStorage: { setItem: (key: string, value: string) => stored.set(key, value) } });
+    ui.setRemoteHostWrites("claude", true);
+    ui.setRemoteHostWrites("claude", false);
+    Object.assign(window, { localStorage: original });
+    expect(ui.useUiStore.getState().claudeOfferDone).toBe(true);
+    expect(stored.get("akra.claudeOffer")).toBe("1");
   });
 
   it("shows only the allowed host while Dots is off and never allows the Dots cloud host", () => {

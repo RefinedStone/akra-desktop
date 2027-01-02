@@ -1,4 +1,5 @@
 // 현황판의 할 일을 한 목록으로 모은다 (plan 53). 커널의 확인 항목, 답하지 않은 승인과 질문, 확인할 목표를 급한 순서로 놓는다.
+import { t } from "../../shared/i18n";
 import type { AttentionCause, AttentionItem } from "../../shared/kernel-protocol/generated";
 import { answersWithDecision, type PendingApproval } from "../conversation/approvals";
 import type { WorkspaceFolder } from "../session/desktopStore";
@@ -7,9 +8,9 @@ import { allThreads, asksPerson, threadMark, type ListedThread, type ThreadMarkS
 
 /** 답이 없으면 일이 멈춰 있는 것이 먼저이고, 급하지 않은 제안이 마지막이다. */
 export const FLEET_GROUPS = [
-  { id: "stopped", title: "답을 기다리는 일" },
-  { id: "check", title: "확인할 결과" },
-  { id: "offer", title: "제안" },
+  { id: "stopped", title: t("kernel.groupStopped") },
+  { id: "check", title: t("kernel.groupCheck") },
+  { id: "offer", title: t("kernel.groupOffer") },
 ] as const;
 type FleetGroup = (typeof FLEET_GROUPS)[number]["id"];
 
@@ -27,7 +28,8 @@ interface DemandBase { key: string; group: FleetGroup; workspace: string | null 
 export type FleetDemand = DemandBase & (
   | { kind: "item"; workspace: string; kernel: string; item: AttentionItem; thread: ListedThread | null }
   | { kind: "approval"; workspace: string; approval: PendingApproval; thread: ListedThread }
-  | { kind: "question" | "failure"; workspace: string; thread: ListedThread }
+  | { kind: "question"; workspace: string; thread: ListedThread; terminal?: "approval" | "question" }
+  | { kind: "failure"; workspace: string; thread: ListedThread }
   | { kind: "goal"; goal: Goal }
 );
 
@@ -65,7 +67,10 @@ export function fleetDemands({ folders, marks, goals, repositories }: FleetSourc
   for (const thread of threads.values()) {
     const asks = asksPerson(thread.id, marks)
       || marks.pendingApprovals.some((approval) => approval.threadId === thread.id && !answersWithDecision(approval.kind));
-    if (asks) demands.push({ kind: "question", key: `question ${thread.id}`, group: "stopped", workspace: thread.cwd, thread });
+    const state = marks.terminals?.[thread.id];
+    // 터미널의 Claude Code 가 기다린다. 답은 그 터미널에서만 한다.
+    const terminal = state === "approval" || state === "question" ? state : undefined;
+    if (asks || terminal) demands.push({ kind: "question", key: `question ${thread.id}`, group: "stopped", workspace: thread.cwd, thread, ...(!asks && terminal && { terminal }) });
     else if (!covered.has(thread.id) && threadMark(thread, marks) === "failed") demands.push({ kind: "failure", key: `failure ${thread.id}`, group: "check", workspace: thread.cwd, thread });
   }
   for (const goal of goals) if (attentionKey(goal)) demands.push({ kind: "goal", key: `goal ${goal.id}`, group: "stopped", workspace: null, goal });

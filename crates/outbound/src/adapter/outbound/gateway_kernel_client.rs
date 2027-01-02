@@ -292,6 +292,22 @@ pub fn request_inspection(method: &str, params: Value) -> Result<Value> {
     ) {
         bail!("unsupported inspection");
     }
+    request_control(method, params, Duration::from_secs(30))
+}
+
+/// Throw one task to the dot, or read the throws. One request, never retried here: the caller repeats it with
+/// the same id. The Gateway reads GitHub and the room before it answers a throw.
+pub fn request_dots(method: &str, params: Value) -> Result<Value> {
+    if !matches!(
+        method,
+        "akra/dots/throw" | "akra/dots/throws" | "akra/dots/look"
+    ) {
+        bail!("unsupported dots CLI request");
+    }
+    request_control(method, params, Duration::from_secs(180))
+}
+
+fn request_control(method: &str, params: Value, timeout: Duration) -> Result<Value> {
     let endpoint = crate::gateway_endpoint::client_endpoint()?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -306,7 +322,7 @@ pub fn request_inspection(method: &str, params: Value) -> Result<Value> {
                 )
             })
             .await??;
-            tokio::time::timeout(Duration::from_secs(30), async {
+            tokio::time::timeout(timeout, async {
                 send(&mut socket, 1, method, params).await?;
                 let reply = response(&mut socket, 1, &mut false).await?;
                 // A malformed diagnostic is not a kernel error with code zero.

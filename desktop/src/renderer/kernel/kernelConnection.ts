@@ -1,5 +1,6 @@
 // 같은 Gateway 접속에서 저장소 커널에 한 번 붙고, 열린 패널의 관심 영역만 읽는다.
 // 개요와 이슈 목록은 서로 다른 조회 계약을 쓰며, 이슈를 읽는 동안 모델 턴을 만들지 않는다.
+import { t } from "../../shared/i18n";
 import type { JsonRpcClient } from "../rpc/jsonRpcClient";
 import { verificationBlockReason, verificationTargetKey, type TaskVerificationRequests, type TaskVerificationRequestView, type TaskVerificationTarget } from "./taskVerificationActions";
 import type { ConfirmTaskCriterionWaiverRequest, ConfirmIssueBindingResumeRequest, ConfirmIssueAutonomyRequest, ConfirmIssueAutomationModeRequest, ConfirmIssueDecisionRequest, IssueConfirmationResponse } from "../../shared/issueConfirmation";
@@ -131,7 +132,7 @@ export interface ParallelControlView {
 }
 
 /** 더 알릴 것이 없는 성공이다. 다른 화면으로 가면 숨긴다. */
-export const ISSUE_DONE_NOTICE = "요청을 처리했습니다.";
+export const ISSUE_DONE_NOTICE = t("kernel.requestDone");
 const EMPTY_PARALLEL_CONTROL: ParallelControlView = { pending: null, notice: null, error: null, uncertain: false };
 
 export interface KernelView {
@@ -507,23 +508,23 @@ export class KernelConnection {
       if (!this.overviewScopeCurrent(generation, interest)) return;
       if (response.rejection) throw new Error(response.rejection.message);
       if (response.failure) throw new Error(response.failure);
-      if (!response.processed) throw new Error("커널이 요청을 접수하지 못했습니다.");
+      if (!response.processed) throw new Error(t("kernel.notAccepted"));
       this.updateParallelControl({ notice: enabled
-        ? "시작 요청을 접수했습니다. 준비 검사 결과와 실행 상태를 확인하세요."
-        : "중단 요청을 접수했습니다. 현재 실행 상태를 확인하세요.", uncertain: true });
+        ? t("kernel.startAccepted")
+        : t("kernel.stopAccepted"), uncertain: true });
       // 명령보다 오래된 overview 응답이 이 조회나 후속 이벤트를 덮지 못하게 한다.
       stateRequest = ++this.overviewRequest;
       stateEvents = this.eventCounts.get("parallel") ?? 0;
       const state = await this.client.request<KernelViewAnswer>(KERNEL_METHOD.query, { query: { type: "parallel" } });
       if (!this.overviewCurrent(generation, interest, stateRequest)) return;
       if ((this.eventCounts.get("parallel") ?? 0) !== stateEvents) return;
-      if (state.type !== "parallel" || typeof state.enabled !== "boolean") throw new Error("커널의 병렬 상태 응답을 확인할 수 없습니다.");
+      if (state.type !== "parallel" || typeof state.enabled !== "boolean") throw new Error(t("kernel.parallelResponse"));
       this.applyOverview(state);
     } catch (error) {
       const latestStateRead = stateRequest === null || (stateRequest === this.overviewRequest
         && (this.eventCounts.get("parallel") ?? 0) === stateEvents);
       if (this.overviewScopeCurrent(generation, interest) && latestStateRead) {
-        this.updateParallelControl({ uncertain: true, error: "병렬 실행 요청의 처리 결과를 확인하지 못했습니다: " + failureMessage(error) + " 새로 고침으로 현재 상태를 확인하세요." });
+        this.updateParallelControl({ uncertain: true, error: t("kernel.parallelUnknown", { reason: failureMessage(error) }) });
       }
     } finally {
       if (this.overviewScopeCurrent(generation, interest)) this.updateParallelControl({ pending: null });
@@ -543,7 +544,7 @@ export class KernelConnection {
     const attempt = {
       workspace: view.workspace, kernel: view.kernel, target,
       view: { status: "sending", requestId, attemptId: previous?.view.status === "unknown" ? previous.view.attemptId : null,
-        message: "확인 요청을 보내고 있습니다." } as TaskVerificationRequestView,
+        message: t("kernel.verifySending") } as TaskVerificationRequestView,
     };
     this.taskVerificationAttempts.set(key, attempt);
     this.syncTaskVerificationRequests();
@@ -554,20 +555,20 @@ export class KernelConnection {
       });
       if (generation !== this.generation || this.taskVerificationAttempts.get(key) !== attempt) return;
       if (response.rejection || response.failure) {
-        attempt.view = { ...attempt.view, status: "rejected", message: "요청이 거절되었습니다. 현재 작업과 완료 기준을 다시 확인해 주세요." };
+        attempt.view = { ...attempt.view, status: "rejected", message: t("kernel.verifyRejected") };
       } else if (response.processed === true && response.result?.type === "task_verification_requested") {
         attempt.view = { ...attempt.view, status: "accepted", attemptId: response.result.attempt_id,
-          message: "검증 요청을 접수했습니다. 실행 결과는 커널 조회로 확인합니다." };
+          message: t("kernel.verifyAccepted") };
       } else if (response.processed === true && response.operation?.replayed === true) {
         // A real replay answers with the receipt only (no result), so the original attempt cannot be named here.
         attempt.view = { ...attempt.view, status: "replayed",
-          message: `같은 요청은 이미 처리되었습니다 (연산 ${response.operation.op_id}). 결과는 커널 조회로 확인하며, 필요하면 새 검증을 요청할 수 있습니다.` };
+          message: t("kernel.verifyRepeated", { id: response.operation.op_id }) };
       } else {
-        attempt.view = { ...attempt.view, status: "unknown", message: "요청의 처리 결과를 확인하지 못했습니다. 상태를 조회한 뒤 같은 요청을 다시 확인할 수 있습니다." };
+        attempt.view = { ...attempt.view, status: "unknown", message: t("kernel.verifyUnknown") };
       }
     } catch {
       if (generation !== this.generation || this.taskVerificationAttempts.get(key) !== attempt) return;
-      attempt.view = { ...attempt.view, status: "unknown", message: "응답을 받지 못했습니다. 상태를 조회한 뒤 같은 요청을 다시 확인할 수 있습니다." };
+      attempt.view = { ...attempt.view, status: "unknown", message: t("kernel.verifyNoResponse") };
     } finally {
       if (generation === this.generation && this.taskVerificationAttempts.get(key) === attempt) {
         this.syncTaskVerificationRequests();
@@ -578,11 +579,11 @@ export class KernelConnection {
 
   private interruptTaskVerificationRequests(): void {
     for (const attempt of this.taskCriterionWaiverAttempts.values()) {
-      if (attempt.view.status === "confirming") attempt.view = { status: "unknown", message: "연결이 바뀌어 면제 결과를 확인하지 못했습니다. 새로 고침으로 현재 상태를 확인하세요." };
+      if (attempt.view.status === "confirming") attempt.view = { status: "unknown", message: t("kernel.waiverConnectionChanged") };
     }
     for (const attempt of this.taskVerificationAttempts.values()) {
       if (attempt.view.status === "sending") attempt.view = { ...attempt.view, status: "unknown",
-        message: "연결이 바뀌어 요청 결과를 확인하지 못했습니다. 상태를 조회한 뒤 같은 요청을 다시 확인할 수 있습니다." };
+        message: t("kernel.verifyConnectionChanged") };
     }
   }
 
@@ -603,13 +604,13 @@ export class KernelConnection {
       expectedAcceptanceRevision: target.expected_acceptance_revision, reason, requestId: crypto.randomUUID(), key: crypto.randomUUID(),
     };
     const attempt = { workspace: view.workspace, kernel: view.kernel, target, request,
-      view: { status: "confirming", message: "시스템 확인" } as TaskCriterionWaiverRequestView };
-    attempt.view.message = "시스템 확인 창에서 면제 대상과 사유를 확인해 주세요.";
+      view: { status: "confirming", message: t("kernel.systemCheck") } as TaskCriterionWaiverRequestView };
+    attempt.view.message = t("kernel.waiverConfirm");
     this.taskCriterionWaiverAttempts.set(key, attempt);
     this.syncTaskCriterionWaiverRequests();
     try {
       if (!this.confirmations.confirmTaskCriterionWaiver) {
-        attempt.view = { status: "rejected", message: "이 창에서는 시스템 확인을 열 수 없습니다." };
+        attempt.view = { status: "rejected", message: t("kernel.noSystemCheck") };
         attempt.request = { ...attempt.request, reason: "" };
         return "rejected";
       }
@@ -617,32 +618,32 @@ export class KernelConnection {
       if (generation !== this.generation || this.taskCriterionWaiverAttempts.get(key) !== attempt) return "unknown";
       if (result.cancelled) {
         if (retry) {
-          attempt.view = { status: "unknown", message: "이번 재확인을 취소했습니다. 이전 면제 요청의 적용 여부는 아직 확인되지 않았습니다." };
+          attempt.view = { status: "unknown", message: t("kernel.waiverRecheckCancelled") };
           return "unknown";
         }
         this.taskCriterionWaiverAttempts.delete(key);
         return "cancelled";
       }
       if ("outcome" in result) {
-        attempt.view = { status: "unknown", message: "면제 요청의 결과를 확인하지 못했습니다. 현재 상태를 다시 읽고 같은 요청을 확인해 주세요." };
+        attempt.view = { status: "unknown", message: t("kernel.waiverUnknown") };
         return "unknown";
       }
       const response = result.response;
       if (response.rejection || response.failure) {
-        attempt.view = { status: "rejected", message: "면제가 적용되지 않았습니다. 현재 완료 기준을 다시 확인해 주세요." };
+        attempt.view = { status: "rejected", message: t("kernel.waiverNotApplied") };
         attempt.request = { ...attempt.request, reason: "" };
         return "rejected";
       }
       if (response.processed === true && response.result?.type === "criterion_waived") {
-        attempt.view = { status: "accepted", message: "면제 요청을 처리했습니다. 현재 면제 상태를 다시 조회합니다." };
+        attempt.view = { status: "accepted", message: t("kernel.waiverProcessed") };
         attempt.request = { ...attempt.request, reason: "" };
         return "accepted";
       }
-      attempt.view = { status: "unknown", message: "면제 처리 결과가 확정되지 않았습니다. 현재 상태를 다시 읽고 같은 요청을 확인해 주세요." };
+      attempt.view = { status: "unknown", message: t("kernel.waiverUnsettled") };
       return "unknown";
     } catch {
       if (this.taskCriterionWaiverAttempts.get(key) === attempt) {
-        attempt.view = { status: "unknown", message: "시스템 확인의 결과를 받지 못했습니다. 같은 요청으로 다시 확인할 수 있습니다." };
+        attempt.view = { status: "unknown", message: t("kernel.waiverNoResult") };
       }
       return "unknown";
     } finally {
@@ -755,11 +756,11 @@ export class KernelConnection {
     try {
       const policy = await this.client.request<unknown>(KERNEL_METHOD.query, { query: { type: "issue_automation_policy" } });
       if (!this.policyCurrent(token, revision)) return;
-      if (!isIssueAutomationPolicyAnswer(policy)) throw new Error("정책 표시 계약을 읽을 수 없습니다. Gateway를 업데이트하거나 다시 시작해 주세요.");
+      if (!isIssueAutomationPolicyAnswer(policy)) throw new Error(t("kernel.policyContract"));
       this.updateIssues({ policy });
     } catch (error) {
       if (this.policyCurrent(token, revision)) {
-        this.updateIssues({ policy: null, policyError: "이슈 정책을 읽지 못했습니다: " + failureMessage(error) });
+        this.updateIssues({ policy: null, policyError: t("kernel.policyFailed", { reason: failureMessage(error) }) });
       }
     } finally {
       if (this.policyCurrent(token, revision)) this.updateIssues({ policyLoading: false });
@@ -780,7 +781,7 @@ export class KernelConnection {
    */
   async decidePrCreationOffer(item: AttentionItem, decision: PrCreationOfferDecision): Promise<PrCreationOfferOutcome> {
     const target = prCreationOfferTarget(item);
-    if (!target) throw new Error("PR 제안 항목을 읽을 수 없습니다.");
+    if (!target) throw new Error(t("kernel.offerUnreadable"));
     const attemptKey = `${item.id}:${target.revision}:${decision}`;
     const keyName = await shortKeyName(attemptKey);
     try {
@@ -796,7 +797,7 @@ export class KernelConnection {
         if (outcome) return outcome;
         this.prOfferAttempts.set(attemptKey, attempt + 1);
       }
-      throw new Error("커널이 이 제안의 지금 상태를 답하지 않았습니다.");
+      throw new Error(t("kernel.offerNoState"));
     } finally {
       this.scheduleAttentionRead();
     }
@@ -808,7 +809,7 @@ export class KernelConnection {
     if (response.rejection?.reason === "decision_superseded") return { state: "superseded" };
     if (response.rejection) throw new Error(response.rejection.message);
     if (response.failure) throw new Error(response.failure);
-    if (!response.processed) throw new Error("커널이 요청을 접수하지 못했습니다.");
+    if (!response.processed) throw new Error(t("kernel.notAccepted"));
     const result = response.result?.type === "pr_creation_offer_decided" ? response.result : null;
     if (!result) return null;
     return result.review ? { state: result.resolution, review: result.review } : { state: result.resolution };
@@ -1110,7 +1111,7 @@ export class KernelConnection {
     const workspace = this.wanted;
     if (workspace === null) return;
     if (!this.connected) {
-      this.store.setKernel({ ...EMPTY_KERNEL_VIEW, workspace, message: "Gateway 연결을 기다립니다.", issues: this.store.getKernel().issues });
+      this.store.setKernel({ ...EMPTY_KERNEL_VIEW, workspace, message: t("kernel.waitsForGateway"), issues: this.store.getKernel().issues });
       return;
     }
     const generation = ++this.generation;
@@ -1232,7 +1233,7 @@ export class KernelConnection {
             this.store.setKernel({
               ...view,
               planningEvidenceFreshness: type === "planning" ? "stale" : view.planningEvidenceFreshness,
-              message: `커널 상태를 읽지 못했습니다: ${failureMessage(error)}`,
+              message: t("kernel.stateFailed", { reason: failureMessage(error) }),
             });
           }
           throw error;
@@ -1252,7 +1253,7 @@ export class KernelConnection {
     } catch (error) {
       // 명령 실패는 같은 관심 영역의 resync 조회가 끝났더라도 해당 새로 고침에 남긴다.
       if (this.overviewRefreshCurrent(generation, interest, refresh)) {
-        this.store.setKernel({ ...this.store.getKernel(), message: `커널 상태를 읽지 못했습니다: ${failureMessage(error)}` });
+        this.store.setKernel({ ...this.store.getKernel(), message: t("kernel.stateFailed", { reason: failureMessage(error) }) });
       }
     }
   }
@@ -1306,7 +1307,7 @@ export class KernelConnection {
       }
     } catch (error) {
       if (this.issueCurrent(token, this.issueStateRequest) && (this.eventCounts.get("issues") ?? 0) === seen) {
-        this.issueStateError = `이슈 수집 상태를 읽지 못했습니다: ${failureMessage(error)}`;
+        this.issueStateError = t("kernel.collectFailed", { reason: failureMessage(error) });
         this.updateIssues({});
       }
     }
@@ -1314,7 +1315,7 @@ export class KernelConnection {
 
   private applyIssueAutomation(automation: IssueAutomationAnswer): void {
     if (!isRecord(automation) || !hasValidIssueAutonomy(automation) || !hasValidBindingPause(automation)) {
-      this.issueStateError = "자율 수준 표시 계약을 읽을 수 없습니다. Gateway를 업데이트하거나 다시 시작해 주세요.";
+      this.issueStateError = t("kernel.autonomyContract");
       this.updateIssues({ automation: null });
       return;
     }
@@ -1355,7 +1356,7 @@ export class KernelConnection {
     try {
       const page = await this.client.request<unknown>(KERNEL_METHOD.query, { query: { type: "issues", after, limit: ISSUE_PAGE_SIZE } });
       if (!this.issueCurrent(token, this.issuePageRequest)) return;
-      if (!isIssuesPageAnswer(page) || !hasCoherentReport(page)) throw new Error("이슈 표시 계약을 읽을 수 없습니다. Gateway를 업데이트하거나 다시 시작해 주세요.");
+      if (!isIssuesPageAnswer(page) || !hasCoherentReport(page)) throw new Error(t("kernel.issueContract"));
       const outdated = page.status === "ready" && (page.revision < this.latestIssueRevision || (expectedRevision !== null && page.revision !== expectedRevision));
       if (page.status === "ready") {
         this.noteIssueRevision(page.revision);
@@ -1370,7 +1371,7 @@ export class KernelConnection {
       }
     } catch (error) {
       if (this.issueCurrent(token, this.issuePageRequest)) {
-        this.issuePageError = `이슈 목록을 읽지 못했습니다: ${failureMessage(error)}`;
+        this.issuePageError = t("kernel.issuesFailed", { reason: failureMessage(error) });
         this.updateIssues({ stale: this.store.getKernel().issues.page !== null, canGoBack: false });
       }
     } finally {
@@ -1382,7 +1383,7 @@ export class KernelConnection {
     if (restart && this.issueCurrent(token, this.issuePageRequest)) {
       this.updateIssues({ stale: this.store.getKernel().issues.page !== null, canGoBack: false });
       if (retried) {
-        this.issuePageError = "이슈 목록이 조회 중 바뀌었습니다. 새로 고침을 누르세요.";
+        this.issuePageError = t("kernel.issuesChanged");
         this.updateIssues({});
       } else {
         await this.readIssuesPage(null, [], null, true);
@@ -1439,7 +1440,7 @@ export class KernelConnection {
       const detail = await this.client.request<unknown>(KERNEL_METHOD.query, { query: { type: "issue", issue } });
       if (!this.detailCurrent(token, issue)) return;
       if (!isIssueDetailAnswer(detail) || (detail.status === "ready" && !sameIssue(detail.item.issue, issue))) {
-        throw new Error("이슈 상세 표시 계약이나 저장소 좌표가 일치하지 않습니다. Gateway를 업데이트하거나 다시 시작해 주세요.");
+        throw new Error(t("kernel.detailContract"));
       }
       if (detail.status !== "unavailable" && detail.revision < this.latestIssueRevision) {
         restart = true;
@@ -1461,7 +1462,7 @@ export class KernelConnection {
       }
     } catch (error) {
       if (this.detailCurrent(token, issue)) {
-        this.updateIssues({ detail: null, detailError: "이슈 상세를 읽지 못했습니다: " + failureMessage(error), detailStale: true });
+        this.updateIssues({ detail: null, detailError: t("kernel.detailFailed", { reason: failureMessage(error) }), detailStale: true });
       }
     } finally {
       if (this.detailCurrent(token, issue)) {
@@ -1471,7 +1472,7 @@ export class KernelConnection {
     }
     if (restart && this.detailCurrent(token, issue)) {
       if (retried) {
-        this.updateIssues({ detailError: "이슈 상세가 조회 중 바뀌었습니다. 새로 고침을 누르세요.", detailStale: true });
+        this.updateIssues({ detailError: t("kernel.detailChanged"), detailStale: true });
       } else {
         await this.readIssueDetail(issue, true);
       }
@@ -1499,27 +1500,27 @@ export class KernelConnection {
       let confirmation: IssueConfirmationResponse | undefined;
       let response: CommandResponse;
       if (command.type === "apply_issue_comment_request") {
-        if (!this.confirmations.confirmIssueCommentRequest || !this.wanted) throw new Error("이 창에서는 시스템 확인을 열 수 없습니다.");
+        if (!this.confirmations.confirmIssueCommentRequest || !this.wanted) throw new Error(t("kernel.noSystemCheck"));
         confirmation = await this.confirmations.confirmIssueCommentRequest({
           workspace: this.wanted, issue: command.issue, commentId: command.comment_id, key: crypto.randomUUID(),
         });
       } else if (command.type === "answer_issue_decision") {
-        if (!this.confirmations.confirmIssueDecision || !this.wanted) throw new Error("이 창에서는 시스템 확인을 열 수 없습니다.");
+        if (!this.confirmations.confirmIssueDecision || !this.wanted) throw new Error(t("kernel.noSystemCheck"));
         confirmation = await this.confirmations.confirmIssueDecision({ workspace: this.wanted, decisionId: command.decision_id, option: command.option, note: command.note, criteria: command.criteria, key: crypto.randomUUID() });
       } else if (command.type === "set_issue_binding_paused" && !command.paused) {
-        if (!this.confirmations.confirmIssueBindingResume || !this.wanted) throw new Error("이 창에서는 시스템 확인을 열 수 없습니다.");
+        if (!this.confirmations.confirmIssueBindingResume || !this.wanted) throw new Error(t("kernel.noSystemCheck"));
         confirmation = await this.confirmations.confirmIssueBindingResume({ workspace: this.wanted, commandId: command.command_id,
           bindingId: command.binding_id, expectedRevision: command.expected_revision, key: crypto.randomUUID() });
       } else if (command.type === "set_issue_autonomy") {
         const autonomy = automation?.status === "ready" ? automation.autonomy : null;
         const choice = autonomy?.status === "ready" ? autonomy.choices.find((item) => item.level === command.level && item.enabled) : null;
-        if (!choice) throw new Error("현재 정책에서 선택할 수 없는 자율 수준입니다.");
+        if (!choice) throw new Error(t("kernel.autonomyNotAllowed"));
         if (choice.requires_confirmation) {
-          if (!this.confirmations.confirmIssueAutonomy || !this.wanted) throw new Error("이 창에서는 시스템 확인을 열 수 없습니다.");
+          if (!this.confirmations.confirmIssueAutonomy || !this.wanted) throw new Error(t("kernel.noSystemCheck"));
           confirmation = await this.confirmations.confirmIssueAutonomy({ workspace: this.wanted, level: command.level, commandId: command.command_id, key: crypto.randomUUID() });
         }
       } else if (needsConfirmation && command.type === "set_issue_automation_mode") {
-        if (!this.confirmIssueAutomationMode || !this.wanted) throw new Error("이 창에서는 시스템 확인을 열 수 없습니다.");
+        if (!this.confirmIssueAutomationMode || !this.wanted) throw new Error(t("kernel.noSystemCheck"));
         confirmation = await this.confirmIssueAutomationMode({ workspace: this.wanted, mode: command.mode, key: crypto.randomUUID() });
       }
       if (confirmation) {
@@ -1528,7 +1529,7 @@ export class KernelConnection {
         if ("outcome" in confirmation) {
           // 일반 읽기만 시작한다. 확인 요청이나 새 key의 명령을 자동으로 다시 보내지 않는다.
           const refresh = this.refreshIssues();
-          this.issueCommandError = "승인한 요청의 처리 결과를 확인하지 못했습니다. 명령을 다시 보내기 전에 현재 상태를 확인해 주세요.";
+          this.issueCommandError = t("kernel.approvedUnknown");
           this.rememberUncertainIssueOutcome(this.issueCommandError);
           this.updateIssues({});
           await refresh;
@@ -1543,11 +1544,11 @@ export class KernelConnection {
       if (response.rejection) {
         failureOutcome = "rejected";
         throw new Error(response.rejection.reason === "issue_automation_off"
-          ? "이슈 수집이 꺼져 있습니다. 관찰로 바꾼 뒤 다시 동기화하세요."
-          : `커널이 요청을 거절했습니다: ${response.rejection.message}`);
+          ? t("kernel.collectIsOff")
+          : t("kernel.rejected", { reason: response.rejection.message }));
       }
       if (response.failure) throw new Error(response.failure);
-      if (!response.processed) throw new Error("커널이 요청을 처리하지 못했습니다. 새로 고침으로 상태를 확인하세요.");
+      if (!response.processed) throw new Error(t("kernel.notProcessed"));
       const resolved = response.result?.type === "issue_decision_resolved" ? response.result : null;
       if (submittedDecision && submittedDetail?.status === "ready" && resolved
         && typeof resolved.changed === "boolean" && isRevision(resolved.catalog_revision)
@@ -1583,16 +1584,16 @@ export class KernelConnection {
       const pauseNotice = command.type === "set_issue_binding_paused"
         ? bindingPauseRequestNotice(response.result?.type === "issue_binding_pause_requested" ? response.result.command : undefined, command) : null;
       const quotaNotice = response.result?.type === "issue_account_quota_retry_requested"
-        ? response.result.accepted ? "한도 재확인을 요청했습니다." : "한도 상태가 바뀌었습니다. 현재 상태를 확인해 주세요."
+        ? response.result.accepted ? t("kernel.quotaRequested") : t("kernel.quotaMoved")
         : null;
       const notice = quotaNotice ?? pauseNotice?.notice ?? (unknownIntervention
         ? command.type === "steer_issue"
-          ? "추가 지시의 전달 결과를 확인하지 못했습니다. 같은 지시를 자동으로 다시 보내지 않습니다. 작업 상태를 확인해 주세요."
-          : "요청의 처리 결과를 확인하지 못했습니다. 같은 요청을 자동으로 다시 보내지 않습니다. 현재 상태를 확인해 주세요."
-        : receipt?.delivery === "queued" ? "추가 지시를 저장했습니다. 작업자가 시작할 때 전달합니다."
-          : receipt?.delivery === "sent" ? "실행 중인 작업자에게 추가 지시를 전달했습니다."
+          ? t("kernel.steerUnknown")
+          : t("kernel.commandUnknown")
+        : receipt?.delivery === "queued" ? t("kernel.steerSaved")
+          : receipt?.delivery === "sent" ? t("kernel.steerDelivered")
             : response.result?.type === "issue_decision_resolved" && response.result.outcome === "superseded"
-              ? "판정 기준이 바뀌어 이전 결정에 답하지 않았습니다. 현재 결정을 확인해 주세요."
+              ? t("kernel.decisionMoved")
               : ISSUE_DONE_NOTICE);
       if (unknownIntervention || pauseNotice?.known === false) this.rememberUncertainIssueOutcome(notice);
       await this.refreshIssues();
@@ -1604,7 +1605,7 @@ export class KernelConnection {
         // 정책·결정·control이 확인 창 동안 바뀌었을 수 있다. 읽기만 다시 하고 명령은 재전송하지 않는다.
         const refresh = pending === "binding_pause" || pending === "autonomy" || pending === "decision" || pending === "intervention" || pending === "quota"
           ? this.refreshIssues() : Promise.resolve();
-        this.issueCommandError = `이슈 요청을 완료하지 못했습니다: ${failureMessage(error)}`;
+        this.issueCommandError = t("kernel.issueRequestFailed", { reason: failureMessage(error) });
         this.updateIssues({});
         await refresh;
       }

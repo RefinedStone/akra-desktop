@@ -26,6 +26,10 @@ function workspacePath(path: string, cwd: string | null): string | null {
   return same ? normalized.slice(prefix.length) : null;
 }
 
+/** 절대 경로이다. 상대 경로는 작업 폴더에서 시작한다. */
+export const changedPath = (path: string, cwd: string): string =>
+  path.startsWith("/") || WINDOWS.test(path) ? path : `${cwd.replace(/[\\/]+$/, "")}/${path}`;
+
 /** 모든 파일이 있는 가장 깊은 폴더이다. 드라이브나 `/` 밖에 같지 않으면 빈 글이다. */
 function commonFolder(paths: readonly string[]): string {
   const [first = [], ...others] = paths.map((path) => path.split("/").slice(0, -1));

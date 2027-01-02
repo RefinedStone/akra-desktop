@@ -4,7 +4,7 @@ use super::turn::TurnLinks;
 use crate::application::port::outbound::agent_backend_port::Observation;
 use crate::application::port::outbound::chat_page_driver_port::{
     ApprovalDecision, ApprovalOutcome, ChatPageApproval, ChatPageDriverPort, ChatPageResult,
-    ChatPageSubmit,
+    ChatPageStopScope, ChatPageStopState, ChatPageSubmit,
 };
 use crate::application::port::outbound::chats_port::{
     ChatContentKind, ChatConversation, ChatRecord, ChatRecordMessage, ChatSummary, ChatsError,
@@ -56,6 +56,13 @@ pub struct FakeDriver {
     script: Mutex<VecDeque<Value>>,
     pub observed: Mutex<Vec<String>>,
     pub stops: Mutex<Vec<String>>,
+    /// The Web Host profile identity. `Some` binds every account-bound send to its own stop.
+    pub stop_host: Mutex<Option<String>>,
+    /// The scope of every send.
+    pub scopes: Mutex<Vec<Option<ChatPageStopScope>>>,
+    pub bound_stops: Mutex<Vec<ChatPageStopScope>>,
+    /// Answers of the next bound stops. `None` is a lost reply. When empty, the turn is stopped.
+    pub bound_answers: Mutex<VecDeque<Option<ChatPageStopState>>>,
     /// The tool approval card the page shows. While it is set, every observation is blocked on it.
     pub card: Mutex<Option<Value>>,
     pub manual: Mutex<bool>,
@@ -90,6 +97,10 @@ impl FakeDriver {
             script: Mutex::default(),
             observed: Mutex::default(),
             stops: Mutex::default(),
+            stop_host: Mutex::default(),
+            scopes: Mutex::default(),
+            bound_stops: Mutex::default(),
+            bound_answers: Mutex::default(),
             card: Mutex::default(),
             manual: Mutex::default(),
             approvals: Mutex::default(),
@@ -114,6 +125,10 @@ pub fn observation(value: Value) -> Result<Observation> {
 impl ChatPageDriverPort for FakeDriver {
     fn web_host_id(&self) -> Option<String> {
         self.has_owner.then(|| "test-web-host".into())
+    }
+
+    fn stop_host_id(&self) -> Option<String> {
+        self.stop_host.lock().unwrap().clone()
     }
 
     fn account_id(&self) -> BoxFuture<'_, Option<String>> {
@@ -152,6 +167,10 @@ impl ChatPageDriverPort for FakeDriver {
                 .unwrap()
                 .push((request.model.map(str::to_owned), request.effort));
             self.images.lock().unwrap().push(request.images.to_vec());
+            self.scopes
+                .lock()
+                .unwrap()
+                .push(request.stop_scope.cloned());
             self.connectors
                 .lock()
                 .unwrap()
@@ -214,6 +233,22 @@ impl ChatPageDriverPort for FakeDriver {
                 bail!("stop unavailable");
             }
             Ok(())
+        })
+    }
+
+    fn stop_bound<'a>(
+        &'a self,
+        scope: &'a ChatPageStopScope,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<ChatPageStopState>> {
+        Box::pin(async move {
+            self.bound_stops.lock().unwrap().push(scope.clone());
+            self.bound_answers
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(Some(ChatPageStopState::Stopped))
+                .ok_or_else(|| anyhow::anyhow!("Desktop driver closed"))
         })
     }
 

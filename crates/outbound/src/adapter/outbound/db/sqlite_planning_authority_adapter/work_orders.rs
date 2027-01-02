@@ -26,9 +26,17 @@ pub(super) use action::{
     identity as worker_action_identity, validate_launch as validate_worker_launch,
 };
 mod execution;
+mod handed;
+pub(super) use handed::{
+    fail as fail_handed_work, load as load_handed_work, require_frozen_base as require_handed_base,
+    settle as settle_handed_work, settle_pull as settle_handed_pull,
+    settle_removed as settle_removed_handed_work, task_ids as handed_task_ids,
+};
 mod validation_links;
 mod validation_recovery;
-pub(super) use control::{claim_work_order_launch, validate_cancelled_lineage};
+pub(super) use control::{
+    claim_work_order_launch, defer_unstarted_work_order_launch, validate_cancelled_lineage,
+};
 mod permits;
 pub(super) use permits::{check_work_order_permit_in_transaction, load_basis as load_permit_basis};
 
@@ -49,6 +57,7 @@ pub(super) fn ensure_work_order_tables(connection: &Connection) -> Result<()> {
         && table_exists(connection, "planning_work_order_execution_limits")?
         && table_exists(connection, "planning_work_order_started_tasks")?
         && table_exists(connection, "planning_work_order_task_admissions")?
+        && table_exists(connection, "planning_work_order_handed_work")?
     {
         return Ok(());
     }
@@ -137,6 +146,11 @@ pub(super) fn ensure_work_order_tables(connection: &Connection) -> Result<()> {
                 work_order_id TEXT NOT NULL,
                 task_id TEXT NOT NULL UNIQUE,
                 FOREIGN KEY (work_order_id) REFERENCES planning_work_orders(work_order_id)
+            );
+            CREATE TABLE IF NOT EXISTS planning_work_order_handed_work (
+                work_order_id TEXT PRIMARY KEY NOT NULL,
+                terms_json TEXT NOT NULL,
+                outcome TEXT
             );",
         )
         .context("failed to ensure planning work-order tables")
@@ -150,6 +164,15 @@ pub(super) fn resolve_validation_successor_key(
 }
 
 impl PlanningWorkOrderRepositoryPort for SqlitePlanningAuthorityAdapter {
+    fn store_handed_work_terms(
+        &self,
+        workspace: &str,
+        attempt_id: &str,
+        terms: &crate::domain::handed_work::HandedWorkTerms,
+    ) -> Result<()> {
+        handed::store_terms(workspace, attempt_id, terms)
+    }
+
     fn recover_work_order_validation(
         &self,
         workspace: &str,

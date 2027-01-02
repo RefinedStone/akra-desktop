@@ -20,7 +20,7 @@ use super::tools::{self, ChatgptToolSource};
 use super::{approval, lock, observation, wire};
 use crate::application::port::outbound::agent_backend_port::Observation;
 use crate::application::port::outbound::chat_page_driver_port::{
-    ChatPageDriverPort, ChatPageStatus, ChatPageSubmit, NOT_CONNECTED,
+    ChatPageDriverPort, ChatPageStatus, ChatPageStopState, ChatPageSubmit, NOT_CONNECTED,
 };
 use crate::application::port::outbound::chats_port::{
     ChatContentKind, ChatRecord, ChatRecordMessage, ChatsPort,
@@ -328,7 +328,10 @@ async fn send(
     let prepared = execution::prepare(turn, turn.instruction.clone(), wall_ms()).map_err(|_| {
         Ending::Failed("Tunnel 실행권을 확인하지 못했습니다. Nothing was sent.".into())
     })?;
-    {
+    let stop_host_id = web_host_id
+        .as_ref()
+        .and_then(|_| links.driver.stop_host_id());
+    let stop_scope = {
         let mut state = lock(state);
         if state.stop_requested(&turn.turn_id) {
             return Err(Ending::Interrupted(
@@ -336,7 +339,14 @@ async fn send(
             ));
         }
         state
-            .mark_send(&turn.thread_id, &turn.turn_id, true, web_host_id.as_deref())
+            .mark_send(
+                &turn.thread_id,
+                &turn.turn_id,
+                true,
+                web_host_id
+                    .as_deref()
+                    .map(|id| (id, stop_host_id.as_deref())),
+            )
             .map_err(|error| {
                 Ending::Failed(format!(
                     "the send intent could not be stored. Nothing was sent: {error}"
@@ -345,7 +355,8 @@ async fn send(
         if let Some(activity) = state.goal_activity(&turn.turn_id) {
             activity.delivery = Some(Delivery::Sending);
         }
-    }
+        state.stop_scope(&turn.thread_id, &turn.turn_id)
+    };
     // The bind line must keep the message within the driver's limit; otherwise this send asks for none.
     let room = MAX_INSTRUCTION_CHARS
         .saturating_sub(prepared.encode_utf16().count())
@@ -372,6 +383,7 @@ async fn send(
             session: &turn.session,
             expected_account_id: account.as_deref(),
             expected_web_host_id: web_host_id.as_deref(),
+            stop_scope: stop_scope.as_ref(),
             model: picker_choice(turn).map(|input| input.model.as_str()),
             effort: picker_choice(turn).and_then(|input| input.effort),
             connector: turn
@@ -462,7 +474,7 @@ async fn watch(
             }
         }
         if !managed && now >= deadline {
-            let _ = links.driver.stop(&turn.turn_id).await;
+            let _ = ask_to_stop(state, links, turn).await;
             return Ending::Failed(format!(
                 "no answer within {} minutes; the page was asked to stop",
                 links.deadline.as_secs() / 60
@@ -625,9 +637,14 @@ async fn stop_page(
     let mut error = String::new();
     for attempt in 1..=PAGE_ATTEMPTS {
         error = match goal_account(state, links, turn, true).await {
-            AccountMatch::Match => match links.driver.stop(&turn.turn_id).await {
-                Ok(()) => return Ending::Interrupted("stopped by the user".into()),
-                Err(error) => format!("{error:#}"),
+            AccountMatch::Match => match ask_to_stop(state, links, turn).await {
+                PageStop::Confirmed => return Ending::Interrupted("stopped by the user".into()),
+                PageStop::Used(outcome) => {
+                    return Ending::Interrupted(format!(
+                        "{outcome}; ChatGPT may still finish the answer"
+                    ));
+                }
+                PageStop::Failed(error) => error,
             },
             AccountMatch::Unknown => "the page account could not be checked".into(),
             AccountMatch::Mismatch => {
@@ -643,6 +660,56 @@ async fn stop_page(
     Ending::Interrupted(format!(
         "the page did not confirm the stop ({error}); ChatGPT may still finish the answer"
     ))
+}
+
+pub(super) enum PageStop {
+    /// The turn does not run any more.
+    Confirmed,
+    /// The page took the one stop of this turn, but the end is not confirmed. A repeat does nothing.
+    Used(&'static str),
+    /// Nothing was stopped, or the reply was lost. The same request may run again.
+    Failed(String),
+}
+
+/// Asks the page to stop this turn. A turn that was sent with a scope is stopped by that scope only:
+/// no refusal, expiry or lost reply leads to the unbound `stop` (#3787).
+pub(super) async fn ask_to_stop(
+    state: &Mutex<ChatgptShimState>,
+    links: &TurnLinks,
+    turn: &PendingTurn,
+) -> PageStop {
+    let Some(scope) = lock(state).stop_scope(&turn.thread_id, &turn.turn_id) else {
+        return match links.driver.stop(&turn.turn_id).await {
+            Ok(()) => PageStop::Confirmed,
+            Err(error) => PageStop::Failed(format!("{error:#}")),
+        };
+    };
+    let Some(account) = links.driver.account_id().await.filter(|account| {
+        format!("{:x}", Sha256::digest(account.as_bytes())) == scope.account_fingerprint()
+    }) else {
+        return PageStop::Failed("the ChatGPT account of this turn is not signed in".into());
+    };
+    let outcome = links.driver.stop_bound(&scope, &account).await;
+    if matches!(outcome, Ok(ChatPageStopState::Stopped)) {
+        return PageStop::Confirmed;
+    }
+    // The look proves an end that the receipt missed. After a Web Host restart it also opens the
+    // conversation again, which a stop never does.
+    if let Ok(seen) = links.driver.observe(&turn.turn_id).await
+        && matches!(seen.phase, Phase::Complete | Phase::Stopped)
+    {
+        return PageStop::Confirmed;
+    }
+    match outcome {
+        Ok(ChatPageStopState::ApprovalCancelled) => PageStop::Used(
+            "the open tool approval was cancelled, but the turn's end is not confirmed",
+        ),
+        Ok(ChatPageStopState::Unconfirmed | ChatPageStopState::Replayed) => {
+            PageStop::Used("the page did not confirm the stop")
+        }
+        Ok(refused) => PageStop::Failed(format!("the turn was not stopped: {refused:?}")),
+        Err(error) => PageStop::Failed(format!("{error:#}")),
+    }
 }
 
 fn wall_ms() -> i64 {

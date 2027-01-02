@@ -124,6 +124,7 @@ export class IssueConfirmationConnection implements ConfirmationRpc {
   }
 
   private failure(): Error {
+    // 번역 안 함: 확인 프로세스 밖으로 나가지 않는 오류이다
     return new Error("확인 전용 연결을 사용할 수 없습니다.");
   }
 }

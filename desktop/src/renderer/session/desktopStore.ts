@@ -9,6 +9,8 @@ import { type Steer, waitingSteers } from "../conversation/steers";
 import { notedQuestions, openQuestions } from "../conversation/asyncQuestions";
 import type { Transcript } from "../conversation/transcript";
 import { EMPTY_KERNEL_VIEW, type KernelView } from "../kernel/kernelConnection";
+import type { TerminalState } from "./claudeTerminals";
+import type { Leftover } from "./leftover";
 import type { CodexVersionCheck } from "./codexVersion";
 
 export interface GatewayInfo {
@@ -126,7 +128,7 @@ export interface WorkspaceThread {
   title: string;
   /** 마지막으로 일한 때이다 (Unix 초). 서버의 목록이 주고, 그 뒤에 이 창이 본 턴의 시작과 끝이 새로 쓴다. */
   updatedAt: number;
-  /** 제목을 읽은 목록에서의 `updatedAt` 이다. 그 뒤에 `updatedAt` 만 새로 썼을 때 있다. */
+  /** 제목을 읽은 목록에서 서버가 준 `updatedAt` 이다. 위의 값과 다를 때 있다. */
   titleAt?: number;
   /** 스레드를 만들 때의 git 브랜치이다. 없으면 null 이다. */
   branch: string | null;
@@ -134,6 +136,10 @@ export interface WorkspaceThread {
   origin?: string;
   /** app-server 가 이 스레드를 `systemError` 상태로 알렸다. */
   failed: boolean;
+  /** 사용자가 자리를 비운 사이에 Claude Code 가 쓴 한 줄 요약이다. 가장 새로 읽은 목록의 것이고, 이 창에서 턴이 돌면 없앤다. */
+  recap?: string | undefined;
+  /** 대화가 있는 서버의 묶음이다. `PINNED_SECTION` 이면 고정이다. 묶음을 모르는 서버(옛 Codex, Claude host)의 대화에는 없다. */
+  section?: string | null;
   /** 이 대화를 분기한 원본 대화의 id 이다 (서버의 `forkedFromId`). 분기한 대화가 아니면 없다. */
   forkedFromId?: string;
   /** 클라우드 에이전트(dot)가 만든 작업 스레드이다 (`threadSource` 가 `aeon` 으로 시작). 사용자가 만든 클라우드 스레드와 따로 보인다. */
@@ -161,21 +167,25 @@ function usedAt(thread: WorkspaceThread, updatedAt: number): WorkspaceThread {
   return updatedAt > thread.updatedAt ? { ...thread, updatedAt, titleAt: thread.titleAt ?? thread.updatedAt } : thread;
 }
 
-/** 기존 제목·상태는 유지하고, 새 스레드와 더 새로운 시각과 서버에서 확인한 누락된 분기 계보만 더한다. */
+/** 기존 제목·상태는 유지하고, 새 스레드와 더 새로운 시각과 그때의 요약과 서버에서 확인한 누락된 분기 계보만 더한다. */
 export function mergeWorkspaceFolders(current: readonly WorkspaceFolder[], incoming: readonly WorkspaceFolder[]): WorkspaceFolder[] {
   const known = new Set(current.flatMap((folder) => folder.threads.map((thread) => thread.id)));
   const forkOrigins = new Map<string, string>();
-  const times = new Map<string, number>();
+  const newest = new Map<string, WorkspaceThread>();
   for (const folder of incoming) {
     for (const thread of folder.threads) {
-      times.set(thread.id, thread.updatedAt);
+      if (thread.updatedAt > (newest.get(thread.id)?.updatedAt ?? -1)) newest.set(thread.id, thread);
       if (thread.forkedFromId) forkOrigins.set(thread.id, thread.forkedFromId);
     }
   }
   const byCwd = new Map(current.map((folder) => [folder.cwd, {
     cwd: folder.cwd,
     threads: folder.threads.map((listed) => {
-      const thread = usedAt(listed, times.get(listed.id) ?? 0);
+      const read = newest.get(listed.id);
+      // 이 창에서 턴이 돈 뒤에 온 옛 목록은 지난 요약을 가지고 있다.
+      const recap = read && (read.titleAt ?? read.updatedAt) >= listed.updatedAt ? read.recap : listed.recap;
+      const used = usedAt(listed, read?.updatedAt ?? 0);
+      const thread = used.recap === recap ? used : { ...used, recap };
       const origin = forkOrigins.get(thread.id);
       return !thread.forkedFromId && origin ? { ...thread, forkedFromId: origin } : thread;
     }),
@@ -195,6 +205,13 @@ export function mergeWorkspaceFolders(current: readonly WorkspaceFolder[], incom
 /** `thread/name/updated` 의 새 제목을 그 스레드에 넣는다. */
 export function renameWorkspaceThread(folders: readonly WorkspaceFolder[], threadId: string, title: string): WorkspaceFolder[] {
   return folders.map((folder) => ({ ...folder, threads: folder.threads.map((thread) => (thread.id === threadId ? { ...thread, title } : thread)) }));
+}
+
+/** Codex 가 처음부터 가지고 있는 고정 묶음이다. Codex 앱의 "고정"이 이것이다 (2026-12-28 실측, codex 0.180.0 의 `threadSection/list`). */
+export const PINNED_SECTION = "01984de2-8f74-7c91-a3b2-5c5e937cf318";
+
+export function moveWorkspaceThread(folders: readonly WorkspaceFolder[], threadId: string, section: string | null): WorkspaceFolder[] {
+  return folders.map((folder) => ({ ...folder, threads: folder.threads.map((thread) => (thread.id === threadId ? { ...thread, section } : thread)) }));
 }
 
 /** 보관하거나 지운 스레드를 뺀다. 작업 폴더는 스레드로 만들므로 빈 폴더도 뺀다 (D-16). */
@@ -218,16 +235,22 @@ export interface DesktopState {
   sessionError: string | null;
   /** 진행 중인 턴이 있는 스레드 id (사이드바 표시용) */
   activeThreadIds: string[];
+  /** 다른 앱(Codex 앱, 터미널)이 턴을 돌리는 스레드이다. 알림이 오지 않아서 목록을 다시 읽을 때 안다. */
+  elsewhereThreadIds: string[];
   /** `setActiveThreads` 로 진행 중 표시를 통째로 다시 채운 횟수이다. 그때 사라진 표시는 지금 끝난 턴이 아닐 수 있다. */
   activeRefills: number;
   /** 사용자가 표시했거나 보지 않는 동안 턴이 끝난 스레드다. 이 창에서 다시 열면 빠진다. */
   unreadThreadIds: string[];
+  /** `unreadThreadIds` 가운데 사용자가 직접 붙이지 않은 것이다. 다른 앱에서 읽었다는 기록이 오면 이것만 지운다. */
+  receiptUnreadIds: string[];
   /** 열린 대화가 마지막 답의 시작을 보여야 한다. 읽지 않은 스레드를 열 때 켜지고, 대화가 보인 뒤에 끈다. */
   showAnswer: boolean;
   /** 보이는 창이 없을 때 모델이 폼으로 물은 스레드 id 이다 (plan 36 §5.7). 이 창의 메모리에만 있다. 스레드를 열면 빠진다. */
   askThreadIds: string[];
   /** 모델이 일하면서 물었고 아직 답하지 않은 질문의 id 이다 (스레드 id 가 열쇠). 이 창의 메모리에만 있다. 스레드를 열어도 답할 때까지 남는다. */
   questionIds: Readonly<Record<string, readonly string[]>>;
+  /** 터미널의 Claude Code 가 연 대화의 상태이다 (스레드 id 가 열쇠). Claude host 의 저장소에만 있다. null 이면 아직 읽지 못했다. */
+  terminals: Readonly<Record<string, TerminalState>> | null;
   /** 열린 스레드의 대화가 화면에 있다. 새 스레드 화면이나 현황판을 보는 동안은 false 이다. */
   threadVisible: boolean;
   openThreadId: string | null;
@@ -238,6 +261,10 @@ export interface DesktopState {
    * 보내기를 막고, 새 내용은 다시 읽어야 보인다.
    */
   writerElsewhere: boolean;
+  /** 글을 쓰려고 연결했는데 다른 Codex 프로세스가 잠그고 있었다. 도는 턴은 없다. 입력은 두고, 보낼 때 다시 연결한다. */
+  lockedElsewhere: boolean;
+  /** 열린 대화에 Codex 가 남겨 둔 일이다. 있으면 사람이 정하기 전에는 구독하지 않는다. */
+  leftover: Leftover | null;
   /** 답을 기다리는 승인 요청이다. 모든 스레드의 것을 모으고, 화면은 스레드별로 골라 보여 준다. */
   pendingApprovals: PendingApproval[];
   /** 이 창이 진행 중인 턴에 보낸 추가 지시이다. 기록에 있는 것은 `waitingSteers` 가 뺀다. */
@@ -252,6 +279,13 @@ export interface DesktopState {
   /** thread/list 의 상태로 진행 중 표시를 한 번에 채운다. */
   setActiveThreads(threadIds: string[]): void;
   markThreadUnread(threadId: string): void;
+  /** Codex 가 저장한 읽음 기록을 표시에 옮긴다. 화면에 있는 대화는 표시하지 않는다. */
+  syncUnread(unread: readonly string[], read: readonly string[]): void;
+  /** 사람이 붙인 표시를 Codex 에 적었다. 그 사이에 지운 표시는 되살리지 않는다. */
+  shareUnread(threadId: string): void;
+  /** 다른 앱이 이 스레드의 턴을 돌리는지 적는다. */
+  /** `endedAt` 은 마지막 턴이 끝난 때이다. 서버의 목록은 턴이 시작한 때만 주므로, 긴 턴은 방금 끝났어도 오래된 것으로 보인다. */
+  setElsewhere(threadId: string, running: boolean, endedAt?: number | null): void;
   /** 이미 열려 있던 스레드로 돌아왔다. 읽지 않음을 지운다. */
   readThread(threadId: string): void;
   setOpenThread(threadId: string | null): void;
@@ -260,6 +294,8 @@ export interface DesktopState {
   setTranscript(transcript: Transcript | null, error?: string | null): void;
   updateTranscript(update: (transcript: Transcript) => Transcript): void;
   setWriterElsewhere(writerElsewhere: boolean): void;
+  setLockedElsewhere(lockedElsewhere: boolean): void;
+  setLeftover(leftover: Leftover | null): void;
   addApproval(approval: PendingApproval): void;
   removeApproval(requestId: PendingApproval["requestId"]): void;
   clearApprovals(): void;
@@ -269,6 +305,7 @@ export interface DesktopState {
   addThreadToFolder(cwd: string, thread: WorkspaceThread, source?: string): void;
   /** 늦게 끝난 전체 목록에서 처음 보는 스레드만 사이드바에 더한다. */
   mergeFolders(folders: WorkspaceFolder[]): void;
+  moveThread(threadId: string, section: string | null): void;
   /** 다른 곳에서 바뀐 스레드 제목을 사이드바에 반영한다. */
   renameThread(threadId: string, title: string): void;
   /** 다른 곳에서 보관하거나 지운 스레드를 사이드바에서 뺀다. */
@@ -322,16 +359,21 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   folders: [],
   sessionError: null,
   activeThreadIds: [],
+  elsewhereThreadIds: [],
   activeRefills: 0,
   unreadThreadIds: [],
+  receiptUnreadIds: [],
   showAnswer: false,
   askThreadIds: [],
   questionIds: {},
+  terminals: null,
   threadVisible: true,
   openThreadId: null,
   transcript: null,
   transcriptError: null,
   writerElsewhere: false,
+  lockedElsewhere: false,
+  leftover: null,
   pendingApprovals: [],
   steers: [],
   setConnection: (connection) => set((state) => ({ connection,
@@ -347,17 +389,36 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
       const changed = active !== state.activeThreadIds.includes(threadId);
       const now = Math.floor(Date.now() / 1000);
       const folders = changed ? sortFolders(state.folders.map((folder) => ({ ...folder,
-        threads: folder.threads.map((thread) => (thread.id === threadId ? usedAt(thread, now) : thread)) }))) : state.folders;
+        threads: folder.threads.map((thread) => (thread.id === threadId ? { ...usedAt(thread, now), recap: undefined } : thread)) }))) : state.folders;
       const finishedUnseen = !active && others.length < state.activeThreadIds.length && !watching;
       // Opening the thread, not a repeated status notification, acknowledges unread turns.
       const unreadThreadIds = finishedUnseen && !state.unreadThreadIds.includes(threadId)
         ? [...state.unreadThreadIds, threadId]
         : state.unreadThreadIds;
-      return { activeThreadIds: active ? [...others, threadId] : others, unreadThreadIds, folders };
+      const receiptUnreadIds = unreadThreadIds === state.unreadThreadIds ? state.receiptUnreadIds : [...state.receiptUnreadIds.filter((id) => id !== threadId), threadId];
+      return { activeThreadIds: active ? [...others, threadId] : others, unreadThreadIds, receiptUnreadIds, folders };
     }),
   setActiveThreads: (activeThreadIds) => set((state) => ({ activeThreadIds, activeRefills: state.activeRefills + 1 })),
-  markThreadUnread: (threadId) => set(state => state.unreadThreadIds.includes(threadId)
-    ? {} : { unreadThreadIds: [...state.unreadThreadIds, threadId] }),
+  markThreadUnread: (threadId) => set(state => ({ receiptUnreadIds: state.receiptUnreadIds.filter((id) => id !== threadId),
+    unreadThreadIds: state.unreadThreadIds.includes(threadId) ? state.unreadThreadIds : [...state.unreadThreadIds, threadId] })),
+  syncUnread: (unread, read) => set((state) => {
+    const added = unread.filter((id) => !state.unreadThreadIds.includes(id) && !(state.threadVisible && state.openThreadId === id));
+    const cleared = state.receiptUnreadIds.filter((id) => read.includes(id));
+    // 사람이 붙인 표시가 Codex 에도 있다. 이제 Codex 의 표시이므로, 그쪽에서 읽으면 여기서도 지운다.
+    const shared = unread.filter((id) => state.unreadThreadIds.includes(id) && !state.receiptUnreadIds.includes(id));
+    if (added.length + cleared.length + shared.length === 0) return {};
+    return { unreadThreadIds: [...state.unreadThreadIds.filter((id) => !cleared.includes(id)), ...added],
+      receiptUnreadIds: [...state.receiptUnreadIds.filter((id) => !cleared.includes(id)), ...added, ...shared] };
+  }),
+  shareUnread: (threadId) => set((state) => state.unreadThreadIds.includes(threadId) && !state.receiptUnreadIds.includes(threadId)
+    ? { receiptUnreadIds: [...state.receiptUnreadIds, threadId] } : {}),
+  setElsewhere: (threadId, running, endedAt) => set((state) => {
+    const later = (thread: WorkspaceThread) => thread.id === threadId && !!endedAt && endedAt > thread.updatedAt;
+    const folders = state.folders.some(({ threads }) => threads.some(later))
+      ? { folders: sortFolders(state.folders.map((folder) => ({ ...folder, threads: folder.threads.map((thread) => later(thread) ? usedAt(thread, endedAt!) : thread) }))) } : {};
+    if (state.elsewhereThreadIds.includes(threadId) === running) return folders;
+    return { ...folders, elsewhereThreadIds: running ? [...state.elsewhereThreadIds, threadId] : state.elsewhereThreadIds.filter((id) => id !== threadId) };
+  }),
   readThread: (threadId) => set(state => state.unreadThreadIds.includes(threadId)
     ? { unreadThreadIds: state.unreadThreadIds.filter((id) => id !== threadId), showAnswer: true } : {}),
   setThreadFailed: (threadId, failed) =>
@@ -367,7 +428,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
       return { folders: state.folders.map((folder) => ({ ...folder, threads: folder.threads.map((thread) => (thread.id === threadId ? { ...thread, failed } : thread)) })) };
     }),
   setOpenThread: (openThreadId) =>
-    set((state) => ({ openThreadId, transcript: null, transcriptError: null, writerElsewhere: false, unreadThreadIds: state.unreadThreadIds.filter((id) => id !== openThreadId),
+    set((state) => ({ openThreadId, transcript: null, transcriptError: null, writerElsewhere: false, lockedElsewhere: false, leftover: null, unreadThreadIds: state.unreadThreadIds.filter((id) => id !== openThreadId),
       showAnswer: openThreadId !== null && state.unreadThreadIds.includes(openThreadId),
       askThreadIds: state.askThreadIds.filter((id) => id !== openThreadId) })),
   markAsked: (threadId) =>
@@ -387,6 +448,8 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   updateTranscript: (update) =>
     set((state) => (state.transcript ? { transcript: update(state.transcript) } : {})),
   setWriterElsewhere: (writerElsewhere) => set({ writerElsewhere }),
+  setLockedElsewhere: (lockedElsewhere) => set({ lockedElsewhere }),
+  setLeftover: (leftover) => set({ leftover }),
   addApproval: (approval) =>
     set((state) => ({
       pendingApprovals: [
@@ -418,6 +481,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
       return { folders: [{ cwd, threads }, ...others] };
     }),
   mergeFolders: (folders) => set((state) => ({ folders: mergeWorkspaceFolders(state.folders, folders) })),
+  moveThread: (threadId, section) => set((state) => ({ folders: moveWorkspaceThread(state.folders, threadId, section) })),
   renameThread: (threadId, title) => set((state) => ({ folders: renameWorkspaceThread(state.folders, threadId, title) })),
   removeThread: (threadId) => set((state) => ({ folders: removeWorkspaceThread(state.folders, threadId) })),
   kernel: EMPTY_KERNEL_VIEW,
@@ -452,6 +516,7 @@ const remoteHostStores = new Map<string, DesktopStore>();
 /**
  * 원격 호스트(plan 25)의 상태이다. 호스트마다 저장소가 따로이다. 그래서 스레드는 `(호스트, 스레드 id)` 로 구분되고,
  * 원격 대화는 `local` 의 패널(변경, 커널, 문서, 터미널)에 닿지 않는다. 메모리에만 있다 (D-05).
+ * Claude Code 는 다르다: 파일이 이 PC 에 있다 (`localConversation.ts`).
  */
 export function remoteHostStore(host: string): DesktopStore {
   const store = remoteHostStores.get(host) ?? createDesktopStore(host);
@@ -473,6 +538,9 @@ export type SessionStore = Pick<
   | "setSession"
   | "setSessionError"
   | "setThreadActive"
+  | "syncUnread"
+  | "shareUnread"
+  | "setElsewhere"
   | "setActiveThreads"
   | "setThreadFailed"
   | "updateQuestions"
@@ -480,12 +548,15 @@ export type SessionStore = Pick<
   | "setTranscript"
   | "updateTranscript"
   | "setWriterElsewhere"
+  | "setLockedElsewhere"
+  | "setLeftover"
   | "addApproval"
   | "removeApproval"
   | "clearApprovals"
   | "addSteer"
   | "addThreadToFolder"
   | "mergeFolders"
+  | "moveThread"
   | "renameThread"
   | "removeThread"
   | "setKernel"
@@ -497,7 +568,9 @@ export type SessionStore = Pick<
   getOpenThreadId(): string | null;
   getWorkspaceThread(threadId: string): WorkspaceThread | undefined;
   getActiveThreadIds(): readonly string[];
+  getElsewhereThreadIds(): readonly string[];
   getTranscript(): Transcript | null;
+  getLeftover(): Leftover | null;
   getKernel(): KernelView;
   /** 사용자에게 짧게 알린다. 시험용 저장소는 생략할 수 있다. */
   notice?(text: string): void;
@@ -512,6 +585,9 @@ export function desktopSessionStore(store: DesktopStore = useDesktopStore): Sess
     setSession: state.setSession,
     setSessionError: state.setSessionError,
     setThreadActive: state.setThreadActive,
+    syncUnread: state.syncUnread,
+    shareUnread: state.shareUnread,
+    setElsewhere: state.setElsewhere,
     setActiveThreads: state.setActiveThreads,
     setThreadFailed: state.setThreadFailed,
     updateQuestions: state.updateQuestions,
@@ -519,12 +595,15 @@ export function desktopSessionStore(store: DesktopStore = useDesktopStore): Sess
     setTranscript: state.setTranscript,
     updateTranscript: state.updateTranscript,
     setWriterElsewhere: state.setWriterElsewhere,
+    setLockedElsewhere: state.setLockedElsewhere,
+    setLeftover: state.setLeftover,
     addApproval: state.addApproval,
     removeApproval: state.removeApproval,
     clearApprovals: state.clearApprovals,
     addSteer: state.addSteer,
     addThreadToFolder: state.addThreadToFolder,
     mergeFolders: state.mergeFolders,
+    moveThread: state.moveThread,
     renameThread: state.renameThread,
     removeThread: state.removeThread,
     setKernel: state.setKernel,
@@ -536,6 +615,8 @@ export function desktopSessionStore(store: DesktopStore = useDesktopStore): Sess
     getOpenThreadId: () => store.getState().openThreadId,
     getWorkspaceThread: (threadId) => store.getState().folders.flatMap(folder => folder.threads).find(thread => thread.id === threadId),
     getActiveThreadIds: () => store.getState().activeThreadIds,
+    getElsewhereThreadIds: () => store.getState().elsewhereThreadIds,
     getTranscript: () => store.getState().transcript,
+    getLeftover: () => store.getState().leftover,
   };
 }

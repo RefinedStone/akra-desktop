@@ -1,8 +1,11 @@
 //! Native metadata scanner and private, per-job SQLite indexes.
+mod cleanup;
 #[cfg(test)]
 mod evidence_tests;
 mod index;
 mod live;
+#[cfg(target_os = "macos")]
+mod macos;
 mod native;
 mod scanner;
 #[cfg(test)]
@@ -33,6 +36,9 @@ pub struct StorageRuntimeProbe {
     pub known_roots: Arc<StorageKnownRootsObserver>,
 }
 
+/// A scan stops before its index fills the disk. A full disk also stops the other programs.
+const MIN_FREE_BYTES: u64 = 1024 * 1024 * 1024;
+
 type ActiveScans = Mutex<HashMap<String, Arc<Mutex<live::ScanSchedulingState>>>>;
 struct ScanRegistration<'a> {
     active: &'a ActiveScans,
@@ -54,6 +60,7 @@ pub struct NativeStorageAnalysisAdapter {
     leases: Mutex<HashMap<String, Weak<RwLock<()>>>>,
     // Conservative host budget: concurrent jobs never multiply device I/O concurrency.
     device_budget: RwLock<()>,
+    free_bytes: fn(&Path) -> Option<u64>,
     #[cfg(any(test, feature = "test-support"))]
     fixture_root: Option<PathBuf>,
 }
@@ -66,6 +73,7 @@ impl NativeStorageAnalysisAdapter {
             live_readers: RwLock::new(()),
             leases: Mutex::new(HashMap::new()),
             device_budget: RwLock::new(()),
+            free_bytes: native::free_bytes,
             #[cfg(any(test, feature = "test-support"))]
             fixture_root: None,
         }
@@ -113,6 +121,8 @@ impl NativeStorageAnalysisAdapter {
     pub fn fixture(index_root: PathBuf, scan_root: PathBuf) -> Self {
         let mut adapter = Self::new(index_root);
         adapter.fixture_root = Some(scan_root);
+        // A test does not depend on the free space of its computer.
+        adapter.free_bytes = |_| None;
         adapter
     }
 }
@@ -215,15 +225,28 @@ impl StorageAnalysisPort for NativeStorageAnalysisAdapter {
                 progress,
                 runtime_probe: self.runtime_probe.as_ref(),
                 scheduling: &scheduling,
+                space: &|| {
+                    (self.free_bytes)(&self.root).map(|free| free.saturating_sub(MIN_FREE_BYTES))
+                },
             },
         );
         match result {
             Ok(()) => db.snapshot(),
             Err(error) => {
-                db.finish(
+                let full = error
+                    .downcast_ref::<rusqlite::Error>()
+                    .and_then(rusqlite::Error::sqlite_error_code)
+                    == Some(rusqlite::ErrorCode::DiskFull);
+                let error = if full {
+                    anyhow!("storage_low_space")
+                } else {
+                    error
+                };
+                // The host removes this index. A failure to write here must not hide the reason.
+                let _ = db.finish(
                     StorageState::Failed,
                     Some(StorageIssue::one("scan_failed", error.to_string())),
-                )?;
+                );
                 Err(error)
             }
         }
@@ -257,6 +280,9 @@ impl StorageAnalysisPort for NativeStorageAnalysisAdapter {
     ) -> Result<StoragePage<StorageHotspot>> {
         self.query(&q.snapshot_id, |db| db.hotspots(q, t))
     }
+    fn cleanup_candidates(&self, s: &str, limit: usize) -> Result<StorageCleanup> {
+        self.query(s, |db| cleanup::candidates(db, limit))
+    }
     fn ancestors(&self, s: &str, n: &str, r: Option<&str>) -> Result<Vec<StorageNode>> {
         self.query(s, |db| db.ancestors(n, r))
     }
@@ -273,7 +299,10 @@ impl StorageAnalysisPort for NativeStorageAnalysisAdapter {
                 bail!("storage_path_changed");
             }
             let observed = native::metadata(&path, &root, None)?;
-            if observed.issue.is_some()
+            // The scan does not open a private folder, but the user can see it in the file manager.
+            if observed
+                .issue
+                .is_some_and(|issue| issue.code != native::PRIVATE_FOLDER)
                 || observed.identity.is_none()
                 || observed.identity != db.identity(n)?
             {

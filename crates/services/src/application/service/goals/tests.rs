@@ -3,6 +3,8 @@ mod acceptance;
 mod autonomy;
 mod changes;
 mod clock;
+mod completion;
+mod dispatch;
 mod projection;
 
 #[test]
@@ -168,16 +170,27 @@ impl GoalVerifierPort for Verifier {
     fn verify(
         &self,
         _: &Room,
-        _: &Task,
+        task: &Task,
         attempt: VerifyGoalAttempt<'_>,
         report: &str,
     ) -> VerificationEvidence {
-        test_evidence(match report {
+        let mut facts = test_evidence(match report {
             "missing" | "partial" | "part" | "still" => Evidence::Fail("missing test".into()),
             "ready" => Evidence::Pass,
             "manual" if attempt.accept_user_review => Evidence::Pass,
             _ => Evidence::NeedsReview,
-        })
+        });
+        facts.criteria = task
+            .acceptance_criteria
+            .iter()
+            .enumerate()
+            .map(|(index, text)| CriterionVerification {
+                index,
+                source: CriterionSource::for_criterion(text),
+                status: CriterionStatus::from(&facts.result),
+            })
+            .collect();
+        facts
     }
 }
 
@@ -1493,6 +1506,72 @@ fn a_stop_before_the_send_ends_the_goal_as_stopped() {
 }
 
 #[test]
+fn a_goal_that_was_stopped_before_the_send_moves_to_a_new_room() {
+    for write_failed in [false, true] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        ready(&j, &mut d);
+        let s = service(&j);
+        s.tick(&mut d, 12).unwrap();
+        action(&s, &mut d, &j, "stop");
+        d.unsent = true;
+        s.tick(&mut d, 13).unwrap();
+        let stopped = item(&j);
+        assert_eq!(stopped.phase, Phase::Stopped);
+        d.observed = write_failed.then(|| Activity {
+            terminal_write_failed: true,
+            ..Activity::default()
+        });
+        let request = json!({"action":"handoff","id":"one","revision":stopped.revision,
+            "threadId":"fresh","confirmed":true});
+        assert_eq!(s.control(&mut d, &request, 14).is_err(), write_failed);
+        if write_failed {
+            assert_eq!(item(&j), stopped);
+            continue;
+        }
+        s.tick(&mut d, 15).unwrap();
+        s.tick(&mut d, 16).unwrap();
+        assert_eq!(d.handoff_calls, 1);
+        assert_eq!(d.sends.len(), 3);
+        assert_eq!(d.send_rooms.last().unwrap(), "fresh");
+        assert_eq!(item(&j).phase, Phase::Running);
+    }
+}
+
+#[test]
+fn a_pull_request_link_returns_the_budget_of_an_unsent_request_only() {
+    for unsent in [true, false] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        ready(&j, &mut d);
+        let mut book = j.load().unwrap();
+        let g = &mut book.goals[0];
+        g.tasks[0].acceptance_criteria.push("pr-merge:6".into());
+        let last_request = g.sequence + 9;
+        g.budget = Some(Budget {
+            last_request,
+            until: 100,
+        });
+        j.save(&mut book).unwrap();
+        let s = service(&j);
+        s.tick(&mut d, 12).unwrap();
+        d.unsent = unsent;
+        d.lost = !unsent;
+        s.tick(&mut d, 13).unwrap();
+        assert!(item(&j).active.is_some());
+        let link = json!({"action":"linkPr","id":"one","confirmed":true,"revision":item(&j).revision,
+            "link":{"repository":"o/r","base":"dev","number":6,"head":"a".repeat(40),"mergeIndex":1}});
+        s.control(&mut d, &link, 14).unwrap();
+        let g = item(&j);
+        assert!(g.active.is_none() && g.pull.is_some());
+        assert_eq!(
+            g.budget.unwrap().last_request,
+            last_request + u64::from(unsent)
+        );
+    }
+}
+
+#[test]
 fn a_stop_before_the_send_waits_for_a_host_that_still_runs() {
     let j = Journal::default();
     let mut d = Driver::default();
@@ -1550,11 +1629,17 @@ fn plan40_pending_file_verification_reloads_the_ended_attempt_after_page_expiry(
             _: &str,
         ) -> VerificationEvidence {
             self.checks.fetch_add(1, Ordering::Relaxed);
-            test_evidence(if self.readable.load(Ordering::Relaxed) {
+            let mut facts = test_evidence(if self.readable.load(Ordering::Relaxed) {
                 Evidence::Pass
             } else {
                 Evidence::Pending
-            })
+            });
+            facts.criteria.push(CriterionVerification {
+                index: 0,
+                source: CriterionSource::UserReview,
+                status: CriterionStatus::from(&facts.result),
+            });
+            facts
         }
     }
 
@@ -1970,8 +2055,7 @@ fn plan40_only_unfinished_work_resumes_without_a_decision() {
     }
 }
 
-#[test]
-fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
+fn queued_followup() -> (Journal, Driver) {
     let j = Journal::default();
     let mut d = Driver::default();
     ready(&j, &mut d);
@@ -1989,9 +2073,8 @@ fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
     s.tick(&mut d, 13).unwrap();
     s.tick(&mut d, 14).unwrap();
     assert_eq!(item(&j).phase, Phase::Queued);
-    let sends = d.sends.len();
-    // A page not observed again, as after a restart: the follow-up waits, it does not block.
-    let stale = Activity {
+    assert!(item(&j).pending_continuation().is_some());
+    d.observed = Some(Activity {
         observed_at: 14,
         marker_observed_at: Some(14),
         account_match: AccountMatch::Match,
@@ -1999,8 +2082,15 @@ fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
         draft: Some(false),
         delivery: Some(Delivery::Observed),
         ..Default::default()
-    };
-    d.observed = Some(stale.clone());
+    });
+    (j, d)
+}
+
+#[test]
+fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
+    let (j, mut d) = queued_followup();
+    let s = service(&j);
+    let sends = d.sends.len();
     for now in [15 + 3_600_000, 16 + 3_600_000] {
         s.tick(&mut d, now).unwrap();
     }
@@ -2008,10 +2098,7 @@ fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
     assert_eq!(g.phase, Phase::Queued, "{}", g.reason);
     assert_eq!(d.sends.len(), sends);
     // A mismatched account still holds the goal for a person.
-    d.observed = Some(Activity {
-        account_match: AccountMatch::Mismatch,
-        ..stale
-    });
+    d.observed.as_mut().unwrap().account_match = AccountMatch::Mismatch;
     s.tick(&mut d, 17 + 3_600_000).unwrap();
     let g = item(&j);
     assert_eq!(g.phase, Phase::Blocked, "{}", g.reason);
@@ -2096,6 +2183,7 @@ fn plan40_full_automation_confirms_a_passed_step_left_in_verify() {
     assert_eq!((g.phase, g.index), (Phase::Verify, 0));
     let record = g.verification.as_mut().unwrap();
     record.status = CriterionStatus::Passed;
+    record.criteria[0].status = CriterionStatus::Passed;
     s.tick(&mut d, 14).unwrap();
     assert_eq!(item(&j).index, 0, "a manual goal waits for a person");
     book.goals[0].auto = true;
@@ -2220,7 +2308,13 @@ fn plan40_disconnect_and_sleep_do_not_advance_or_reuse_an_old_page() {
     let after_read = s
         .control(&mut d, &json!({"action": "list"}), next + 2)
         .unwrap();
-    assert_eq!(after_read["goals"][0]["events"], json!(saved.events));
+    let mut expected = json!(saved.events);
+    for event in expected.as_array_mut().unwrap() {
+        let (message, own) = GoalText::sent(event["message"].as_str().unwrap());
+        event["message"] = json!(message);
+        event["messageText"] = json!(own.expect("a kernel record has a code"));
+    }
+    assert_eq!(after_read["goals"][0]["events"], expected);
     assert_eq!(after_read["goals"][0]["index"], 0);
     report(&mut d, "T1", "incomplete", "partial");
     d.observed = Some(live.clone());
@@ -2657,4 +2751,70 @@ fn control_receipts_keep_only_the_newest_keys() {
     }
     assert_eq!(book.controls.len(), CONTROL_RECEIPTS);
     assert_eq!(book.controls[0].key, "3");
+}
+
+// Exercise the same wire conversion as the Gateway for legacy client fixtures.
+impl GoalService {
+    fn control(&self, executor: &mut dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
+        use crate::application::port::inbound::goal_host_port::{GoalRequest, GoalRequestError};
+        match GoalRequest::parse("goal/control", p.clone()) {
+            Ok(GoalRequest::Control(command)) => self.execute(executor, command, now),
+            Err(GoalRequestError::Refused(reason)) => Err(anyhow!(reason)),
+            _ => unreachable!(),
+        }
+    }
+
+    fn advise(&self, executor: &mut dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
+        let mut book = self.load()?;
+        commands::advise(
+            &mut book,
+            executor,
+            &serde_json::from_value(p.clone())?,
+            now,
+        )?;
+        self.save(&mut book)?;
+        Ok(Self::snapshot(&book))
+    }
+}
+
+#[test]
+fn invalid_controls_leave_the_ledger_and_execution_untouched_and_stop_stays_urgent() {
+    let (journal, mut driver) = (Journal::default(), Driver::default());
+    ready(&journal, &mut driver);
+    let host = service(&journal);
+    host.tick(&mut driver, 12).unwrap();
+    let before = journal.load().unwrap();
+    let g = &before.goals[0];
+    assert_eq!(g.phase, Phase::Running);
+    let stop =
+        json!({"action":"stop","id":g.id,"revision":g.revision,"requestKey":"stop-this-goal-1"});
+    for (key, value) in [
+        ("id", Value::Null),
+        ("id", json!("")),
+        ("revision", json!("1")),
+        ("revision", json!(-1)),
+        ("revision", json!(1.5)),
+        ("revision", json!(g.revision + 1)),
+        ("action", json!("unknown")),
+        ("action", json!("advise")),
+        ("enabled", json!(true)),
+    ] {
+        let mut bad = stop.clone();
+        if value.is_null() {
+            bad.as_object_mut().unwrap().remove(key);
+        } else {
+            bad[key] = value;
+        }
+        assert!(host.control(&mut driver, &bad, 13).is_err(), "{bad}");
+        assert_eq!(journal.load().unwrap(), before);
+        assert_eq!(driver.sends.len(), 2);
+    }
+    *host.publishing.lock().unwrap() = Some(g.id.clone());
+    host.control(&mut driver, &stop, 14).unwrap();
+    assert_eq!(item(&journal).phase, Phase::Stopping);
+    assert!(item(&journal).stop_requested);
+    assert_eq!(
+        host.control(&mut driver, &stop, 15).unwrap()["replayed"],
+        true
+    );
 }

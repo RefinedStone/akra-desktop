@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import { parseProviderState, type ProviderCredentialBridge } from "../../shared/providerCredentials";
 import { isJiraIssueUrl, isLinearIssueUrl } from "../../shared/providerLinks";
 import type { GatewayRequest } from "../work/notionHub";
@@ -25,7 +26,7 @@ export async function openIssueAutomationUrl(url: string, dependencies: {
     await dependencies.native.openExternal({ connection: active.reference, url });
   } catch {
     throw new Error(provider === "linear"
-      ? "현재 Linear 연결의 이슈 주소를 확인할 수 없습니다."
-      : "현재 Jira 연결의 이슈 주소를 확인할 수 없습니다.");
+      ? t("kernel.linearAddressUnknown")
+      : t("kernel.jiraAddressUnknown"));
   }
 }

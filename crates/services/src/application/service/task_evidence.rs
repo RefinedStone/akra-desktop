@@ -6,7 +6,7 @@ use anyhow::Result;
 
 use crate::application::port::inbound::stored_command_port::StoredCommandContext;
 use crate::application::port::inbound::stored_command_port::issue_confirmation::{
-    IssueConfirmationDisplay, IssueConfirmationPreview, IssueConfirmationTarget,
+    IssueConfirmationPreview, IssueConfirmationTarget,
 };
 use crate::application::port::inbound::stored_command_port::task_evidence::{
     PrepareTaskEvidenceRequest, RecordTaskEvidenceRequest, WaiveTaskCriterionRequest,
@@ -18,6 +18,7 @@ use crate::application::port::outbound::task_evidence_repository_port::{
     TaskCriterionWaiverCommit, TaskEvidencePrepareCommit, TaskEvidenceRecordCommit,
     TaskEvidenceRepositoryPort, TaskEvidenceSnapshotQuery, TaskEvidenceTaskSnapshot,
 };
+use crate::domain::issue_automation::confirmation::IssueConfirmationText;
 use crate::domain::parallel_mode::{ParallelModeSlotLeaseSnapshot, ParallelModeSlotLeaseState};
 use crate::domain::planning::evidence::{
     TaskCriterionWaiverReceipt, TaskEvidenceError, TaskEvidenceEvent, TaskEvidencePrepared,
@@ -206,17 +207,13 @@ impl TaskEvidenceService {
         )?;
         Ok(IssueConfirmationPreview {
             target: self.waiver_target(request),
-            display: IssueConfirmationDisplay {
-                message: "이 완료 기준을 면제하시겠습니까?".into(),
-                detail: format!(
-                    "작업: {}\n기준: {}\n완료 기준 판: {}\n사유: {}\n\n이 면제는 현재 완료 기준 판에 적용됩니다. 소스 tree가 바뀌어도 유지되며, 완료 기준 판이 바뀌면 무효입니다. 명세·전달·통합 승인은 별도로 필요합니다.",
-                    current.task.title,
-                    request.criterion_id,
-                    request.expected_acceptance_revision,
-                    request.reason.trim(),
-                ),
-                confirm_label: "이 기준 면제".into(),
-            },
+            display: IssueConfirmationText::CriterionWaiver {
+                task_title: current.task.title.clone(),
+                criterion_id: request.criterion_id.clone(),
+                acceptance_revision: request.expected_acceptance_revision,
+                reason: request.reason.trim().to_owned(),
+            }
+            .into(),
         })
     }
 

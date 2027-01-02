@@ -2027,6 +2027,7 @@ fn verify_native_attestation_runs_without_sbom_on_the_system_bash() {
 fn gh_akra_auth_status_uses_explicit_token_without_scanning_username_profiles() {
     let windows_users_root = Path::new("/mnt/c/Users");
     if !windows_users_root.is_dir() {
+        eprintln!("skipped: only WSL has /mnt/c/Users");
         return;
     }
 

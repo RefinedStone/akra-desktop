@@ -14,6 +14,7 @@ use crate::application::port::outbound::planning_authority_port::PlanningAuthori
 use crate::domain::parallel_mode::{ParallelModeSlotLeaseSnapshot, ParallelModeSlotLeaseState};
 use crate::domain::planning::evidence::{TaskEvidenceError, TaskEvidenceTree};
 
+use super::pool::start_commit::ensure_start_ancestor;
 use super::pool::{
     derive_default_pool_root, detect_canonical_repo_root, resolve_workspace_head_sha_with_runtime,
     resolve_workspace_slot_lease_with_runtime, try_acquire_pool_mutation_lock_at,
@@ -92,17 +93,23 @@ pub(crate) fn snapshot_worker_tree(
     runtime: &dyn ParallelModeRuntimePort,
     lease: &ParallelModeSlotLeaseSnapshot,
 ) -> Result<TaskEvidenceTree> {
-    let target = lease
-        .delivery_target
-        .as_ref()
+    let source_base = lease
+        .frozen_source_base_commit_sha()
         .ok_or(TaskEvidenceError::LeaseChanged)?;
     let head = resolve_workspace_head_sha_with_runtime(runtime, Path::new(&lease.worktree_path))
         .ok_or(TaskEvidenceError::Unavailable)?;
+    ensure_start_ancestor(
+        runtime,
+        &lease.worktree_path,
+        lease.start_commit_sha.as_deref(),
+        &head,
+    )
+    .map_err(|_| TaskEvidenceError::Unavailable)?;
     let value = runtime
         .snapshot_parallel_worker_tree(ParallelWorkerTreeRequest {
             workspace_directory: &lease.worktree_path,
             expected_branch_name: &lease.branch_name,
-            expected_base_commit_sha: &target.integration_base_commit_sha,
+            expected_base_commit_sha: source_base,
             expected_head_commit_sha: &head,
         })
         .map_err(|_| TaskEvidenceError::Unavailable)?;

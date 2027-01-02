@@ -38,6 +38,9 @@ rand = "0.8"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "query", "rustls-no-provider", "system-proxy"] }
 # Evidence Vault 레코드의 인증 암호화(AEAD)에 쓴다 (#2421). rustls 가 이미 쓰는 구현이다.
 ring = "0.17"
+# 검색 모델을 이 컴퓨터의 CPU 에서 돌린다 (#4664). 순수 Rust 라서 앱에 네이티브 라이브러리를 더하지 않는다.
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rten-tensor = "0.28"
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 # dots 클라우드 TLS 의 암호화 provider 를 고정한다(ring). rustls 0.23 은 provider 를 자동 선택하지 않는다.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
@@ -74,6 +77,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_System_WindowsProgramming",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

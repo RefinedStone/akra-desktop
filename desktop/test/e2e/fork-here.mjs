@@ -82,13 +82,16 @@ try {
 
   await openSource();
   await menuAt("첫 답");
-  await page.getByRole("menuitem", { name: "여기서 갈래" }).click();
+  await page.getByRole("menuitem", { name: "여기서 분기" }).click();
   await forked(1, "t1", 1);
   await page.getByText("고른 턴까지의 대화로 분기했습니다. 그 뒤에 고친 파일은 되돌리지 않습니다.").waitFor();
   assert.equal(await composer.inputValue(), "");
   console.log("PASS a fork ends at the chosen turn");
 
   await openSource();
+  // 질문의 단추 줄은 다음 글의 줄 여백(약 4px)까지만 내려온다. 글자를 가리지 않는다.
+  const covered = await page.locator(".message-tools").evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().bottom - row.parentElement.nextElementSibling.getBoundingClientRect().top));
+  assert.ok(covered.length > 0 && covered.every((px) => px <= 5), String(covered));
   // 첫 질문의 앞에는 나눌 턴이 없다. 턴 가운데에 덧붙인 말은 그 앞에서 나눌 수 없다.
   assert.equal(await shown.nth(0).getByTestId("message-edit").count(), 0);
   assert.equal(await shown.nth(1).getByTestId("message-edit").count(), 1);
@@ -107,12 +110,12 @@ try {
   console.log("PASS an earlier question is edited in a new fork");
 
   await menuAt("셋째 답");
-  assert.equal(await page.getByRole("menuitem", { name: "여기서 갈래" }).count(), 0, "a running turn is not a place to fork");
-  await page.getByRole("menuitem", { name: "채팅 브랜치" }).click();
+  assert.equal(await page.getByRole("menuitem", { name: "여기서 분기" }).count(), 0, "a running turn is not a place to fork");
+  await page.getByRole("menuitem", { name: "대화 분기" }).click();
   await forked(3, "t2", 2);
   await openSource();
   await menuAt("셋째 질문");
-  await page.getByRole("menuitem", { name: "고쳐서 갈래" }).click();
+  await page.getByRole("menuitem", { name: "고쳐서 분기" }).click();
   await forked(4, "t2", 2);
   assert.equal(await composer.inputValue(), "셋째 질문");
   console.log("PASS a running turn forks at the turn before it");
@@ -122,15 +125,21 @@ try {
   let release;
   holdFork = new Promise((resolve) => { release = resolve; });
   await menuAt("둘째 질문");
-  await page.getByRole("menuitem", { name: "고쳐서 갈래" }).click();
+  await page.getByRole("menuitem", { name: "고쳐서 분기" }).click();
+  // 창을 보고 있어도 시간이 지나서 사라지지 않는다.
+  await page.evaluate(() => { document.hasFocus = () => true; });
+  const progress = page.locator(".toast").filter({ hasText: "분기하는 중…" });
+  await progress.waitFor();
+  await page.waitForTimeout(3_500);
+  assert.equal(await progress.count(), 1);
   while (forks.length < 5) await new Promise((resolve) => setTimeout(resolve, 20));
   gateway.sendAppServerNotification("thread/started", { thread: thread("child-5", SOURCE) });
-  await page.getByTestId("threads-show-all").click(); // 폴더마다 5개만 먼저 보인다.
   await page.getByTestId("thread-entry").filter({ hasText: "갈래 child-5" }).click();
   await page.waitForFunction(() => document.querySelectorAll("[data-testid=turn]").length === 1);
   await composer.fill("먼저 쓴 글");
   release();
   await page.getByText("새 대화로 분기했습니다. 다른 화면으로 이동해서 사이드바에만 넣었습니다.").waitFor();
+  assert.equal(await progress.count(), 0, "the result takes the place of the progress");
   assert.equal(await composer.inputValue(), "먼저 쓴 글");
   console.log("PASS a late answer keeps what the person wrote in the fork");
   assert.deepEqual(modelCalls, [], "nothing is sent to the model");

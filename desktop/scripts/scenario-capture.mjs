@@ -116,6 +116,13 @@ const SLOT_REGIONS = {
   "turn-work": '[data-testid="conversation"]',
   // 긴 대화의 질문 한 줄이다 (plan 59).
   "question-nav": '[data-slot="question-nav"]',
+  // Akra 패널의 내용이다 (plan 61).
+  "kernel-panel": '[data-slot="kernel-panel"]',
+  // 그래프 패널의 내용이다 (plan 62).
+  "git-graph": '[data-slot="git-graph"]',
+  "skills-panel": '[data-slot="skills-panel"]',
+  // 저장 공간 패널의 내용이다 (plan 64).
+  "storage-panel": '[data-slot="storage-panel"]',
 };
 
 /**

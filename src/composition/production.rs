@@ -19,6 +19,7 @@ use crate::adapter::outbound::app_server::{
 };
 use crate::adapter::outbound::claude_cli::ClaudeCliWorkerAdapter;
 use crate::adapter::outbound::db::sqlite_planning_authority_adapter::PlanningLegacyNamespaceAdapter;
+use crate::adapter::outbound::db::sqlite_project_context_store::SqliteProjectContextStore;
 use crate::adapter::outbound::db::sqlite_work_context_store::SqliteWorkContextStore;
 use crate::adapter::outbound::db::{
     SqlitePlanningAuthorityAdapter, SqliteTelegramGlobalRunnerLeaseAdapter,
@@ -74,6 +75,7 @@ use crate::application::port::outbound::app_server_prompt_log_port::{
 use crate::application::port::outbound::chats_port::ChatsPort;
 use crate::application::port::outbound::conversation_thread_turn_options_port::ConversationThreadTurnOptionsPort;
 use crate::application::port::outbound::dots_port::DotsPort;
+use crate::application::port::outbound::external_resource_version_port::ExternalResourceVersionPort;
 use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPort;
 use crate::application::port::outbound::github_automation_port::GithubAutomationPort;
 use crate::application::port::outbound::github_pr_validation_port::GithubPrValidationPort;
@@ -87,6 +89,7 @@ use crate::application::port::outbound::planning_work_order_repository_port::Pla
 use crate::application::port::outbound::planning_worker_port::PlanningWorkerPort;
 use crate::application::port::outbound::planning_workspace_port::PlanningWorkspacePort;
 use crate::application::port::outbound::pr_validation_rollout_evidence_store_port::PrValidationRolloutEvidenceStorePort;
+use crate::application::port::outbound::project_context_store_port::ProjectContextStorePort;
 use crate::application::port::outbound::repository_state_port::RepositoryStatePort;
 use crate::application::port::outbound::review_center_repository_port::ReviewCenterRepositoryPort;
 use crate::application::port::outbound::telegram_bot_port::TelegramBotPort;
@@ -492,6 +495,8 @@ pub(crate) struct GatewayBackend {
     /// Gateway 가 넘기는 턴의 기록이다. git 작업 엔진이 읽는다 (#2850).
     pub(crate) turn_activity:
         Arc<dyn crate::application::port::inbound::turn_activity_port::TurnActivityPort>,
+    /// 프로젝트의 맥락이다 (plan 65-D1). 늘 있고, 켜기 전에는 아무것도 적지 않는다.
+    pub(crate) project_context: Arc<super::project_context::ProjectContext>,
     pub(crate) conversation_workspaces:
         Arc<dyn crate::application::port::inbound::conversation_workspace_port::ConversationWorkspacePort>,
     /// 이슈 인계의 공유본이다 (#2428).
@@ -499,12 +504,16 @@ pub(crate) struct GatewayBackend {
         Arc<dyn crate::application::port::inbound::issue_handoff_port::IssueHandoffPort>,
     /// dot 목록이다. dots 클라우드가 켜졌을 때만 있다 (D-19).
     pub(crate) dots: Option<Arc<dyn DotsPort>>,
+    /// dot 에게 던지기이다 (plan 65). dots 와 같은 조건으로 켜진다.
+    pub(crate) akra_work:
+        Option<Arc<dyn crate::application::port::inbound::akra_work_host_port::AkraWorkHostPort>>,
     /// ChatGPT 개인 대화 조회이다. dots 와 같은 조건으로 켜진다 (D-19, plan 25).
     pub(crate) chats: Option<Arc<dyn ChatsPort>>,
     /// 이슈 초안, 미리보기, 게시이다 (#2426).
     pub(crate) issue_drafts:
         Arc<dyn crate::application::port::inbound::issue_draft_port::IssueDraftPort>,
     pub(crate) delegations: crate::adapter::inbound::gateway::DelegationRoute,
+    pub(crate) engine_settings: Arc<dyn crate::application::port::inbound::akra_work_host_port::EngineSettingsHostPort>,
 }
 
 /// 위임 호스트는 작업을 진행하고, Gateway 는 요청과 Desktop 연결만 맡는다 (#3930).
@@ -612,6 +621,18 @@ pub(crate) fn web_conversation_cli_request(
     crate::adapter::outbound::gateway_kernel_client::request_local_web(method, params, timeout)
 }
 
+/// 던지기는 Gateway 를 켠다. 기록 읽기는 켜져 있는 Gateway 에만 묻는다.
+pub(crate) fn dots_cli_request(
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value> {
+    use crate::application::port::inbound::akra_work_host_port::{
+        DOTS_LOOK_METHOD, DOTS_THROW_METHOD,
+    };
+    prepare_cli_gateway(matches!(method, DOTS_THROW_METHOD | DOTS_LOOK_METHOD))?;
+    crate::adapter::outbound::gateway_kernel_client::request_dots(method, params)
+}
+
 pub(crate) fn build_gateway_backend(
     run_dir: &Path,
     providers: crate::composition::provider_credentials::ProviderServices,
@@ -633,19 +654,24 @@ pub(crate) fn build_gateway_backend(
             .with_write_approvals(write_approvals),
     );
     let upstream: Arc<dyn GatewayUpstreamPort> = Arc::new(upstream);
+    let versions: Vec<Arc<dyn ExternalResourceVersionPort>> = vec![
+        Arc::new(GithubResourceVersionAdapter::new(
+            crate::configuration::akra_home_dir()?,
+        )),
+        providers.work.clone(),
+        Arc::new(
+            crate::application::service::provider_work::LinearResourceVersionProvider(
+                providers.work.clone(),
+            ),
+        ),
+        Arc::new(NotionResourceVersionAdapter::new(hub)),
+    ];
     let work_context: Arc<dyn WorkContextPort> = Arc::new(
         WorkContextService::new(
             Arc::new(AppServerThreadTranscript::new(upstream.clone())),
             Arc::new(SqliteWorkContextStore::from_environment()?),
         )
-        .with_version_providers(vec![
-            Arc::new(GithubResourceVersionAdapter::new(
-                crate::configuration::akra_home_dir()?,
-            )),
-            providers.work.clone(),
-            Arc::new(crate::application::service::provider_work::LinearResourceVersionProvider(providers.work.clone())),
-            Arc::new(NotionResourceVersionAdapter::new(hub)),
-        ])
+        .with_version_providers(versions.clone())
         .with_repository_identity(Arc::new(
             crate::adapter::outbound::db::planning_repository_identity::PlanningRepositoryIdentityAdapter,
         ))
@@ -671,13 +697,44 @@ pub(crate) fn build_gateway_backend(
             crate::composition::pr_creation_offer::ObservedCommandRecorder::new(kernels.clone()),
         )),
     );
+    let claude = crate::composition::claude_host::build_host();
+    let project_context = super::project_context::build(
+        upstream.clone(),
+        claude.as_ref().map(|claude| claude.talks.clone()),
+        turn_activity.clone(),
+        work_context.clone(),
+        versions,
+    )?;
     let dots = build_dots()?;
     let delegations = build_delegations(dots.clone());
+    // 던지기는 보내기 직전에 같은 설정을 읽는다: 설정에서 dot 을 끄면 다음 말부터 가지 않는다.
+    let home = crate::configuration::akra_home_dir()?;
+    let engine_settings_store = Arc::new(
+        crate::adapter::outbound::db::engine_settings::SqliteEngineSettingsStore::new(
+            super::akra_work::work_directory(&home),
+        ),
+    );
+    let akra_work = super::akra_work::build_host(
+        &home,
+        dots.clone(),
+        engine_settings_store.clone(),
+        project_context.clone(),
+    )?;
+    let listening = akra_work.clone();
+    let engine_settings = Arc::new(crate::application::service::engine_settings::EngineSettingsService::new(
+        engine_settings_store,
+        Arc::new(crate::adapter::outbound::app_server::thread_transcript::AppServerEngineModelCatalog::new(upstream.clone())),
+        dots.clone(),
+    ).on_change(Box::new(move || {
+        if let Some(work) = listening.clone() {
+            work.engines_changed();
+        }
+    })));
     let chats = build_chats()?;
     let chatgpt =
         crate::composition::chatgpt_shim::build_host(delegations.desktop.clone(), chats.clone());
     let mut other_hosts = build_other_hosts()?;
-    other_hosts.extend(crate::composition::claude_host::build_host());
+    other_hosts.extend(claude.map(|claude| claude.host));
     if let Some(host) = chatgpt.host.as_ref() {
         other_hosts.push((
             crate::composition::chatgpt_shim::CHATGPT_SHIM_HOST_ID.into(),
@@ -705,7 +762,8 @@ pub(crate) fn build_gateway_backend(
         providers: providers.clone(),
         git_graph: build_git_graph(),
         git_operations: build_git_operations(turn_activity.clone(), git_runtime_dir),
-        turn_activity,
+        turn_activity: project_context.observe_turns(turn_activity),
+        project_context,
         conversation_workspaces: crate::composition::conversation_workspace::build(),
         issue_handoff: Arc::new(
             crate::application::service::issue_handoff::IssueHandoffService::new(
@@ -724,9 +782,11 @@ pub(crate) fn build_gateway_backend(
             }).with_creation_journal(build_issue_creation_journal()),
         ),
         dots,
+        akra_work,
         chats,
         issue_drafts: build_issue_drafts(providers.clone())?,
         delegations,
+        engine_settings,
     })
 }
 
@@ -897,6 +957,10 @@ fn build_other_hosts() -> Result<Vec<(String, Arc<dyn GatewayUpstreamPort>)>> {
 fn build_dots() -> Result<Option<Arc<dyn DotsPort>>> {
     if !dots_cloud_enabled() {
         return Ok(None);
+    }
+    #[cfg(test)]
+    if let Some(dots) = super::akra_work::fixture_dots() {
+        return Ok(Some(dots));
     }
     let dots: Arc<dyn DotsPort> = Arc::new(CloudDotsRestAdapter::new(codex_auth_path()?));
     Ok(Some(dots))
@@ -1122,8 +1186,29 @@ pub(crate) fn issue_automation_restart_target(
     }))
 }
 
+/// Git 밖의 폴더에 있었던 커널의 자리이다. 붙은 커널은 언제나 runtime 폴더를 남기므로, 그 폴더가 없으면 커널이 있었던 적이 없다.
+/// 아무것도 만들지 않는다.
+pub(crate) fn existing_folder_kernel_target(
+    workspace_dir: &str,
+) -> Result<Option<IssueAutomationRestartEntry>> {
+    let Some(location) =
+        SqlitePlanningAuthorityAdapter::resolve_authority_location_for_read(workspace_dir)?
+    else {
+        return Ok(None);
+    };
+    let existed = Path::new(&location.runtime_dir)
+        .try_exists()
+        .context("failed to inspect the runtime directory of the folder")?;
+    Ok(existed.then_some(IssueAutomationRestartEntry {
+        repository_key: location.repository_identity,
+        workspace_root: location.canonical_repo_root,
+    }))
+}
+
 mod gateway_startup;
-pub(crate) use gateway_startup::{prepare_cli_gateway, start_local_gateway, stop_local_gateway};
+pub(crate) use gateway_startup::{
+    GatewayStartupFailure, prepare_cli_gateway, start_local_gateway, stop_local_gateway,
+};
 pub(crate) mod gateway_threads;
 
 /// 저장소 잠금을 얻은 뒤, runtime을 만들기 전에 호출한다.
@@ -1251,6 +1336,7 @@ fn stored_command_port_with_verification(
             store,
         ))
         .with_task_evidence(super::task_evidence::build(workspace_dir))
+        .with_handed_work(super::handed_work::build())
         .with_parallel_agent_profiles(ParallelAgentProfileService::new(Arc::new(
             FilesystemParallelAgentProfileRepositoryAdapter::new(),
         )))
@@ -1730,7 +1816,11 @@ fn parallel_mode_service_from_parts(
 ) -> ParallelModeService {
     let delivery_evidence =
         task_delivery_evidence_for_workspace(workspace_dir, planning_authority_port.as_ref());
-    ParallelModeService::new(
+    // 맡긴 일이 시작할 때 Gateway 와 같은 장부에서 잠금만 읽는다.
+    let project_locks = crate::configuration::akra_home_dir().ok().map(|home| {
+        Arc::new(SqliteProjectContextStore::new(&home)) as Arc<dyn ProjectContextStorePort>
+    });
+    let service = ParallelModeService::new(
         planning_authority_port,
         github_automation_port(),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1742,6 +1832,15 @@ fn parallel_mode_service_from_parts(
     )
     .with_delivery_evidence(delivery_evidence)
     .with_parallel_agent_profile_service(parallel_agent_profile_service)
+    .with_project_context(project_locks);
+    match crate::configuration::akra_home_dir() {
+        Ok(home) => service.with_engine_settings(Arc::new(
+            crate::adapter::outbound::db::engine_settings::SqliteEngineSettingsStore::new(
+                super::akra_work::work_directory(&home),
+            ),
+        )),
+        Err(_) => service,
+    }
 }
 
 fn parallel_mode_control_plane_from_service(

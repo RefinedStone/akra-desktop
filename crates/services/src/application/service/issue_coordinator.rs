@@ -625,16 +625,13 @@ impl IssueCoordinatorService {
             IssueCoordinatorAction::OpenDecision => {
                 let mut definition = start_definition(&item.issue, basis)?;
                 if assessment.requires_provider_human_start_review() {
-                    definition.question = IssueDecisionSharedText::new_shared(
-                        if item.issue.provider == crate::domain::issue_work::IssueProvider::Linear {
-                            "Linear에서 연결된 PR 유무를 확인할 수 없습니다. 직접 확인한 뒤 이 이슈 작업을 시작할까요?"
+                    definition.question = if item.issue.provider == crate::domain::issue_work::IssueProvider::Linear {
+                            IssueDecisionText::StartQuestionLinear
                         } else {
-                            "Jira에서 연결된 PR 유무를 확인할 수 없습니다. 직접 확인한 뒤 이 이슈 작업을 시작할까요?"
-                        },
-                    )?;
-                    definition.options[0].effect = IssueDecisionSharedText::new_shared(
-                        "진행 중인 PR이나 중복 작업이 없는지 직접 확인한 후 시작을 승인합니다. 이 확인은 현재 이슈 판의 작업 시작에만 적용되며 자동 시작이나 자동 통합을 허용하지 않습니다.",
-                    )?;
+                            IssueDecisionText::StartQuestionJira
+                        }
+                        .shared()?;
+                    definition.options[0].effect = IssueDecisionText::StartEffectAfterCheck.shared()?;
                 }
                 if assessment.gates().iter().any(|gate| {
                     gate.gate == IssueAutomationGate::Start
@@ -1491,24 +1488,21 @@ pub fn start_definition(
     issue: &IssueReference,
     basis: IssueDecisionBasis,
 ) -> Result<IssueDecisionDefinition> {
-    let text = |value: &str| IssueDecisionSharedText::new_shared(value);
     Ok(IssueDecisionDefinition {
         subject: IssueDecisionSubject::Issue(issue.clone()),
         gate: IssueAutomationGate::Start,
         kind: IssueDecisionKind::StartApproval,
-        question: text("이 이슈 작업을 시작할까요?")?,
+        question: IssueDecisionText::StartQuestion.shared()?,
         options: vec![
             IssueDecisionOption {
                 id: "start".into(),
-                label: text("시작")?,
-                effect: text(
-                    "작업을 대기열에 등록하고 승인한 판의 실행 허가를 만듭니다. 통합에는 사람 리뷰가 필요합니다.",
-                )?,
+                label: IssueDecisionText::Start.shared()?,
+                effect: IssueDecisionText::StartEffect.shared()?,
             },
             IssueDecisionOption {
                 id: "reject".into(),
-                label: text("시작하지 않음")?,
-                effect: text("이 판의 작업을 등록하지 않습니다.")?,
+                label: IssueDecisionText::DoNotStart.shared()?,
+                effect: IssueDecisionText::DoNotStartEffect.shared()?,
             },
         ],
         recommended: None,

@@ -29,7 +29,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
           return { result: { type: "delegations", delegations: params.query.source_thread_id ? [job("fixture-unread", 2), job("fixture-empty", 1)] : [] } };
         case "delegation_result":
           if (params.query.id === "fixture-empty") return { result: { type: "delegation_result", text: null } };
-          return resultError ? { error: { code: -32000, message: resultError } } : { result: { type: "delegation_result", text: "dot answer" } };
+          return resultError ? { error: { code: -32000, message: resultError } } : { result: { type: "delegation_result", text: "dot **answer**" } };
       }
       return undefined;
     },
@@ -52,6 +52,7 @@ try {
   resultError = null;
   await unread.getByRole("button", { name: "다시 시도" }).click();
   await unread.getByTestId("dot-job-result").filter({ hasText: "dot answer" }).waitFor();
+  assert.equal(await unread.getByTestId("dot-job-result").locator("strong").innerText(), "answer", "the result shows its Markdown");
   assert.equal(await unread.getByRole("alert").count(), 0);
   await unread.getByTestId("dot-handoff").waitFor();
   assert.ok(!gateway.receivedMethods.some((method) => method === "turn/start" || method === "turn/steer"));

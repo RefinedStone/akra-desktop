@@ -230,7 +230,7 @@ pub(super) fn is_runtime_notice(warning: &str) -> bool {
         || warning.contains(ACTIVE_STREAM_ISOLATION_NOTICE_FRAGMENT)
 }
 
-// 제품은 값을 읽지 않는다. 이 필드가 없는 응답이면 연결을 거절한다.
+// 제품은 `user_agent` 만 읽는다. 이 필드가 없는 응답이면 연결을 거절한다.
 #[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -337,7 +337,7 @@ pub(super) enum SandboxPolicyValue {
     DangerFullAccess,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum ReasoningEffortValue {
     #[serde(rename = "none")]
     None,
@@ -367,6 +367,10 @@ pub(super) struct ModelListResponse {
 pub(super) struct AdvertisedModel {
     pub(super) model: String,
     pub(super) hidden: Option<bool>,
+    #[serde(default)]
+    pub(super) is_default: bool,
+    #[serde(default)]
+    pub(super) default_reasoning_effort: Option<String>,
     pub(super) supported_reasoning_efforts: Vec<AdvertisedReasoningEffort>,
 }
 
@@ -520,7 +524,7 @@ pub(super) struct TurnStartParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) effort: Option<ReasoningEffortValue>,
+    pub(super) effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

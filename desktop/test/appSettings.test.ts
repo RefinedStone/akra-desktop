@@ -12,14 +12,16 @@ import { DEFAULT_SETTINGS, mergeSettings, shouldKeepAwake, shouldNotify, validat
 describe("app settings", () => {
   it("replaces unknown values with the defaults and clamps font sizes", () => {
     expect(validateSettings(null)).toEqual(DEFAULT_SETTINGS);
-    expect(validateSettings({ fonts: { ui: 99, reading: 3, code: "big", terminal: 14.4 }, notifications: { mode: "loud", sound: "yes" }, keepAwake: 1, agentUi: "yes", conversationDetail: "invalid", extra: true })).toEqual({
+    expect(validateSettings({ fonts: { ui: 99, reading: 3, code: "big", terminal: 14.4 }, notifications: { mode: "loud", sound: "yes" }, keepAwake: 1, agentUi: "yes", conversationDetail: "invalid", sendKey: "space", editor: "../idea", extra: true })).toEqual({
       fonts: { ui: 24, reading: 10, code: 13, terminal: 14 },
       notifications: { mode: "background", sound: true },
       keepAwake: "off",
       agentUi: false,
       conversationDetail: "normal",
+      sendKey: "enter",
+      editor: "auto",
     });
-    expect(validateSettings({ agentUi: true }).agentUi).toBe(true);
+    expect(validateSettings({ agentUi: true, editor: "vscode-insiders" })).toMatchObject({ agentUi: true, editor: "vscode-insiders" });
     expect(validateSettings({ notifications: { mode: "always", sound: false }, keepAwake: "working" })).toMatchObject({ notifications: { mode: "always", sound: false }, keepAwake: "working" });
   });
 
@@ -46,8 +48,10 @@ describe("app settings", () => {
   });
 
   it("moves the UI tokens together and sets one token for reading and one for code", () => {
-    expect(fontTokens(DEFAULT_SETTINGS.fonts)).toEqual({ "--text-xs": "12px", "--text-s": "12px", "--text-m": "13px", "--text-l": "14px", "--text-reading": "15px", "--text-code": "13px" });
+    expect(fontTokens(DEFAULT_SETTINGS.fonts)).toEqual({ "--text-xs": "12px", "--text-s": "12px", "--text-m": "13px", "--text-l": "14px", "--text-reading": "15px", "--text-code": "13px", "--icon-scale": "1" });
     expect(fontTokens({ ui: 15, reading: 18, code: 12, terminal: 13 })).toMatchObject({ "--text-xs": "14px", "--text-m": "15px", "--text-reading": "18px", "--text-code": "12px" });
+    // 작은 글자에서는 아이콘을 줄이지 않고, 큰 글자에서는 단추 밖으로 나가기 전에 멈춘다.
+    expect([10, 16, 24].map((ui) => Number(fontTokens({ ...DEFAULT_SETTINGS.fonts, ui })["--icon-scale"]).toFixed(2))).toEqual(["1.00", "1.23", "1.40"]);
   });
 
   it("finds a setting by its group, name or hint", () => {
@@ -68,6 +72,8 @@ describe("nested setting patches", () => {
       keepAwake: "off",
       agentUi: false,
       conversationDetail: "normal",
+      sendKey: "enter",
+      editor: "auto",
     });
     expect(DEFAULT_SETTINGS.fonts.reading).toBe(15);
   });

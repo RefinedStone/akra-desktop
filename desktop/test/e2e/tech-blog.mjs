@@ -23,7 +23,7 @@ let codex = true;
 let seen = 0;
 const otherWorkspace = "/work/blog-other", otherKernel = "blog-other-repository";
 const requests = [];
-let originAttachBarrier, saveBarrier;
+let originAttachBarrier, saveBarrier, reviseBarrier;
 async function until(predicate, label) {
   const deadline = Date.now() + 15_000;
   while (!(await predicate())) {
@@ -127,7 +127,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     if (params.action !== "open") setTimeout(() => gateway.sendExtensionChange(kernel), 0);
     // 버전 3의 모델 작업은 공통 호스트의 receipt를 돌려주고, 맡은 글은 progress로 알린다.
     if (["generate", "resume", "revise", "review"].includes(params.action))
-      return {result:{id:`job-${params.action}`, extension:"akra.tech-blog", action:params.action, state:"running", progress:{article_id:article.id, stage:article.stage}}};
+      return {result:{id:`job-${params.action}`, extension:"akra.tech-blog", action:params.action, state:"running", progress:{article_id:article.id, stage:article.stage}}, replyAfter:params.action === "revise" ? reviseBarrier : undefined};
     return {result:article, replyAfter:params.action === "save" ? saveBarrier : undefined};
   }},
 });
@@ -175,7 +175,7 @@ try {
   await panel.getByRole("button",{name:"파일로 내보내기"}).click();
   await panel.getByText("blog/2026-11-23-review-post/post.md").waitFor();
   const exportedPath = article.exported.path;
-  await panel.getByRole("button",{name:"편집기로 열기"}).click();
+  await panel.getByRole("button",{name:"편집기에서 열기"}).click();
   const openDeadline = Date.now() + 15_000;
   while ((await app.evaluate(() => globalThis.blogExportOpens.length)) === 0) {
     if (Date.now() > openDeadline) throw new Error("exported article open did not reach the main process");
@@ -184,10 +184,26 @@ try {
   assert.deepEqual(await app.evaluate(() => globalThis.blogExportOpens), [{cwd:workspace, path:exportedPath}]);
   await panel.getByRole("button",{name:"다시 쓰기…"}).click();
   await panel.getByRole("button",{name:"더 짧게"}).click();
+  // 답이 늦는 동안 글에 다시 들어와 새 요청을 쓴다. 늦은 답이 새 요청을 지우지 않는다.
+  let releaseRevise;
+  reviseBarrier = new Promise(resolve => { releaseRevise = resolve; });
   await panel.getByRole("button",{name:"다시 쓰기",exact:true}).click();
+  await until(() => article.edition === 2 && article.state === "reviewed", "the rewritten article");
+  await panel.getByRole("button",{name:"← 글 목록"}).click();
+  await panel.locator("li button").filter({hasText:"리뷰를 글로 옮기기"}).first().click();
+  await panel.getByRole("button",{name:"다시 쓰기…"}).click();
+  assert.equal(await panel.getByLabel("무엇을 바꿀까요?").inputValue(), "더 짧게");
+  await panel.getByLabel("무엇을 바꿀까요?").fill("새로 쓴 요청");
+  const opens = requests.filter(request => request.params.action === "open").length;
+  reviseBarrier = undefined;
+  releaseRevise();
+  await until(() => requests.filter(request => request.params.action === "open").length > opens, "the late reply");
+  await page.waitForTimeout(200);
+  assert.equal(await panel.getByLabel("무엇을 바꿀까요?").inputValue(), "새로 쓴 요청", "a late reply keeps the newer request");
+  await panel.getByRole("button",{name:"다시 쓰기…"}).click();
   await panel.getByText("판 2").waitFor();
   await panel.getByText("내보낸 파일보다 새 판입니다.").waitFor();
-  assert.equal(await panel.getByRole("button",{name:"편집기로 열기"}).count(), 0, "a stale export does not open as the current edition");
+  assert.equal(await panel.getByRole("button",{name:"편집기에서 열기"}).count(), 0, "a stale export does not open as the current edition");
   assert.equal(await panel.locator(".blog-preview h1").textContent(), "짧게 고친 글");
   await panel.getByRole("button",{name:"이전 판으로"}).click();
   await panel.getByText("판 3").waitFor();
@@ -202,6 +218,11 @@ try {
   assert.equal(await request.count(), 0, "only the editor is shown while editing");
   await panel.getByRole("button",{name:"취소"}).click();
   assert.equal(await request.inputValue(), "도입부에 문제 상황을 먼저");
+  // 글에서 나갔다가 와도 남는다.
+  await panel.getByRole("button",{name:"← 글 목록"}).click();
+  await panel.locator("li button").filter({hasText:"리뷰를 글로 옮기기"}).first().click();
+  await panel.getByRole("button",{name:"다시 쓰기…"}).click();
+  assert.equal(await request.inputValue(), "도입부에 문제 상황을 먼저", "the request survives leaving the article");
   await panel.getByRole("button",{name:"직접 고치기"}).click();
   await editor.fill("# 사람이 고친 글");
   let releaseSave;
@@ -228,6 +249,7 @@ try {
   assert.equal(await editor.inputValue(), "# 이 창에서 쓰던 글");
   await panel.getByRole("button",{name:"저장"}).click();
   await panel.getByText("최신 글을 확인하세요.", {exact: false}).waitFor();
+  assert.doesNotMatch(await panel.innerText(), /Error:/, "an error shows its sentence without its name");
   assert.equal(requests.filter(request => request.params.action === "save").at(-1).params.input.revision, startedFrom);
   assert.equal(article.draft, "# 다른 창의 글");
   assert.equal(await editor.inputValue(), "# 이 창에서 쓰던 글");
@@ -332,7 +354,7 @@ try {
   }, otherWorkspace);
   await page.getByTestId("new-folder-thread").click();
   await page.getByTestId("home").locator(".home-pickers button").first().click();
-  await page.getByRole("option",{name:"폴더 고르기…",exact:true}).click();
+  await page.locator(".home-pickers .menu > button").click();
   await until(() => requests.some(request => request.method === "akra/kernel/extensions/list" && request.params.kernel === otherKernel), "the other repository catalog");
   await panel.getByRole("heading",{name:"새 글",exact:true}).waitFor();
   const attachedBefore = requests.filter(request => request.method === "akra/kernel/attach" && request.params.workspace === workspace).length;

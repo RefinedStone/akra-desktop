@@ -82,7 +82,7 @@ try {
     await windowScenario(async page => {
       await page.getByTestId("composer-input").fill("review this");
       await attachRange(page, "sample.txt", 2, 2);
-      await page.getByText("보낼 정확한 내용 미리보기").click();
+      await page.getByText("보낼 내용 그대로 보기").click();
       const payload = JSON.parse(await page.getByTestId("file-message-preview").innerText());
       assert.equal(payload.quotedContext[0].selected, original);
       assert.equal(payload.quotedContext[0].sourceKind, "worktree_file");
@@ -99,30 +99,40 @@ try {
         const entry = page.getByTestId("git-file").filter({ has: page.locator(`summary > code[title="${path}"]`) });
         await entry.locator("summary").first().click();
         await openDiffTools(page, entry);
-        await entry.getByLabel("선택 면").selectOption(side);
-        await entry.getByLabel("선택 시작 행").fill("2");
-        await entry.getByLabel("선택 끝 행").fill("3");
-        await entry.getByRole("button", { name: "원문 범위 보기" }).click();
+        await entry.getByLabel("고를 쪽").selectOption(side);
+        await entry.getByLabel("고를 첫 줄").fill("2");
+        await entry.getByLabel("고를 끝 줄").fill("3");
+        await entry.getByRole("button", { name: "이 줄 보기" }).click();
         await entry.getByRole("button", { name: "AI에게 피드백" }).click();
-        await page.getByTestId("feedback-selection").waitFor();
-        assert.equal(await page.getByTestId("feedback-selection").textContent(), code);
-        await page.getByLabel("수정 지시").fill(`review ${side}`);
-        await page.getByRole("button", { name: "지시에 담기" }).click();
+        await entry.getByLabel("AI에게 보낼 의견").fill(`review ${side}`);
+        await page.getByRole("button", { name: "초안에 담기" }).click();
+        await entry.getByTestId("pending-comment").filter({ hasText: `review ${side}` }).waitFor();
+        const card = page.getByTestId("file-attachment-card").filter({ hasText: path });
+        await card.locator("summary").filter({ hasText: "고른 코드" }).click();
+        assert.equal(await card.locator("mark").textContent(), code);
       }
       assert.equal(sent.length, 0);
       const cards = page.getByTestId("file-attachment-card");
       await cards.filter({ hasText: newPath }).getByRole("button", { name: "위로" }).click();
-      await cards.filter({ hasText: newPath }).getByLabel("피드백 수정").fill("check replacement");
+      await cards.filter({ hasText: newPath }).getByLabel("담은 의견").fill("check replacement");
       await cards.filter({ hasText: oldPath }).getByLabel("포함").uncheck();
       const excluded = JSON.parse(await page.getByTestId("file-message-preview").innerText());
       assert.deepEqual(excluded.quotedContext.map(item => item.filePath), ["sample.txt", newPath]);
       // Keep an explicitly excluded fourth attachment through submission of the other three.
       await attachRange(page, "sample.txt", 1, 1);
-      await cards.filter({ hasText: "sample.txt:1–1" }).getByLabel("포함").uncheck();
+      await cards.filter({ hasText: "sample.txt:1" }).getByLabel("포함").uncheck();
       // 붙인 것을 빼면 카드가 없어진다.
       await attachRange(page, "sample.txt", 3, 3);
-      await cards.filter({ hasText: "sample.txt:3–3" }).getByRole("button", { name: "첨부 삭제" }).click();
-      assert.equal(await cards.filter({ hasText: "sample.txt:3–3" }).count(), 0);
+      await cards.filter({ hasText: "sample.txt:3" }).getByRole("button", { name: "첨부 삭제" }).click();
+      assert.equal(await cards.filter({ hasText: "sample.txt:3" }).count(), 0);
+      // 잘못 지운 첨부는 쓴 피드백과 자리가 그대로 돌아온다.
+      const order = await cards.locator(".file-attachment-name").allInnerTexts();
+      await page.getByTitle("알림 닫기").last().click();
+      await cards.filter({ hasText: newPath }).getByRole("button", { name: "첨부 삭제" }).click();
+      await page.getByTestId("toast-action").last().click();
+      await cards.filter({ hasText: newPath }).waitFor();
+      assert.deepEqual(await cards.locator(".file-attachment-name").allInnerTexts(), order);
+      assert.equal(await cards.filter({ hasText: newPath }).getByLabel("담은 의견").inputValue(), "check replacement");
     });
     const otherEndpoint = uniqueTestEndpoint();
     const other = await startFakeGateway(otherEndpoint, recordings);
@@ -139,23 +149,23 @@ try {
       const cards = page.getByTestId("file-attachment-card");
       const oldCard = cards.filter({ hasText: oldPath });
       assert.equal(await oldCard.getByLabel("포함").isChecked(), false);
-      await oldCard.getByText("요청에서 제외").waitFor();
+      await oldCard.getByText("보내지 않음").waitFor();
       assert.equal(await page.getByTestId("composer-input").inputValue(), "review this");
       await oldCard.getByLabel("포함").check();
       await page.getByTestId("composer-send").click();
-      const sampleCard = cards.filter({ hasText: "sample.txt:2–2" });
-      const consent = sampleCard.getByLabel("이전 판 기준으로 보내기");
+      const sampleCard = cards.filter({ hasText: "sample.txt:2" });
+      const consent = sampleCard.getByLabel("고를 때의 코드로 보내기");
       await consent.waitFor();
-      const originalLedger = sampleCard.getByTestId("attachment-ledger").filter({ hasText: "버전 미확인 1" });
+      const originalLedger = sampleCard.getByTestId("attachment-ledger").filter({ hasText: "고를 때 이어진 문서" });
       await originalLedger.locator("summary").click();
-      await originalLedger.getByText("fixture#2 · 제외 (explicit_exclude) · v1", { exact: false }).waitFor();
-      const currentLedger = sampleCard.getByTestId("attachment-ledger").filter({ hasText: "버전 미확인 0" });
+      await originalLedger.getByText("fixture#2 · 안 씀 (explicit_exclude) · 마지막으로 본 버전 v1", { exact: false }).waitFor();
+      const currentLedger = sampleCard.getByTestId("attachment-ledger").filter({ hasText: "지금 이어진 문서" });
       await currentLedger.locator("summary").click();
-      await currentLedger.getByText("fixture#1 · 선택 (path) · v2", { exact: false }).waitFor();
+      await currentLedger.getByText("fixture#1 · 씀 (path) · 마지막으로 본 버전 v2", { exact: false }).waitFor();
       assert.equal(sent.length, 0);
       await consent.check();
-      await cards.filter({ hasText: oldPath }).getByLabel("이전 판 기준으로 보내기").check();
-      await page.getByText("보낼 정확한 내용 미리보기").click();
+      await cards.filter({ hasText: oldPath }).getByLabel("고를 때의 코드로 보내기").check();
+      await page.getByText("보낼 내용 그대로 보기").click();
       const preview = await page.getByTestId("file-message-preview").innerText();
       const payload = JSON.parse(preview);
       assert.equal(payload.quotedContext[0].selected, original);
@@ -173,21 +183,21 @@ try {
       assert.equal(sent.length, 1);
       assert.equal(sent[0].input[0].text, preview);
       assert.equal(await cards.count(), 1);
-      assert.equal(await cards.filter({ hasText: "sample.txt:1–1" }).getByLabel("포함").isChecked(), false);
+      assert.equal(await cards.filter({ hasText: "sample.txt:1" }).getByLabel("포함").isChecked(), false);
       assert.equal((await git(["diff", "--cached"])).stdout, staged);
     });
     await windowScenario(async page => {
-      const acknowledgment = page.getByTestId("attachment-receipt").and(page.locator('[data-status="acknowledged"]'));
-      await acknowledgment.locator("summary").click();
-      assert.deepEqual(await acknowledgment.locator(":scope > p code, :scope > ul code").allTextContents(),
-        [String(requestIds[0]), sent[0].expectedTurnId ?? "received-turn", sampleId, newId, oldId]);
+      await page.getByTestId("sent-comments").locator("summary").filter({ hasText: "확인할 것 2개" }).waitFor();
+      assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("akra.attachment-receipt.v1:"))
+        .map(key => JSON.parse(localStorage.getItem(key))).map(({ requestId, turnId, manifestIds }) => [requestId, turnId, ...manifestIds])),
+      [[requestIds[0], sent[0].expectedTurnId ?? "received-turn", sampleId, newId, oldId]]);
       assert.equal(sent.length, 1);
 
-      const excluded = page.getByTestId("file-attachment-card").filter({ hasText: "sample.txt:1–1" });
+      const excluded = page.getByTestId("file-attachment-card").filter({ hasText: "sample.txt:1" });
       await excluded.getByLabel("포함").check();
       await page.getByTestId("composer-input").fill("do not replay this");
       await page.getByTestId("composer-send").click();
-      await excluded.getByLabel("이전 판 기준으로 보내기").check();
+      await excluded.getByLabel("고를 때의 코드로 보내기").check();
       dropAcknowledgment = true;
       await page.getByTestId("composer-send").click();
       await page.locator(".composer-area .error").filter({ hasText: /turn\/(start|steer): / }).waitFor();
@@ -196,15 +206,14 @@ try {
       assert.deepEqual(JSON.parse(sent[1].input[0].text).quotedContext.map(item => item.manifestId), [sampleId]);
     });
     await windowScenario(async page => {
-      const receipts = page.getByTestId("attachment-receipt");
-      const unknown = receipts.and(page.locator('[data-status="unknown"]'));
-      await unknown.locator("summary").click();
-      assert.deepEqual(await unknown.locator("code").allTextContents(), [String(requestIds[1]), sampleId]);
-      assert.equal(await receipts.count(), 2);
+      const unknown = page.getByTestId("attachment-receipt");
+      await unknown.filter({ hasText: "첨부가 갔는지 확인하지 못했습니다." }).waitFor();
+      assert.equal(await unknown.count(), 1);
       assert.equal(await page.getByTestId("composer-input").inputValue(), "do not replay this");
       const stored = await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("akra.attachment-receipt.v1:"))
         .map(key => JSON.parse(localStorage.getItem(key))));
       assert.equal(stored.length, 2);
+      assert.deepEqual(stored.filter(({ turnId }) => turnId === null).map(({ requestId, manifestIds }) => [requestId, ...manifestIds]), [[requestIds[1], sampleId]]);
       for (const receipt of stored) {
         assert.deepEqual(Object.keys(receipt).sort(), [
           "draftRevision", ...(receipt.turnId ? ["feedback"] : []), "manifestIds", "rejected", "requestId", "scope", "turnId",
@@ -214,6 +223,9 @@ try {
             "side", "snapshotId", "sourceKind", "startLine", "worktreeId"]);
         }
       }
+      // 결과를 모르는 요청은 사람이 확인하면 사라진다.
+      await unknown.getByRole("button", { name: "확인함" }).click();
+      await unknown.waitFor({ state: "detached" });
       assert.equal(sent.length, 2);
     });
     console.log("PASS Electron scoped restart, stale/excluded/unverified ledger, byte-identical payload, ack and unknown receipts, no replay");

@@ -161,6 +161,11 @@ pub struct DotRoomMessages {
 }
 
 pub trait DotsPort: Send + Sync {
+    /// Verify the private two-member room before disclosing specialist inputs.
+    fn specialist_member(&self, _room_id: &str, _account: &str) -> Result<String> {
+        anyhow::bail!("private dot room verification unavailable")
+    }
+
     /// 사용자의 dot 목록이다. 로그인이 없거나 서비스가 거절하면 오류이다.
     fn list_dots(&self) -> Result<Vec<DotSummary>>;
 

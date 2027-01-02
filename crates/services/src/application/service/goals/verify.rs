@@ -75,6 +75,52 @@ fn matches_recheck_room(g: &Goal, room: &Room) -> bool {
         && room.cwd == g.scope
 }
 
+// A slow verifier releases the executor between reads. Use the same settled-room
+// validation before and after it, then finish with the final validated observation.
+fn settled_manual_file_room(
+    executor: &dyn GoalExecutorPort,
+    g: &Goal,
+    now: i64,
+) -> Result<(Room, Option<i64>)> {
+    let room = executor.room(&g.thread_id)?;
+    backend_matches(executor, g)?;
+    ensure!(
+        matches_recheck_room(g, &room) && room.thread_id == g.thread_id,
+        "실행 대상 변경"
+    );
+    ensure!(
+        super::reconciliation::may_continue(executor, g),
+        "호스트 종료 증거가 필요합니다."
+    );
+    let key = g
+        .last
+        .as_deref()
+        .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
+    let sample = executor.sample(&g.thread_id, key, now);
+    let a = &sample.activity;
+    let report = match sample.state {
+        Outcome::Complete {
+            answer,
+            exact: true,
+        } => g.current_report(&answer),
+        _ => None,
+    };
+    ensure!(
+        report.is_some_and(|report| report.status == "done"
+            && report.processes_finished
+            && Some(report.checkpoint.as_str()) == g.report.as_deref())
+            && !a.running
+            && !a.pending
+            && !a.approval
+            && !a.terminal_write_failed
+            && !a.identity_unconfirmed
+            && a.account_match != AccountMatch::Mismatch
+            && a.room_match != Some(false),
+        "동일 요청의 종료와 도구 상태 재확인 필요"
+    );
+    Ok((room, a.send_started_at))
+}
+
 impl GoalService {
     pub(super) fn recheck_processes(
         &self,
@@ -213,15 +259,23 @@ impl GoalService {
             return Ok(());
         }
         g.change(Phase::Verify, note, now);
+        let incomplete = report.status != "done" || !report.processes_finished;
         if g.auto && check != ProcessCheck::Manual {
-            self.verify_step(
-                g,
-                &room,
-                now,
-                report.status != "done" || !report.processes_finished,
-                a.send_started_at,
-                true,
-            );
+            self.verify_step(g, &room, now, incomplete, a.send_started_at, true);
+        } else if g
+            .tasks
+            .get(g.index)
+            .is_some_and(|task| !task.only_user_review())
+            && let Some(evidence) =
+                self.record_verification(g, &room, now, incomplete, a.send_started_at)
+        {
+            // Confirming termination authorizes an initial check, not approval or a repair.
+            let reason = match evidence {
+                Evidence::Pending => "검증 자료 대기 · 상태 재확인 필요",
+                Evidence::Fail(_) => "미충족 기준 확인 · 직접 보완 요청 필요",
+                _ => "검증 결과와 완료 기준을 직접 확인하세요",
+            };
+            g.change_with_event(Phase::Verify, reason, now, EventKind::Verification);
         }
         Ok(())
     }
@@ -240,13 +294,10 @@ impl GoalService {
             .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
         ensure!(matches_recheck_room(g, &room), "실행 대상 변경");
         ensure!(
-            g.verification.as_ref().is_none_or(|record| {
-                record.plan_version == g.plan_version
-                    && record.attempt == g.sequence
-                    && g.tasks
-                        .get(g.index)
-                        .is_some_and(|task| task.id == record.task_id)
-            }),
+            match &g.verification {
+                Some(record) => record.matches_step(g),
+                None => g.last_step_execution().is_some(),
+            },
             "검증 대상 단계 변경"
         );
         // Re-read the exact durable completion. A recorded external check proves that
@@ -306,25 +357,54 @@ impl GoalService {
         Ok(())
     }
 
-    pub(super) fn verify_step(
+    /// Re-read the same settled attempt before recording a user's exception.
+    /// A changed observation is shown for a new decision, never silently accepted.
+    pub(super) fn recheck_unavailable_files(
+        &self,
+        executor: &dyn GoalExecutorPort,
+        g: &mut Goal,
+        now: i64,
+    ) -> Result<Option<Room>> {
+        let (room, send_started_at) = settled_manual_file_room(executor, g, now)?;
+        let previous = g
+            .verification
+            .clone()
+            .ok_or_else(|| anyhow!("검증 대상 단계 변경"))?;
+        self.record_verification(g, &room, now, false, send_started_at);
+        let unchanged = g.verification.as_ref().is_some_and(|current| {
+            current.status == previous.status
+                && current.criteria == previous.criteria
+                && current.source == previous.source
+        });
+        if unchanged && g.can_finish_step(StepCompletion::UserConfirmedUnavailableFiles) {
+            ensure!(
+                super::changes::recheck_limit(self.verifier.as_ref(), g, &room),
+                "검증 뒤에 파일이 바뀌었습니다. 상태를 다시 확인하세요."
+            );
+            let (final_room, final_started_at) = settled_manual_file_room(executor, g, now)?;
+            ensure!(final_started_at == send_started_at, "실행 대상 변경");
+            return Ok(Some(final_room));
+        }
+        g.change_with_event(
+            Phase::Verify,
+            "검증 결과와 완료 기준을 직접 확인하세요",
+            now,
+            EventKind::Verification,
+        );
+        Ok(None)
+    }
+
+    fn record_verification(
         &self,
         g: &mut Goal,
         room: &Room,
         now: i64,
         incomplete: bool,
         send_started_at: Option<i64>,
-        // The request's end was already confirmed for this attempt. An old page observation
-        // then cannot hold a finished step, as in a recheck.
-        confirmed_end: bool,
-    ) {
-        let Some(request_id) = g.last.as_deref() else {
-            return;
-        };
-        let task = &g.tasks[g.index];
-        let rechecking = g.pending_evidence
-            || g.verification
-                .as_ref()
-                .is_some_and(|record| record.attempt == g.sequence);
+    ) -> Option<Evidence> {
+        g.preserve_failed_verification();
+        let request_id = g.last.as_deref()?;
+        let task = g.tasks.get(g.index)?;
         let changes = super::changes::check(self.verifier.as_ref(), task, g.changes.as_ref(), room);
         let facts = self.verifier.verify(
             room,
@@ -345,7 +425,32 @@ impl GoalService {
         );
         let evidence = facts.result;
         let current = self.verifier.artifact_digest(room, task);
+        let mut unresolved_failures = std::collections::BTreeSet::new();
+        if let Some(known) = g
+            .verification_failures
+            .as_ref()
+            .filter(|known| known.plan_version == g.plan_version && known.task_id == task.id)
+        {
+            unresolved_failures.extend(known.criteria.iter().copied());
+        }
+        for row in &facts.criteria {
+            match row.status {
+                CriterionStatus::Failed => {
+                    unresolved_failures.insert(row.index);
+                }
+                CriterionStatus::Passed => {
+                    unresolved_failures.remove(&row.index);
+                }
+                _ => {}
+            }
+        }
+        g.verification_failures = (!unresolved_failures.is_empty()).then(|| VerificationFailures {
+            plan_version: g.plan_version,
+            task_id: task.id.clone(),
+            criteria: unresolved_failures.iter().copied().collect(),
+        });
         g.verification = Some(GoalVerificationRecord {
+            unresolved_failures: unresolved_failures.into_iter().collect(),
             plan_version: g.plan_version,
             task_id: task.id.clone(),
             attempt: g.sequence,
@@ -366,18 +471,37 @@ impl GoalService {
             (Some(_), Some(_)) => ArtifactChange::Unchanged,
             _ => ArtifactChange::Unavailable,
         });
-        if task
-            .acceptance_criteria
-            .iter()
-            .any(|s| s.starts_with("pr-merge:") || s.starts_with("pr-review:"))
-        {
-            g.pending_evidence = false;
-            g.change(Phase::Blocked, "PR 연결 필요 · 자동 보완 중단", now);
-            return;
-        }
         if let (Evidence::Fail(_), Evidence::Fail(reason)) = (&evidence, &changes) {
             g.record_event(EventKind::Verification, reason, now);
         }
+        if g.tasks[g.index].requires_pull() {
+            g.pending_evidence = false;
+            g.change(Phase::Blocked, "PR 연결 필요 · 자동 보완 중단", now);
+            return None;
+        }
+        g.pending_evidence = evidence == Evidence::Pending;
+        Some(evidence)
+    }
+
+    pub(super) fn verify_step(
+        &self,
+        g: &mut Goal,
+        room: &Room,
+        now: i64,
+        incomplete: bool,
+        send_started_at: Option<i64>,
+        // The request's end was already confirmed for this attempt. An old page observation
+        // then cannot hold a finished step, as in a recheck.
+        confirmed_end: bool,
+    ) {
+        let rechecking = g.pending_evidence
+            || g.verification
+                .as_ref()
+                .is_some_and(|record| record.attempt == g.sequence);
+        let Some(evidence) = self.record_verification(g, room, now, incomplete, send_started_at)
+        else {
+            return;
+        };
         let result = match &evidence {
             Evidence::Pass if !incomplete => VerificationResult::Passed,
             Evidence::Fail(_) if incomplete => VerificationResult::Incomplete,
@@ -386,7 +510,6 @@ impl GoalService {
             Evidence::Fail(_) => VerificationResult::Failed,
             _ => VerificationResult::Unavailable,
         };
-        g.pending_evidence = evidence == Evidence::Pending;
         let repeated = match &evidence {
             Evidence::Fail(reason) if result == VerificationResult::Failed => {
                 super::changes::repeats_failure(self.verifier.as_ref(), g, room, reason)
@@ -421,7 +544,13 @@ impl GoalService {
         }
         match action {
             Some(GoalAction::Complete) => {
-                super::handoff::finish_step(self.verifier.as_ref(), g, room, now);
+                super::handoff::finish_step(
+                    self.verifier.as_ref(),
+                    g,
+                    room,
+                    StepCompletion::Verified,
+                    now,
+                );
             }
             Some(GoalAction::RecordIntent(IntentKind::Resume)) => {
                 let remaining = match evidence {

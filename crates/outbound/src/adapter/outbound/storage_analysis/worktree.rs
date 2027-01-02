@@ -223,8 +223,17 @@ fn evidence(code: &str, detail: impl Into<String>) -> StorageEvidence {
     StorageEvidence {
         code: code.into(),
         detail: detail.into(),
+        text: None,
         observed_at: chrono::Utc::now().to_rfc3339(),
     }
+}
+
+fn coded(
+    reason: &str,
+    code: StorageEvidenceCode,
+    values: &[&dyn std::fmt::Display],
+) -> StorageEvidence {
+    StorageEvidence::coded(reason, code, values, chrono::Utc::now().to_rfc3339())
 }
 
 pub(super) fn annotate(
@@ -232,6 +241,7 @@ pub(super) fn annotate(
     cancelled: &AtomicBool,
     runtime_probe: Option<&super::StorageRuntimeProbe>,
 ) -> Result<()> {
+    super::cleanup::prepare(db)?;
     let Some(runtime_complete) = prepare_candidates(db, runtime_probe)? else {
         return classify(db);
     };
@@ -262,9 +272,10 @@ pub(super) fn annotate(
         if runtime_known {
             reasons.push(evidence("akra_known_repository", "An existing kernel root matched an observed directory identity; no kernel was started"));
         }
-        reasons.push(evidence(
+        reasons.push(coded(
             "status_unknown",
-            "파일 내용의 변경 여부는 비교하지 않습니다. stat·인덱스·저장소 ignore 규칙의 관측만으로 내용 동일성·전역 제외 규칙·삭제 가능 여부를 판단할 수 없습니다.",
+            StorageEvidenceCode::ContentsNotCompared,
+            &[],
         ));
         let metadata = if git_discovered {
             git_metadata::observe(db, &path)
@@ -279,10 +290,10 @@ pub(super) fn annotate(
             Ok(metadata) => {
                 let (locks, locks_unknown) = git_metadata::lock_observations(db, &metadata);
                 if locks > 0 {
-                    reasons.push(evidence("git_operation_locked", format!("Git 작업 잠금 경로 {locks}개가 존재합니다. 잠금 내용이나 소유 프로세스는 읽지 않았으며 다른 작업이 사용 중일 수 있습니다.")));
+                    reasons.push(coded("git_operation_locked", StorageEvidenceCode::GitLocks, &[&locks]));
                 }
                 if locks_unknown {
-                    reasons.push(evidence("git_lock_unknown", "일부 Git 잠금 경로를 확인하지 못했습니다. 잠금 부재나 비활성을 추론하지 않습니다."));
+                    reasons.push(coded("git_lock_unknown", StorageEvidenceCode::GitLocksPartly, &[]));
                 }
                 let records = cached_worktrees(db, &path, &metadata, cancelled);
                 match &records {
@@ -311,6 +322,12 @@ pub(super) fn annotate(
                                     .first()
                                     .is_some_and(|first| first.path != current.path)
                             {
+                                let main = &records[0].path;
+                                super::cleanup::record_worktree(
+                                    db,
+                                    id,
+                                    &String::from_utf8_lossy(main),
+                                )?;
                                 reasons.push(evidence(
                                     "linked_worktree",
                                     "Git registers this as a linked worktree",
@@ -451,8 +468,9 @@ fn prepare_candidates(
     }
     Ok(Some(known.complete))
 }
+/// A folder has a smaller row number than the folders in it, so an outer folder is recorded first.
 fn classify(db: &StorageIndex) -> Result<()> {
-    let mut stmt=db.conn.prepare("SELECT id,parent,name FROM nodes WHERE kind='directory' AND name IN ('target','node_modules','Library')")?;
+    let mut stmt=db.conn.prepare("SELECT id,parent,name FROM nodes WHERE kind='directory' AND name IN ('target','node_modules','Library') ORDER BY id")?;
     for row in stmt.query_map([], |r| {
         Ok((
             r.get::<_, i64>(0)?,
@@ -496,6 +514,9 @@ fn classify(db: &StorageIndex) -> Result<()> {
             "UPDATE nodes SET classification=?1 WHERE id=?2",
             params![serde_json::to_string(&vec![classification])?, id],
         )?;
+        if present {
+            super::cleanup::record_rebuildable(db, id)?;
+        }
     }
     Ok(())
 }

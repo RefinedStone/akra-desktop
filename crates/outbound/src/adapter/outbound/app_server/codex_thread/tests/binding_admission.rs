@@ -13,11 +13,13 @@ fn aliased_temporary_parent_preserves_the_exact_isolated_protocol_cwd() {
     assert_eq!(directory.cwd.parent(), directory.home.parent());
 
     let (mut connection, _, home) = fixture.backend().connect_authenticated(&directory).unwrap();
-    let thread = prepare_thread(
+    let (thread, _) = prepare_thread(
         &mut connection,
         &directory.cwd,
         &home,
         Some("fixture-model"),
+        false,
+        None,
         ISSUE_DRAFT_REVIEW_SKILL_TEXT,
     )
     .unwrap();

@@ -25,8 +25,10 @@ let fail = false;
 let held;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
-    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, turns: [] } } };
+    if (method === "thread/list") return { result: { data: params.archived ? [] : [listed, { ...listed, id: "other", name: "다른 대화" }], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, id: params.threadId, turns: [] } } };
     if (method !== "thread/turns/list") return undefined;
+    if (params.threadId === "other") return { result: { data: [{ ...turns[0], id: "other-turn", items: [{ type: "agentMessage", id: "o", phase: null, text: "other answer" }] }], nextCursor: null, backwardsCursor: null } };
     const from = Number(params.cursor ?? 0);
     reads.push(from);
     if (fail) return { error: { code: -32000, message: "읽기 실패" } };
@@ -75,7 +77,7 @@ try {
   await older.click();
   await count.filter({ hasText: "턴 1/2" }).waitFor();
   await seen("rollback plan 3");
-  assert.deepEqual(reads, [0, 10, 20, 30, 30]);
+  assert.deepEqual(reads, [0, 10, 20, 30, 30, 30], "a refused read is asked once more for whole turns, and the repeat reads once");
   assert.equal(await older.count(), 0, "nothing older is left");
   await input.fill("no such text");
   await count.filter({ hasText: /^없음$/ }).waitFor();
@@ -114,6 +116,54 @@ try {
   await page.waitForTimeout(1_000);
   assert.deepEqual(reads, [10], "leaving the conversation stops the search");
   console.log("PASS leaving the conversation stops the search");
+
+  // 대화 전체 복사는 읽지 않은 이전 턴까지 읽는다. 다 읽지 못하면 일부만 복사하지 않는다. 사용자의 클립보드는 쓰지 않는다.
+  held = undefined;
+  await page.reload();
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByText("answer 40", { exact: true }).waitFor();
+  await page.evaluate(() => {
+    window.copies = [];
+    window.refuse = true;
+    navigator.clipboard.writeText = async (text) => { if (window.refuse) throw new DOMException("Document is not focused.", "NotAllowedError"); window.copies.push(text); };
+  });
+  const copyAll = async () => {
+    await page.getByTestId("conversation").click({ button: "right", position: { x: 5, y: 200 } });
+    await page.getByTestId("conversation-menu-copy-all").click();
+  };
+  const notice = (text) => page.locator(".toast").filter({ hasText: text });
+  fail = true;
+  await copyAll();
+  await notice("대화를 끝까지 읽지 못해서 복사하지 않았습니다").waitFor();
+  fail = false;
+  held = Promise.withResolvers();
+  await copyAll();
+  await notice("이전 턴을 읽는 중입니다").waitFor();
+  held.resolve();
+  await notice("복사하지 못했습니다").getByTestId("toast-action").waitFor();
+  assert.equal(await notice("이전 턴을 읽는 중입니다").count(), 0);
+  await page.evaluate(() => { window.refuse = false; });
+  await notice("복사하지 못했습니다").getByTestId("toast-action").click();
+  await notice("질문과 답을 복사했습니다 (턴 40개)").waitFor();
+  const [copied, ...more] = await page.evaluate(() => window.copies);
+  assert.equal(more.length, 0);
+  assert.deepEqual([...copied.matchAll(/^(?:answer|rollback plan) (\d+)$/gm)].map(([, number]) => Number(number)), Array.from({ length: 40 }, (_, index) => index + 1), "every turn, the first one first");
+  console.log("PASS the whole conversation is copied, also the turns that were not read yet");
+
+  // 읽는 동안 다른 대화로 옮기면 그 대화를 대신 복사하지 않는다.
+  await page.reload();
+  await page.getByTestId("thread-entry").filter({ hasNotText: "다른 대화" }).click();
+  await page.getByText("answer 40", { exact: true }).waitFor();
+  await page.evaluate(() => { window.copies = []; navigator.clipboard.writeText = async (text) => { window.copies.push(text); }; });
+  held = Promise.withResolvers();
+  await copyAll();
+  await notice("이전 턴을 읽는 중입니다").waitFor();
+  await page.getByTestId("thread-entry").filter({ hasText: "다른 대화" }).click();
+  await page.getByText("other answer", { exact: true }).waitFor();
+  held.resolve();
+  await notice("대화를 끝까지 읽지 못해서 복사하지 않았습니다").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.copies), []);
+  console.log("PASS another conversation is never copied instead");
 } finally {
   await app?.close();
   await gateway.close();

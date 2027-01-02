@@ -14,6 +14,8 @@ export function graphFixture() {
         const page = params.cursor ? secondPage() : firstPage(params.cwd, state.repositoryChanged);
         return { ...page, rows: [page.rows[0]], next: params.cursor ? null : page.next };
       }
+      // 실제 Gateway 는 없는 브랜치의 필터를 오류로 답한다.
+      if (params.filter?.branch?.name === "refs/heads/gone") throw new Error("branch filter is not in this repository");
       if (state.unborn) return { repository: true, stale: false, head: null, refsDigest: "unborn", refs: [], worktrees: [], rows: [], next: null };
       if (!params.cursor && (state.initialStalePages > 0 || state.holdFirstPagesStale)) {
         state.initialStalePages = Math.max(0, state.initialStalePages - 1);

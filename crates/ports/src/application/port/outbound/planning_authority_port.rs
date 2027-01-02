@@ -15,6 +15,7 @@ use crate::application::port::outbound::parallel_mode_runtime_event_log_port::Pa
 #[cfg(any(test, feature = "test-support"))]
 use crate::application::port::outbound::parallel_mode_runtime_event_log_port::ParallelModeRuntimeEventLogRequest;
 use crate::application::port::outbound::planning_task_repository_port::PlanningTaskAuthorityCommitResult;
+use crate::domain::handed_work::{HandedWork, HandedWorkFailure};
 #[cfg(any(test, feature = "test-support"))]
 use crate::domain::parallel_mode::ParallelModeRuntimeEventsSnapshot;
 use crate::domain::parallel_mode::{
@@ -65,6 +66,16 @@ pub struct PlanningAuthorityDistributorDeliveryTarget {
     pub github_repository: String,
     pub repository_visibility: GithubRepositoryVisibility,
     pub integration_branch: String,
+    /// Explicit-start leases need both immutable identities in addition to the
+    /// queue's frozen source merge-base. Legacy queues omit the proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explicit_start_identity: Option<PlanningAuthorityExplicitStartIdentity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanningAuthorityExplicitStartIdentity {
+    pub start_commit_sha: String,
+    pub integration_base_commit_sha: String,
 }
 
 impl PlanningAuthorityDistributorDeliveryTarget {
@@ -80,6 +91,7 @@ impl PlanningAuthorityDistributorDeliveryTarget {
             github_repository: github_repository.into(),
             repository_visibility,
             integration_branch: integration_branch.into(),
+            explicit_start_identity: None,
         }
     }
 
@@ -88,6 +100,18 @@ impl PlanningAuthorityDistributorDeliveryTarget {
         credential_redacted_push_url: impl Into<String>,
     ) -> Self {
         self.credential_redacted_push_url = Some(credential_redacted_push_url.into());
+        self
+    }
+
+    pub fn with_explicit_start_identity(
+        mut self,
+        start_commit_sha: &str,
+        integration_base_commit_sha: &str,
+    ) -> Self {
+        self.explicit_start_identity = Some(PlanningAuthorityExplicitStartIdentity {
+            start_commit_sha: start_commit_sha.into(),
+            integration_base_commit_sha: integration_base_commit_sha.into(),
+        });
         self
     }
 }
@@ -200,6 +224,27 @@ pub struct PlanningAuthorityDistributorQueueRecord {
 }
 
 impl PlanningAuthorityDistributorQueueRecord {
+    /// Preserve all three immutable bases when joining a queue row to its lease.
+    pub fn matches_lease_source_range(&self, lease: &ParallelModeSlotLeaseSnapshot) -> bool {
+        if lease.frozen_source_base_commit_sha() != Some(self.source_base_commit_sha.as_str()) {
+            return false;
+        }
+        let identity = self
+            .delivery_target
+            .as_ref()
+            .and_then(|target| target.explicit_start_identity.as_ref());
+        match (&lease.start_commit_sha, identity) {
+            (None, None) => true,
+            (Some(start), Some(identity)) => {
+                identity.start_commit_sha == *start
+                    && lease.delivery_target.as_ref().is_some_and(|target| {
+                        target.integration_base_commit_sha == identity.integration_base_commit_sha
+                    })
+            }
+            _ => false,
+        }
+    }
+
     /*
      * 영속 queue record를 화면/분배 로직용 domain item으로 축약합니다.
      * 모든 복구 메타데이터를 노출하지 않고 agent, 제목, 상태, 기준 브랜치, 짧은 SHA, note만 남겨
@@ -310,6 +355,32 @@ pub struct PlanningAuthorityRuntimeProjectionSnapshot {
     pub dispatch_commands: Vec<ParallelModeDispatchCommandSnapshot>,
     // Recent append-only runtime events, newest first and bounded by the adapter.
     pub runtime_events: Vec<PlanningAuthorityRuntimeEventRecord>,
+}
+
+impl PlanningAuthorityRuntimeProjectionSnapshot {
+    /// 그 작업의 가장 새 실행이다.
+    pub fn latest_session(&self, task_id: &str) -> Option<&ParallelModeAgentSessionDetailSnapshot> {
+        self.session_details
+            .iter()
+            .filter(|session| session.task_id == task_id)
+            .max_by(|left, right| left.lease_started_at.cmp(&right.lease_started_at))
+    }
+
+    /// 그 작업의 가장 새 배달이다.
+    pub fn latest_delivery(
+        &self,
+        task_id: &str,
+    ) -> Option<&PlanningAuthorityDistributorQueueRecord> {
+        self.distributor_queue_records
+            .iter()
+            .rfind(|record| record.task_id == task_id)
+    }
+
+    pub fn has_lease(&self, task_id: &str) -> bool {
+        self.slot_leases
+            .values()
+            .any(|lease| lease.task_id == task_id)
+    }
 }
 
 /// Exact durable ownership returned after a scheduler wins one due validation record. The token is
@@ -647,6 +718,21 @@ use crate::application::port::outbound::planning_work_order_repository_port::{
 };
 
 pub trait PlanningAuthorityPort: ParallelModeRuntimeEventLogPort + Send + Sync {
+    /// Akra 가 맡긴 일의 조건과 진행이다 (plan 65 C5). 다른 작업이면 없다.
+    fn handed_work_for_task(&self, _workspace: &str, _task_id: &str) -> Result<Option<HandedWork>> {
+        Ok(None)
+    }
+
+    /// 봇이 시작하기 전에 정해진 실패를 적는다. 그 시도는 다시 배정되지 않는다.
+    fn fail_handed_work(
+        &self,
+        _workspace: &str,
+        _task_id: &str,
+        _reason: HandedWorkFailure,
+    ) -> Result<()> {
+        anyhow::bail!("handed work is unavailable")
+    }
+
     /// None is a confirmed task without work-order lineage, never an unknown issue origin.
     fn worker_action_identity_for_task(
         &self,
@@ -817,6 +903,22 @@ pub trait PlanningAuthorityPort: ParallelModeRuntimeEventLogPort + Send + Sync {
             return Ok(Vec::new());
         }
         anyhow::bail!("atomic work-order launch claims are unavailable")
+    }
+
+    /// Roll back a first-attempt reservation only when the caller proved that no turn was sent.
+    /// Keep the launch seal for that generation until the slot is retired.
+    fn defer_unstarted_work_order_launch(
+        &self,
+        workspace_dir: &str,
+        expected: &ParallelModeSlotLeaseSnapshot,
+    ) -> Result<()> {
+        if self
+            .work_order_control_for_task(workspace_dir, &expected.task_id)?
+            .is_none()
+        {
+            return Ok(());
+        }
+        anyhow::bail!("atomic work-order deferral is unavailable")
     }
 
     fn work_order_control_for_task(&self, _workspace_dir:&str, _task_id:&str)

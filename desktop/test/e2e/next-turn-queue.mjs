@@ -37,6 +37,10 @@ try {
   await page.getByTestId("composer-queue").click();
   const queued = page.getByTestId("queued-inputs");
   await queued.waitFor();
+  // 예약한 말도 보낸 말처럼 다시 불러온다. hook 이 막으면 예약과 대화 어디에도 남지 않는다.
+  await page.getByTestId("composer-input").press("ArrowUp");
+  if (await page.getByTestId("composer-input").inputValue() !== "다음 작업의 첫 초안") throw new Error("a reserved message is not recalled");
+  await page.getByTestId("composer-input").fill("");
   const notice = await app.evaluate(({ BrowserWindow, dialog }) => {
     let detail;
     dialog.showMessageBoxSync = (...args) => {
@@ -81,6 +85,11 @@ try {
   await page.getByTestId("composer-input").press("Control+Enter");
   await queued.getByText("이미지 1개", { exact: true }).waitFor();
   if (await page.getByTestId("attachment-remove").count() !== 0) throw new Error("the image moves from the draft to the reservation");
+  await queued.getByRole("button", { name: "삭제", exact: true }).nth(1).click();
+  // 잘못 지운 예약은 글과 자리가 그대로 돌아온다.
+  await page.getByTestId("toast-action").click();
+  await queued.getByText("다음 턴 예약 3").waitFor();
+  if (await queued.locator(".queued-input-text").nth(1).getAttribute("title") !== "삭제할 예약\n둘째 줄") throw new Error("the undone reservation lost its text or place");
   await queued.getByRole("button", { name: "삭제", exact: true }).nth(1).click();
   await queued.getByRole("button", { name: "2번 예약 위로" }).click();
   await queued.getByRole("button", { name: "삭제", exact: true }).last().click();

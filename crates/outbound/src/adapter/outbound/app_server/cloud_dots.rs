@@ -60,6 +60,23 @@ impl CloudDotsRestAdapter {
 }
 
 impl DotsPort for CloudDotsRestAdapter {
+    fn specialist_member(&self, room_id: &str, account: &str) -> Result<String> {
+        if !is_safe_room_id(room_id) {
+            bail!("invalid specialist room")
+        }
+        let credentials = load_credentials(&self.auth_path)?;
+        check_account(&credentials, account)?;
+        let body = send_request(
+            &self.curl,
+            &credentials,
+            &format!("{ROOMS_URL}/{room_id}"),
+            None,
+            "dots room",
+            MAX_RESPONSE_BYTES,
+        )?;
+        private_member(&serde_json::from_str(&body)?)
+    }
+
     fn list_dots(&self) -> Result<Vec<DotSummary>> {
         parse_dot_list(&self.get(DOTS_LIST_URL, "dots list")?)
     }
@@ -509,6 +526,26 @@ struct RoomResponse {
     member_profile_snapshots: Vec<RoomProfileResponse>,
     #[serde(default)]
     read_receipts: Vec<RoomReadReceiptResponse>,
+}
+
+fn private_member(room: &RoomResponse) -> Result<String> {
+    let ([one, two], [dot]) = (
+        room.members.as_slice(),
+        room.member_profile_snapshots.as_slice(),
+    ) else {
+        bail!("expected a private dot room")
+    };
+    if one.account_user_id.trim().is_empty()
+        || two.account_user_id.trim().is_empty()
+        || one.account_user_id == two.account_user_id
+        || !room
+            .members
+            .iter()
+            .any(|m| m.account_user_id == dot.account_user_id)
+    {
+        bail!("invalid specialist room membership")
+    }
+    Ok(dot.account_user_id.clone())
 }
 
 #[derive(Deserialize)]
@@ -992,6 +1029,25 @@ mod tests {
         // 이름이 없으면 id 를 보인다. thread 가 없으면 열 수 없다.
         assert_eq!(dots[1].display_name, "dot-2");
         assert_eq!(dots[1].root_thread_id, None);
+    }
+
+    #[test]
+    fn specialist_room_rejects_another_person_or_an_unlisted_dot() {
+        let room = |ids: &[&str]| {
+            serde_json::from_value::<RoomResponse>(serde_json::json!({
+            "members":ids.iter().map(|id|serde_json::json!({"account_user_id":id})).collect::<Vec<_>>(),
+            "member_profile_snapshots":[{"account_user_id":"dot"}]
+        })).unwrap()
+        };
+        assert_eq!(private_member(&room(&["me", "dot"])).unwrap(), "dot");
+        for ids in [
+            &["me", "dot", "other"][..],
+            &["me", "other"],
+            &["dot", "dot"],
+            &["", "dot"],
+        ] {
+            assert!(private_member(&room(ids)).is_err());
+        }
     }
 
     #[test]

@@ -113,12 +113,15 @@ pub(crate) fn build(workspace: &str) -> Option<Arc<PrCreationOfferService>> {
     )))
 }
 
-/// 기다리는 제안의 주의 항목이다. 읽기만 하며 파일이나 디렉터리를 만들지 않는다.
+/// 기다리는 제안의 주의 항목이다. 읽기만 하며 파일이나 디렉터리를 만들지 않는다. 꺼진 커널은 지난 제안을 만료로 바꾸지 않으므로
+/// 여기서 뺀다.
 pub(crate) fn attention_items(runtime_dir: std::path::PathBuf) -> Result<Vec<AttentionItem>> {
     let journal = SqlitePrCreationOffers::new(runtime_dir);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
     Ok(journal
         .pending()?
         .iter()
+        .filter(|stored| stored.offer.expires_at > now.as_secs())
         .map(|stored| {
             pr_creation_offer_item(
                 stored,
@@ -191,6 +194,61 @@ impl ObservedCommandPort for ObservedCommandRecorder {
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn an_offer_past_its_end_does_not_wait() {
+        let runtime =
+            std::env::temp_dir().join(format!("akra-offer-end-{:x}", rand::random::<u128>()));
+        std::fs::create_dir_all(&runtime).unwrap();
+        let now = ceil_secs(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap(),
+        );
+        for (number, at) in [(1, now - 3600), (2, now)] {
+            let head = WorktreeHead {
+                worktree_id: "/repo".into(),
+                repository: "acme/project".into(),
+                branch: "feature/one".into(),
+                commit_sha: "a".repeat(40),
+            };
+            let poll = PrPollEvidence {
+                pr: PrIdentity::new("acme/project", number).unwrap(),
+                head_repository: head.repository.clone(),
+                head_branch: head.branch.clone(),
+                head_sha: head.commit_sha.clone(),
+                base_branch: "dev".into(),
+                created_at: at,
+                observed_at: at,
+                open: true,
+            };
+            let command = ObservedCommand {
+                argv: vec!["gh".into(), "pr".into(), "create".into()],
+                exit_code: Some(0),
+                pr_url: format!("https://github.com/acme/project/pull/{number}"),
+                thread_id: "thread".into(),
+                item_id: "item".into(),
+                cwd: "/repo".into(),
+                started_at: at,
+                completed_at: at,
+            };
+            let offer = crate::domain::pr_creation_offer::PrCreationOffer::open(
+                command.observation(head).unwrap(),
+                &poll,
+                at,
+            )
+            .unwrap();
+            SqlitePrCreationOffers::new(runtime.clone())
+                .insert_new(&offer)
+                .unwrap();
+        }
+        let items = attention_items(runtime.clone()).unwrap();
+        assert_eq!(items.len(), 1);
+        assert!(items[0].subject.id.ends_with('2'), "{:?}", items[0].subject);
+        std::fs::remove_dir_all(runtime).unwrap();
+    }
 
     #[test]
     fn observation_time_rounds_up_like_command_completion() {

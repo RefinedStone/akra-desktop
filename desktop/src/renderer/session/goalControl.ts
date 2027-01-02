@@ -1,14 +1,17 @@
+import { criterionPolicy, requiresPull } from "./goalCriterion";
+import { locale, t } from "../../shared/i18n";
+
 /** Plan 40. 이 경로는 ChatGPT PoC에만 존재한다. 주기 조회는 실행을 시작하지 않는다. */
 export const GOAL_WORK_IN_PROGRESS = -32043;
 
 export const goalReadinessLabels = {
-  ready: "ChatGPT 계정 확인 완료",
-  loginRequired: "ChatGPT 로그인 필요",
-  accountMismatch: "기존 실행 계정과 불일치",
-  accountUnverified: "ChatGPT 계정 확인 불가 · 로그인 후 기존 대화의 계정을 확인할 수 없으면 새 대화에서 목표를 시작하세요.",
-  driverUnavailable: "ChatGPT 웹 실행기 연결 필요",
-  manual: "ChatGPT 수동 창을 닫아 주세요",
-  challenge: "ChatGPT 브라우저 확인 필요",
+  ready: t("session.goalReady"),
+  loginRequired: t("session.goalLogin"),
+  accountMismatch: t("session.goalAccountMismatch"),
+  accountUnverified: t("session.goalAccountUnknown"),
+  driverUnavailable: t("session.goalDriver"),
+  manual: t("session.goalManual"),
+  challenge: t("session.goalChallenge"),
 } as const;
 export type GoalReadiness = keyof typeof goalReadinessLabels;
 export function parseGoalReadiness(value: unknown): GoalReadiness {
@@ -40,20 +43,20 @@ export function blockingGoal(goals: Goal[] | null, threadId: string) {
 }
 
 export function blockedSendLabel(goal: Goal) {
-  if (goal.canRetryNotSent || goal.turnBlock?.canRetryNotSent) return "미전송 확인 · 해당 단계 재시도 가능";
-  if (goal.turnBlock?.reason === "handoff" || (goal.handoff && goal.handoff.stage !== "ready")) return "인계 상태 확인 필요";
-  if (goal.turnBlock?.reason === "processUnconfirmed" || (goal.processUnconfirmed && !goal.hasActive)) return "외부 실행 종료 확인 필요";
+  if (goal.canRetryNotSent || goal.turnBlock?.canRetryNotSent) return t("session.sendNotSent");
+  if (goal.turnBlock?.reason === "handoff" || (goal.handoff && goal.handoff.stage !== "ready")) return t("session.sendHandover");
+  if (goal.turnBlock?.reason === "processUnconfirmed" || (goal.processUnconfirmed && !goal.hasActive)) return t("session.sendExternalEnd");
   if (goal.turnBlock?.reason === "deliveryUnknown" || goal.recovery?.state === "deliveryUnknown" || goal.phase === "uncertain") {
-    return "기존 요청의 전송 여부 확인 필요";
+    return t("session.sendUnknown");
   }
-  if (goal.phase === "verify") return goal.pendingEvidence ? "검증 자료 대기" : "단계 결과 확인 필요";
+  if (goal.phase === "verify") return goal.pendingEvidence ? t("session.sendEvidence") : t("session.sendStepResult");
   return goalStatus(goal);
 }
 
 export const goalPhases = {
-  planning: "계획 작성 중", review: "계획 검토", queued: "순서 대기", running: "실행 중",
-  verify: "결과 확인", paused: "일시정지", blocked: "확인 필요", uncertain: "실행 여부 불명",
-  stopping: "중단 확인 중", stopped: "중단됨", done: "완료", cancelled: "취소됨",
+  planning: t("session.goalPlanning"), review: t("session.goalReview"), queued: t("session.goalQueued"), running: t("common.runningNow"),
+  verify: t("session.goalVerify"), paused: t("common.pausedState"), blocked: t("common.needsCheck"), uncertain: t("session.goalUncertain"),
+  stopping: t("session.goalStopping"), stopped: t("common.stopped"), done: t("common.done"), cancelled: t("common.cancelled"),
 };
 
 export interface GoalTask {
@@ -66,58 +69,58 @@ export interface GoalTask {
 }
 
 export const toolReceiptLimitLabels = {
-  legacyReader: "읽기 버전 미확인 · 256 KiB 제한",
-  unknownWriter: "호스트 관측 한도 미확인",
+  legacyReader: t("session.toolsLegacyReader"),
+  unknownWriter: t("session.toolsUnknownWriter"),
 };
 
 export const toolReceiptLabels = {
-  unobserved: "도구 관측 대기",
-  noToolHost: "지정된 도구 호스트 없음",
-  remoteUnsupported: "원격 호스트의 도구 관측 미지원",
-  notConfigured: "로컬 도구 관측 미설정",
-  unboundTurn: "계정과 방이 확인된 턴 관측 대기",
-  missing: "로컬 도구 기록 없음",
-  invalid: "로컬 도구 기록을 확인할 수 없음",
-  expired: "로컬 도구 기록 만료",
-  channelUnavailable: "로컬 도구 관측 채널 중단",
-  localAdvisory: "로컬 Tunnel 도구 기록 · 참고용",
+  unobserved: t("session.toolsUnobserved"),
+  noToolHost: t("session.toolsNoHost"),
+  remoteUnsupported: t("session.toolsRemote"),
+  notConfigured: t("session.toolsNotSet"),
+  unboundTurn: t("session.toolsUnbound"),
+  missing: t("session.toolsMissing"),
+  invalid: t("session.toolsInvalid"),
+  expired: t("session.toolsExpired"),
+  channelUnavailable: t("session.toolsChannel"),
+  localAdvisory: t("session.toolsAdvisory"),
 };
 
 export const artifactChangeLabels = {
-  changed: "지정 파일 변경 확인",
-  unchanged: "지정 파일 변경 없음",
-  unavailable: "지정 파일 변경 여부 미확인",
+  changed: t("session.filesChanged"),
+  unchanged: t("session.filesUnchanged"),
+  unavailable: t("session.filesUnknown"),
 };
 
 export const recoveryLabels = {
-  awaitingFreshObservation: "최신 관측 대기", observing: "기존 요청 관측 중", stalled: "진척 정체",
-  pageDisconnected: "작업 대화 연결 끊김", tunnelOffline: "Tunnel 연결 끊김", toolsActive: "도구 실행 중",
-  awaitingApproval: "도구 승인 대기", awaitingUser: "사용자 조치 대기", rateLimited: "사용량 제한",
-  loginRequired: "ChatGPT 로그인 필요 · 미전송", accountMismatch: "계정 불일치 · 미전송",
-  accountUnverified: "계정 확인 필요 · 미전송",
-  notSent: "미전송 확인", deliveryUnknown: "전송 확인 불가", executionUnknown: "실행 종료 미확인", targetMismatch: "계정 또는 작업 대화 불일치",
-  ended: "요청 종료 확인", endedIncomplete: "미완료 조건 확인", stopping: "중지 확인 중", stopped: "사용자 중지",
+  awaitingFreshObservation: t("session.liveAwaiting"), observing: t("session.liveObserving"), stalled: t("session.liveStalled"),
+  pageDisconnected: t("session.livePageLost"), tunnelOffline: t("session.liveTunnel"), toolsActive: t("session.liveTools"),
+  awaitingApproval: t("session.liveApproval"), awaitingUser: t("session.liveUser"), rateLimited: t("session.liveRateLimited"),
+  loginRequired: t("session.liveLogin"), accountMismatch: t("session.liveMismatch"),
+  accountUnverified: t("session.liveAccount"),
+  notSent: t("session.liveNotSent"), deliveryUnknown: t("session.liveDelivery"), executionUnknown: t("session.liveExecution"), targetMismatch: t("session.liveTarget"),
+  ended: t("session.liveEnded"), endedIncomplete: t("session.liveIncomplete"), stopping: t("session.liveStopping"), stopped: t("session.liveStopped"),
 };
 
 export const eventLabels = {
-  status: "상태", send: "전송", receipt: "수신", reconnected: "재연결",
-  followup: "후속 요청", progress: "진척", verification: "검증",
+  status: t("common.status"), send: t("session.eventSend"), receipt: t("session.eventReceipt"), reconnected: t("session.eventReconnected"),
+  followup: t("session.eventFollowup"), progress: t("session.eventProgress"), verification: t("common.verification"),
 };
 
 export const criterionSourceLabels = {
-  workspaceFile: "작업 파일", hostVerification: "호스트 검증", githubCheck: "GitHub CI", userReview: "직접 확인",
+  workspaceFile: t("session.proofFile"), hostVerification: t("session.proofHost"), githubCheck: "GitHub CI", userReview: t("session.proofUser"),
 };
 
 export const criterionStatusLabels = {
-  passed: "통과", failed: "미충족", pending: "대기 중", unavailable: "미확인",
+  passed: t("common.passed"), failed: t("common.notMet"), pending: t("common.waiting"), unavailable: t("common.unknown"),
 };
 
 export const toolDenialLabels = {
-  workspace: "승인된 작업공간과 경로를 확인하세요",
-  role: "현재 역할에 허용되지 않은 도구입니다",
-  command: "호스트에 등록한 빌드·검증 명령만 실행할 수 있습니다",
-  duplicate: "이미 요청한 변경입니다. 기존 결과를 확인하세요",
-  unsupported: "호스트에서 지원하지 않는 도구입니다",
+  workspace: t("session.denyWorkspace"),
+  role: t("session.denyRole"),
+  command: t("session.denyCommand"),
+  duplicate: t("session.denyDuplicate"),
+  unsupported: t("session.denyUnsupported"),
 };
 
 export function toolReceiptLabel(receipt: NonNullable<Goal["toolReceipt"]>) {
@@ -126,24 +129,24 @@ export function toolReceiptLabel(receipt: NonNullable<Goal["toolReceipt"]>) {
 }
 
 export function toolPolicyLabel(goal: Goal) {
-  if (!goal.approved) return "계획 작성 · 도구 사용 안 함";
-  if (goal.recovery?.state === "awaitingApproval") return "웹 도구 승인 대기 · 요청 내용을 확인하세요";
+  if (!goal.approved) return t("session.policyPlanning");
+  if (goal.recovery?.state === "awaitingApproval") return t("session.policyApproval");
   if (goal.toolDenial) return toolDenialLabels[goal.toolDenial];
-  if (!goal.host || goal.toolReceipt?.state === "noToolHost") return "도구 호스트 미지정";
-  if (goal.toolReceipt?.state === "remoteUnsupported") return "원격 호스트 기능 확인 불가";
-  if (goal.hostEvidence && goal.hostEvidence !== "legacy") return "구현 · 작업공간 파일과 등록 명령 허용 · 외부 게시 제외";
-  return "기존 연결 · 모델과 커넥터의 도구 노출 여부 미확인";
+  if (!goal.host || goal.toolReceipt?.state === "noToolHost") return t("session.policyNoHost");
+  if (goal.toolReceipt?.state === "remoteUnsupported") return t("session.policyRemote");
+  if (goal.hostEvidence && goal.hostEvidence !== "legacy") return t("session.policyBuild");
+  return t("session.policyLegacy");
 }
 
 /** 기준의 원문은 바꾸지 않는다. 화면에서만 뜻으로 적는다. */
 export function criterionLabel(criterion: string) {
   const paths = /^changes-only:(.+)$/s.exec(criterion)?.[1];
-  return paths ? "이 경로만 변경 · " + paths.split(",").map(path => path.trim()).join(", ") : criterion;
+  return paths ? `${t("session.changesOnly")} · ` + paths.split(",").map(path => path.trim()).join(", ") : criterion;
 }
 
 export function budgetLabel({ remaining }: Goal) {
   if (remaining?.requests === undefined || remaining.until === undefined) return null;
-  return `승인한 예산 · 새 요청 ${remaining.requests}회 남음 · ${new Date(remaining.until).toLocaleString()}까지`;
+  return t("session.budget", { count: remaining.requests, time: new Date(remaining.until).toLocaleString(locale()) });
 }
 
 interface GoalKey { id: string; revision: number }
@@ -158,6 +161,9 @@ interface GoalPull {
   receipt?: { mergeCommit: string; mergedAt: number; mergedBy: string; reviewer?: string | null; observedAt: number } | null;
 }
 export interface Goal extends GoalKey {
+  projectGate?: "wait" | "broken";
+  planVersion?: number;
+  sequence?: number;
   pull?: GoalPull;
   pullHistory?: GoalPull[];
   capacity?: HostCapacity;
@@ -210,7 +216,9 @@ export interface Goal extends GoalKey {
   available: boolean;
   pendingEvidence?: boolean;
   verification?: {
+    planVersion?: number;
     taskId: string;
+    unresolvedFailures?: number[];
     attempt: number;
     status: keyof typeof criterionStatusLabels;
     source?: { githubRepository?: string | null } | null;
@@ -222,6 +230,7 @@ export interface Goal extends GoalKey {
   toolRunning?: boolean;
   answerProgressAt?: number | null;
   verifiedCheckpointAt?: number | null;
+  userConfirmedFiles?: Array<{ taskId: string; confirmedAt: number; criteria: string[] }>;
   artifactChange?: keyof typeof artifactChangeLabels | null;
   calls: number;
   report?: string | null;
@@ -246,7 +255,7 @@ export type GoalCommand =
   | (GoalKey & { action: "capacity"; confirmed: true; token: string; hostRevision: number; operation: "stop" | "resume" | "limits" | "reset"; room?: number; managed?: number; total?: number })
   | { action: "list" }
   | { action: "plan"; threadId: string; goal: string; requestId: string; backendId?: string; auto?: boolean; verified?: boolean }
-  | (GoalKey & ({ action: "edit"; tasks: GoalTask[]; reason?: string } | { action: "auto" | "autoHandoff"; enabled: boolean } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean }));
+  | (GoalKey & ({ action: "edit"; tasks: GoalTask[]; reason?: string } | { action: "auto" | "autoHandoff"; enabled: boolean } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean; unavailableConfirmed?: boolean }));
 export type GoalPublish = GoalKey & {
   repository: string;
   confirmed: boolean;
@@ -264,16 +273,41 @@ export function progress(goal: Pick<Goal, "index" | "tasks">) {
   return { total, completed, percent: total ? Math.round(completed / total * 1000) / 10 : 0 };
 }
 
+export function criterionSource(text: string): keyof typeof criterionSourceLabels {
+  return criterionPolicy(text).source;
+}
+
 export function canConfirmVerification(goal: Goal) {
-  if (goal.pendingEvidence) return false;
-  const verification = goal.verification;
-  return !verification || (["passed", "unavailable"].includes(verification.status)
-    && verification.criteria.every(criterion => criterion.status === "passed"
-      || (criterion.status === "unavailable" && criterion.source === "userReview")));
+  return canConfirmStep(goal, false);
+}
+
+/** Explicit user attestation is separate from a machine pass and unavailable to automation. */
+export function canConfirmUnavailableFiles(goal: Goal) {
+  return goal.phase === "verify" && !!goal.approved && !goal.auto && !goal.hasActive
+    && !goal.processUnconfirmed && !goal.decisionQuestion && !goal.verification?.unresolvedFailures?.length && canConfirmStep(goal, true);
+}
+
+function canConfirmStep(goal: Goal, unavailableFiles: boolean) {
+  const task = goal.tasks[goal.index];
+  if (goal.projectGate || goal.pendingEvidence || goal.pull || !task?.acceptanceCriteria.length) return false;
+  const policies = task.acceptanceCriteria.map(criterionPolicy);
+  if (policies.some(policy => !policy.valid || requiresPull(policy))) return false;
+  const record = goal.verification;
+  if (!record) return !unavailableFiles && policies.every(policy => policy.manual === "judgment");
+  if (unavailableFiles && (record.status !== "unavailable" || !record.criteria.some(row =>
+    row.source === "workspaceFile" && row.status === "unavailable" && policies[row.index]?.manual === "unavailableFile"))) return false;
+  const awaitingUser = record.status === "unavailable"
+    && record.criteria.some(row => row.status === "unavailable" && (row.source === "userReview" || unavailableFiles));
+  if (record.taskId !== task.id || record.planVersion !== goal.planVersion || record.attempt !== goal.sequence
+    || (record.status !== "passed" && !awaitingUser)
+    || record.criteria.length !== task.acceptanceCriteria.length) return false;
+  return policies.every((policy, index) => record.criteria.some(row =>
+    row.index === index && row.source === policy.source
+    && (row.status === "passed" || (row.status === "unavailable" && (policy.manual === "judgment" || unavailableFiles && policy.manual === "unavailableFile")))));
 }
 
 export function goalStatus(goal: Goal) {
-  if (goal.processUnconfirmed && !goal.hasActive) return "외부 실행 종료 확인 필요";
+  if (goal.processUnconfirmed && !goal.hasActive) return t("session.sendExternalEnd");
   if (goal.recovery?.state === "awaitingApproval" || goal.recovery?.state === "awaitingUser") {
     return recoveryLabels[goal.recovery.state];
   }

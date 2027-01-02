@@ -694,7 +694,7 @@ describe("issue kernel connection", () => {
     h.reply(h.query("issue_automation"), automation());
     h.reply(h.query("issues"), malformed(issuePage()));
     await shown;
-    expect(h.view().issues.error).toContain("Gateway를 업데이트하거나 다시 시작");
+    expect(h.view().issues.error).toContain("설정 > 연결에서 Gateway 를 다시 시작");
     expect(h.view().issues.page).toBeNull();
     expect(h.view().issues.loading).toBe(false);
     expect(h.queries("issues")).toHaveLength(1);
@@ -799,7 +799,7 @@ describe("issue kernel connection", () => {
       h.reply(h.query("issue"), issueDetail(wrong, 99, "foreign-private-body"));
       await selected;
       expect(h.view().issues.detail).toBeNull();
-      expect(h.view().issues.detailError).toContain("저장소 좌표");
+      expect(h.view().issues.detailError).toContain("이 저장소의 것이 아닙니다");
       const refreshed = h.connection.refreshIssueDetail();
       h.reply(h.query("issue"), issueDetail(issueReference(), 7, "correct-body"));
       await refreshed;
@@ -1072,7 +1072,7 @@ describe("issue kernel connection", () => {
     h.reply(h.query("issue"), { ...issueDetail(issueReference()), report: report(8) });
     await selected;
     expect(h.view().issues.detail).toBeNull();
-    expect(h.view().issues.detailError).toContain("표시 계약");
+    expect(h.view().issues.detailError).toContain("이슈 상세를 읽지 못하거나");
   });
 
 
@@ -1464,7 +1464,7 @@ describe("issue decisions and interventions", () => {
     h.reply(h.query("issue"), { ...interactionDetail(), open_decisions: [decisionRequest(issueReference("other-issue"))] });
     await refresh;
     expect(h.view().issues.detail).toBeNull();
-    expect(h.view().issues.detailError).toContain("표시 계약");
+    expect(h.view().issues.detailError).toContain("이슈 상세를 읽지 못하거나");
     expect(confirmation).not.toHaveBeenCalled();
     expect(h.requests("akra/kernel/command")).toHaveLength(0);
   });
@@ -2295,7 +2295,7 @@ describe("issue execution recorded-event refresh", () => {
     h.reply(h.query("issue"), { ...fresh, execution: { ...fresh.execution, execution_attempts: -1 } });
     await refresh;
     expect(h.view().issues).toMatchObject({ detail: null, detailStale: true, detailLoading: false });
-    expect(h.view().issues.detailError).toContain("표시 계약");
+    expect(h.view().issues.detailError).toContain("이슈 상세를 읽지 못하거나");
   });
 });
 

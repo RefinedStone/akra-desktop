@@ -70,6 +70,22 @@ describe("native confirmation and private utility process", () => {
     expect(h.child.sent.at(-1)).toEqual({ type: "dispose" });
   });
 
+  it("asks in the language of the screen, or the whole sent text when a value is not known or the text is too long", async () => {
+    const mode = { kind: "mode", from: null, to: "observe" };
+    const waiver = { kind: "criterion_waiver", task_title: "가".repeat(11_000), criterion_id: "c-1", acceptance_revision: 1, reason: "까닭" };
+    for (const [text, message] of [[mode, "이슈 관찰을 켤까요?"], [{ ...mode, warning: "new" }, DISPLAY.message], [waiver, DISPLAY.message]] as const) {
+      const h = harness();
+      const response = h.service.confirmDecision(REQUEST);
+      await h.ready();
+      h.child.event({ type: "prompt", display: { ...DISPLAY, text } });
+      const shown = h.confirm.mock.calls[0]![0];
+      expect(shown.message).toBe(message);
+      expect(Object.keys(shown).sort()).toEqual(["confirm_label", "detail", "message"]);
+      h.child.event({ type: "result", response: { cancelled: true } });
+      expect(await response).toEqual({ cancelled: true });
+    }
+  });
+
   it("a declined native question never allows submission", async () => {
     const h = harness();
     const response = h.service.confirmMode({ workspace: "/work/repo", mode: "observe", key: "mode-1" });

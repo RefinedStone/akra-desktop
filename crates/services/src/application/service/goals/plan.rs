@@ -1,5 +1,4 @@
 use super::*;
-use serde::Deserialize;
 use std::collections::HashSet;
 
 const UNREADABLE: &str = "계획 형식 또는 실행 권한을 확인하세요.";
@@ -30,25 +29,26 @@ pub(super) fn prompt(goal: &str, auto: bool, verified: bool, can_limit_changes: 
 pub(super) fn create(
     book: &mut Book,
     executor: &mut dyn GoalExecutorPort,
-    p: &Value,
+    p: &GoalPlan,
     now: i64,
 ) -> Result<bool> {
-    let id = p["requestId"].as_str().unwrap_or_default();
-    let thread = p["threadId"].as_str().unwrap_or_default();
+    let id = p.request_id.as_str();
+    let thread = p.thread_id.as_str();
     let backend = executor.goal_backend();
     ensure!(
-        p.get("backendId")
+        p.backend_id
+            .as_deref()
             .is_none_or(|selected| selected == backend.id),
         "선택한 실행 백엔드에 연결되어 있지 않습니다."
     );
-    let goal = p["goal"].as_str().unwrap_or_default().trim();
+    let goal = p.goal.trim();
     ensure!(
         valid_id(id) && !goal.is_empty() && goal.len() <= 16000,
         "요청 ID 또는 목표를 확인하세요."
     );
-    let project = project_link(book, id, p)?;
-    let options = (p["auto"] == true, p["coordinate"] == true);
-    let verified = p["verified"] == true;
+    let project = project_link(book, id, p.project.as_ref())?;
+    let options = (p.auto, p.coordinate);
+    let verified = p.verified;
     if let Some(old) = book.goals.iter().find(|g| g.id == id) {
         ensure!(
             old.goal == goal
@@ -83,12 +83,14 @@ pub(super) fn create(
 }
 
 /// `project: {id, after}`. A prerequisite must be an existing goal of the same project.
-fn project_link(book: &Book, id: &str, p: &Value) -> Result<Option<ProjectLink>> {
-    let Some(project) = p.get("project") else {
+fn project_link(
+    book: &Book,
+    id: &str,
+    project: Option<&ProjectLink>,
+) -> Result<Option<ProjectLink>> {
+    let Some(link) = project else {
         return Ok(None);
     };
-    let link =
-        ProjectLink::deserialize(project).map_err(|_| anyhow!("프로젝트 정보를 확인하세요."))?;
     ensure!(
         valid_id(&link.id) && link.after.len() <= 32,
         "프로젝트 정보를 확인하세요."
@@ -102,7 +104,7 @@ fn project_link(book: &Book, id: &str, p: &Value) -> Result<Option<ProjectLink>>
             "같은 프로젝트의 선행 목표를 찾을 수 없습니다."
         );
     }
-    Ok(Some(link))
+    Ok(Some(link.clone()))
 }
 
 fn valid_id(s: &str) -> bool {
@@ -129,12 +131,12 @@ fn validate(tasks: &[Task]) -> Result<()> {
                     .all(|v| !v.trim().is_empty() && v.len() <= 1024),
             "단계마다 완료 기준을 입력하세요."
         );
-        let mut limits = t
-            .acceptance_criteria
-            .iter()
-            .filter(|v| v.starts_with(CHANGES_ONLY));
+        let mut limits = t.criteria().filter_map(|criterion| match criterion {
+            GoalCriterion::ChangesOnly(paths) => Some(paths),
+            _ => None,
+        });
         ensure!(
-            limits.next().is_none_or(|v| allowed_paths(v).is_some()) && limits.next().is_none(),
+            limits.next().is_none_or(|paths| paths.is_some()) && limits.next().is_none(),
             "허용 경로를 확인하세요. 저장소 안의 상대 경로를 쉼표로 나눠 기준 하나에 쓰세요."
         );
         ensure!(
@@ -159,6 +161,14 @@ fn validate(tasks: &[Task]) -> Result<()> {
 
 fn validate_review_plan(tasks: &[Task], completed: usize) -> Result<()> {
     validate(tasks)?;
+    // Old completed steps remain readable. A new approval cannot authorize a malformed check.
+    ensure!(
+        tasks
+            .iter()
+            .skip(completed)
+            .all(|task| task.criteria().all(|c| c.policy().valid)),
+        "단계마다 완료 기준을 입력하세요."
+    );
     ensure!(
         tasks
             .get(completed..)
@@ -260,10 +270,8 @@ fn invalid_draft(goal: &mut Goal, answer: &str, reason: &str, now: i64) {
     goal.change(Phase::Review, reason, now);
 }
 
-pub(super) fn edit(goal: &mut Goal, p: &Value, now: i64) -> Result<()> {
-    let tasks: Vec<Task> =
-        serde_json::from_value(p["tasks"].clone()).map_err(|_| anyhow!(UNREADABLE))?;
-    validate_review_plan(&tasks, goal.index)?;
+pub(super) fn edit(goal: &mut Goal, tasks: &[Task], reason: Option<&str>, now: i64) -> Result<()> {
+    validate_review_plan(tasks, goal.index)?;
     let verified = goal
         .tasks
         .get(..goal.index)
@@ -275,8 +283,7 @@ pub(super) fn edit(goal: &mut Goal, p: &Value, now: i64) -> Result<()> {
     if goal.tasks == tasks {
         return Ok(());
     }
-    let reason = p["reason"]
-        .as_str()
+    let reason = reason
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .unwrap_or("사용자가 작업 계획을 수정했습니다.");
@@ -287,7 +294,7 @@ pub(super) fn edit(goal: &mut Goal, p: &Value, now: i64) -> Result<()> {
     if goal.plan_before_edit.is_none() {
         goal.plan_before_edit = Some(goal.tasks.clone());
     }
-    goal.tasks = tasks;
+    goal.tasks = tasks.to_vec();
     goal.guidance = None;
     goal.plan_change_reason = Some(reason.to_owned());
     goal.report = None;

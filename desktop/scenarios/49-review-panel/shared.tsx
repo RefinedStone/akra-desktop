@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { BranchCommits } from "../../src/renderer/conversation/BranchCommits";
 import { DiffBody, DiffCounts } from "../../src/renderer/conversation/DiffView";
-import { setDiffStyle, useDiffStyle } from "../../src/renderer/conversation/diffStyle";
+import { setDiffStyle, setDiffWrap, useDiffStyle, useDiffWrap } from "../../src/renderer/conversation/diffStyle";
 import { Icon, type IconName } from "../../src/renderer/design/icons";
 import { toast } from "../../src/renderer/session/uiStore";
 import { BRANCH, COMPARE, FILES, filesOf, startAt, SUMMARY, WORKSPACE, type Compare, type ReviewFile } from "./core";
@@ -19,7 +19,6 @@ export function useReview(stage: string) {
   const [reviewed, setReviewed] = useState<ReadonlySet<string>>(new Set(start.reviewed));
   const [open, setOpen] = useState<string | null>(start.open);
   const [hunk, setHunk] = useState(0);
-  const [wrap, setWrap] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(stage === "rest");
   const all = filesOf(compare);
   // 본 파일이라도 펼친 동안에는 남긴다. 다음 할 일이나 대화의 참조가 연 파일이 사라지지 않는다.
@@ -30,7 +29,7 @@ export function useReview(stage: string) {
     setHunk(at);
   };
   return {
-    compare, setCompare, query, setQuery, reviewed, open, hunk, setHunk, wrap, setWrap, unreadOnly, setUnreadOnly, files, all, show,
+    compare, setCompare, query, setQuery, reviewed, open, hunk, setHunk, unreadOnly, setUnreadOnly, files, all, show,
     added: all.reduce((sum, file) => sum + file.added, 0), removed: all.reduce((sum, file) => sum + file.removed, 0),
     unread: files.find((file) => !reviewed.has(file.path)) ?? FILES.find((file) => !reviewed.has(file.path)),
     toggle: (path: string) => setReviewed((before) => { const next = new Set(before); if (!next.delete(path)) next.add(path); return next; }),
@@ -57,14 +56,14 @@ function Item({ on, icon, children, onClick }: { on?: boolean; icon?: IconName; 
 
 /** 비교 기준, diff 모양, 새로 고침이다. 지금 줄 셋에 흩어져 있다. 한 번 고르면 오래 두는 것만 있다. */
 export function ViewMenu({ review, stage }: { review: Review; stage: string }) {
-  const style = useDiffStyle();
+  const style = useDiffStyle(), wrap = useDiffWrap();
   return (
     <Pop testId="c49-view" title="보기 설정" startOpen={stage === "options"} label={<Icon name="sliders" size={15} />}>{(close) => <>
       <h4>비교</h4>
       {COMPARE.map(({ id, label }) => <Item key={id} on={review.compare === id} onClick={() => { review.setCompare(id); close(); }}>{label}</Item>)}
       <h4>모양</h4>
       <Item on={style === "split"} onClick={() => setDiffStyle(style === "split" ? "unified" : "split")}>좌우로 보기</Item>
-      <Item on={review.wrap} onClick={() => review.setWrap(!review.wrap)}>긴 줄 바꾸기</Item>
+      <Item on={wrap} onClick={() => setDiffWrap(!wrap)}>긴 줄 바꾸기</Item>
       <hr />
       <Item icon="refresh" onClick={() => { close(); mock("새로 고침"); }}>새로 고침</Item>
     </>}</Pop>
@@ -152,7 +151,7 @@ export function UnreadOnly({ review }: { review: Review }) {
 }
 
 /** 파일의 변경을 한 곳씩 그린다. `current` 의 변경으로 간다. */
-export function Hunks({ file, wrap, current }: { file: ReviewFile; wrap: boolean; current: number | null }) {
+export function Hunks({ file, current }: { file: ReviewFile; current: number | null }) {
   const active = useRef<HTMLDivElement>(null);
   const first = useRef(true);
   useEffect(() => {
@@ -161,7 +160,7 @@ export function Hunks({ file, wrap, current }: { file: ReviewFile; wrap: boolean
   }, [current]);
   return <div className="c49-hunks">{file.hunks.map((hunk, index) =>
     <div key={index} ref={index === current ? active : undefined} className={index === current && file.hunks.length > 1 ? "c49-hunk current" : "c49-hunk"} data-testid="c49-hunk">
-      <DiffBody file={hunk} interaction={{ selectedLines: null, onLineSelected: () => undefined, wrap }} />
+      <DiffBody file={hunk} interaction={{ selectedLines: null, onLineSelected: () => undefined }} />
     </div>)}</div>;
 }
 

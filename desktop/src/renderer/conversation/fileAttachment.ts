@@ -1,6 +1,8 @@
 import type { GitDiffSnapshot, GitDiffSource, GitFileDiff } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
 import { isManifestLedger, type ManifestLedger } from "./attachmentManifest";
 import { splitPhysicalLines } from "./physicalLines";
+import { appendCode, appendText } from "./quote";
 import { isViewingLocation, type ViewingLocation } from "./viewingLabel";
 
 export const ATTACHMENT_LIMIT = { count: 8, lines: 100, bytes: 16_384, totalLines: 300, totalBytes: 49_152 } as const;
@@ -17,12 +19,22 @@ export type FileAttachment = Readonly<Selection & {
   currentLedger?: ManifestLedger;
 }>;
 
+/** 글에 적는 줄이다: `3번째 줄`, `3–5번째 줄`. */
+export function lineName(start: number, end: number): string {
+  return start === end ? t("conversation.line", { line: start }) : t("conversation.lines", { line: lineSpan(start, end) });
+}
+
+/** "3" 이나 "3–8" 이다. */
+export function lineSpan(start: number, end: number): string {
+  return start === end ? String(start) : `${start}–${end}`;
+}
+
 export function targetKey(target: DraftTarget): string {
   return JSON.stringify(["file-draft-v1", target.hostId, target.worktree, target.threadId]);
 }
 const bytes = (value: string) => new TextEncoder().encode(value).length;
 export class AttachmentError extends Error {}
-const reduceSelection = "첨부 한도를 초과했습니다. 범위를 줄이거나 첨부를 제외하세요.";
+const reduceSelection = t("conversation.attachmentsOver");
 
 type CaptureOrigin = Readonly<{ target: DraftTarget; turnId: string | null; manifestId: string; draftRevision: number; manifestLedger?: ManifestLedger }>;
 
@@ -30,13 +42,13 @@ export async function captureSelection(diff: GitFileDiff, range: Selection, orig
   const snapshot = diff.snapshot;
   if (snapshot?.source !== "worktree_file" ||
       snapshot.contentStatus !== "complete" || diff.kind !== "content" || diff.truncated || diff.text.includes("\uFFFD")) {
-    throw new AttachmentError("완전한 UTF-8 파일(1 MiB 이하)에서 범위를 선택하세요.");
+    throw new AttachmentError(t("conversation.rangeWholeFile"));
   }
   // Keep original CRLF and the presence/absence of the final newline.
   const lines = splitPhysicalLines(diff.text);
   const { startLine, endLine } = range;
   if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) || startLine < 1 || endLine < startLine || endLine > lines.length) {
-    throw new AttachmentError(`파일의 실제 줄 범위(1–${lines.length})를 선택하세요.`);
+    throw new AttachmentError(t("conversation.rangeReal", { last: lines.length }));
   }
   if (endLine - startLine + 1 > ATTACHMENT_LIMIT.lines) throw new AttachmentError(reduceSelection);
   const selected = lines.slice(startLine - 1, endLine).join("");
@@ -47,7 +59,7 @@ export async function captureSelection(diff: GitFileDiff, range: Selection, orig
 
 export async function captureAttachment(snapshot: GitDiffSnapshot, origin: CaptureOrigin, quote: Pick<FileAttachment,
   "side" | "startLine" | "endLine" | "before" | "selected" | "after" | "diffExcerpt" | "partial" | "staleReason">): Promise<FileAttachment> {
-  if (!snapshot.repositoryId || !snapshot.worktreeId) throw new AttachmentError("저장소 출처를 확인할 수 없습니다.");
+  if (!snapshot.repositoryId || !snapshot.worktreeId) throw new AttachmentError(t("conversation.repositoryUnknown"));
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(quote.selected));
   const attachment: FileAttachment = {
     schemaVersion: 1, attachmentId: crypto.randomUUID(), createdAt: new Date().toISOString(), draftRevision: origin.draftRevision,
@@ -86,6 +98,14 @@ export function fileMessage(instruction: string, items: readonly FileAttachment[
   }));
   if (!quotedContext.length && !viewing) return instruction;
   return JSON.stringify({ instruction, ...(quotedContext.length ? { quotedContext } : {}), ...(viewing ? { viewing } : {}) }, null, 2);
+}
+
+/** 다른 앱에 붙여 넣을 글이다. 줄 의견은 자리, 고른 코드, 의견의 차례로 적는다. 고른 뒤에 바뀐 코드이면 그렇게 적는다: 글에는 확인하는 칸이 없다. */
+export function handoffText(draft: string, files: readonly FileAttachment[]): string {
+  return files.filter(({ included }) => included).reduce((text, file) => {
+    const notes = [file.sourceKind !== "worktree_file" && (file.side === "old" ? t("conversation.old") : t("conversation.new")), file.staleReason && t("conversation.codeChangedSince")].filter(Boolean).join(", ");
+    return appendText(appendCode(`${file.filePath} ${lineName(file.startLine, file.endLine)}${notes && ` (${notes})`}`, "", text, file.selected), file.feedback.trim());
+  }, draft).trim();
 }
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;

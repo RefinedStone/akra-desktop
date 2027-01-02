@@ -73,14 +73,7 @@ impl NativeClientRuntime {
             let full = pending.len() >= OUTBOX_BATCH;
             for event in pending.into_iter().take(OUTBOX_BATCH) {
                 let record_event = KernelEvent::issue_binding_pause(&event);
-                let stored = match self.journal.log() {
-                    Some((log, workspace)) => {
-                        log.has_issue_binding_pause_event(workspace, &record_event)?
-                    }
-                    None => anyhow::bail!("the kernel event log is not attached"),
-                };
-                if !stored {
-                    self.journal.append_now(record_event)?;
+                if self.journal.commit_fact(record_event)? == journal::FactCommit::Appended {
                     self.published_issue_change = true;
                 }
                 // ACK only the exact immutable receipt after its append is known durable.

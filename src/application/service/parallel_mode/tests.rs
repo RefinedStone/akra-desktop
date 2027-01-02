@@ -1233,6 +1233,38 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
         run_command("git", ["-C", repo_root, "rev-parse", tracking_ref], None)
             .ok_or_else(|| anyhow::anyhow!("test tracking ref is unavailable"))
     }
+    fn fetch_commit_for_delivery_target(
+        &self,
+        repo_root: &str,
+        _push_remote: &str,
+        credential_redacted_push_url: &str,
+        commit_sha: &str,
+    ) -> anyhow::Result<String> {
+        run_git_result(
+            Path::new(repo_root),
+            &[
+                "fetch",
+                "--refetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                credential_redacted_push_url,
+                commit_sha,
+            ],
+        )?;
+        run_command(
+            "git",
+            [
+                "-C",
+                repo_root,
+                "rev-parse",
+                "--verify",
+                &format!("{commit_sha}^{{commit}}"),
+            ],
+            None,
+        )
+        .ok_or_else(|| anyhow::anyhow!("test start commit is unavailable"))
+    }
     fn push_frozen_commit_to_delivery_target(
         &self,
         repo_root: &str,

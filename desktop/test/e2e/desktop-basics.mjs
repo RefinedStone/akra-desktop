@@ -62,7 +62,8 @@ const check = (name, ok, detail = "") => {
 const savedState = () => JSON.parse(readFileSync(join(userData, "window-state.json"), "utf8"));
 
 // 옛 판이 남긴 파일이다: 앱 전체 175%. 새 판은 본문 보기로만 옮긴다.
-writeFileSync(join(userData, "window-state.json"), JSON.stringify({ zoom: 1.75, bounds: null, maximized: false }));
+// 창의 자리는 더 큰 화면에서 쓰던 것이다.
+writeFileSync(join(userData, "window-state.json"), JSON.stringify({ zoom: 1.75, bounds: { x: 100, y: 400, width: 1200, height: 800 }, maximized: false }));
 const app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
 try {
   const page = await app.firstWindow();
@@ -79,6 +80,11 @@ try {
   const sidebarBefore = await box("folders");
   const topBarBefore = await box("gateway-info");
   const pixelRatio = await page.evaluate(() => window.devicePixelRatio);
+
+  const reopened = await app.evaluate(({ BrowserWindow, screen }) => ({ window: BrowserWindow.getAllWindows()[0].getBounds(), area: screen.getPrimaryDisplay().workArea }));
+  check("a window from a larger display opens inside this one", reopened.window.x <= 100
+    && reopened.window.x + reopened.window.width <= reopened.area.x + reopened.area.width
+    && reopened.window.y + reopened.window.height <= reopened.area.y + reopened.area.height, JSON.stringify(reopened));
 
   // 옛 판의 앱 전체 175% 는 본문 보기로만 옮겨 왔다. 사이드바와 위 막대는 100% 이다 (#2627).
   check("an old single zoom moves to the body views", (await zoomOf("home")) === 1.75 && (await zoomOf("thread")) === 1.75 && (await zoomOf("sidebar")) === 1, JSON.stringify(savedState()));
@@ -152,6 +158,14 @@ try {
   await page.keyboard.press("ControlOrMeta+BracketRight");
   await page.getByTestId("conversation").waitFor({ timeout: 5_000 });
   check("the forward shortcut reopens the thread", await page.getByTestId("nav-forward").isDisabled());
+  // macOS 의 Option+화살표는 낱말로 옮기는 글쇠이다.
+  if (process.platform !== "darwin") {
+    await page.keyboard.press("Alt+ArrowLeft");
+    await page.getByTestId("home").waitFor({ timeout: 5_000 });
+    await page.keyboard.press("Alt+ArrowRight");
+    await page.getByTestId("conversation").waitFor({ timeout: 5_000 });
+    check("Alt+Left and Alt+Right move through the history", await page.getByTestId("nav-forward").isDisabled());
+  }
 
   await page.getByTestId("approval-accept").click();
   await page.locator('[data-testid="turn"][data-status="completed"]').last().waitFor({ timeout: 15_000 });

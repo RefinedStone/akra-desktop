@@ -51,11 +51,11 @@ impl KernelFeature for RepositoryObservation {
         if self.observer.is_some() {
             return;
         }
-        let Some((log, workspace_dir)) = journal.log() else {
+        let Some(workspace_dir) = journal.workspace() else {
             return;
         };
-        self.recorded = log
-            .load_kernel_events(workspace_dir, &REPOSITORY_KINDS)
+        self.recorded = journal
+            .load(&REPOSITORY_KINDS)
             .ok()
             .and_then(last_repository_state);
         self.observer = Some(RepositoryObserver::start(

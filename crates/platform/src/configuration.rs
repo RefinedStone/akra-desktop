@@ -539,6 +539,8 @@ pub fn install_process_config(config: ResolvedAkraConfig) -> Result<()> {
 /// 읽지 못한 설정은 데몬을 막지 않는다. 대신 저장소 설정을 묻는 전달이 이 오류를 받아 멈춘다.
 pub fn install_daemon_config() -> Result<()> {
     let resolved = global_config_path().and_then(|global| {
+        // 고치지 못하면 바로 아래의 읽기가 그 이유로 실패한다.
+        let _ = global.parent().map(prepare_akra_home);
         let paths = ConfigPaths {
             global,
             project: None,
@@ -1655,10 +1657,21 @@ fn global_config_path() -> Result<PathBuf> {
 
 /// Akra 의 사용자별 홈 디렉터리이다. `AKRA_HOME` 이 있으면 그 절대 경로를, 없으면 `~/.akra` 를 쓴다.
 pub fn akra_home_dir() -> Result<PathBuf> {
-    match std::env::var_os("AKRA_HOME") {
+    let home = match std::env::var_os("AKRA_HOME") {
         Some(path) => validate_explicit_akra_home(PathBuf::from(path)),
         None => default_akra_home(),
+    }?;
+    // Akra 가 띄운 셸은 `AKRA_HOME` 에 사용자의 홈을 넣는다. 그 셸의 단위 시험도 그 홈을 고르지 못한다.
+    // 같은 폴더의 다른 표기(대소문자, 링크)도 사용자의 홈이다.
+    #[cfg(any(test, feature = "test-support"))]
+    if default_akra_home().is_ok_and(|user| {
+        let real = |path: &Path| fs::canonicalize(path).ok();
+        user == home || real(&user).is_some_and(|user| real(&home) == Some(user))
+    }) && let Some(home) = crate::test_utils::unit_test_user_home()?
+    {
+        return Ok(home);
     }
+    Ok(home)
 }
 
 /// An explicitly invalid profile must never select a different profile.
@@ -1782,6 +1795,16 @@ pub fn read_config_file_if_present(path: &Path, scope: ConfigScope) -> Result<Op
         .with_context(|| format!("failed to recheck configuration {}", path.display()))?;
     validate_open_config_identity(path, &final_metadata, &file, scope)?;
     Ok(Some(contents))
+}
+
+/// 설정이 거절할 홈을 이 사용자 전용으로 만든다. 새 설치에서 홈을 먼저 만드는 것은 설정이 아니라 `run` 같은 아래
+/// 폴더이다. 그때 홈은 위 폴더의 권한(Windows)이나 umask 를 따르고, 설정은 그런 홈의 파일을 하나도 읽지 않는다.
+fn prepare_akra_home(home: &Path) -> Result<()> {
+    let config = home.join(CONFIG_FILE_NAME);
+    if home.exists() && validate_config_parent_for_read(&config, ConfigScope::Global).is_ok() {
+        return Ok(());
+    }
+    crate::private_directory::ensure_private_directory(home)
 }
 
 fn validate_config_parent_for_read(path: &Path, scope: ConfigScope) -> Result<()> {
@@ -3125,6 +3148,52 @@ mod tests {
             .expect("global fixture should open");
         crate::private_fs::set_windows_private_acl(&file, directory)
             .expect("global fixture should be owner-only");
+    }
+
+    #[test]
+    fn a_home_that_another_folder_created_can_be_read_after_it_is_prepared() {
+        let root = temporary_directory("home");
+        // 새 설치에서는 `run` 폴더가 홈을 만든다. 홈은 위 폴더의 권한이나 umask 를 따른다.
+        let made = root.join("made");
+        fs::create_dir_all(made.join("run")).expect("a child folder creates the home");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&made, fs::Permissions::from_mode(0o775))
+                .expect("umask 002 leaves the home group-writable");
+        }
+        let read = |home: &Path| {
+            read_config_file_if_present(&home.join(CONFIG_FILE_NAME), ConfigScope::Global)
+        };
+        assert!(read(&made).is_err());
+        for home in [made, root.join("missing")] {
+            prepare_akra_home(&home).expect("the home should become private");
+            assert_eq!(read(&home).expect("a missing file is not an error"), None);
+            prepare_akra_home(&home).expect("a private home stays as it is");
+        }
+        fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preparing_the_home_changes_only_a_home_that_the_reader_refuses() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = temporary_directory("kept-home");
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let readable = root.join("readable");
+        fs::create_dir(&readable).unwrap();
+        fs::set_permissions(&readable, fs::Permissions::from_mode(0o755)).unwrap();
+        prepare_akra_home(&readable).unwrap();
+        assert_eq!(mode(&readable), 0o755);
+
+        let shared = root.join("shared");
+        fs::create_dir(&shared).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o775)).unwrap();
+        let link = root.join("link");
+        symlink(&shared, &link).unwrap();
+        assert!(prepare_akra_home(&link).is_err());
+        assert_eq!(mode(&shared), 0o775, "the target of a link stays as it is");
+        fs::remove_dir_all(root).expect("cleanup");
     }
 
     fn write_global_fixture(root: &Path, body: &str) {

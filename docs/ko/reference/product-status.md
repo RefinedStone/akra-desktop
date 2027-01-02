@@ -63,7 +63,7 @@ npm --prefix desktop run dev
 ```
 
 [predev 스크립트](../../../desktop/scripts/prepare-dev.mjs)가 Electron을 준비하고 `akra-gateway`를
-빌드한다. Desktop은 Gateway를 시작하거나 연결하며, 앱에서 작업공간을 선택한다.
+`opt-level = 1`로 빌드한다. 다른 값은 `CARGO_PROFILE_DEV_OPT_LEVEL`로 정한다. Desktop은 Gateway를 시작하거나 연결하며, 앱에서 작업공간을 선택한다.
 `AKRA_GATEWAY_ENDPOINT` 또는 `AKRA_GATEWAY_BIN`을 명시하면 predev는 Gateway 빌드를 생략한다.
 개발용 override는 [Desktop 지침](../../../desktop/AGENTS.md)에 있다.
 

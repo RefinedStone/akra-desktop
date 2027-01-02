@@ -215,7 +215,7 @@ export function CommandPalette() {
           <input
             autoFocus
             value={query}
-            placeholder="스레드 이름이나 명령을 입력하십시오"
+            placeholder="스레드 이름이나 명령을 입력하세요"
             onChange={(event) => {
               setQuery(event.target.value);
               setCursor(0);

@@ -59,18 +59,25 @@ try {
   const view = file.getByTestId("snapshot-diff");
   await view.locator("[data-deletions]").waitFor();
   await openDiffTools(page, file);
-  await view.getByLabel("\uC120\uD0DD \uBA74").selectOption("old");
-  await view.getByLabel("\uC120\uD0DD \uC2DC\uC791 \uD589").fill("5");
-  await view.getByLabel("\uC120\uD0DD \uB05D \uD589").fill("6");
-  await view.getByRole("button", { name: "\uC6D0\uBB38 \uBC94\uC704 \uBCF4\uAE30" }).press("Enter");
+  await view.getByLabel("고를 쪽").selectOption("old");
+  await view.getByLabel("고를 첫 줄").fill("5");
+  await view.getByLabel("고를 끝 줄").fill("6");
+  await view.getByRole("button", { name: "이 줄 보기" }).press("Enter");
   const context = view.getByTestId("snapshot-context");
   await context.locator('[data-context-line="6"][data-selected="true"]').waitFor();
-  const identity = await context.locator(".muted").textContent();
+  const identity = await context.getAttribute("data-snapshot");
+  assert.match(identity ?? "", /^[a-f0-9]{64}$/);
   const header = page.getByTestId("gateway-info");
   const more = page.getByTestId("tools-more");
   const menu = page.getByRole("dialog", { name: "도구", exact: true });
   assert.equal(await header.getByTestId("work-toggle").count(), 0);
   await more.click();
+  await menu.getByRole("textbox").fill("깃허브");
+  await menu.getByRole("button", { name: "업무 고정", exact: true }).waitFor();
+  assert.deepEqual(await menu.locator(".tool-row .tool-launch").allTextContents(), ["업무"], "a tool is found by its other words");
+  await menu.getByRole("textbox").fill("이슈");
+  await menu.getByRole("button", { name: "업무 고정", exact: true }).waitFor({ state: "detached" });
+  assert.deepEqual(await menu.locator(".tool-row .tool-launch").allTextContents(), ["이슈"], "a tool with the typed name comes alone");
   await menu.getByRole("textbox").fill("업무");
   await menu.getByRole("button", { name: "업무 고정", exact: true }).click();
   await page.keyboard.press("Escape");
@@ -97,6 +104,8 @@ try {
   ]) {
     await targetWindow.evaluate((window, size) => window.setSize(...size), [width, height]);
     await assertHidden(`${name} resize`);
+    // 숨긴 창은 새 크기를 늦게 받는다. 패널이 좁은 창의 모양으로 바뀐 뒤에 잰다.
+    await page.waitForFunction(narrow => document.querySelector("[data-testid=right-panel]").dataset.maximized === String(narrow), width === 1000);
     if (await view.locator(`[data-diff-style="${mode}"]`).count() === 0) await pickView(page, "diff-style-toggle");
     await view.locator(`[data-diff-style="${mode}"]`).waitFor();
     await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
@@ -125,15 +134,18 @@ try {
       assert.equal(await buttons.nth(index).evaluate(button => button === document.activeElement), true, `${name}: focus order at ${labels[index]}`);
       if (index + 1 < labels.length) await page.keyboard.press("Tab");
     }
-    assert.equal(await context.locator(".muted").textContent(), identity);
-    assert.equal(await view.getByLabel("\uC120\uD0DD \uBA74").inputValue(), "old");
+    assert.equal(await context.getAttribute("data-snapshot"), identity);
+    assert.equal(await view.getByLabel("고를 쪽").inputValue(), "old");
     assert.deepEqual(await context.locator('[data-selected="true"]').evaluateAll(rows => rows.map(row => Number(row.dataset.contextLine))), [5, 6]);
     await view.getByRole("button", { name: "AI\uC5D0\uAC8C \uD53C\uB4DC\uBC31" }).press("Enter");
-    await page.getByTestId("feedback-selection").waitFor();
-    assert.equal(await page.getByTestId("right-panel").getAttribute("data-maximized"), "false");
-    assert.equal(await page.getByTestId("feedback-selection").textContent(), original.slice(4, 6).join("\n") + "\n");
-    await page.getByRole("button", { name: "\uD53C\uB4DC\uBC31 \uCDE8\uC18C" }).press("Enter");
-    await page.getByTestId("feedback-selection").waitFor({ state: "detached" });
+    // 폼은 고른 줄 밑에 있다. 패널이 줄지 않는다.
+    await view.getByLabel("AI에게 보낼 의견").waitFor();
+    assert.equal(await page.getByTestId("right-panel").getAttribute("data-maximized"), String(width === 1000));
+    const [line, form] = await view.evaluate(root => [root.querySelector("diffs-container").shadowRoot.querySelector('[data-selected-line][data-column-number="6"]'), root.querySelector(".diff-feedback-editor")]
+      .map(item => item.getBoundingClientRect().toJSON()));
+    assert.ok(form.top >= line.bottom - 1 && form.top - line.bottom < 40 && form.right <= width, `${name}: the form is right under the line ${JSON.stringify([line, form])}`);
+    await page.getByRole("button", { name: "취소", exact: true }).press("Enter");
+    await page.getByLabel("AI에게 보낼 의견").waitFor({ state: "detached" });
     await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
     if (name === "narrow-split") {
       const panel = page.getByTestId("right-panel");
@@ -208,7 +220,7 @@ try {
       const header = document.querySelector(".top-bar"), item = document.createElement("div");
       header.style.zoom = String(zoom);
       item.className = "toast";
-      item.textContent = "스레드를 보관했습니다.";
+      item.textContent = "대화를 보관했습니다.";
       document.querySelector(".toasts").append(item);
       await Promise.all(item.getAnimations().map(animation => animation.finished));
       const box = item.getBoundingClientRect(), hit = document.elementFromPoint(box.x + 1, box.y + 1);

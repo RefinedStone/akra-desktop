@@ -4,6 +4,12 @@
  */
 // app-server prompt log port는 main/worker Codex session 입출력 trace를 admin surface에 제공한다.
 pub mod agent_backend_port;
+// akra work store port 는 Gateway 의 사용자 장부에 일, 시도, 영수증, 말을 적는다 (plan 65).
+pub mod akra_work_bot_port;
+pub mod akra_work_code_port;
+pub mod akra_work_kernel_port;
+pub mod akra_work_project_port;
+pub mod akra_work_store_port;
 pub mod app_server_prompt_log_port;
 pub mod auxiliary_model_port;
 // chat page driver port 는 local 연결의 Desktop 위임 ChatGPT 페이지에 보내고 관찰한다 (plan 37 §5.2).
@@ -72,6 +78,8 @@ pub mod issue_template_source_port;
 pub mod github_automation_port;
 // GitHub PR validation port는 review/CI/merge 관찰 snapshot의 read-only 계약을 정의한다.
 pub mod github_pr_validation_port;
+// GitHub pull request port 는 밖에서 열린 PR 을 찾고, 읽고, head SHA 를 지정해 합친다 (#4437).
+pub mod github_pull_request_port;
 pub mod pr_creation_offer_port;
 pub mod pr_review_port;
 // review center repository port는 approval/review inbox와 history truth를 읽고 쓰는 저장소 경계다.
@@ -165,3 +173,9 @@ pub mod conversation_workspace_store_port;
 
 pub mod git_operator_repository_port;
 pub mod goal_port;
+
+pub mod project_context_store_port;
+pub mod project_places_port;
+
+pub mod talk_index_port;
+pub mod text_embedder_port;

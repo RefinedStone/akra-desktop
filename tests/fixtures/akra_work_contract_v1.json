@@ -1,0 +1,1548 @@
+{
+  "manyProjects": {
+    "read": {
+      "said": [
+        {
+          "number": 1,
+          "who": "me",
+          "text": "파랑에 환불을 넣어 줘. 버튼도 고쳐 줘.",
+          "at": 10,
+          "workId": null,
+          "workspace": null,
+          "answers": []
+        },
+        {
+          "number": 2,
+          "who": "akra",
+          "text": "환불을 맡겼습니다. 어느 버튼인가요?",
+          "at": 11,
+          "workId": null,
+          "workspace": null,
+          "answers": [
+            1
+          ]
+        }
+      ],
+      "works": [
+        {
+          "work": {
+            "id": "said-1-1-1",
+            "version": 1,
+            "project": "sample/blue",
+            "projectId": {
+              "id": "p1",
+              "generation": 2
+            },
+            "repository": {
+              "id": "R_1",
+              "workspace": "/sample/blue",
+              "baseBranch": "dev"
+            },
+            "goal": "파랑에 환불을 넣어 줘.",
+            "check": null,
+            "revision": 1,
+            "stage": "deciding",
+            "decisions": [],
+            "chunks": [],
+            "questions": [],
+            "sheet": [],
+            "budget": {
+              "sendsLeft": 60,
+              "until": 3000
+            }
+          },
+          "dotRoom": null
+        }
+      ],
+      "projects": [
+        {
+          "id": "p1",
+          "generation": 2,
+          "name": "파랑",
+          "state": "working",
+          "reason": "place",
+          "workIds": [
+            "said-1-1-1"
+          ]
+        }
+      ],
+      "others": {
+        "count": 4,
+        "working": 1
+      },
+      "lockChanges": 5,
+      "deliveryProofs": {
+        "1": "2ab7028ea90f1dd96817f6b8eec9d83df726866f20e6c30c8768cb649b33f70c"
+      },
+      "parts": [
+        {
+          "id": {
+            "number": 1,
+            "order": 1
+          },
+          "version": 1,
+          "text": "파랑에 환불을 넣어 줘.",
+          "occurrence": 1,
+          "project": {
+            "id": "p1",
+            "generation": 2
+          },
+          "state": "assigned",
+          "workId": "said-1-1-1"
+        },
+        {
+          "id": {
+            "number": 1,
+            "order": 2
+          },
+          "version": 1,
+          "text": "버튼도 고쳐 줘.",
+          "occurrence": 1,
+          "project": null,
+          "state": "asking",
+          "workId": null,
+          "candidates": [
+            {
+              "project": { "id": "p2", "generation": 1 },
+              "name": "노랑"
+            }
+          ]
+        }
+      ]
+    },
+    "pick": {
+      "text": "노랑",
+      "workspace": null,
+      "assignment": {
+        "partId": {
+          "number": 1,
+          "order": 2
+        },
+        "version": 1,
+        "project": {
+          "id": "p2",
+          "generation": 1
+        },
+        "previous": null
+      }
+    },
+    "correct": {
+      "text": "아니, 노랑이야",
+      "workspace": null,
+      "assignment": {
+        "partId": {
+          "number": 1,
+          "order": 1
+        },
+        "version": 1,
+        "project": {
+          "id": "p2",
+          "generation": 1
+        },
+        "previous": {
+          "workId": "said-1-1-1",
+          "revision": 1
+        }
+      }
+    }
+  },
+  "methods": {
+    "say": {
+      "method": "akra/work/say",
+      "params": {
+        "text": "말랭이 체험에 후기 기능을 기획하고 구현해 줘",
+        "workspace": "/work/sample-booking"
+      },
+      "result": {
+        "number": 1
+      }
+    },
+    "answer": {
+      "method": "akra/work/answer",
+      "params": {
+        "workId": "w-1",
+        "questionId": "q-place",
+        "optionId": "below"
+      },
+      "result": {
+        "number": 3
+      }
+    },
+    "stop": {
+      "method": "akra/work/stop",
+      "params": {
+        "workId": "w-1",
+        "revision": 2
+      },
+      "result": {
+        "workId": "w-1"
+      }
+    },
+    "read": {
+      "method": "akra/work/read",
+      "params": {
+        "after": 0
+      },
+      "results": {
+        "deciding": {
+          "answering": true,
+          "said": [
+            {
+              "number": 1,
+              "who": "me",
+              "text": "말랭이 체험에 후기 기능을 기획하고 구현해 줘",
+              "at": 1798506060000,
+              "workId": "w-1",
+              "workspace": "/work/sample-booking",
+              "answers": []
+            },
+            {
+              "number": 2,
+              "who": "akra",
+              "text": "기획부터 하겠습니다. 꼭 정하실 것만 여쭙겠습니다.",
+              "at": 1798506120000,
+              "workId": "w-1",
+              "workspace": null,
+              "answers": [
+                1
+              ]
+            }
+          ],
+          "works": [
+            {
+              "work": {
+                "id": "w-1",
+                "version": 3,
+                "project": "말랭이 체험",
+                "repository": {
+                  "id": "repo-sample-1",
+                  "workspace": "/work/sample-booking",
+                  "baseBranch": "dev"
+                },
+                "goal": "체험한 사람이 후기를 남길 수 있다",
+                "check": null,
+                "revision": 1,
+                "stage": "deciding",
+                "decisions": [
+                  {
+                    "id": "d-who",
+                    "ask": "누가 쓰나",
+                    "answer": "체험을 마친 사람만",
+                    "by": "past",
+                    "source": "키캡 후기",
+                    "check": "취소한 예약으로 쓰면 거절한다",
+                    "revision": 1,
+                    "locked": false
+                  },
+                  {
+                    "id": "d-store",
+                    "ask": "저장하는 곳",
+                    "answer": null,
+                    "by": "research",
+                    "source": null,
+                    "check": null,
+                    "revision": 1,
+                    "locked": false
+                  },
+                  {
+                    "id": "d-place",
+                    "ask": "보이는 곳",
+                    "answer": null,
+                    "by": "person",
+                    "source": null,
+                    "check": null,
+                    "revision": 1,
+                    "locked": false
+                  }
+                ],
+                "chunks": [],
+                "questions": [
+                  {
+                    "id": "q-place",
+                    "decisionId": "d-place",
+                    "text": "후기를 어디에 보일까요?",
+                    "options": [
+                      {
+                        "id": "below",
+                        "label": "체험 소개 바로 아래"
+                      },
+                      {
+                        "id": "page",
+                        "label": "따로 모은 페이지"
+                      }
+                    ]
+                  }
+                ],
+                "sheet": [
+                  {
+                    "id": "decisions",
+                    "title": "정한 것",
+                    "folded": false,
+                    "body": {
+                      "kind": "facts",
+                      "rows": [
+                        {
+                          "kind": "decision",
+                          "decisionId": "d-who"
+                        },
+                        {
+                          "kind": "decision",
+                          "decisionId": "d-store"
+                        },
+                        {
+                          "kind": "decision",
+                          "decisionId": "d-place"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "budget": {
+                  "sendsLeft": 21,
+                  "until": 1798592400000
+                }
+              },
+              "dotRoom": null
+            }
+          ]
+        },
+        "feature": {
+          "answering": true,
+          "said": [
+            {
+              "number": 1,
+              "who": "me",
+              "text": "말랭이 체험에 후기 기능을 기획하고 구현해 줘",
+              "at": 1798506060000,
+              "workId": "w-1",
+              "workspace": "/work/sample-booking",
+              "answers": []
+            },
+            {
+              "number": 2,
+              "who": "akra",
+              "text": "기획부터 하겠습니다. 꼭 정하실 것만 여쭙겠습니다.",
+              "at": 1798506120000,
+              "workId": "w-1",
+              "workspace": null,
+              "answers": [
+                1
+              ]
+            },
+            {
+              "number": 3,
+              "who": "me",
+              "text": "아, 사진은 빼자",
+              "at": 1798506180000,
+              "workId": "w-1",
+              "workspace": "/work/sample-booking",
+              "answers": []
+            },
+            {
+              "number": 4,
+              "who": "me",
+              "text": "그리고 별점도 없는 거지?",
+              "at": 1798506240000,
+              "workId": "w-1",
+              "workspace": "/work/sample-booking",
+              "answers": []
+            },
+            {
+              "number": 5,
+              "who": "akra",
+              "text": "사진을 뺐습니다. 별점은 처음부터 넣지 않습니다.",
+              "at": 1798506300000,
+              "workId": "w-1",
+              "workspace": null,
+              "answers": [
+                3,
+                4
+              ]
+            }
+          ],
+          "works": [
+            {
+              "work": {
+                "id": "w-1",
+                "version": 14,
+                "project": "말랭이 체험",
+                "repository": {
+                  "id": "repo-sample-1",
+                  "workspace": "/work/sample-booking",
+                  "baseBranch": "dev"
+                },
+                "goal": "체험한 사람이 후기를 남길 수 있다",
+                "check": "시험 후기 1건을 쓰고 본다",
+                "revision": 2,
+                "stage": "doing",
+                "decisions": [
+                  {
+                    "id": "d-who",
+                    "ask": "누가 쓰나",
+                    "answer": "체험을 마친 사람만",
+                    "by": "past",
+                    "source": "키캡 후기",
+                    "check": "취소한 예약으로 쓰면 거절한다",
+                    "revision": 1,
+                    "locked": false
+                  },
+                  {
+                    "id": "d-photo",
+                    "ask": "사진",
+                    "answer": "받지 않음",
+                    "by": "person",
+                    "source": "방금 하신 말",
+                    "check": null,
+                    "revision": 2,
+                    "locked": false
+                  },
+                  {
+                    "id": "d-star",
+                    "ask": "별점",
+                    "answer": "넣지 않음",
+                    "by": "past",
+                    "source": "키캡 후기",
+                    "check": null,
+                    "revision": 1,
+                    "locked": true
+                  },
+                  {
+                    "id": "d-store",
+                    "ask": "저장하는 곳",
+                    "answer": "예약 기록에 이어 붙임",
+                    "by": "research",
+                    "source": "코드에서 확인",
+                    "check": null,
+                    "revision": 1,
+                    "locked": false
+                  },
+                  {
+                    "id": "d-abuse",
+                    "ask": "나쁜 글",
+                    "answer": "신고가 오면 가리고 운영자가 봄",
+                    "by": "research",
+                    "source": "비슷한 서비스 8곳",
+                    "check": null,
+                    "revision": 1,
+                    "locked": false
+                  },
+                  {
+                    "id": "d-place",
+                    "ask": "보이는 곳",
+                    "answer": "체험 소개 바로 아래",
+                    "by": "person",
+                    "source": "방금 고름",
+                    "check": null,
+                    "revision": 1,
+                    "locked": false
+                  }
+                ],
+                "chunks": [
+                  {
+                    "id": "c-store",
+                    "title": "후기를 저장한다",
+                    "task": "예약 기록에 후기를 이어 붙여 저장한다",
+                    "needs": [],
+                    "keeps": [
+                      "d-who",
+                      "d-store"
+                    ],
+                    "expectedLines": 200,
+                    "model": null,
+                    "revision": 1,
+                    "state": "merged",
+                    "note": null,
+                    "attemptId": "a-1",
+                    "pull": {
+                      "repositoryId": "repo-sample-1",
+                      "number": 41,
+                      "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  },
+                  {
+                    "id": "c-write",
+                    "title": "후기를 쓰는 화면",
+                    "task": "체험을 마친 사람이 후기를 쓰는 화면을 만든다",
+                    "needs": [
+                      "c-store"
+                    ],
+                    "keeps": [
+                      "d-who",
+                      "d-star"
+                    ],
+                    "expectedLines": 200,
+                    "model": {
+                      "model": "sample-model",
+                      "effort": "high"
+                    },
+                    "revision": 1,
+                    "state": "fixing",
+                    "note": "예약을 취소한 사람도 쓸 수 있어서 고칩니다",
+                    "attemptId": "a-2",
+                    "pull": {
+                      "repositoryId": "repo-sample-1",
+                      "number": 42,
+                      "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                    }
+                  },
+                  {
+                    "id": "c-show",
+                    "title": "후기를 보여 준다",
+                    "task": "고른 자리에 후기를 보여 준다",
+                    "needs": [
+                      "c-store"
+                    ],
+                    "keeps": [
+                      "d-place"
+                    ],
+                    "expectedLines": 200,
+                    "model": null,
+                    "revision": 1,
+                    "state": "waiting",
+                    "note": null,
+                    "attemptId": null,
+                    "pull": null
+                  },
+                  {
+                    "id": "c-photo",
+                    "title": "사진을 올린다",
+                    "task": "후기에 사진을 올린다",
+                    "needs": [
+                      "c-write"
+                    ],
+                    "keeps": [
+                      "d-photo"
+                    ],
+                    "expectedLines": 200,
+                    "model": null,
+                    "revision": 2,
+                    "state": "dropped",
+                    "note": "결정이 바뀌어 뺌",
+                    "attemptId": null,
+                    "pull": null
+                  }
+                ],
+                "questions": [],
+                "sheet": [
+                  {
+                    "id": "chunks",
+                    "title": "만드는 것",
+                    "folded": false,
+                    "body": {
+                      "kind": "list",
+                      "rows": [
+                        {
+                          "kind": "chunk",
+                          "chunkId": "c-store"
+                        },
+                        {
+                          "kind": "chunk",
+                          "chunkId": "c-write"
+                        },
+                        {
+                          "kind": "chunk",
+                          "chunkId": "c-show"
+                        },
+                        {
+                          "kind": "chunk",
+                          "chunkId": "c-photo"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "decisions",
+                    "title": "정한 것",
+                    "folded": true,
+                    "body": {
+                      "kind": "facts",
+                      "rows": [
+                        {
+                          "kind": "decision",
+                          "decisionId": "d-who"
+                        },
+                        {
+                          "kind": "decision",
+                          "decisionId": "d-photo"
+                        },
+                        {
+                          "kind": "decision",
+                          "decisionId": "d-star"
+                        },
+                        {
+                          "kind": "decision",
+                          "decisionId": "d-store"
+                        },
+                        {
+                          "kind": "decision",
+                          "decisionId": "d-abuse"
+                        },
+                        {
+                          "kind": "decision",
+                          "decisionId": "d-place"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "budget": {
+                  "sendsLeft": 17,
+                  "until": 1798592400000
+                }
+              },
+              "dotRoom": {
+                "dotId": "dot-1",
+                "roomId": "room-1"
+              }
+            }
+          ]
+        },
+        "research": {
+          "answering": true,
+          "said": [
+            {
+              "number": 1,
+              "who": "me",
+              "text": "가을 워크숍 장소 좀 알아봐 줘. 20명이고 1박이야",
+              "at": 1798506060000,
+              "workId": "w-2",
+              "workspace": null,
+              "answers": []
+            },
+            {
+              "number": 2,
+              "who": "akra",
+              "text": "둘 다 됩니다. 비가 와도 되는 곳은 가평뿐이라 가평을 권합니다.",
+              "at": 1798506120000,
+              "workId": "w-2",
+              "workspace": null,
+              "answers": [
+                1
+              ]
+            }
+          ],
+          "works": [
+            {
+              "work": {
+                "id": "w-2",
+                "version": 5,
+                "project": "가을 워크숍",
+                "repository": null,
+                "goal": "20명이 1박할 워크숍 장소",
+                "check": null,
+                "revision": 2,
+                "stage": "done",
+                "decisions": [],
+                "chunks": [],
+                "questions": [],
+                "sheet": [
+                  {
+                    "id": "pick",
+                    "title": "권하는 곳",
+                    "folded": false,
+                    "body": {
+                      "kind": "text",
+                      "text": "가평. 가장 가깝고, 비가 와도 바비큐를 할 수 있습니다."
+                    }
+                  },
+                  {
+                    "id": "places",
+                    "title": "맞는 곳",
+                    "folded": false,
+                    "body": {
+                      "kind": "table",
+                      "columns": [
+                        "곳",
+                        "20명",
+                        "한 사람",
+                        "서울에서",
+                        "바비큐"
+                      ],
+                      "rows": [
+                        [
+                          "가평",
+                          "됨",
+                          "9만 원",
+                          "1시간 20분",
+                          "됨. 지붕 있음"
+                        ],
+                        [
+                          "양양",
+                          "됨",
+                          "8만 원",
+                          "2시간 10분",
+                          "됨. 지붕 없음"
+                        ]
+                      ]
+                    }
+                  },
+                  {
+                    "id": "unknown",
+                    "title": "아직 모르는 것",
+                    "folded": false,
+                    "body": {
+                      "kind": "list",
+                      "rows": [
+                        {
+                          "kind": "text",
+                          "text": "양양은 주말 값을 전화로만 알려 줍니다",
+                          "mark": "attention",
+                          "note": null
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "budget": {
+                  "sendsLeft": 22,
+                  "until": 1798592400000
+                }
+              },
+              "dotRoom": {
+                "dotId": "dot-1",
+                "roomId": "room-1"
+              }
+            }
+          ]
+        },
+        "bug": {
+          "answering": true,
+          "said": [
+            {
+              "number": 1,
+              "who": "me",
+              "text": "키캡 결제가 가끔 두 번 된대",
+              "at": 1798506060000,
+              "workId": "w-3",
+              "workspace": "/work/sample-shop",
+              "answers": []
+            },
+            {
+              "number": 2,
+              "who": "akra",
+              "text": "찾았습니다. 지금 고칩니다.",
+              "at": 1798506120000,
+              "workId": "w-3",
+              "workspace": null,
+              "answers": [
+                1
+              ]
+            },
+            {
+              "number": 3,
+              "who": "akra",
+              "text": "고쳐서 합쳤습니다. 돈을 돌려드리는 일은 되돌릴 수 없어서 여쭙니다.",
+              "at": 1798506180000,
+              "workId": "w-3",
+              "workspace": null,
+              "answers": []
+            }
+          ],
+          "works": [
+            {
+              "work": {
+                "id": "w-3",
+                "version": 9,
+                "project": "키캡",
+                "repository": {
+                  "id": "repo-sample-2",
+                  "workspace": "/work/sample-shop",
+                  "baseBranch": "dev"
+                },
+                "goal": "결제는 한 번만 된다",
+                "check": "같은 결제를 두 번 보내면 한 번만 남는다",
+                "revision": 1,
+                "stage": "doing",
+                "decisions": [],
+                "chunks": [
+                  {
+                    "id": "c-once",
+                    "title": "같은 결제는 한 번만 받는다",
+                    "task": "결제 요청에 같은 key 가 오면 한 번만 받는다",
+                    "needs": [],
+                    "keeps": [],
+                    "expectedLines": 80,
+                    "model": null,
+                    "revision": 1,
+                    "state": "merged",
+                    "note": null,
+                    "attemptId": "a-7",
+                    "pull": {
+                      "repositoryId": "repo-sample-2",
+                      "number": 128,
+                      "headSha": "cccccccccccccccccccccccccccccccccccccccc"
+                    }
+                  }
+                ],
+                "questions": [
+                  {
+                    "id": "q-refund",
+                    "decisionId": null,
+                    "text": "세 분께 84,000원을 돌려드릴까요?",
+                    "options": [
+                      {
+                        "id": "yes",
+                        "label": "돌려드리기"
+                      },
+                      {
+                        "id": "no",
+                        "label": "제가 직접 하겠습니다"
+                      }
+                    ]
+                  }
+                ],
+                "sheet": [
+                  {
+                    "id": "cause",
+                    "title": "왜 그랬나",
+                    "folded": false,
+                    "body": {
+                      "kind": "text",
+                      "text": "결제사의 답이 5초를 넘으면 같은 결제를 한 번 더 보냈습니다."
+                    }
+                  },
+                  {
+                    "id": "fix",
+                    "title": "고치는 것",
+                    "folded": false,
+                    "body": {
+                      "kind": "list",
+                      "rows": [
+                        {
+                          "kind": "chunk",
+                          "chunkId": "c-once"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "hurt",
+                    "title": "영향",
+                    "folded": false,
+                    "body": {
+                      "kind": "facts",
+                      "rows": [
+                        {
+                          "kind": "value",
+                          "name": "두 번 결제된 사람",
+                          "value": "3명",
+                          "source": "결제 기록",
+                          "mark": null
+                        },
+                        {
+                          "kind": "value",
+                          "name": "돌려드릴 돈",
+                          "value": "84,000원",
+                          "source": "결제 기록",
+                          "mark": "attention"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "suspects",
+                    "title": "의심한 곳",
+                    "folded": true,
+                    "body": {
+                      "kind": "list",
+                      "rows": [
+                        {
+                          "kind": "text",
+                          "text": "단추를 두 번 누름",
+                          "mark": "no",
+                          "note": null
+                        },
+                        {
+                          "kind": "text",
+                          "text": "결제사의 답이 늦어 다시 보냄",
+                          "mark": "yes",
+                          "note": "지난주의 3건이 모두 이 경우입니다"
+                        },
+                        {
+                          "kind": "text",
+                          "text": "결제 알림이 두 번 옴",
+                          "mark": "open",
+                          "note": null
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "budget": {
+                  "sendsLeft": 20,
+                  "until": 1798592400000
+                }
+              },
+              "dotRoom": null
+            }
+          ]
+        },
+        "question": {
+          "answering": true,
+          "said": [
+            {
+              "number": 1,
+              "who": "me",
+              "text": "키캡 언제 출시했지?",
+              "at": 1798506060000,
+              "workId": null,
+              "workspace": null,
+              "answers": []
+            },
+            {
+              "number": 2,
+              "who": "akra",
+              "text": "11월 3일입니다. 첫날에 41개가 팔렸습니다.",
+              "at": 1798506120000,
+              "workId": null,
+              "workspace": null,
+              "answers": [
+                1
+              ]
+            }
+          ],
+          "works": []
+        }
+      }
+    },
+    "throw": {
+      "method": "akra/dots/throw",
+      "params": {
+        "id": "w-4",
+        "workspace": "/work/sample-booking",
+        "task": "목록에 쪽 나누기를 더한다"
+      },
+      "result": {
+        "attempt": {
+          "id": "a-3",
+          "workId": "w-4",
+          "chunkId": "c-1",
+          "role": "build",
+          "engine": "dot",
+          "model": null,
+          "revision": 1,
+          "startedAt": 1798506720000,
+          "state": "sending",
+          "throw": {
+            "dotId": "dot-1",
+            "roomId": "room-1",
+            "account": "sample-account-digest",
+            "messages": [
+              {
+                "requestId": "m-4",
+                "kind": "first",
+                "text": "목록에 쪽 나누기를 더해 PR 로 올려 주세요. 합치지는 마세요.",
+                "sent": null
+              }
+            ]
+          },
+          "candidates": [],
+          "linked": null,
+          "findings": []
+        },
+        "receipts": []
+      }
+    },
+    "look": {
+      "method": "akra/dots/look",
+      "params": {
+        "id": "w-4"
+      },
+      "result": {
+        "attempt": {
+          "id": "a-3",
+          "workId": "w-4",
+          "chunkId": "c-1",
+          "role": "build",
+          "engine": "dot",
+          "model": null,
+          "revision": 1,
+          "startedAt": 1798506720000,
+          "state": "passed",
+          "throw": {
+            "dotId": "dot-1",
+            "roomId": "room-1",
+            "account": "sample-account-digest",
+            "messages": [
+              {
+                "requestId": "m-4",
+                "kind": "first",
+                "text": "목록에 쪽 나누기를 더해 PR 로 올려 주세요. 합치지는 마세요.",
+                "sent": {
+                  "messageId": "msg-42",
+                  "at": 1798506720000,
+                  "serviceTime": true
+                }
+              }
+            ]
+          },
+          "candidates": [],
+          "linked": {
+            "pull": {
+              "repositoryId": "repo-sample-1",
+              "number": 42,
+              "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "linkedBy": "reply"
+          },
+          "findings": [],
+          "observation": {
+            "afterMessage": "reply-42",
+            "sawDotMessage": true,
+            "replies": [
+              {
+                "messageId": "reply-42",
+                "replyTo": "msg-42",
+                "repliedAt": 1798506780000,
+                "number": 42
+              }
+            ],
+            "deadlinesSeen": 1
+          }
+        },
+        "receipts": [
+          {
+            "attemptId": "a-3",
+            "result": "done",
+            "line": "PR #42, CI 통과",
+            "refs": [],
+            "touches": [
+              "c-1"
+            ],
+            "target": {
+              "kind": "pull",
+              "pull": {
+                "repositoryId": "repo-sample-1",
+                "number": 42,
+                "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            },
+            "revision": 1
+          }
+        ]
+      }
+    },
+    "throws": {
+      "method": "akra/dots/throws",
+      "params": {},
+      "result": {
+        "throws": [
+          {
+            "attempt": {
+              "id": "a-2",
+              "workId": "w-1",
+              "chunkId": "c-write",
+              "role": "build",
+              "engine": "dot",
+              "model": null,
+              "revision": 1,
+              "startedAt": 1798506600000,
+              "state": "again",
+              "throw": {
+                "dotId": "dot-1",
+                "roomId": "room-1",
+                "account": "sample-account-digest",
+                "messages": [
+                  {
+                    "requestId": "m-1",
+                    "kind": "first",
+                    "text": "체험을 마친 사람이 후기를 쓰는 화면을 만들어 PR 로 올려 주세요. CI 가 실패하면 고쳐 주세요. 합치지는 마세요. 작업 브랜치의 이름은 `akra/d72e654c3645` 로 해 주세요.",
+                    "sent": {
+                      "messageId": "msg-1",
+                      "at": 1798506600000,
+                      "serviceTime": true
+                    }
+                  },
+                  {
+                    "requestId": "m-2",
+                    "kind": "fix",
+                    "text": "#42 봤습니다. 예약을 취소한 사람도 쓸 수 있습니다. 체험을 마친 사람만 쓰게 고쳐 주세요.",
+                    "sent": {
+                      "messageId": "msg-3",
+                      "at": 1798508400000,
+                      "serviceTime": true
+                    }
+                  }
+                ]
+              },
+              "candidates": [
+                {
+                  "pull": {
+                    "repositoryId": "repo-sample-1",
+                    "number": 42,
+                    "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  },
+                  "baseBranch": "dev",
+                  "fromFork": false,
+                  "openedAt": 1798507800000,
+                  "seenAt": 1798507860000
+                }
+              ],
+              "linked": {
+                "pull": {
+                  "repositoryId": "repo-sample-1",
+                  "number": 42,
+                  "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                },
+                "linkedBy": "branch"
+              },
+              "findings": []
+            },
+            "receipts": [
+              {
+                "attemptId": "a-2",
+                "result": "done",
+                "line": "PR #42, CI 통과",
+                "refs": [],
+                "touches": [
+                  "c-write"
+                ],
+                "target": {
+                  "kind": "pull",
+                  "pull": {
+                    "repositoryId": "repo-sample-1",
+                    "number": 42,
+                    "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  }
+                },
+                "revision": 1
+              }
+            ]
+          },
+          {
+            "attempt": {
+              "id": "a-3",
+              "workId": "w-4",
+              "chunkId": "c-1",
+              "role": "build",
+              "engine": "dot",
+              "model": null,
+              "revision": 1,
+              "startedAt": 1798506720000,
+              "state": "moved",
+              "throw": {
+                "dotId": "dot-1",
+                "roomId": "room-1",
+                "account": "sample-account-digest",
+                "messages": [
+                  {
+                    "requestId": "m-4",
+                    "kind": "first",
+                    "text": "목록에 쪽 나누기를 더해 PR 로 올려 주세요. 합치지는 마세요.",
+                    "sent": {
+                      "messageId": "msg-2",
+                      "at": 1798506720000,
+                      "serviceTime": true
+                    }
+                  },
+                  {
+                    "requestId": "m-5",
+                    "kind": "nudge",
+                    "text": "쪽 나누기는 어디까지 되었나요?",
+                    "sent": {
+                      "messageId": "msg-4",
+                      "at": 1798509420000,
+                      "serviceTime": true
+                    }
+                  },
+                  {
+                    "requestId": "m-6",
+                    "kind": "stop",
+                    "text": "쪽 나누기는 다른 곳에 맡기겠습니다. 하지 않으셔도 됩니다.",
+                    "sent": null
+                  }
+                ]
+              },
+              "candidates": [],
+              "linked": null,
+              "findings": []
+            },
+            "receipts": [
+              {
+                "attemptId": "a-3",
+                "result": "quiet",
+                "line": "답도 PR 도 보이지 않음",
+                "refs": [],
+                "touches": [
+                  "c-1"
+                ],
+                "target": null,
+                "revision": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "listen": {
+      "method": "akra/work/listen",
+      "params": {},
+      "result": {}
+    },
+    "readEngines": {
+      "method": "akra/engines/read",
+      "params": {},
+      "result": {
+        "settings": {
+          "on": [
+            "codex"
+          ],
+          "dotId": null,
+          "plan": null
+        },
+        "ready": [
+          "dot",
+          "codex"
+        ]
+      }
+    },
+    "updateEngines": {
+      "method": "akra/engines/update",
+      "params": {
+        "on": [
+          "dot",
+          "codex"
+        ],
+        "dotId": "dot-1",
+        "plan": {
+          "model": "sample-model",
+          "effort": "high"
+        }
+      },
+      "result": {
+        "settings": {
+          "on": [
+            "dot",
+            "codex"
+          ],
+          "dotId": "dot-1",
+          "plan": {
+            "model": "sample-model",
+            "effort": "high"
+          }
+        },
+        "ready": [
+          "dot",
+          "codex"
+        ]
+      }
+    }
+  },
+  "values": {
+    "workStage": [
+      "deciding",
+      "doing",
+      "checking",
+      "done",
+      "stopped"
+    ],
+    "chunkState": [
+      "waiting",
+      "building",
+      "checking",
+      "fixing",
+      "merged",
+      "dropped"
+    ],
+    "rowMark": [
+      "open",
+      "yes",
+      "no",
+      "attention"
+    ],
+    "engine": [
+      "dot",
+      "codex",
+      "claude",
+      "tunnel"
+    ],
+    "listening": [
+      "now",
+      "failed"
+    ],
+    "role": [
+      "plan",
+      "split",
+      "build",
+      "review",
+      "explore",
+      "research",
+      "read"
+    ],
+    "attemptState": [
+      "deferred",
+      "sending",
+      "thrown",
+      "looking",
+      "again",
+      "quiet",
+      "passed",
+      "moved",
+      "dropped",
+      "failed"
+    ]
+  },
+  "changed": {
+    "method": "akra/work/changed",
+    "params": {}
+  },
+  "ledger": {
+    "attempts": [
+      {
+        "id": "a-0",
+        "workId": "w-1",
+        "chunkId": null,
+        "role": "plan",
+        "engine": "codex",
+        "model": {
+          "model": "sample-model",
+          "effort": "high"
+        },
+        "revision": 0,
+        "startedAt": 1798506000000,
+        "state": "passed",
+        "throw": null,
+        "candidates": [],
+        "linked": null,
+        "findings": []
+      },
+      {
+        "id": "a-4",
+        "workId": "w-1",
+        "chunkId": "c-write",
+        "role": "review",
+        "engine": "codex",
+        "model": {
+          "model": "sample-model",
+          "effort": "high"
+        },
+        "revision": 1,
+        "startedAt": 1798507920000,
+        "state": "passed",
+        "throw": null,
+        "candidates": [],
+        "linked": null,
+        "findings": [
+          {
+            "id": "f-9",
+            "text": "예약을 취소한 사람도 후기를 쓸 수 있다",
+            "source": "src/review.ts:42"
+          }
+        ]
+      },
+      {
+        "id": "a-5",
+        "workId": "w-2",
+        "chunkId": null,
+        "role": "research",
+        "engine": "dot",
+        "model": null,
+        "revision": 1,
+        "startedAt": 1798509000000,
+        "state": "looking",
+        "throw": {
+          "dotId": "dot-1",
+          "roomId": "room-1",
+          "account": "sample-account-digest",
+          "messages": [
+            {
+              "requestId": "m-7",
+              "kind": "first",
+              "text": "20명이 1박할 곳을 찾아 주소와 함께 알려 주세요.",
+              "sent": {
+                "messageId": "msg-5",
+                "at": 1798509000000,
+                "serviceTime": true
+              }
+            }
+          ]
+        },
+        "candidates": [],
+        "linked": null,
+        "findings": []
+      },
+      {
+        "id": "a-6",
+        "workId": "w-2",
+        "chunkId": null,
+        "role": "read",
+        "engine": "codex",
+        "model": null,
+        "revision": 1,
+        "startedAt": 1798509300000,
+        "state": "thrown",
+        "throw": null,
+        "candidates": [],
+        "linked": null,
+        "findings": []
+      },
+      {
+        "id": "a-7",
+        "workId": "w-3",
+        "chunkId": "c-once",
+        "role": "build",
+        "engine": "codex",
+        "model": {
+          "model": "sample-model",
+          "effort": "high"
+        },
+        "revision": 1,
+        "startedAt": 1798507200000,
+        "state": "passed",
+        "throw": null,
+        "candidates": [],
+        "linked": {
+          "pull": {
+            "repositoryId": "repo-sample-2",
+            "number": 128,
+            "headSha": "cccccccccccccccccccccccccccccccccccccccc"
+          },
+          "linkedBy": "delivery"
+        },
+        "findings": []
+      }
+    ],
+    "receipts": [
+      {
+        "attemptId": "a-0",
+        "result": "person",
+        "line": "정할 것 6개, 사람이 정할 것 1개",
+        "refs": [],
+        "touches": [],
+        "target": {
+          "kind": "plan",
+          "revision": 1
+        },
+        "revision": 0
+      },
+      {
+        "attemptId": "a-4",
+        "result": "fix",
+        "line": "취소한 사람도 쓸 수 있음",
+        "refs": [
+          "f-9"
+        ],
+        "touches": [
+          "c-write"
+        ],
+        "target": {
+          "kind": "pull",
+          "pull": {
+            "repositoryId": "repo-sample-1",
+            "number": 42,
+            "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        },
+        "revision": 1
+      },
+      {
+        "attemptId": "a-8",
+        "result": "pass",
+        "line": "합친 것이 정한 것을 모두 지킴",
+        "refs": [],
+        "touches": [],
+        "target": {
+          "kind": "integrated",
+          "sha": "dddddddddddddddddddddddddddddddddddddddd"
+        },
+        "revision": 2
+      },
+      {
+        "attemptId": "a-9",
+        "result": "unlinked",
+        "line": "후보 PR 하나, 근거 없음",
+        "refs": [],
+        "touches": [
+          "c-show"
+        ],
+        "target": null,
+        "revision": 1
+      }
+    ]
+  },
+  "projectContext": {
+    "said": {
+      "number": 2,
+      "who": "akra",
+      "text": "11월 3일입니다. 첫날에 41개가 팔렸습니다.",
+      "at": 1798506120000,
+      "workId": null,
+      "workspace": null,
+      "answers": [
+        1
+      ],
+      "readPieces": [
+        {
+          "pieceId": "piece-state",
+          "projectId": "p-example",
+          "kind": "state",
+          "status": "needsReview",
+          "ask": null,
+          "text": "샘플 파일의 현재 상태를 확인했다.",
+          "sourceKind": "file",
+          "sourceRef": "fixture:commit-example:sample.txt:1",
+          "sourceVersion": "file-v1",
+          "seenAt": 1800000000000
+        }
+      ],
+      "projectCandidates": [
+        {
+          "projectId": "p-example",
+          "name": "샘플 프로젝트"
+        }
+      ]
+    },
+    "say": {
+      "text": "샘플 프로젝트",
+      "workspace": null,
+      "projectId": "p-example",
+      "questionNumber": 2
+    },
+    "picked": {
+      "number": 3,
+      "who": "me",
+      "text": "샘플 프로젝트",
+      "at": 1798506180000,
+      "workId": null,
+      "workspace": null,
+      "answers": [],
+      "projectId": "p-example",
+      "questionNumber": 2
+    },
+    "decision": {
+      "id": "d-who",
+      "ask": "누가 쓰나",
+      "answer": "체험을 마친 사람만",
+      "by": "past",
+      "source": "키캡 후기",
+      "check": "취소한 예약으로 쓰면 거절한다",
+      "revision": 1,
+      "locked": false,
+      "borrowed": {
+        "pieceId": "piece-1",
+        "projectId": "p-example"
+      }
+    },
+    "bots": [
+      {
+        "attemptId": "attempt-example",
+        "chunkId": "c-1",
+        "role": "build",
+        "engine": "dot",
+        "state": "thrown"
+      },
+      {
+        "attemptId": "attempt-plan",
+        "chunkId": null,
+        "role": "plan",
+        "engine": "codex",
+        "state": "looking"
+      }
+    ],
+    "pastProjects": {
+      "plan-1/part/0": [
+        "p-example"
+      ]
+    }
+  }
+}

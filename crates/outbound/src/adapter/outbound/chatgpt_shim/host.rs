@@ -25,8 +25,9 @@ use super::store::{
 };
 use super::tools::ChatgptToolSource;
 use super::wire;
-use crate::application::port::outbound::chat_page_driver_port::ChatPageImage;
+use crate::application::port::outbound::chat_page_driver_port::{ChatPageImage, ChatPageStopScope};
 use crate::domain::delegation::ChatSession;
+use crate::domain::host_text::HostText;
 
 /// JSON-RPC: 지원하지 않는 메서드이다.
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -148,6 +149,16 @@ fn client_request(params: &Value) -> Result<Option<ClientRequestBinding>, Reques
         id: id.to_owned(),
         input_hash: format!("{:x}", hash.finalize()),
     }))
+}
+
+/// 목표가 이 대화를 쓰는 동안의 보내기 거절이다. `data` 는 화면이 목표를 찾는 값이다.
+fn goal_refusal(text: HostText, mut data: Value) -> RequestError {
+    data["hostText"] = json!(text.with(&[]));
+    RequestError {
+        code: GOAL_WORK_IN_PROGRESS,
+        message: text.english().into(),
+        data: Some(data),
+    }
 }
 
 impl ChatgptShimState {
@@ -340,18 +351,11 @@ impl ChatgptShimState {
                 // lock, so either this turn is refused here or the goal's send is refused in `submit_from`.
                 if let Some(goals) = &self.goals {
                     let thread = params.get("threadId").and_then(Value::as_str);
-                    let block = goals.turn_blocker(thread).map_err(|_| RequestError {
-                        code: GOAL_WORK_IN_PROGRESS,
-                        message: "목표 상태를 읽지 못해 전송하지 않았습니다. 연결을 확인하세요."
-                            .into(),
-                        data: Some(json!({"reason": "unavailable"})),
+                    let block = goals.turn_blocker(thread).map_err(|_| {
+                        goal_refusal(HostText::GoalStateUnread, json!({"reason": "unavailable"}))
                     })?;
                     if let Some(data) = block {
-                        return Err(RequestError {
-                            code: GOAL_WORK_IN_PROGRESS,
-                            message: "목표 작업 실행 또는 검증 중입니다. 해당 목표의 상태를 먼저 확인하세요.".into(),
-                            data: Some(data),
-                        });
+                        return Err(goal_refusal(HostText::GoalWorkRunning, data));
                     }
                 }
                 self.start_turn(connection, params, notifications, None)
@@ -711,6 +715,7 @@ impl ChatgptShimState {
         let turn = TurnRecord {
             client_request: binding,
             web_host_id: None,
+            stop_host_id: None,
             approval_clicks: Vec::new(),
             id: goal_key
                 .map(str::to_owned)
@@ -1051,7 +1056,8 @@ impl ChatgptShimState {
         thread_id: &str,
         turn_id: &str,
         started: bool,
-        web_host_id: Option<&str>,
+        // The registration that takes the send, and its lasting identity if it binds stops.
+        web_host: Option<(&str, Option<&str>)>,
     ) -> std::result::Result<(), String> {
         let mut turn = self
             .store
@@ -1064,8 +1070,9 @@ impl ChatgptShimState {
         }
         turn.send_started = started;
         turn.send_started_at_ms = started.then(now_millis);
-        if let Some(id) = web_host_id {
+        if let Some((id, stop_host_id)) = web_host {
             turn.web_host_id = Some(id.to_owned());
+            turn.stop_host_id = stop_host_id.map(str::to_owned);
         }
         self.persist(StoreRecord::Turn(turn))
             .map_err(|error| error.message)
@@ -1125,6 +1132,18 @@ impl ChatgptShimState {
             .web_host_id
             .clone()?;
         Some((host, account))
+    }
+
+    /// The scope that the send of this turn carried. `None`: the turn was sent without one.
+    pub(super) fn stop_scope(&self, thread_id: &str, turn_id: &str) -> Option<ChatPageStopScope> {
+        let thread = self.store.thread(thread_id)?;
+        let turn = thread.turns.iter().find(|turn| turn.record.id == turn_id)?;
+        ChatPageStopScope::new(
+            turn.record.stop_host_id.as_deref()?,
+            thread.record.account_binding.as_deref()?,
+            thread_id,
+            turn_id,
+        )
     }
 
     pub(super) fn approval_click_recorded(

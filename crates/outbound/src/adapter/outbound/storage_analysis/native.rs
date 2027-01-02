@@ -7,10 +7,17 @@ use std::{
     path::Path,
 };
 
+/// The link itself is counted; its target is not.
+pub(super) const SYMLINK: &str = "symlink";
+/// The folder is present, but the scan does not open it.
+pub(super) const PRIVATE_FOLDER: &str = "private_folder";
+
 pub(super) struct NativeMetadata {
     pub logical: u64,
     pub allocated: Option<u64>,
     pub identity: Option<String>,
+    /// The file system knows no other path of this file.
+    pub one_path: bool,
     pub volume: String,
     pub directory: bool,
     pub issue: Option<StorageIssue>,
@@ -26,6 +33,7 @@ pub(super) enum RootVolumeBinding {
 }
 
 pub(super) fn verify_root_volume(
+    path: &Path,
     root: &NativeMetadata,
     requested_volume: &str,
     binding: RootVolumeBinding,
@@ -38,7 +46,13 @@ pub(super) fn verify_root_volume(
             }
             Ok(())
         }
+        #[cfg(target_os = "macos")]
         RootVolumeBinding::SelectedVolume => {
+            super::macos::verify_root(path, root, requested_volume)
+        }
+        #[cfg(not(target_os = "macos"))]
+        RootVolumeBinding::SelectedVolume => {
+            let _ = path;
             if volume_guid_root(requested_volume) != Some(requested_volume) {
                 bail!("storage_volume_unverified");
             }
@@ -61,6 +75,29 @@ pub(super) fn verify_root_volume(
     }
 }
 
+/// Another volume is attached at this path.
+pub(super) fn is_mount_point(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    return super::macos::is_mount_point(path);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// The path shows again what the scan already sees below its usual path.
+pub(super) fn repeats_volume(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    return super::macos::repeats_startup_volume(path);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(super) fn volume_guid_root(path: &str) -> Option<&str> {
     let root = path.get(..49)?;
     if !root.get(..11)?.eq_ignore_ascii_case(r"\\?\Volume{")
@@ -129,6 +166,7 @@ pub(super) fn list_volumes() -> Result<Vec<StorageVolume>> {
             let kind = unsafe { GetDriveTypeW(wide.as_ptr()) };
             let supported = kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE;
             let id = volume_id(&path).unwrap_or_else(|_| format!("unsupported-{}", letter as char));
+            let space = supported.then(|| volume_space(&wide)).flatten();
             volumes.push(StorageVolume {
                 id,
                 label: path.to_string_lossy().into_owned(),
@@ -142,14 +180,54 @@ pub(super) fn list_volumes() -> Result<Vec<StorageVolume>> {
                 }
                 .into(),
                 supported,
+                capacity_bytes: space.map(|(capacity, _)| capacity.to_string()),
+                available_bytes: space.map(|(_, available)| available.to_string()),
             });
         }
         Ok(volumes)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return super::macos::list_volumes();
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         Ok(vec![])
     }
+}
+/// The space that this user can still write on the disk of this folder.
+// The width of the `statvfs` fields is not the same on each system.
+#[cfg_attr(unix, allow(clippy::unnecessary_cast))]
+pub(super) fn free_bytes(folder: &Path) -> Option<u64> {
+    #[cfg(windows)]
+    return volume_space(&wide(folder)).map(|(_, available)| available);
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let folder = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
+        let mut space = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+        let known = unsafe { libc::statvfs(folder.as_ptr(), space.as_mut_ptr()) } == 0;
+        let space = known.then(|| unsafe { space.assume_init() })?;
+        (space.f_bavail as u64).checked_mul(space.f_frsize as u64)
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = folder;
+        None
+    }
+}
+/// The size and the space that this user can still write. A drive without a disk gives none.
+#[cfg(windows)]
+fn volume_space(root: &[u16]) -> Option<(u64, u64)> {
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let (mut available, mut capacity) = (0_u64, 0_u64);
+    let known = unsafe {
+        GetDiskFreeSpaceExW(
+            root.as_ptr(),
+            &mut available,
+            &mut capacity,
+            std::ptr::null_mut(),
+        )
+    } != 0;
+    known.then_some((capacity, available))
 }
 #[cfg(windows)]
 fn wide(path: &Path) -> Vec<u16> {
@@ -180,6 +258,8 @@ pub(super) fn fixture_volume(root: &Path) -> Result<StorageVolume> {
         root_path: root.to_string_lossy().into_owned(),
         kind: "fixture".into(),
         supported: true,
+        capacity_bytes: None,
+        available_bytes: None,
     })
 }
 
@@ -205,6 +285,7 @@ pub(super) fn metadata(
                 logical: entry.len(),
                 allocated: None,
                 identity: None,
+                one_path: false,
                 volume: String::new(),
                 directory: attributes & FILE_ATTRIBUTE_DIRECTORY != 0,
                 issue: Some(StorageIssue::one(
@@ -248,8 +329,9 @@ pub(super) fn metadata(
             (
                 format!("{:016x}", info.VolumeSerialNumber),
                 Some(format!(
-                    "{:016x}-{:02x?}",
-                    info.VolumeSerialNumber, info.FileId.Identifier
+                    "{:x}-{:x}",
+                    info.VolumeSerialNumber,
+                    u128::from_le_bytes(info.FileId.Identifier)
                 )),
             )
         } else {
@@ -291,6 +373,7 @@ pub(super) fn metadata(
                 .as_ref()
                 .and_then(|s| u64::try_from(s.AllocationSize).ok()),
             identity,
+            one_path: standard.as_ref().is_some_and(|s| s.NumberOfLinks == 1),
             volume,
             directory: standard
                 .as_ref()
@@ -306,19 +389,20 @@ pub(super) fn metadata(
         if entry.file_type().is_symlink() {
             return Ok(NativeMetadata {
                 logical: entry.len(),
-                allocated: None,
-                identity: None,
+                allocated: entry.blocks().checked_mul(512),
+                identity: Some(format!("{}:{}", entry.dev(), entry.ino())),
+                one_path: entry.nlink() == 1,
                 volume: String::new(),
                 directory: false,
                 issue: Some(StorageIssue::one(
-                    "symlink",
+                    SYMLINK,
                     "Symbolic links are not followed",
                 )),
                 _handle: None,
             });
         }
-        let actual = fs::canonicalize(path)?;
-        if !actual.starts_with(root) {
+        // A file that is not a link stays in its folder, and the scan resolves each folder before it lists it.
+        if entry.is_dir() && !fs::canonicalize(path)?.starts_with(root) {
             bail!("storage_outside_root");
         }
         let volume = entry.dev().to_string();
@@ -329,9 +413,10 @@ pub(super) fn metadata(
             logical: if entry.is_dir() { 0 } else { entry.len() },
             allocated: entry.blocks().checked_mul(512),
             identity: Some(format!("{}:{}", entry.dev(), entry.ino())),
+            one_path: entry.nlink() == 1,
             volume,
             directory: entry.is_dir(),
-            issue: None,
+            issue: closed_folder(path, &entry),
             _handle: None,
         })
     }
@@ -340,6 +425,27 @@ pub(super) fn metadata(
         let _ = (entry, root, expected_volume);
         Err(anyhow::anyhow!("storage_unsupported_os"))
     }
+}
+/// The reason why a scan leaves this folder closed.
+#[cfg(unix)]
+fn closed_folder(path: &Path, entry: &fs::Metadata) -> Option<StorageIssue> {
+    #[cfg(target_os = "macos")]
+    if entry.is_dir() {
+        if super::macos::is_dataless(entry) {
+            return Some(StorageIssue::one(
+                "reparse_or_placeholder",
+                "The contents of this folder are only in the cloud and are not downloaded",
+            ));
+        }
+        if super::macos::is_private(path) {
+            return Some(StorageIssue::one(
+                PRIVATE_FOLDER,
+                "This folder holds data of other apps and is not opened",
+            ));
+        }
+    }
+    let _ = (path, entry);
+    None
 }
 pub(super) fn classify_error(error: &anyhow::Error) -> StorageIssue {
     if error.to_string() == "storage_volume_changed" {

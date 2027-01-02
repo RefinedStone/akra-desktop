@@ -5,6 +5,8 @@
  * outbound graph를 직접 조립하지 않는다. 이 top-level 모듈만 실제 outbound adapter를
  * application port/service 계약에 연결한다.
  */
+pub(crate) mod akra_work;
+pub(crate) mod akra_work_kernel;
 pub(crate) mod attention;
 pub(crate) mod pr_creation_offer;
 // ChatGPT PoC shim host 등록 (plan 37 A1). 임시 기능이다. 제거 단위의 일부이다.
@@ -13,6 +15,7 @@ pub(crate) mod claude_host;
 pub(crate) mod conversation_auxiliary;
 pub(crate) mod conversation_workspace;
 pub(crate) mod desktop_restore;
+pub(crate) mod handed_work;
 pub(crate) mod issue_collection;
 pub(crate) mod issue_confirmation;
 pub(crate) mod issue_work_execution;
@@ -24,6 +27,7 @@ pub(crate) mod operation_inspection;
 pub(crate) mod planning_task_list;
 mod pr_review;
 pub(crate) mod production;
+pub(crate) mod project_context;
 pub(crate) mod provider_credentials;
 pub(crate) mod repository_extensions;
 pub(crate) mod repository_kernel;

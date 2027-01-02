@@ -1,10 +1,14 @@
 use crate::application::port::conversation_stream::ConversationStreamEvent;
 use crate::application::port::inbound::work_context_port::ContextSelectionRequest;
+use crate::application::port::outbound::parallel_agent_worker_port::{
+    ImplementationModelSelection, WorkerStartDeferred,
+};
 use crate::application::port::outbound::parallel_mode_runtime_port::ParallelWorkerCommitOutcome;
 use crate::application::service::parallel_mode::{
     ParallelModeOfficialCompletionReport, ParallelModeOrchestratorTrigger, ParallelModeService,
 };
 use crate::application::service::task_verification::TaskVerificationContinuation;
+use crate::domain::handed_work::HANDED_WORK_MARK;
 use crate::domain::parallel_mode::{ParallelModeSlotLeaseRequest, ParallelModeSlotLeaseSnapshot};
 use crate::domain::planning::{ParallelTurnHandoff, PostTurnContinuationPermit};
 use std::sync::Arc;
@@ -37,7 +41,10 @@ fn append_work_order_instructions(
 fn slot_lease_request_from_handoff(
     handoff: &ParallelTurnSlotLeaseHandoff,
 ) -> ParallelModeSlotLeaseRequest {
-    ParallelModeSlotLeaseRequest::from_task_identity(&handoff.task_id, &handoff.task_title)
+    let mut request =
+        ParallelModeSlotLeaseRequest::from_task_identity(&handoff.task_id, &handoff.task_title);
+    request.start_commit_sha = handoff.start_commit_sha.clone();
+    request
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 /*
@@ -477,6 +484,46 @@ impl ParallelModeTurnService {
         )
     }
 
+    pub(super) fn implementation_model(
+        &self,
+        workspace: &str,
+        task_id: &str,
+    ) -> anyhow::Result<ImplementationModelSelection> {
+        let service = &self.parallel_mode_service;
+        let Some(store) = &service.engine_settings else {
+            return Ok(ImplementationModelSelection::Unmanaged);
+        };
+        // The durable handover identifies Build even on resume. Never trust prompt text.
+        if service
+            .planning_authority
+            .handed_work_for_task(workspace, task_id)
+            .map_err(|_| WorkerStartDeferred)?
+            .is_none()
+        {
+            return Ok(ImplementationModelSelection::Unmanaged);
+        }
+        let mut settings = store.try_load().map_err(|_| WorkerStartDeferred)?;
+        if !settings.allows(crate::domain::akra_work::engine::Engine::Codex, None) {
+            return Err(WorkerStartDeferred.into());
+        }
+        Ok(settings
+            .stages
+            .remove(&crate::domain::akra_work::attempt::Role::Build)
+            .map_or(
+                ImplementationModelSelection::Auto,
+                ImplementationModelSelection::Manual,
+            ))
+    }
+
+    pub(super) fn validate_handed_work_start(
+        &self,
+        workspace: &str,
+        task_id: &str,
+    ) -> anyhow::Result<()> {
+        self.parallel_mode_service
+            .validate_handed_work_start(workspace, task_id)
+    }
+
     pub(super) fn validate_claimed_worker_launch(
         &self,
         workspace: &str,
@@ -531,6 +578,15 @@ impl ParallelModeTurnService {
         prompt: &str,
     ) -> Result<String, ParallelWorkOrderLaunchFailure> {
         use crate::application::port::outbound::planning_work_order_repository_port::PlanningWorkOrderLaunchError;
+        // 모르면 시작하지 않는다. 표지가 없는 대화는 빌린 글까지 이 프로젝트의 말로 모인다.
+        let handed = self
+            .parallel_mode_service
+            .planning_authority
+            .handed_work_for_task(workspace, &lease.task_id)
+            .map_err(|error| ParallelWorkOrderLaunchFailure {
+                preserve_lease: false,
+                detail: format!("handed work terms are unavailable: {error}"),
+            })?;
         // 같은 transaction에서 현재 control/permit/lease와 지시 목록을 고정한다.
         let instructions = self
             .parallel_mode_service
@@ -544,6 +600,9 @@ impl ParallelModeTurnService {
                 detail: format!("work order launch was withheld: {error}"),
             })?;
         let mut prompt = append_work_order_instructions(prompt, &instructions);
+        if handed.is_some() {
+            prompt.insert_str(0, &format!("{HANDED_WORK_MARK}\n\n"));
+        }
         if let Some(context) = &self.parallel_mode_service.work_context {
             let selection = ContextSelectionRequest {
                 cwd: workspace.to_owned(),
@@ -568,6 +627,22 @@ impl ParallelModeTurnService {
             }
         }
         Ok(prompt)
+    }
+
+    /// No model turn was dispatched: return the exact reservation before normal cleanup.
+    pub(crate) fn defer_unstarted_work_order(
+        &self,
+        workspace: &str,
+        lease: &ParallelModeSlotLeaseSnapshot,
+    ) -> Option<String> {
+        if let Err(error) = self
+            .parallel_mode_service
+            .planning_authority
+            .defer_unstarted_work_order_launch(workspace, lease)
+        {
+            return Some(format!("deferred reservation was preserved: {error}"));
+        }
+        self.release_unstarted_work_order_after_control(lease)
     }
 
     pub(crate) fn release_unstarted_work_order_after_control(
@@ -1738,5 +1813,16 @@ mod tests {
         assert_eq!(request.task_title, "Move slot lease request out of TUI");
         assert_eq!(request.agent_id, "agent-task-r1-turn-bridge");
         assert_eq!(request.task_slug, "task-r1-turn-bridge");
+    }
+    #[test]
+    fn start_commit_kernel_handoff_reaches_the_slot_request_unchanged() {
+        for start in ["a".repeat(40), String::new(), "HEAD".into()] {
+            let handoff =
+                ParallelTurnSlotLeaseHandoff::new("task", "Task").with_start_commit_sha(&start);
+            assert_eq!(
+                slot_lease_request_from_handoff(&handoff).start_commit_sha,
+                Some(start)
+            );
+        }
     }
 }

@@ -10,7 +10,10 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::application::port::inbound::goal_host_port::{GoalHostPort, GoalRequestError};
+use crate::application::port::inbound::goal_host_port::{
+    GoalHostPort, GoalRequest, GoalRequestError,
+};
+use crate::domain::goal::GoalText;
 
 const PREFIX: &str = "goal/";
 /// 목표가 바뀌었다는 신호이다 (#3929). 내용은 없다. 클라이언트가 목록을 다시 읽는다.
@@ -22,7 +25,7 @@ const INVALID_PARAMS: i64 = -32602;
 pub(super) type GoalRoute = (String, Arc<dyn GoalHostPort>);
 
 #[derive(Deserialize)]
-struct GoalRequest {
+struct WireRequest {
     id: Value,
     method: String,
     #[serde(default)]
@@ -40,7 +43,10 @@ pub(super) fn accept(
     };
     let (goals, outbox) = (goals.clone(), outbox.clone());
     super::lifecycle::spawn(async move {
-        let answer = goals.request(request.method.clone(), request.params).await;
+        let answer = match GoalRequest::parse(&request.method, request.params) {
+            Ok(command) => goals.request(command).await,
+            Err(error) => Err(error),
+        };
         let reply = reply(request.id, &request.method, answer);
         let _ = outbox.send(Message::text(reply)).await;
     });
@@ -52,20 +58,27 @@ pub(super) async fn announce(mut changes: BoxStream<'static, ()>, outbox: &mpsc:
     while changes.next().await.is_some() && outbox.send(Message::text(CHANGED)).await.is_ok() {}
 }
 
-fn parse(text: &str) -> Option<GoalRequest> {
+fn parse(text: &str) -> Option<WireRequest> {
     // 대화 메시지는 클 수 있다. 목표 이름이 없고 이스케이프도 없으면 JSON 을 해석하지 않는다.
     if !text.contains(PREFIX) && !text.contains('\\') {
         return None;
     }
     serde_json::from_str(text)
         .ok()
-        .filter(|request: &GoalRequest| request.method.starts_with(PREFIX))
+        .filter(|request: &WireRequest| request.method.starts_with(PREFIX))
 }
 
 fn reply(id: Value, method: &str, answer: Result<Value, GoalRequestError>) -> String {
     let (code, message) = match answer {
         Ok(result) => return json!({"jsonrpc":"2.0","id":id,"result":result}).to_string(),
-        Err(GoalRequestError::Refused(reason)) => (INVALID_PARAMS, reason),
+        Err(GoalRequestError::Refused(reason)) => {
+            let (message, own) = GoalText::sent(&reason);
+            let mut error = json!({"code": INVALID_PARAMS, "message": message});
+            if let Some(own) = own {
+                error["data"] = json!({"goalText": own});
+            }
+            return json!({"jsonrpc":"2.0","id":id,"error":error}).to_string();
+        }
         Err(GoalRequestError::Unsupported) => (
             METHOD_NOT_FOUND,
             format!("the ChatGPT PoC host does not support `{method}`"),
@@ -92,6 +105,18 @@ mod tests {
             parse(r#"{"id":3,"method":"goal\/control","params":{"action":"list"}}"#).unwrap();
         assert_eq!(request.method, "goal/control");
         assert_eq!(request.params["action"], "list");
+    }
+
+    #[test]
+    fn a_refusal_of_the_kernel_is_sent_as_a_code_and_english() {
+        let refused = GoalRequestError::Refused("목표를 찾을 수 없습니다.".into());
+        let reply: Value =
+            serde_json::from_str(&reply(json!(4), "goal/control", Err(refused))).unwrap();
+        assert_eq!(
+            reply["error"],
+            json!({"code": INVALID_PARAMS, "message": "The goal was not found.",
+                "data": {"goalText": {"code": "goal_not_found"}}})
+        );
     }
 
     #[test]

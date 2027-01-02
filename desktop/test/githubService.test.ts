@@ -7,6 +7,7 @@ const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn }));
 
 import {
+  ghFailure,
   GhTimeoutError,
   parseProjectPage,
   parseProjectRef,
@@ -46,7 +47,28 @@ const summaryJson = JSON.stringify({
   },
 });
 
+/** 마지막 커밋은 10시이다. 그 뒤에 사람이 쓴 글은 리뷰 한 편과 댓글 한 개이다. */
+const talk = {
+  commits: { nodes: [{ commit: { committedDate: "2026-11-05T10:00:00Z" } }] },
+  reviews: { nodes: [
+    { author: { __typename: "User", login: "kim" }, body: "<!-- marker -->\n### Review\nKeep the order.", createdAt: "2026-11-05T12:00:00Z" },
+    { author: { __typename: "User", login: "kim" }, body: "", createdAt: "2026-11-05T12:00:00Z" },
+    { author: { __typename: "User", login: "octo" }, body: "my draft", createdAt: null },
+    { author: { __typename: "User", login: "kim" }, body: "answered by the commit", createdAt: "2026-11-05T09:00:00Z" },
+  ] },
+  comments: { nodes: [
+    { author: { __typename: "Bot", login: "ci" }, body: "status", createdAt: "2026-11-05T12:00:00Z" },
+    { author: { __typename: "User", login: "octo" }, body: "@codex review", createdAt: "2026-11-05T12:00:00Z" },
+    { author: { __typename: "User", login: "lee" }, body: "Rename it.", createdAt: "2026-11-05T11:00:00Z" },
+  ] },
+};
+
 describe("GitHub summary", () => {
+  it("counts the comments that people wrote after the last commit", () => {
+    const pull = { number: 7, url: "https://github.com/acme/app/pull/7", reviewThreads: { nodes: [] }, ...talk };
+    expect(parseSummary(JSON.stringify({ data: { viewer: { pullRequests: { nodes: [pull] } } } })).myPullRequests[0]!.newComments).toBe(2);
+  });
+
   it("reads my pull requests with checks and unresolved review threads", () => {
     const summary = parseSummary(summaryJson);
     expect(summary.login).toBe("octo");
@@ -59,11 +81,24 @@ describe("GitHub summary", () => {
     ]);
   });
 
+  it("tells how many of my pull requests were not read, and leaves out archived repositories", () => {
+    const pull = (number: number, isArchived = false) => ({ number, url: `https://github.com/acme/app/pull/${number}`, repository: { nameWithOwner: "acme/app", isArchived } });
+    const read = (totalCount: number) => parseSummary(JSON.stringify({ data: { viewer: { pullRequests: { totalCount, nodes: [pull(1), pull(2, true)] } } } }));
+    expect(read(2).myPullRequests.map(({ number }) => number)).toEqual([1]);
+    expect(read(2).morePullRequests).toBeUndefined();
+    expect(read(5).morePullRequests).toBe(3);
+  });
+
   it("asks gh for one GraphQL query", async () => {
     const calls: string[][] = [];
     await readGitHubSummary(async (args) => (calls.push(args), summaryJson));
     expect(calls).toHaveLength(1);
     expect(calls[0]!.slice(0, 3)).toEqual(["api", "graphql", "-f"]);
+    // 읽지 않은 수와 보관한 저장소는 이 항목으로 안다.
+    expect(calls[0]![3]).toMatch(/viewer \{[^}]*?pullRequests\(first: 100, states: OPEN,[^)]*\) \{\s*totalCount\s/);
+    expect(calls[0]![3]).toContain("isArchived");
+    // 초안은 커밋 앞에 만들고 뒤에 제출할 수 있다.
+    expect(calls[0]![3]).toMatch(/reviews\(last: 10\) \{[^}]*\} nodes \{ author \{[^}]*\} body createdAt: submittedAt \}/);
   });
 });
 
@@ -83,6 +118,17 @@ describe("hand-off prompt", () => {
     expect(prompt).not.toContain("resolved");
   });
 
+  it("adds the comments that people wrote after the last commit, oldest first", () => {
+    const prompt = reviewPrompt(JSON.stringify({ data: { repository: { pullRequest: { url: "https://github.com/acme/app/pull/7", title: "t", ...talk } } } }));
+    expect(prompt.split("\n")[0]).toBe("다음 PR 의 해결되지 않은 리뷰 코멘트를 확인하고 반영해 주세요.");
+    expect(prompt).toMatch(/\n마지막 커밋 뒤에 온 리뷰와 댓글:\nlee: Rename it\.\n\nkim: ### Review\nKeep the order\.$/);
+    expect(prompt).not.toContain("없습니다");
+    const more = (first: string) => reviewPrompt(JSON.stringify({ data: { repository: { pullRequest: { url: "https://github.com/acme/app/pull/7", title: "t", ...talk,
+      comments: { pageInfo: { hasPreviousPage: true }, nodes: [{ author: { __typename: "Bot" }, body: "status", createdAt: first }] } } } } }));
+    expect(more("2026-11-05T11:00:00Z")).toContain("댓글 10개만 읽었습니다");
+    expect(more("2026-11-05T09:00:00Z")).not.toContain("댓글 10개만 읽었습니다");
+  });
+
   it("asks to fix failed CI checks, with or without review comments", () => {
     const json = (threads: unknown[], nodes: unknown[]) => JSON.stringify({ data: { repository: { pullRequest: { url: "https://github.com/acme/app/pull/7", title: "t", reviewThreads: { nodes: threads },
       commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { totalCount: nodes.length + 1, nodes } } } }] } } } } });
@@ -98,6 +144,14 @@ describe("hand-off prompt", () => {
     const hidden = reviewPrompt(json([], [{ name: "lint", conclusion: "SUCCESS" }]).replace('"contexts"', '"state":"FAILURE","contexts"'));
     expect(hidden.split("\n")[0]).toBe("다음 PR 의 실패한 CI 검사의 원인을 찾아 고쳐 주세요.");
     expect(hidden).toContain("(읽은 검사 중에는 없습니다. PR 에서 확인하세요.)\n(검사 2개 중 앞의 1개만");
+  });
+
+  it("asks to fix the conflict first, because GitHub starts no check for a PR in conflict", () => {
+    const node = { number: 7, url: "https://github.com/acme/app/pull/7", title: "t", mergeable: "CONFLICTING", baseRefName: "dev" };
+    const mine = (mergeable: string) => parseSummary(JSON.stringify({ data: { viewer: { pullRequests: { nodes: [{ ...node, mergeable }] } } } })).myPullRequests[0]!.conflict;
+    expect([mine("CONFLICTING"), mine("MERGEABLE"), mine("UNKNOWN")]).toEqual([true, false, false]);
+    const prompt = reviewPrompt(JSON.stringify({ data: { repository: { pullRequest: node } } }));
+    expect(prompt.split("\n")[0]).toBe("다음 PR 의 대상 브랜치 dev 와의 충돌을 고쳐 주세요. origin 에서 새로 가져와 합치세요.");
   });
 
   it("says when a thread or the PR has more than one page", () => {
@@ -133,9 +187,9 @@ describe("hand-off prompt", () => {
     for (const bad of ["https://github.com/acme/app/issues/7", "https://evil.example/acme/app/pull/7", "https://github.com/a/b/pull/7?x=1", 7]) {
       expect(parsePullRequestUrl(bad)).toBeNull();
     }
-    await expect(readReviewPrompt("https://evil.example/x", async () => "")).rejects.toThrow();
+    await expect(readReviewPrompt("https://evil.example/x", null, async () => "")).rejects.toThrow();
     const calls: string[][] = [];
-    await readReviewPrompt("https://github.com/acme/app/pull/7", async (args) => (calls.push(args), threadsJson([])));
+    await readReviewPrompt("https://github.com/acme/app/pull/7", null, async (args) => (calls.push(args), threadsJson([])));
     expect(calls[0]).toEqual(expect.arrayContaining(["owner=acme", "name=app", "number=7"]));
   });
 });
@@ -221,6 +275,39 @@ describe("GitHub Project", () => {
       }),
     ).rejects.toThrow("owner/번호");
     expect(called).toBe(false);
+  });
+});
+
+describe("why gh failed", () => {
+  // 실제 gh 의 글이다.
+  it.each([
+    ["To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable", 4, "GitHub 로그인이 필요합니다. 터미널에서 `gh auth login` 을 실행한 뒤 새로 고치세요."],
+    ["HTTP 401: Bad credentials (https://api.github.com/graphql)\nTry authenticating with:  gh auth login -h github.com\n", 1, "GitHub 로그인이 필요합니다. 터미널에서 `gh auth login` 을 실행한 뒤 새로 고치세요."],
+    ['Post "https://api.github.com/graphql": proxyconnect tcp: dial tcp 127.0.0.1:9: connectex: refused', 1, 'GitHub 에 연결하지 못했습니다. 인터넷 연결을 확인하세요. Post "https://api.github.com/graphql": proxyconnect tcp: dial tcp 127.0.0.1:9: connectex: refused'],
+    ["error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com", 1, "GitHub 에 연결하지 못했습니다. 인터넷 연결을 확인하세요. error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com"],
+    ["a pull request for branch \"feat/x\" already exists", 1, "a pull request for branch \"feat/x\" already exists"],
+    ["", 2, "gh 가 실패했습니다 (종료 코드 2)."],
+  ])("says what to do: %s", (stderr, code, message) => expect(ghFailure(stderr, code, {})).toBe(message));
+
+  it("names the variable of a token that ended, because gh refuses a login then", () => {
+    const ended = "HTTP 401: Bad credentials (https://api.github.com/graphql)";
+    expect(ghFailure(ended, 1, { GITHUB_TOKEN: "secret" })).toBe("환경 변수 GITHUB_TOKEN 의 GitHub 토큰을 쓸 수 없습니다. 토큰을 바꾸거나 변수를 지운 뒤 앱을 다시 여세요.");
+    expect(ghFailure(ended, 1, { GH_TOKEN: "secret", GITHUB_TOKEN: "other" })).toContain("환경 변수 GH_TOKEN 의");
+  });
+
+  it("says that gh is missing or has no login", async () => {
+    const start = () => {
+      const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+      spawn.mockReturnValueOnce(child);
+      return child;
+    };
+    const locked = start(), refused = expect(runGh(["api", "user"])).rejects.toThrow("GitHub 로그인이 필요합니다.");
+    locked.emit("close", 4);
+    await refused;
+    const child = start();
+    const read = expect(runGh(["api", "user"])).rejects.toThrow("GitHub CLI(gh)가 없습니다. https://cli.github.com 에서 설치한 뒤 앱을 다시 여세요.");
+    child.emit("error", Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }));
+    await read;
   });
 });
 

@@ -1,3 +1,6 @@
+import type { ReadResult } from "../../src/shared/akraWork.ts";
+import type { ContextStatus } from "../../src/shared/projectContext.ts";
+import { projectContextReplies } from "./projectContext.ts";
 // 가짜 Gateway: Gateway 녹화 파일(JSONL, P1 §4.6)을 읽어 요청 method 에 맞는 응답을 재생한다.
 // unix 소켓이나 Windows named pipe 에서 WebSocket 을 받는다. 턴을 쓰지 않고 화면과 접속을 시험한다 (D-13).
 import { readFileSync } from "node:fs";
@@ -76,7 +79,8 @@ export interface FakeGateway {
   setChatsRateLimited(limited: boolean): void;
   switchChatAccount(account: FakeChatAccount): void;
   /** 서버를 유지한 채 접속만 끊어 재접속을 시험한다. */
-  disconnectClients(): void;
+  /** `"experimental"` 은 실험 API 를 켠 접속만 끊는다. */
+  disconnectClients(only?: "experimental"): void;
   activeConnectionCount(host?: string): number;
   /** 붙어 있는 local 커널 연결에만 상태 이벤트를 보낸다. */
   sendExtensionChange(kernel: string, change?: Record<string, unknown>): void;
@@ -219,13 +223,20 @@ export async function startFakeGateway(
   recordingPaths: string | string[],
   options: {
     kernel?: FakeKernel;
+    /** V2 shared synthetic contract. Omitted means unsupported; `true` starts OFF, a status starts there. */
+    projectContext?: boolean | ContextStatus;
+    /** `projectContext` 보다 먼저 답한다. undefined 를 돌려주면 공용 본보기로 답한다. */
+    projectReply?(method: string, params: Record<string, unknown>): FakeKernelReply | undefined;
+    /** 여러 창에서 같은 말 조각을 읽는다. after 는 말에만 적용한다. */
+    workSnapshot?(): ReadResult;
+    work?(method: string, params: Record<string, unknown>): FakeKernelReply;
     onRequest?(method: string, params: Record<string, unknown>, host: string): void;
     /** Synthetic native-owner provider responses; never calls a real provider or credential store. */
     providerServices?(method: string, params: Record<string, unknown>): FakeKernelReply | Promise<FakeKernelReply>;
     /** true 인 동안 Gateway 가 Codex 를 실행하지 못한 것처럼 접속을 1013 으로 닫는다 (plan 57). */
     codexUnavailable?(): boolean;
     /** app-server 요청의 합성 답이다 (예: thread/fork, #2625). undefined 를 돌려주면 다음 규칙(녹화)으로 답한다. */
-    appServer?(method: string, params: Record<string, unknown>, id: number | string):
+    appServer?(method: string, params: Record<string, unknown>, id: number | string, host: string):
       (Pick<JsonRpcEnvelope, "result" | "error"> & { replyAfter?: Promise<void> }) | null | undefined;
     /** 화면의 정확한 대화 이동을 시험하는 읽기 응답이다. 생략하면 기존 녹화를 사용한다. */
     readThread?(params: Record<string, unknown>): unknown;
@@ -257,12 +268,19 @@ export async function startFakeGateway(
     hosts?: string[];
     /** 원격 접속의 `akra/dots/list` 답이다 (D-19). 없으면 모르는 method 로 답한다. */
     dots?: unknown[];
-    /** 원격 접속의 `akra/dots/messages` 답이다. 방 id 는 보지 않는다. */
+    /** 원격 접속의 `akra/dots/messages` 답이다. 진짜처럼 최근 30개만 준다. 방 id 는 보지 않는다. */
     dotMessages?: unknown[];
+    /** 장부가 Akra 가 보냈다고 아는 메시지의 id 이다 (`akra/dots/throws`). 없으면 모르는 method 로 답한다. */
+    dotSentByAkra?: string[];
+    /** `akra/dots/throws` 의 답을 늦춘다. 답은 물은 때의 장부이다. */
+    beforeDotThrows?(): Promise<void> | undefined;
+    /** 글이 있으면 `akra/dots/messages` 가 이 오류로 답한다. */
+    dotMessagesError?(): string | undefined;
     /** `akra/dots/send` 를 처리하기 전에 기다린다. 거절하면 오류로 답하고 방에 넣지 않는다. */
     beforeDotSend?(): Promise<void> | undefined;
   } & FakeChatOptions = {},
 ): Promise<FakeGateway> {
+  const projectContext = options.projectContext ? projectContextReplies(options.projectContext === true ? undefined : options.projectContext) : undefined;
   // 작업 컨텍스트의 바뀜 상태이다: `스레드 id\n문서 키`. 읽은 문서는 같은 버전으로 다시 바뀜이 되지 않는다.
   const changedDocuments = new Set<string>();
   const readDocuments = new Set<string>();
@@ -278,12 +296,14 @@ export async function startFakeGateway(
   const segments = paths.flatMap((path) => loadReplaySegments(path));
   const receivedMethods: string[] = [];
   const remoteReceivedMethods: string[] = [];
-  const hostIds = ["local", ...(options.hosts ?? [])];
+  /** 시험이 `hosts` 를 바꾸고 접속을 끊으면, 호스트가 달라진 Gateway 로 다시 시작한 것과 같다. */
+  const hostIds = () => ["local", ...(options.hosts ?? [])];
   const answeredRequests: Array<{ requestId: string; result: unknown }> = [];
   const serverRequestReplies: FakeGateway["serverRequestReplies"] = [];
   const hostSockets = new Map<string, Set<WebSocket>>();
   const server: Server = createServer();
   const sockets = new WebSocketServer({ server });
+  const experimentalSockets = new WeakSet<WebSocket>();
   const kernelClients = new Set<WebSocket>();
   const localClients = new Set<WebSocket>();
   const extensionClients = new Set<WebSocket>();
@@ -303,7 +323,7 @@ export async function startFakeGateway(
   sockets.on("connection", (socket, request) => {
     const path = request.url ?? "/";
     const host = path.startsWith("/host/") ? (path.slice("/host/".length).split("/")[0] ?? "") : "local";
-    if (!hostIds.includes(host)) {
+    if (!hostIds().includes(host)) {
       socket.close(1008, "unknown host");
       return;
     }
@@ -368,7 +388,31 @@ export async function startFakeGateway(
       }
       (remote ? remoteReceivedMethods : receivedMethods).push(message.method);
       options.onRequest?.(message.method, message.params ?? {}, host);
+      if (message.method === "initialize" && (message.params as { capabilities?: { experimentalApi?: boolean } })?.capabilities?.experimentalApi) experimentalSockets.add(socket);
       const hasId = message.id !== undefined && message.id !== null;
+      if (hasId && message.method.startsWith("akra/project/")) {
+        const reply = !remote && projectContext
+          ? options.projectReply?.(message.method, message.params ?? {}) ?? projectContext(message.method, message.params ?? {})
+          : { error: { code: -32601, message: "project fixture unsupported" } };
+        const { replyAfter, ...answer } = reply;
+        void Promise.resolve(replyAfter).then(() => { if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...answer })); });
+        return;
+      }
+      if (hasId && !remote && options.workSnapshot && message.method === "akra/work/read") {
+        const snapshot = options.workSnapshot();
+        const after = Number(message.params?.after ?? 0);
+        const result = { ...snapshot, said: snapshot.said.filter((said) => said.number > after) };
+        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+        return;
+      }
+      if (hasId && !remote && options.work && message.method.startsWith("akra/work/")) {
+        const reply = options.work(message.method, message.params ?? {});
+        void Promise.resolve(reply.replyAfter).then(() => {
+          if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id,
+            ...(reply.error ? { error: reply.error } : { result: reply.result }) }));
+        });
+        return;
+      }
       if (hasId && (message.method.startsWith("akra/providerCredentials/") || message.method.startsWith("akra/providers/"))) {
         if (remote || !options.providerServices) {
           socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "provider fixture unsupported" } }));
@@ -391,7 +435,7 @@ export async function startFakeGateway(
         socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { resources: [] } }));
         return;
       }
-      if (remote && hasId && options.dots && message.method === "akra/dots/list") {
+      if ((remote || options.work) && hasId && options.dots && message.method === "akra/dots/list") {
         socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { dots: options.dots } }));
         return;
       }
@@ -400,13 +444,24 @@ export async function startFakeGateway(
         socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...chatReply }));
         return;
       }
-      if (remote && hasId && options.dotMessages && message.method === "akra/dots/messages") {
+      if ((remote || options.work) && hasId && options.dotMessages && message.method === "akra/dots/messages") {
+        const failure = options.dotMessagesError?.();
+        if (failure !== undefined) {
+          socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32000, message: failure } }));
+          return;
+        }
         // dot 은 가장 새 내 글까지 읽었다고 답한다.
         const mine = (options.dotMessages as Array<{ fromDot?: boolean; createdAt?: string }>).filter((item) => item.fromDot === false);
-        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { messages: options.dotMessages, dotReadAt: mine.at(-1)?.createdAt ?? null } }));
+        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { messages: options.dotMessages.slice(-30), dotReadAt: mine.at(-1)?.createdAt ?? null } }));
         return;
       }
-      if (remote && hasId && options.dotMessages && message.method === "akra/dots/watch") {
+      if (remote && hasId && options.dotSentByAkra && message.method === "akra/dots/throws") {
+        const throws = options.dotSentByAkra.map((messageId) => ({ attempt: { throw: { messages: [{ sent: { messageId, at: 0 } }] } }, receipts: [] }));
+        const answer = JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { throws } });
+        void Promise.resolve(options.beforeDotThrows?.()).then(() => socket.send(answer));
+        return;
+      }
+      if ((remote || options.work) && hasId && options.dotMessages && message.method === "akra/dots/watch") {
         const roomId = String((message as { params?: { roomId?: unknown } }).params?.roomId ?? "");
         const rooms = watchedRooms.get(socket) ?? new Set<string>();
         // 진짜 Gateway 의 한도이다 (dots.rs 의 MAX_WATCHED_ROOMS).
@@ -446,7 +501,7 @@ export async function startFakeGateway(
       }
       if (options.hosts && hasId && message.method === "akra/gateway/info") {
         const recorded = (table.get(message.method)?.result ?? {}) as object;
-        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { ...recorded, host, hosts: hostIds.map((id) => ({ id })) } }));
+        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { ...recorded, host, hosts: hostIds().map((id) => ({ id })) } }));
         return;
       }
       if (options.kernel && message.method.startsWith("akra/kernel/")) {
@@ -519,7 +574,7 @@ export async function startFakeGateway(
         answerMcpHub(options.mcpHub, socket, message);
         return;
       }
-      const appServerReply = message.id != null ? options.appServer?.(message.method, message.params ?? {}, message.id) : undefined;
+      const appServerReply = message.id != null ? options.appServer?.(message.method, message.params ?? {}, message.id, host) : undefined;
       if (appServerReply === null) return; // Explicitly withhold the acknowledgement; undefined falls through to replay.
       if (appServerReply) {
         const { replyAfter, ...body } = appServerReply;
@@ -577,8 +632,8 @@ export async function startFakeGateway(
         }));
       }
     },
-    disconnectClients() {
-      for (const client of sockets.clients) client.terminate();
+    disconnectClients(only) {
+      for (const client of sockets.clients) if (!only || experimentalSockets.has(client)) client.terminate();
     },
     activeConnectionCount(host = "local") {
       return hostSockets.get(host)?.size ?? 0;

@@ -4,9 +4,11 @@ import { type FormEvent, type KeyboardEvent, useId } from "react";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
+import { t } from "../../shared/i18n";
 import { questionReplyMessage } from "../../shared/questionReply";
 import { Icon } from "../design/icons";
 import { useConversationStore } from "../session/desktopStore";
+import { useSettings } from "../session/settingsStore";
 import { openQuestions, type QuestionItem } from "./asyncQuestions";
 import { isSendKey } from "./composerKeys";
 import { Markdown } from "./Markdown";
@@ -43,16 +45,16 @@ function QuestionCard({ item, onAnswer }: { item: QuestionItem; onAnswer(text: s
   };
   if (draft.phase === "sent") return null;
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!isSendKey(event)) return;
+    if (!isSendKey(event, useSettings.getState().sendKey)) return;
     event.preventDefault();
     submit();
   };
   return (
-    <section className="question-card" aria-label="모델의 질문" data-testid="async-question" data-item-id={item.id}>
+    <section className="question-card" aria-label={t("conversation.modelQuestion")} data-testid="async-question" data-item-id={item.id}>
       <header>
         <Icon name="message" />
-        <strong>모델의 질문{questions.length > 1 && ` ${questions.length}개`}</strong>
-        <button type="button" className="ghost" aria-expanded={!draft.later} onClick={() => update({ later: !draft.later })}>{draft.later ? "답하기" : "나중에"}</button>
+        <strong>{questions.length > 1 ? t("conversation.modelQuestions", { count: questions.length }) : t("conversation.modelQuestion")}</strong>
+        <button type="button" className="ghost" aria-expanded={!draft.later} onClick={() => update({ later: !draft.later })}>{draft.later ? t("conversation.answerNow") : t("conversation.later")}</button>
       </header>
       {!draft.later && (
         <form onSubmit={submit}>
@@ -69,15 +71,15 @@ function QuestionCard({ item, onAnswer }: { item: QuestionItem; onAnswer(text: s
                   </label>
                 ))}
                 <div className="approval-option">
-                  {!!options?.length && <input type="radio" name={label} aria-label="직접 쓰기" checked={choice === null} onChange={() => setAnswer(index, { choice: null })} />}
-                  <textarea rows={1} value={text} aria-label={options?.length ? "직접 쓴 답" : "답"} placeholder={options?.length ? "직접 쓰기" : "답을 쓰세요"} data-testid="async-question-text"
+                  {!!options?.length && <input type="radio" name={label} aria-label={t("conversation.writeOwn")} checked={choice === null} onChange={() => setAnswer(index, { choice: null })} />}
+                  <textarea rows={1} value={text} aria-label={options?.length ? t("conversation.ownAnswer") : t("conversation.answer")} placeholder={options?.length ? t("conversation.writeOwn") : t("conversation.writeAnswer")} data-testid="async-question-text"
                     onClick={() => setAnswer(index, { choice: null })} onChange={(event) => setAnswer(index, { choice: null, text: event.target.value })} onKeyDown={onKeyDown} />
                 </div>
               </div>
             );
           })}
           {draft.error && <p className="error" role="alert">{draft.error}</p>}
-          <button type="submit" className="button primary" disabled={!ready} data-testid="async-question-send">{draft.phase === "sending" ? "보내는 중…" : "답 보내기"}</button>
+          <button type="submit" className="button primary" disabled={!ready} data-testid="async-question-send">{draft.phase === "sending" ? t("conversation.sending") : t("conversation.sendAnswer")}</button>
         </form>
       )}
     </section>

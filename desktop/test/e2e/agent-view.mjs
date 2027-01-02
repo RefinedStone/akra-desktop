@@ -165,6 +165,10 @@ try {
     await remote.getByTestId("saved-view-remove").click();
     await remote.waitFor({ state: "detached", timeout: 5_000 });
     assert.equal(await saved.count(), 1);
+    await page.getByTestId("toast-action").click();
+    await remote.waitFor({ timeout: 5_000 });
+    await remote.getByTestId("saved-view-remove").click();
+    await remote.waitFor({ state: "detached", timeout: 5_000 });
     assert.equal(await saved.getAttribute("data-view-id"), newId);
     assert.equal(await saved.locator("table tbody tr").count(), 2);
     assert.equal(await saved.locator("#raw-html, b, script, img").count(), 0);

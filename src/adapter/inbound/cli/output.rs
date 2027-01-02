@@ -98,7 +98,9 @@ impl Format {
                     && !matches!(args.as_slice(), [_, op, verb, ..] if op == "protect" && verb == "list")
             }
             "issue-form" => args.len() == 1 || args.iter().any(|s| is_help_flag(s)),
-            "gateway" | "web" => matches!(args.as_slice(), [_, flag] if is_help_flag(flag)),
+            "dots" | "gateway" | "web" => {
+                matches!(args.as_slice(), [_, flag] if is_help_flag(flag))
+            }
             _ => false,
         };
         let service = matches!(

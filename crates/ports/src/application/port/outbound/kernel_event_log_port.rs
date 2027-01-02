@@ -75,6 +75,7 @@ pub trait KernelEventLogPort: Send + Sync {
                     "issue_closed",
                     "issue_feedback_posted",
                     "issue_decision_reminded",
+                    "issue_decision_arbiter_finished",
                 ],
             )?
             .iter()

@@ -426,6 +426,7 @@ mod tests {
     #[test]
     fn missing_or_unavailable_sandbox_never_falls_back_to_direct_execution() {
         if program().is_some() {
+            eprintln!("skipped: this machine has a usable bwrap");
             return;
         }
         let workspace = Workspace::create().unwrap();

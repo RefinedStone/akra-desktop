@@ -15,7 +15,7 @@ describe("JsonRpcClient", () => {
       const { client, sent } = createClient();
       const turn = client.request("turn/start");
       const first = client.requestBounded("akra/auxiliary/usage", {}, 5000);
-      const rejected = expect(first).rejects.toThrow("timed out");
+      const rejected = expect(first).rejects.toThrow("Gateway 가 제때 답하지 않았습니다. (akra/auxiliary/usage: timed out)");
       expect(client.pendingCount).toBe(2);
       await vi.advanceTimersByTimeAsync(5000);
       await rejected;
@@ -91,7 +91,7 @@ describe("JsonRpcClient", () => {
     const { client } = createClient();
     const pending = client.request("thread/list");
     client.reset("disconnected");
-    await expect(pending).rejects.toThrow("thread/list: disconnected");
+    await expect(pending).rejects.toThrow("Gateway 와의 연결이 끊겨 답을 받지 못했습니다. (thread/list: disconnected)");
     expect(client.pendingCount).toBe(0);
   });
 

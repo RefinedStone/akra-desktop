@@ -44,7 +44,7 @@ try {
   await page.evaluate((target) => window.akra.vaultRestore.open(target), TARGET);
   const restore = await opened;
   await restore.locator('#root[data-phase="held"]').waitFor({ timeout: 10_000 });
-  check("the restore window opens with its own page", restore.url().endsWith("vault-restore.html"), restore.url());
+  check("the restore window opens with its own page", new URL(restore.url()).pathname.endsWith("vault-restore.html"), restore.url());
   check("viewing is held under automation", (await restore.getByTestId("vault-restore-detail").textContent())?.includes("자동화") === true);
   check("no restored text is on the screen", (await restore.getByTestId("vault-restored-body").count()) === 0);
 
@@ -91,7 +91,7 @@ try {
   const showSynthetic = async (state, previewAvailable = false) => {
     const generation = ++syntheticGeneration;
     await app.evaluate(({ BrowserWindow }, { state, generation, previewAvailable }) => {
-      const window = BrowserWindow.getAllWindows().find((owner) => owner.webContents.getURL().endsWith("vault-restore.html"));
+      const window = BrowserWindow.getAllWindows().find((owner) => owner.webContents.getURL().includes("vault-restore.html"));
       window.webContents.send("akra-vault-restore:state", state, generation, previewAvailable);
     }, { state, generation, previewAvailable });
     return generation;
@@ -234,7 +234,7 @@ try {
     !(await restore.locator("body").textContent()).includes("synthetic-private-body"));
 
   const protectedWindow = await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows().filter((window) => window.webContents.getURL().endsWith("vault-restore.html")).map((window) => window.isContentProtected?.() ?? null),
+    BrowserWindow.getAllWindows().filter((window) => window.webContents.getURL().includes("vault-restore.html")).map((window) => window.isContentProtected?.() ?? null),
   );
   // Linux 에서는 OS 가 캡처 제외를 지원하지 않는다. 그때는 창이 하나인지만 본다.
   check("content protection is requested for the restore window", protectedWindow.length === 1 && (process.platform === "linux" || protectedWindow[0] !== false), JSON.stringify(protectedWindow));

@@ -26,10 +26,26 @@ impl Fixture {
     pub fn backend(&self) -> CodexThreadBackend {
         CodexThreadBackend {
             fixture: Some(self.0.root.join("codex-fixture")),
+            ..CodexThreadBackend::default()
         }
     }
     pub fn driver(&self) -> CodexThreadDriver {
         CodexThreadDriver::fixture(self.0.root.join("codex-fixture"))
+    }
+
+    pub fn set_specialist_answer(&self, answer: &Value) {
+        fs::write(self.0.root.join("answer.json"), answer.to_string()).unwrap();
+    }
+
+    pub fn specialist_params(&self) -> (Value, Value) {
+        let read =
+            |name| serde_json::from_slice(&fs::read(self.0.root.join(name)).unwrap()).unwrap();
+        (read("thread.json"), read("turn.json"))
+    }
+
+    /// `held_thread` 가 멈춰 둔 `thread/start` 에 답하게 한다.
+    pub fn release(&self) {
+        fs::write(self.0.root.join("release"), "").unwrap();
     }
 
     pub fn calls(&self) -> String {

@@ -70,26 +70,27 @@ pub(super) fn prepare(
     book: &mut Book,
     executor: &dyn GoalExecutorPort,
     verifier: &dyn GoalVerifierPort,
-    p: &Value,
+    command: &GoalChange,
+    to: &str,
     now: i64,
 ) -> Result<()> {
-    let to = p["threadId"].as_str().unwrap_or_default();
     ensure!(
-        p["confirmed"] == true
-            && !to.is_empty()
-            && !book.goals.iter().any(|g| g.thread_id == to
-                || g.previous_rooms.iter().any(|t| t == to)
-                || g.handoff.as_ref().is_some_and(|handoff| handoff.to == to)),
+        !book.goals.iter().any(|g| g.thread_id == to
+            || g.previous_rooms.iter().any(|t| t == to)
+            || g.handoff.as_ref().is_some_and(|handoff| handoff.to == to)),
         "기존 실행 종료와 새 대화를 확인하세요."
     );
     ensure!(
-        !book.goals.iter().any(|g| p["id"] != g.id && g.holds_slot()),
+        !book
+            .goals
+            .iter()
+            .any(|g| command.id != g.id && g.holds_slot()),
         "다른 목표가 실행 중입니다."
     );
     let g = book
         .goals
         .iter_mut()
-        .find(|g| p["id"] == g.id && p["revision"] == g.revision)
+        .find(|g| command.id == g.id && command.revision == g.revision)
         .ok_or_else(|| anyhow!("목표나 버전이 변경됐습니다."))?;
     ensure!(
         g.approved
@@ -166,8 +167,7 @@ fn validate_termination(executor: &dyn GoalExecutorPort, g: &Goal, now: i64) -> 
     );
     let prior = executor.sample(&g.thread_id, key, now);
     let a = prior.activity;
-    let refused = prior.state == Outcome::NotSent
-        && executor.room_exhausted(&g.thread_id, key)
+    let unsent = prior.state == Outcome::NotSent
         && !a.terminal_write_failed
         && a.retry_at.is_none()
         && !a.identity_unconfirmed;
@@ -178,7 +178,7 @@ fn validate_termination(executor: &dyn GoalExecutorPort, g: &Goal, now: i64) -> 
         g.terminal_evidence_key.as_deref() == Some(key)
     };
     ensure!(
-        (refused
+        (unsent
             || matches!(
                 prior.state,
                 Outcome::Stopped | Outcome::Complete { exact: true, .. }
@@ -196,9 +196,15 @@ fn validate_termination(executor: &dyn GoalExecutorPort, g: &Goal, now: i64) -> 
 /// Finishes the step and accepts what it changed in the artifacts of earlier verified steps, but
 /// only while their file criteria still pass. A broken artifact keeps its old digest, so a handoff
 /// is refused.
-pub(super) fn finish_step(verifier: &dyn GoalVerifierPort, g: &mut Goal, room: &Room, now: i64) {
+pub(super) fn finish_step(
+    verifier: &dyn GoalVerifierPort,
+    g: &mut Goal,
+    room: &Room,
+    completion: StepCompletion,
+    now: i64,
+) {
     let (earlier, index) = (g.verified_steps.len(), g.index);
-    g.finish_step(now);
+    g.finish_step(completion, now);
     if g.index == index {
         return;
     }
@@ -309,8 +315,20 @@ pub(super) fn summary(g: &Goal) -> Option<Value> {
             let tree = proof
                 .and_then(|proof| proof.source.as_ref())
                 .map(|source| &source.tree);
-            json!({"id":t.id,"verified":c.chars().take(512).collect::<String>(),
-                "planVersion": proof.map(|p| p.plan_version), "verifiedTree": tree})
+            let mut completed = json!({"id":t.id,"verified":c.chars().take(512).collect::<String>(),
+                "planVersion": proof.map(|p| p.plan_version), "verifiedTree": tree});
+            if let Some(confirmation) = proof.and_then(|proof| proof.user_confirmation.as_ref()) {
+                let checkpoint = completed
+                    .as_object_mut()
+                    .and_then(|value| value.remove("verified"));
+                completed["checkpoint"] = json!(checkpoint);
+                completed["userConfirmedFiles"] = json!({
+                    "confirmedAt": confirmation.confirmed_at,
+                    "criteria": confirmation.criteria,
+                    "machineStatus": "unavailable",
+                });
+            }
+            completed
         })
         .collect::<Vec<_>>();
     Some(json!({

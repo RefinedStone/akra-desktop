@@ -89,6 +89,7 @@ quote = "1"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "query", "rustls-no-provider", "system-proxy"] }
 ring = "0.17"
 syn = { version = "2", features = ["full", "visit", "visit-mut"] }
+tokio = { version = "1", features = ["test-util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 unicode-segmentation = "1.13"
 which = "8.0"

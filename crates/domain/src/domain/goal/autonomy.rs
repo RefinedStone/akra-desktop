@@ -164,6 +164,7 @@ impl Goal {
     }
 
     pub fn hold_for_decision(&mut self, now: i64) {
+        self.preserve_failed_verification();
         if self.auto
             && !self.needs_user()
             && self.deferred.is_none()
@@ -172,10 +173,7 @@ impl Goal {
                 self.host_evidence,
                 super::HostEvidence::Legacy | super::HostEvidence::Settled
             )
-            && !self.tasks[self.index]
-                .acceptance_criteria
-                .iter()
-                .any(|s| s.starts_with("pr-merge:") || s.starts_with("pr-review:"))
+            && !self.tasks[self.index].requires_pull()
             && !self.stop_requested
             && !self.pending_evidence
             && self.pull.is_none()
@@ -184,6 +182,7 @@ impl Goal {
             && self.prioritize_ready(&next, now)
         {
             self.deferred = Some(DeferredStep {
+                verification_failures: self.verification_failures.take(),
                 checkpoint: self.report.take().unwrap_or_default(),
                 resumes: std::mem::take(&mut self.resumes),
                 repairs: std::mem::take(&mut self.repairs),

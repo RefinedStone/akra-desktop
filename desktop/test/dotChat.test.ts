@@ -1,9 +1,22 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { reduceDotLive, type DotLiveSlice } from "../src/renderer/session/desktopStore";
-import { allowDotSending, dayLabel, DOT_SEND_WARNING, dotStatusLine, nextDotReplyWait, isDotSendingAllowed, isSentDraft, lastReadMessageId, resetDotSendPermissions } from "../src/renderer/views/dotSend";
+import { GATEWAY_OFFLINE } from "../src/renderer/rpc/jsonRpcClient";
+import { allowDotSending, dayLabel, DOT_SEND_WARNING, dotStatusLine, nextDotReplyWait, isDotSendingAllowed, isSentDraft, lastReadMessageId, resetDotSendPermissions, sendFailure, tooLong } from "../src/renderer/views/dotSend";
 
 afterEach(() => resetDotSendPermissions());
+
+it("says that a message was not sent only when that is known", () => {
+  expect(sendFailure("the dots send message request failed (HTTP 422): no")).toMatch(/^보내지 못했습니다: /);
+  expect(sendFailure(GATEWAY_OFFLINE)).toMatch(/^보내지 못했습니다: /);
+  for (const unknown of ["the dots send message request failed (HTTP 502)", "the dots send message request failed (exit code: 28)", "Gateway 연결이 끊어졌습니다.", `${GATEWAY_OFFLINE} (다른 까닭)`])
+    expect(sendFailure(unknown)).toMatch(/^보냈는지 확인하지 못했습니다\./);
+});
+
+it("counts a long message like the Gateway: characters, without the spaces around it", () => {
+  expect(tooLong(`  ${"😀".repeat(8_000)}\n`)).toBeNull();
+  expect(tooLong("가".repeat(9_234))).toBe("한 번에 8,000자까지 보냅니다. 1,234자를 줄이거나 나누어 보내세요.");
+});
 
 describe("permission to send to a dot (plan 25, session once)", () => {
   it("asks once, and a refusal permits nothing", async () => {

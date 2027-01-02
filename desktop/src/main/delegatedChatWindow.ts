@@ -55,6 +55,11 @@ export class DelegatedChatWindow {
     return this.automationAbort.signal;
   }
 
+  /** False when no page is open. `getContents` would open one. */
+  get hasPage(): boolean {
+    return !!this.view && !this.view.webContents.isDestroyed() && this.view.webContents.getURL() !== "";
+  }
+
   watchPowerTransitions(powerMonitor: Pick<Electron.PowerMonitor, "on">): void {
     // Reopen the page port after a power event so in-flight input cannot reuse its old checks.
     const invalidate = () => this.invalidateAutomation();

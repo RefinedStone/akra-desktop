@@ -1,4 +1,5 @@
 // MCP form의 지원 범위와 제출 검증이다. 렌더링과 검증이 같은 제약을 사용한다.
+import { t } from "./i18n";
 import type { McpElicitationStringFormat } from "./protocol/generated/v2/McpElicitationStringFormat";
 
 export interface ElicitationField {
@@ -179,24 +180,24 @@ function validFormat(format: McpElicitationStringFormat, value: string): boolean
 /** 이미 타입을 맞춘 한 값의 제약을 검사한다. 오류에는 사용자 입력을 넣지 않는다. */
 function fieldError(field: ElicitationField, value: unknown): string | null {
   if (field.input === "number" || field.input === "integer") {
-    if (typeof value !== "number" || !Number.isFinite(value)) return "유한한 숫자를 입력하세요.";
-    if (field.input === "integer" && !Number.isInteger(value)) return "정수를 입력하세요.";
-    if (field.minimum !== undefined && value < field.minimum) return field.minimum + " 이상으로 입력하세요.";
-    if (field.maximum !== undefined && value > field.maximum) return field.maximum + " 이하로 입력하세요.";
+    if (typeof value !== "number" || !Number.isFinite(value)) return t("shared.finiteNumber");
+    if (field.input === "integer" && !Number.isInteger(value)) return t("shared.integer");
+    if (field.minimum !== undefined && value < field.minimum) return t("shared.atLeast", { limit: field.minimum });
+    if (field.maximum !== undefined && value > field.maximum) return t("shared.atMost", { limit: field.maximum });
   } else if (field.input === "boolean") {
-    if (typeof value !== "boolean") return "참 또는 거짓을 선택하세요.";
+    if (typeof value !== "boolean") return t("shared.trueOrFalse");
   } else if (field.input === "multiSelect") {
     const values = stringList(value);
-    if (!values || values.some((item) => !field.options.some((option) => option.value === item))) return "목록에 있는 항목을 선택하세요.";
-    if (field.minItems !== undefined && values.length < field.minItems) return field.minItems + "개 이상 선택하세요.";
-    if (field.maxItems !== undefined && values.length > field.maxItems) return field.maxItems + "개 이하로 선택하세요.";
+    if (!values || values.some((item) => !field.options.some((option) => option.value === item))) return t("shared.fromList");
+    if (field.minItems !== undefined && values.length < field.minItems) return t("shared.chooseAtLeast", { count: field.minItems });
+    if (field.maxItems !== undefined && values.length > field.maxItems) return t("shared.chooseAtMost", { count: field.maxItems });
   } else {
-    if (typeof value !== "string") return "문자열을 입력하세요.";
-    if (field.input === "select" && !field.options.some((option) => option.value === value)) return "목록에 있는 항목을 선택하세요.";
+    if (typeof value !== "string") return t("shared.enterText");
+    if (field.input === "select" && !field.options.some((option) => option.value === value)) return t("shared.fromList");
     const length = Array.from(value).length;
-    if (field.minLength !== undefined && length < field.minLength) return field.minLength + "자 이상 입력하세요.";
-    if (field.maxLength !== undefined && length > field.maxLength) return field.maxLength + "자 이하로 입력하세요.";
-    if (field.format && !validFormat(field.format, value)) return field.format + " 형식으로 입력하세요.";
+    if (field.minLength !== undefined && length < field.minLength) return t("shared.lengthAtLeast", { count: field.minLength });
+    if (field.maxLength !== undefined && length > field.maxLength) return t("shared.lengthAtMost", { count: field.maxLength });
+    if (field.format && !validFormat(field.format, value)) return t("shared.format", { format: field.format });
   }
   return null;
 }
@@ -215,7 +216,7 @@ export function validateElicitation(fields: ElicitationField[], values: Record<s
       || (field.input === "multiSelect" && Array.isArray(value) && value.length === 0
         && !(Array.isArray(field.defaultValue) && field.defaultValue.length === 0)));
     if (value === undefined || blankNumber || blankOptional) {
-      if (field.required) return { content: null, error: field.label + ": 값을 입력하세요." };
+      if (field.required) return { content: null, error: `${field.label}: ${t("shared.required")}` };
       continue;
     }
     if (numeric && typeof value === "string") {

@@ -196,7 +196,7 @@ fn exhausted_legacy_goal_accepts_a_decision_without_losing_verified_steps() {
     let mut g = item(&j);
     g.last = g.active.take();
     g.report = Some("done".into());
-    g.finish_step(15);
+    g.finish_step(StepCompletion::UserConfirmed, 15);
     g.resumes = 3;
     g.report = Some(r#"{"remainingCondition":"Choose"}"#.into());
     g.change(
@@ -273,12 +273,12 @@ fn final_step_cannot_override_an_explicitly_unfinished_goal() {
     g.last = g.active.take();
     let partial = r#"{"goalComplete":false,"remainingCondition":"Seven on hold"}"#;
     g.report = Some(partial.into());
-    g.finish_step(12);
+    g.finish_step(StepCompletion::UserConfirmed, 12);
     assert_eq!(g.index, 1);
     g.report = Some("ready".into());
-    g.finish_step(13);
+    g.finish_step(StepCompletion::UserConfirmed, 13);
     g.report = Some(partial.into());
-    g.finish_step(14);
+    g.finish_step(StepCompletion::UserConfirmed, 14);
     assert_eq!(
         (g.phase, g.index, g.checkpoints.len()),
         (Phase::Blocked, 2, 2)
@@ -288,7 +288,7 @@ fn final_step_cannot_override_an_explicitly_unfinished_goal() {
         Some("Seven on hold")
     );
     g.report = Some(r#"{"goalComplete":true}"#.into());
-    g.finish_step(15);
+    g.finish_step(StepCompletion::UserConfirmed, 15);
     g.recheck_completion(16);
     assert_eq!(g.phase, Phase::Done);
     g.checkpoints[2] = r#"{"epicComplete":false,"remainingCondition":"Held"}"#.into();
@@ -520,27 +520,50 @@ fn a_coordinator_hands_a_question_outside_the_delegation_to_the_user() {
 
 #[test]
 fn a_coordinator_request_that_never_ran_leaves_the_question_answerable() {
-    let j = Journal::default();
-    let mut d = Driver::default();
-    let s = coordinated_block(&j, &mut d, "Which target branch?");
-    let before = item(&j).last;
-    s.tick(&mut d, 13).unwrap();
-    // The host reports that the coordinator turn never left: the room's last turn did not change.
-    d.unsent = true;
-    s.tick(&mut d, 14).unwrap();
-    let held = item(&j);
-    assert_eq!(
-        held.coordination.as_ref().unwrap().state,
-        CoordinationState::Failed
-    );
-    assert_eq!(held.last, before);
-    d.unsent = false;
-    let (key, _) = d.sends.pop().unwrap();
-    assert!(key.starts_with("goal-coordination-"));
-    d.send_rooms.pop();
-    let human = json!({"action":"answer","id":"one","revision":held.revision,"answer":"dev","confirmed":true});
-    s.control(&mut d, &human, 15).unwrap();
-    assert_eq!(item(&j).guidance.as_deref(), Some("dev"));
+    // The host keeps an unsent turn as the last turn of the room.
+    for (stopped_by_user, unsent) in [(false, true), (true, true), (true, false)] {
+        let case = format!("stopped {stopped_by_user}, unsent {unsent}");
+        let j = Journal::default();
+        let mut d = Driver::default();
+        let s = coordinated_block(&j, &mut d, "Which target branch?");
+        let mut book = j.load().unwrap();
+        let g = &mut book.goals[0];
+        // The coordinator request takes the last but one.
+        let last_request = g.sequence + 2;
+        g.budget = Some(Budget {
+            last_request,
+            until: 100,
+        });
+        j.save(&mut book).unwrap();
+        let before = item(&j).last;
+        s.tick(&mut d, 13).unwrap();
+        assert!(d.sends.last().unwrap().0.starts_with("goal-coordination-"));
+        assert_eq!(item(&j).budget.unwrap().last_request, last_request - 1);
+        if stopped_by_user {
+            action(&s, &mut d, &j, "stop");
+        }
+        d.unsent = unsent;
+        s.tick(&mut d, 14).unwrap();
+        let held = item(&j);
+        let state = held.coordination.as_ref().unwrap().state;
+        assert_eq!(state, CoordinationState::Failed, "{case}");
+        assert_eq!(held.last, before, "{case}");
+
+        let human = json!({"action":"answer","id":"one","revision":held.revision,"answer":"dev","confirmed":true});
+        s.control(&mut d, &human, 15).unwrap();
+        let answered = item(&j);
+        assert_eq!(answered.guidance.as_deref(), Some("dev"), "{case}");
+        // Only a request that was sent stays in the count.
+        assert_eq!(
+            answered.budget.unwrap().last_request,
+            last_request - u64::from(!unsent),
+            "{case}"
+        );
+        let sends = d.sends.len();
+        s.tick(&mut d, 16).unwrap();
+        s.tick(&mut d, 17).unwrap();
+        assert_eq!(d.sends.len(), sends + 1, "{case}");
+    }
 }
 
 #[test]
@@ -922,10 +945,20 @@ fn a_late_stopped_coordinator_can_update_the_cursor_after_the_user_has_answered(
 
 #[test]
 fn a_pending_coordinator_cursor_does_not_starve_an_independent_goal_after_restart() {
-    for confirmed_stop in [false, true] {
+    for end in ["stopped", "never sent", "end not saved"] {
         let j = Journal::default();
         let mut d = Driver::default();
         let s = coordinated_block(&j, &mut d, "Which target?");
+        if end == "never sent" {
+            // The coordinator request takes the last one, and gives it back.
+            let mut book = j.load().unwrap();
+            let g = &mut book.goals[0];
+            g.budget = Some(Budget {
+                last_request: g.sequence + 1,
+                until: 100,
+            });
+            j.save(&mut book).unwrap();
+        }
         s.tick(&mut d, 13).unwrap();
         let stop = json!({"action":"stop","id":"one","revision":item(&j).revision});
         s.control(&mut d, &stop, 14).unwrap();
@@ -978,9 +1011,14 @@ fn a_pending_coordinator_cursor_does_not_starve_an_independent_goal_after_restar
         assert_eq!(d.sends.len(), sends + 1);
 
         d.stop_unconfirmed = false;
-        d.unsent = !confirmed_stop;
+        d.unsent = end == "never sent";
+        let write_failed = end == "end not saved";
+        d.observed = write_failed.then(|| Activity {
+            terminal_write_failed: true,
+            ..Activity::default()
+        });
         s.tick(&mut d, 19).unwrap();
-        if confirmed_stop {
+        if !write_failed {
             assert_eq!(item(&j).phase, Phase::Running);
             assert_eq!(d.sends.len(), sends + 2);
             assert_eq!(d.send_rooms.last().map(String::as_str), Some("t"));

@@ -10,6 +10,51 @@
   font-size: var(--text-s);
 }
 
+.config-problem {
+  flex-wrap: nowrap;
+  align-items: center;
+  background: var(--warn-bg);
+}
+
+.config-problem > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.config-problem p {
+  margin: 0;
+  max-height: 6lh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.config-problem .button {
+  flex: none;
+}
+
+/* 한 줄이다. 폴더 이름은 남은 자리만 쓰고, 단추까지 들어가지 않을 만큼 좁으면 단추가 다음 줄로 간다. */
+.claude-banner {
+  align-items: center;
+  white-space: nowrap;
+}
+
+.claude-banner > button {
+  flex: none;
+}
+
+.claude-banner > code {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.claude-banner .pop-panel {
+  white-space: normal;
+}
+
 .warning {
   color: var(--warn);
 }
@@ -55,6 +100,8 @@
 .turn-list {
   position: relative;
   width: 100%;
+  /* 턴의 높이가 변할 때 자리를 맞추는 일은 가상 목록이 한다. 브라우저도 하면 두 번 옮긴다. */
+  overflow-anchor: none;
 }
 
 .turn-row {
@@ -85,6 +132,13 @@
   color: var(--text-3);
 }
 
+/* 계획 모드의 답이다. 읽고 정할 글이므로 앞뒤의 글과 나눈다. */
+.agent-message.proposed-plan {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-m);
+}
+
 .item pre {
   max-height: 320px;
   margin: var(--space-1) 0 0;
@@ -104,11 +158,12 @@
 }
 
 .akra-reference-link {
+  min-height: 0;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-s);
   padding: 1px var(--space-1-half);
   color: var(--accent);
-  background: var(--accent-bg);
+  background: var(--bg-elevated);
   cursor: pointer;
   font: inherit;
 }
@@ -119,12 +174,41 @@
   border-radius: var(--radius-s);
 }
 
+/* 글자가 커서 자리가 모자라면 Codex 의 버전이 먼저 준다. 전체는 풍선 도움말에 있다. */
+.codex-version {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 다시 연결하는 때는 줄이지 않고 줄을 바꾼다. */
+.connection-retry {
+  white-space: normal;
+}
+
 .approvals {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: var(--space-2);
+  /* 자리가 모자라면 이 칸이 줄어든다. 제목, 명령의 첫 줄, 두 줄이 된 단추가 들어갈 만큼은 남는다. 낮은 카드는 그 높이 그대로이다. */
+  min-height: calc-size(min-content, min(size, 190px));
   /* CSS zoom 은 vh 에도 곱한다. 본문 배율로 나누어 창 높이의 55% 로 둔다. */
   max-height: calc(55vh / var(--area-zoom, 1));
   overflow-y: auto;
+}
+
+.approvals > * {
+  flex: none;
+}
+
+/* 카드가 하나면 칸과 함께 줄어서 답하는 단추가 보인다. 여럿이면 칸을 스크롤한다. */
+.approvals > .approval-card:only-child {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+/* 답하는 동안 긴 초안은 다섯 줄까지만 보인다. */
+.composer-area:has(.approvals) .composer textarea:not(.expanded) {
+  max-height: min(120px, 13vh / var(--area-zoom, 1));
 }
 
 /* 카드가 위로 밀려 나오는 동안 넘쳐서 스크롤 막대가 잠깐 생기지 않게 제자리에서 나온다. */
@@ -278,6 +362,29 @@
   font-size: var(--text-s);
 }
 
+.approval-params {
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-2-half);
+  border-radius: var(--radius-s);
+  background: var(--bg-sunken);
+}
+
+.approval-params dt {
+  color: var(--text-3);
+  font-size: var(--text-s);
+}
+
+.approval-params dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.approval-params > div + div {
+  margin-top: var(--space-2);
+}
+
 .approval-url {
   overflow-wrap: anywhere;
   user-select: text;
@@ -308,7 +415,7 @@
   border: 0;
 }
 
-.changes-card .diff-file > summary {
+:is(.changes-card, .step) .diff-file > summary {
   flex-wrap: nowrap;
   border-radius: var(--radius-s);
 }
@@ -317,11 +424,20 @@
   background: var(--bg-hover);
 }
 
-.changes-card .diff-file > summary > :not(code, .diff-folder) {
+.turn-commits-branch {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+}
+
+:is(.changes-card, .step) .diff-file > summary > :not(code, .diff-folder, .commit-subject) {
   flex: none;
 }
 
-.changes-card .diff-file > summary > code {
+:is(.changes-card, .step) .diff-file > summary > code {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -338,6 +454,10 @@
 }
 
 .diff-root {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
   padding: var(--space-1) var(--space-2);
   font-size: var(--text-s);
   overflow-wrap: anywhere;
@@ -353,6 +473,7 @@
 
 .diff-file-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* 긴 경로와 긴 줄이 대화를 옆으로 늘이지 않는다. */
   gap: var(--space-1);
   margin-top: var(--space-1);
 }
@@ -373,11 +494,16 @@
   font-size: var(--text-s);
 }
 
+.diff-file > summary > code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .diff-kind {
   padding: 0 var(--space-1-half);
   border-radius: 4px;
   background: var(--bg-hover);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 .diff-kind-add,
@@ -456,20 +582,23 @@
 
 .branch-pr {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1-half);
   padding: var(--space-1) var(--space-2-half);
   font-size: var(--text-s);
 }
 
-.branch-pr-title,
+/* 배지와 단추 옆에는 제목의 자리가 거의 없다. 아래 줄에 모두 쓴다. */
+.branch-pr-title {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
 .commit-subject {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.commit-subject {
   flex: 1;
   min-width: 0;
 }
@@ -478,21 +607,74 @@
   flex: none;
 }
 
+.remote-ahead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-half);
+  padding: var(--space-1) var(--space-2-half);
+}
+
 .publish {
   padding: var(--space-1) var(--space-2-half) var(--space-2);
 }
 
 .publish-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-1-half);
+}
+
+.publish-buttons input {
+  flex: 1;
 }
 
 .publish-form {
   margin-top: var(--space-2);
 }
 
-.publish-form textarea {
+.commit-form {
+  padding: var(--space-2) var(--space-2-half);
+}
+
+.commit-form p {
+  margin: 0;
+}
+
+.publish > .git-failure {
+  margin-top: var(--space-2);
+}
+
+.git-failure {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1-half);
+}
+
+/* hook 의 출력은 길 수 있다. 아래의 단추를 밀어내지 않는다. */
+.git-failure pre {
+  width: 100%;
+  max-height: 12em;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 글의 길이만큼 커진다: 저장소의 양식은 17~43줄이다. field-sizing 은 rows 를 쓰지 않으므로 처음 높이를 따로 정한다. */
+.publish-form textarea,
+.commit-form textarea {
+  field-sizing: content;
+  max-height: 50vh;
   resize: vertical;
+}
+
+.publish-form textarea {
+  min-height: 8lh;
+}
+
+.commit-form textarea {
+  min-height: calc(2lh + var(--space-2-half));
 }
 
 .publish-form .publish-check {
@@ -533,6 +715,8 @@
 
 .terminal-close {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--text-3);
 }
 
@@ -546,6 +730,11 @@
 
 .terminal-view {
   height: 100%;
+}
+
+/* 찾기 막대는 출력의 위에 뜬다. */
+.terminal-find {
+  position: relative;
 }
 
 /* ---- 오른쪽 패널의 내용 ---- */
@@ -589,16 +778,18 @@
   font-size: var(--text-s);
 }
 
+/* 확대하면 주소 칸과 "이동" 이 다음 줄로 간다. 줄어들기만 하면 주소가 보이지 않는다. */
 .browser-go {
   display: flex;
   flex: 1;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
 }
 
 .browser-address {
-  flex: 1;
+  flex: 1 1 140px;
   min-width: 0;
 }
 
@@ -725,6 +916,7 @@
 
 .work-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
@@ -735,6 +927,21 @@
   padding-inline: 0;
 }
 
+/* 옆의 짧은 설명이 먼저 줄을 바꾼다. */
+.work-header > strong:has(+ .muted) {
+  flex: none;
+}
+
+/* 설명은 남은 자리를 쓰며 줄을 바꾼다. 버튼은 글을 꺾지 않고, 자리가 모자라면 다음 줄로 간다. */
+.work-header > .muted {
+  flex: 1 1 0;
+  min-width: 8em;
+}
+
+.work-header button {
+  white-space: nowrap;
+}
+
 .work-header > button,
 .work-actions {
   margin-left: auto;
@@ -742,6 +949,7 @@
 
 .work-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-1-half);
 }
 
@@ -904,6 +1112,15 @@
   font-size: var(--text-s);
 }
 
+[data-testid="github-repository-group"] + .muted {
+  margin-top: var(--space-2);
+}
+
+[data-testid="github-repository-group"] > h4 {
+  margin: var(--space-2) 0 0;
+  overflow-wrap: anywhere;
+}
+
 .thread-file {
   display: flex;
   align-items: baseline;
@@ -921,6 +1138,13 @@
 .work-item {
   padding: var(--space-1-half) 0;
   border-bottom: 1px solid var(--line);
+}
+
+/* 긴 리뷰 하나가 다음 의견을 화면 밖으로 밀지 않는다. */
+.handoff-text {
+  max-height: 16lh;
+  margin: var(--space-1) 0 var(--space-1-half);
+  overflow-y: auto;
 }
 
 .work-link:not(:hover) {
@@ -996,7 +1220,7 @@
   justify-content: center;
   border-radius: 50%;
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--text); /* 고른 줄과 포인터가 있는 줄에도 놓는다. 강조 색 글은 거기서 흐리다. */
   font-weight: 600;
   line-height: 1;
 }
@@ -1042,7 +1266,7 @@
 
 .dot-status-working .dot-status-mark {
   background: var(--accent);
-  animation: dot-pulse 1.2s ease-in-out infinite;
+  animation: dot-pulse 1.2s steps(6) infinite;
 }
 
 /* 좁은 창에서 긴 코드나 표가 대화 전체를 가로로 밀지 않게 한다. 넘치는 것은 그 블록 안에서만 가로로 움직인다. */
@@ -1144,7 +1368,7 @@
   height: 6px;
   border-radius: 50%;
   background: var(--text-3);
-  animation: dot-bounce 1.2s ease-in-out infinite;
+  animation: dot-bounce 1.2s steps(4) infinite;
 }
 
 .dot-typing-marks i:nth-child(2) {
@@ -1188,6 +1412,18 @@
   }
   50% {
     opacity: 0.35;
+  }
+}
+
+@media (forced-colors: active) {
+  /* 더한 줄과 지운 줄은 배경색과 색 막대로만 다르다. diff 안은 앱의 색으로 그린다. */
+  .diff-patch {
+    forced-color-adjust: none;
+  }
+
+  /* 줄에 붙은 의견과 그 단추는 코드가 아니다. */
+  .diff-patch [slot] {
+    forced-color-adjust: auto;
   }
 }
 
@@ -1267,11 +1503,12 @@
   background: var(--bg-sidebar);
 }
 
-/* dot 대화의 스크롤 막대는 가늘게 둔다. 좁은 칸에서 굵은 막대가 말풍선보다 눈에 띄지 않게 한다. */
-.dot-chat {
-  scrollbar-color: var(--line-strong) transparent;
+/* 쓴 줄만큼 커진다. 가장 큰 높이는 `.composer textarea` 가 정한다. */
+.dot-chat .composer textarea {
+  field-sizing: content;
 }
 
+/* dot 대화의 스크롤 막대는 가늘게 둔다. 좁은 칸에서 굵은 막대가 말풍선보다 눈에 띄지 않게 한다. */
 .dot-chat .dot-messages,
 .dot-chat pre,
 .dot-chat table {
@@ -1298,16 +1535,78 @@
   }
 }
 
-/* `@pierre/diffs` 의 글자 크기를 코드 토큰에 맞춘다 (plan 26 Z4). */
+/* `@pierre/diffs` 의 글꼴과 글자 크기를 코드 토큰에 맞춘다 (plan 26 Z4). 적지 않으면 제 글꼴 목록을 쓴다. */
 .diff-patch {
+  --diffs-font-family: var(--font-mono);
   --diffs-font-size: var(--text-code);
   --diffs-line-height: calc(var(--text-code) * 1.55);
 }
 
 /* ---- 커밋 그래프 패널 (plan 27) ---- */
 
+.branch-cleanup {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 90vw);
+  max-height: 80vh;
+}
+
+.branch-cleanup > p {
+  overflow-wrap: anywhere;
+  margin: 0;
+  white-space: pre-line;
+  padding: var(--space-3) var(--space-4);
+}
+
+.branch-cleanup ul {
+  min-height: 0;
+  margin: 0;
+  padding: 0 var(--space-2);
+  overflow-y: auto;
+  list-style: none;
+}
+
+.branch-cleanup label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-half);
+  padding: var(--space-1-half) var(--space-2);
+  border-radius: var(--radius-s);
+}
+
+.branch-cleanup label:hover {
+  background: var(--bg-hover);
+}
+
+.branch-cleanup-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.branch-cleanup label .muted {
+  flex: none;
+  font-size: var(--text-s);
+}
+
+.branch-cleanup-age {
+  min-width: 3.5em;
+  text-align: right;
+}
+
+.branch-cleanup footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
 .git-graph-panel {
   container-type: inline-size;
+  height: 100%;
 }
 
 .git-graph-rows {
@@ -1345,7 +1644,11 @@
 
 /* 찾기에 맞지 않는 줄과 백업에서만 닿는 커밋은 흐리다. 고른 줄은 흐리게 하지 않는다. */
 .git-row-dim:not(.git-row-selected) {
-  opacity: 0.45;
+  color: var(--text-3);
+}
+
+.git-row-dim:not(.git-row-selected) svg {
+  opacity: 0.7;
 }
 
 .git-graph-scroll:focus-visible {
@@ -1353,17 +1656,97 @@
   outline-offset: -2px;
 }
 
-.git-find {
+/* 찾기, 필터, 여러 개 고르기가 한 줄이다. 필터를 펼치면 그 폼이 아래 줄에 온다: details 는 틀 없이 요약과 내용을 이 줄에 바로 놓는다. */
+.git-graph-tools {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1-half);
-  padding: var(--space-1-half) var(--space-3);
-  border-bottom: 1px solid var(--line);
+  padding: var(--space-2) var(--space-3);
+}
+
+.git-find-slot {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+/* 찾는 동안에는 건수와 "이전", "다음" 이 함께 선다. 좁으면 필터가, 더 좁으면 이 묶음이 다음 줄로 간다. */
+.git-find-slot:has(button) {
+  flex-basis: 380px;
+}
+
+.git-find,
+.git-find-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-half);
 }
 
 .git-find input {
-  flex: 1;
+  flex: 1 1 120px;
   min-width: 0;
+}
+
+.git-graph-filters {
+  display: contents;
+}
+
+.git-graph-filters::details-content {
+  flex: 1 0 100%;
+  order: 1;
+}
+
+.git-graph-filters > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  background: var(--bg-elevated);
+  font-size: var(--text-s);
+  list-style: none;
+  cursor: pointer;
+}
+
+.git-graph-filters > summary:hover {
+  background: var(--bg-hover);
+}
+
+.git-graph-filters[open] > summary,
+.work-panel .git-graph-tools > button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+
+.git-scopes {
+  align-self: flex-start;
+  margin: 0 var(--space-3) var(--space-2);
+}
+
+.work-panel .git-scopes button {
+  border-color: transparent;
+  background: transparent;
+}
+
+.work-panel .git-scopes button.selected {
+  background: var(--bg-segment);
+}
+
+.git-row-gutter {
+  display: grid;
+  flex: none;
+  width: 16px;
+  place-items: center;
+}
+
+.git-row-gutter input {
+  margin: 0;
+}
+
+.git-row-unpushed {
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .git-find > span {
@@ -1373,15 +1756,10 @@
 
 /* ---- git 작업 (plan 27 G3) ---- */
 
-.git-operations {
-  border-bottom: 1px solid var(--line);
-}
-
 .git-operation-notice {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1-half) var(--space-3);
 }
 
 .git-operation-notice > span {
@@ -1390,32 +1768,94 @@
   overflow-wrap: anywhere;
 }
 
-.git-operation-log {
-  padding: var(--space-1) var(--space-3);
-  font-size: var(--text-s);
+.git-cover > .git-operation-notice {
+  padding: var(--space-2) var(--space-3) 0;
 }
 
-.git-operation-log > summary {
-  color: var(--text-2);
-  cursor: pointer;
-}
-
-.git-operation-log ul {
-  max-height: 160px;
-  margin: var(--space-1) 0 0;
-  padding: 0;
+.git-cover > ul {
+  margin: 0;
+  padding: 0 var(--space-3);
   overflow-y: auto;
   list-style: none;
 }
 
-.git-operation-log li {
+.git-cover > ul > li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-half) 0;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1-half) 0;
+  border-bottom: 1px solid var(--line);
 }
 
 .git-operation-title {
+  flex: 1 1 60%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-half);
+}
+
+.git-buttons[hidden] {
+  display: none;
+}
+
+.git-buttons > span {
+  flex: 1;
+}
+
+.work-panel .git-buttons button.pop-menu-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.work-panel .git-buttons button.primary:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.work-panel.git-graph-panel button.icon-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: var(--space-1);
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.git-graph-panel p {
+  margin: 0;
+}
+
+/* 지금 브랜치의 자리이다 (plan 62). */
+.git-branch-card {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.git-branch-card .remote-fetch {
+  justify-content: flex-start;
+}
+
+.git-branch-card > header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-half);
+}
+
+.git-branch-card > header > strong {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -1423,62 +1863,101 @@
   white-space: nowrap;
 }
 
-.git-actions {
-  padding: var(--space-1-half) var(--space-3);
-  border-bottom: 1px solid var(--line);
-}
-
-.git-actions p {
-  margin: var(--space-1-half) 0 0;
-}
-
-.git-action-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-half);
-}
-
 /* 계획은 실행 전에 읽는 글이다. 테두리로 단추 줄과 구분한다. */
 .git-plan {
-  margin-top: var(--space-1-half);
-  padding: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-s);
+  overflow-wrap: anywhere;
 }
 
 .git-plan ul {
   margin: var(--space-1) 0 var(--space-2);
-  padding-left: 18px;
+  padding-left: var(--space-4);
+  list-style: disc;
 }
 
-.work-panel .git-plan button.primary:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-text);
-}
-
-/* 커밋 상세는 패널의 아래 절반이다. 줄 목록과 따로 스크롤한다. */
-.git-detail {
+/* 연 커밋과 작업 기록이다. 좁은 패널에서는 목록을 덮는다. 목록은 뒤에 그대로 있다: 스크롤과 찾기가 남는다. */
+.git-cover {
+  position: absolute;
+  inset: 0;
   display: flex;
-  flex: 1;
   flex-direction: column;
+  background: var(--bg);
+}
+
+.git-cover:focus {
+  outline: none;
+}
+
+.git-graph-main:has(> .git-cover) > .git-graph-list {
+  visibility: hidden;
+}
+
+@container (min-width: 760px) {
+  .git-cover {
+    position: static;
+    flex: 1;
+    min-width: 0;
+    border-left: 1px solid var(--line-strong);
+  }
+
+  .git-graph-main:has(> .git-cover) > .git-graph-list {
+    visibility: visible;
+  }
+}
+
+.git-cover-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-half);
+  padding: var(--space-1-half) var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.git-cover-body {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: var(--space-2);
   min-height: 0;
+  padding: var(--space-3);
+  overflow-y: auto;
+  user-select: text;
+}
+
+.git-cover-body > * {
+  min-width: 0;
+}
+
+.git-cover-body h3 {
+  margin: 0;
+  font-size: var(--text-m);
+  overflow-wrap: anywhere;
+}
+
+.git-graph-panel .git-detail-message {
+  margin-top: var(--space-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.git-foot {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border-top: 1px solid var(--line-strong);
 }
 
-.git-detail .work-scroll {
-  padding: 0 var(--space-3) var(--space-3);
+.git-graph-failed {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  padding: var(--space-4) var(--space-3);
 }
 
-.git-detail .work-section {
-  margin: 0;
-  padding: var(--space-half) 0;
-}
-
-.git-detail-message {
-  margin: var(--space-2) 0 var(--space-1);
-  font-family: inherit;
-  white-space: pre-wrap;
+.git-graph-failed code {
   overflow-wrap: anywhere;
 }
 
@@ -1560,7 +2039,8 @@
   border: 1px solid transparent;
   border-radius: 4px;
   font-size: var(--text-s);
-  line-height: 18px;
+  /* 글자를 키우면 함께 커지고, 28px 줄 안에 남는다. */
+  line-height: clamp(18px, 1.3em, 26px);
   text-overflow: ellipsis;
 }
 
@@ -1594,38 +2074,63 @@
   font-weight: 600;
 }
 
-/* 스레드 배지는 둥근 단추이다. 누르면 그 스레드를 연다. 라벨(네모)과 모양이 다르다. */
-.work-panel button.git-thread-badge {
-  flex: none;
-  max-width: 160px;
-  padding: 0 var(--space-2);
-  overflow: hidden;
-  border-radius: 9px;
-  line-height: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
+/* 스레드 배지는 말풍선 단추이다. 누르면 그 스레드를 연다. */
 .work-panel button.git-thread-badge:hover {
-  border-color: var(--accent);
+  color: var(--accent);
 }
 
-.git-ref-synced {
-  margin-left: var(--space-1);
-  opacity: 0.7;
+.git-graph-filters form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-half) var(--space-2);
+  padding-top: var(--space-1-half);
 }
 
-/* 상태 띠는 끝나지 않은 git 작업, 충돌, 브랜치 없는 HEAD 를 한 줄로 쓴다 (plan 27 §7.4). 왼쪽 띠와 굵은 글로도 보인다. */
-.git-status-strip {
+.git-graph-filters form > :is(input, select) {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+
+.git-graph-filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-half);
+}
+
+/* 접힌 필터가 걸려 있음을 알린다. 이력의 일부만 보고 있기 때문이다. */
+.git-filter-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   padding: var(--space-1) var(--space-3);
-  overflow: hidden;
   border-bottom: 1px solid var(--line);
-  box-shadow: inset 3px 0 0 var(--warn);
-  color: var(--warn);
-  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.git-filter-strip > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.git-filter-strip > button {
+  flex: none;
+}
+
+/* 끝나지 않은 git 작업, 충돌, 브랜치 없는 HEAD 이다 (plan 27 §7.4). 이어 가는 단추가 여기에 있다. 왼쪽 띠와 굵은 글로도 보인다. */
+.git-status-strip {
+  display: grid;
+  gap: var(--space-1-half);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--warn);
+}
+
+.git-status-strip > strong {
+  color: var(--warn);
+  overflow-wrap: anywhere;
 }
 
 /* 좁은 패널에는 가운데 칸만 있다. 최대화하면 왼쪽에 ref 목록이 온다 (plan 27 §7.2). */
@@ -1636,6 +2141,16 @@
 }
 
 .git-graph-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 줄의 열은 패널이 아니라 이 목록의 폭을 따른다: 커밋이 옆에 열리면 목록이 좁다. */
+.git-graph-list {
+  container-type: inline-size;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -1731,29 +2246,218 @@
   stroke-dasharray: 2 2;
 }
 
-/* 설치된 스킬 패널 (#2383) */
-/* 경로의 끝(런타임 폴더와 스킬 이름)이 행을 구분한다. 자르지 않고 줄을 바꾼다. */
-.skill-path {
+/* 설치된 스킬 패널 (#2383, plan 63) */
+.skills-panel {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+}
+
+.skills-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: var(--space-3);
+  overflow-y: auto;
+}
+
+.skills-list > * {
+  flex: none;
+}
+
+.skills-list h3 {
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  color: var(--text-3);
+  font-size: var(--text-s);
+}
+
+.skills-list section > ul,
+.skill-installs,
+.skill-repository > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.skills-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.skills-tools + .skills-tools {
+  padding-top: 0;
+}
+
+.skills-tools > input {
+  flex: 1;
+  min-width: 0;
+}
+
+.work-panel .skills-tools .segmented button,
+.work-panel .skills-page .segmented button {
+  padding: var(--space-half) var(--space-2);
+  border: 0;
+  background: none;
+}
+
+.work-panel .skills-tools .segmented button.selected,
+.work-panel .skills-page .segmented button.selected {
+  background: var(--bg-segment);
+}
+
+.skills-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-right: var(--space-3);
+}
+
+.skills-line:hover {
+  background: var(--bg-hover);
+}
+
+.skills-line[data-off="true"] {
+  opacity: 0.6;
+}
+
+.work-panel .skills-line > .skills-open {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1) 0 var(--space-1) var(--space-3);
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.skills-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-half);
+}
+
+/* 좁으면 도구의 이름이 먼저 줄어든다. 스킬의 이름과 업데이트 표시는 남는다. */
+.skills-name > strong,
+.skills-name > .work-changed {
+  flex: none;
+  max-width: 70%;
+}
+
+.skills-name > span {
+  min-width: 0;
+  font-size: var(--text-s);
+}
+
+.skills-name,
+.skills-name > *,
+.skills-about {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skills-about {
+  display: block;
+  color: var(--text-2);
+  font-size: var(--text-s);
+}
+
+.skills-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 var(--space-3) var(--space-2);
+  padding: var(--space-1-half) var(--space-2);
+  border-radius: var(--radius-s);
+  background: var(--bg-sunken);
+  font-size: var(--text-s);
+}
+
+.skills-notice[data-kind="update"] {
+  background: var(--warn-bg);
+}
+
+.skills-notice > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 스킬 하나의 쪽이다. 목록을 덮는다. 목록은 뒤에 그대로 있다: 스크롤과 찾기가 남는다. */
+.skills-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.skills-page:focus {
+  outline: none;
+}
+
+.skills-page p {
+  margin: 0;
+}
+
+.skill-installs {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  font-size: var(--text-s);
+}
+
+.skill-installs > li {
+  min-width: 0;
+}
+
+.skill-installs .git-buttons {
+  margin-top: var(--space-1-half);
+}
+
+.skill-path,
+.skill-files {
   font-family: var(--font-mono);
   font-size: var(--text-s);
   word-break: break-all;
   user-select: text;
 }
 
-.skill-row > .work-actions {
-  margin: var(--space-1-half) 0 0;
-}
-
-.skill-actions {
-  margin-left: 0;
-}
-
 .skill-form,
 .skill-preview {
+  display: grid;
+  gap: var(--space-2);
   margin-top: var(--space-2);
-  padding: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.skill-form > *,
+.skill-preview > * {
+  min-width: 0;
+  margin: 0;
+}
+
+.skill-repository {
+  margin: 0 var(--space-3) var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line);
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-m);
+}
+
+.skill-repository > label {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.skill-repository > ul {
+  display: grid;
+  gap: var(--space-1);
 }
 
 .skill-file summary {
@@ -1806,6 +2510,7 @@
 
 .issues-header {
   flex: none;
+  flex-wrap: wrap;
   justify-content: space-between;
   padding: var(--space-2) var(--space-4);
 }
@@ -2066,6 +2771,7 @@ button.issues-title:hover {
   display: flex;
   flex: none;
   flex-wrap: wrap;
+  max-width: 100%;
   gap: var(--space-1);
 }
 
@@ -2566,8 +3272,9 @@ button.issues-title:hover {
   border-color: var(--accent);
   background: var(--accent-bg);
 }
+.issues-decision-option:has(input:checked) .issues-recommended { background: none; }
 .issues-decision-option:has(input:disabled) { cursor: default; }
-.issues-decision-option input { flex: none; margin: var(--space-1) 0 0; accent-color: var(--accent); }
+.issues-decision-option input { margin-top: var(--space-half); }
 .issues-decision-option > span { min-width: 0; }
 .issues-decision-option-label {
   display: flex;
@@ -2802,10 +3509,19 @@ button.issues-title:hover {
 .queued-inputs li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 .queued-inputs .button { margin-left: var(--space-1-half); }
 .queued-inputs .icon-button:disabled { opacity: 0.35; }
+.leftover-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1-half); }
 .queued-input-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-m); }
 .queued-inputs textarea { width: 100%; min-height: 48px; }
 
 /* 다시 연 스레드의 "새 내용" 구분선 (#2843). */
+.day-divider {
+  margin: var(--space-2) 0;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+  text-align: center;
+  user-select: none;
+}
+
 .new-content-divider {
   display: flex;
   align-items: center;
@@ -2865,7 +3581,7 @@ button.issues-title:hover {
 .composer-locked {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-2) var(--space-3);
   padding: var(--space-4) var(--space-4);
 }
@@ -2874,6 +3590,13 @@ button.issues-title:hover {
   display: grid;
   flex: 1 1 240px;
   gap: var(--space-half);
+}
+
+.composer-locked-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
 .mention-list {
@@ -2924,6 +3647,14 @@ button.issues-title:hover {
   font-size: var(--text-s);
 }
 
+.claude-offer {
+  display: flex;
+  align-items: center;
+}
+.claude-offer .nav-item {
+  flex: 1;
+  min-width: 0;
+}
 .archived-notice {
   display: flex;
   align-items: center;
@@ -2942,8 +3673,17 @@ button.issues-title:hover {
   -webkit-line-clamp: 3;
 }
 .mention-list button {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: var(--text-s);
+}
+
+/* 앱 명령은 이름과 뜻을 두 열로 놓는다. 뜻은 코드가 아니다. */
+.slash-command-list button {
+  display: grid;
+  grid-template-columns: minmax(10em, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-3);
+  font-family: inherit;
 }
 
 .mention-list button.selected {
@@ -2953,7 +3693,7 @@ button.issues-title:hover {
 
 /* 입력창의 "보는 중" 칩 (#3165). */
 .composer-viewing {
-  margin: 0 0 var(--space-1-half);
+  padding: var(--space-3) var(--space-4) 0;
 }
 
 /* 입력창의 이미지 첨부 미리보기 (#2838). */

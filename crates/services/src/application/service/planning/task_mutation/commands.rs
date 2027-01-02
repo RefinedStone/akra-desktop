@@ -24,7 +24,7 @@ pub struct PlanningTaskCreateInput {
     pub acceptance: Option<Vec<TaskAcceptanceCriterion>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlanningTaskUpdateInput {
     // update의 optional field는 "기존 값 유지"라는 뜻이다. list field를 Option<Vec<_>>로 둬
     // no change와 dependency/blocker 명시적 clear를 구분한다.

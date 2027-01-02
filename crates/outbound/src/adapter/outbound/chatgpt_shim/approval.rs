@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 
 use super::host::{ChatgptShimState, ConnectionId, PendingTurn, new_id};
 use super::store::ApprovalClickState;
-use super::turn::{TurnLinks, wait_for_stop};
+use super::turn::{TurnLinks, ask_to_stop, wait_for_stop};
 use super::{lock, wire};
 use crate::application::port::outbound::agent_backend_port::ApprovalCard;
 use crate::application::port::outbound::chat_page_driver_port::{
@@ -284,7 +284,7 @@ pub(super) async fn step(
         // Do not reset that decision window or permit a new click.
         if turn.resumed || !wire::approval_details_fit(card) {
             lock(state).withdraw_approval(&turn.turn_id);
-            let _ = links.driver.stop(&turn.turn_id).await;
+            let _ = ask_to_stop(state, links, turn).await;
             return Some(
                 "approval age or complete details cannot be verified; the page was asked to stop"
                     .into(),
@@ -327,7 +327,7 @@ pub(super) async fn expire(
         return None;
     }
     let unanswered = lock(state).withdraw_approval(&turn.turn_id);
-    let _ = links.driver.stop(&turn.turn_id).await;
+    let _ = ask_to_stop(state, links, turn).await;
     Some(format!(
         "tool approval card {id}: {} within {} seconds; the page was asked to stop",
         if unanswered {

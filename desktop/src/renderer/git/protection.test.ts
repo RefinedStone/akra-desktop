@@ -22,7 +22,7 @@ describe("protectionFrom", () => {
 });
 
 it("says what to do about a known refusal and keeps an unknown one", () => {
-  expect(protectionError(new Error("the operator must review Akra branch protection first"))).toBe("보호 목록을 먼저 검토하십시오.");
+  expect(protectionError(new Error("the operator must review Akra branch protection first"))).toBe("보호 목록을 먼저 검토하세요.");
   expect(protectionError(new Error("destination main is automatically protected"))).toContain("main 은(는) 보호 브랜치입니다.");
   expect(protectionError(new Error("remote or automatic protection changed; review again"))).toBe("remote or automatic protection changed; review again");
 });

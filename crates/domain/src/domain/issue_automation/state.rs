@@ -3,8 +3,9 @@ use serde::{Deserialize, Serialize};
 use super::{IssueAutomationError, IssueTriageResult};
 
 /// 수명 상태의 닫힌 목록이다. 보류/낡음/조회 실패는 별도 표시다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "IssueWorkState")]
 pub enum IssueAutomationState {
     Discovered,
     Ineligible,

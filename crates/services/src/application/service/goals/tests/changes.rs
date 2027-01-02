@@ -100,7 +100,7 @@ fn a_change_outside_the_allowed_paths_is_repaired_and_earlier_work_is_not_counte
     let host = files.host(&j);
     assert!(d.sends[0].1.contains("changes-only:경로"));
     assert!(d.sends[1].1.contains(r#""startTree""#));
-    assert_eq!(j.load().unwrap().required_schema(), GOAL_BOOK_SCHEMA);
+    assert_eq!(j.load().unwrap().required_schema(), 4);
 
     files.write("src/a.rs", "new");
     files.write("srcs/b.rs", "outside");
@@ -276,6 +276,44 @@ fn a_path_that_two_steps_changed_belongs_to_the_later_one() {
     files.write("src/a.rs", "start");
     assert_eq!(check("src"), Evidence::Pass);
     assert!(matches!(check("docs"), Evidence::Fail(reason) if reason.contains(&resumed)));
+}
+
+#[test]
+fn a_closed_last_span_keeps_its_own_evidence_when_a_later_step_takes_over() {
+    let files = Files::default();
+    files.write("src/a.rs", "start");
+    let start = files.workspace_tree(&room()).unwrap();
+    files.write("src/a.rs", "first step");
+    let paused = files.workspace_tree(&room()).unwrap();
+    let changes = StepChanges {
+        task_id: "T1".into(),
+        spans: vec![ChangeSpan {
+            from: start,
+            attempt: 1,
+            to: Some(paused),
+        }],
+    };
+    let task = Task {
+        id: "T1".into(),
+        acceptance_criteria: vec!["changes-only:src".into()],
+        ..Task::default()
+    };
+    // Another goal starts, reverts this file and adds its own unrelated file.
+    files.write("src/a.rs", "start");
+    files.write("docs/later.md", "another step");
+    assert_eq!(
+        super::super::changes::check(&files, &task, Some(&changes), &room()),
+        Evidence::Pass
+    );
+    // A closed span with no allowed change cannot be made valid by later work.
+    let other_task = Task {
+        acceptance_criteria: vec!["changes-only:docs".into()],
+        ..task
+    };
+    assert!(matches!(
+        super::super::changes::check(&files, &other_task, Some(&changes), &room()),
+        Evidence::Fail(reason) if reason.contains("없습니다")
+    ));
 }
 
 #[test]
@@ -551,5 +589,243 @@ fn a_plan_with_a_path_that_leaves_the_repository_is_refused() {
             valid,
             "{criteria}"
         );
+    }
+}
+
+pub(super) struct Merged;
+
+impl GoalPullReaderPort for Merged {
+    fn observe(&self, _: &Room, _: &GoalPull, _: &str) -> PullObservation {
+        PullObservation::Merged(PullReceipt {
+            merge_commit: "b".repeat(40),
+            merged_at: 10,
+            merged_by: "owner".into(),
+            reviewer: Some("reviewer".into()),
+            reviewed_at: Some(9),
+            checks: vec![],
+            failed_checks: vec![],
+            observed_at: 12,
+        })
+    }
+}
+
+pub(super) fn pull_request(g: &Goal, merge: usize, review: Option<usize>) -> Value {
+    json!({"action":"linkPr","id":g.id,"revision":g.revision,"confirmed":true,
+        "link":{"repository":"o/r","base":"dev","number":6,"head":"a".repeat(40),
+            "mergeIndex":merge,"reviewIndex":review}})
+}
+
+#[test]
+fn machine_criteria_cannot_be_linked_as_merge_or_review() {
+    let (j, mut d) = (Journal::default(), Driver::default());
+    ready(&j, &mut d);
+    for criterion in [
+        "file:a",
+        "contains:a:b",
+        "changes-only:src/",
+        "host-check:t:c",
+        "ci-check:6:Tests",
+    ] {
+        let mut book = j.load().unwrap();
+        book.goals[0].tasks[0].acceptance_criteria = vec!["merge".into(), criterion.into()];
+        j.save(&mut book).unwrap();
+        let before = item(&j);
+        for p in [
+            pull_request(&before, 1, None),
+            pull_request(&before, 0, Some(1)),
+        ] {
+            assert!(service(&j).control(&mut d, &p, 10).is_err(), "{criterion}");
+            assert_eq!(item(&j), before);
+        }
+    }
+}
+
+#[test]
+fn audit_merged_pr_must_not_pass_out_of_scope_changes() {
+    for outside in [true, false] {
+        let files = Files::default();
+        let mut tasks = limited_tasks();
+        tasks.as_array_mut().unwrap().truncate(1);
+        let (j, mut d) = start(&files, &tasks);
+        if outside {
+            files.write("outside.txt", "unexpected");
+        }
+        report(&mut d, "T1", "done", "ready");
+        files.host(&j).tick(&mut d, 5).unwrap();
+        let failed = item(&j);
+        assert_eq!((failed.phase, failed.repairs), (Phase::Queued, 1));
+        let p = pull_request(&failed, 0, None);
+        assert!(files.host(&j).control(&mut d, &p, 6).is_err());
+
+        // A previous version already accepted the same binding.
+        let mut book = j.load().unwrap();
+        let g = &mut book.goals[0];
+        g.phase = Phase::Blocked;
+        g.pull = Some(GoalPull {
+            link: serde_json::from_value(p["link"].clone()).unwrap(),
+            task_id: "T1".into(),
+            plan_version: g.plan_version,
+            attempt: g.sequence,
+            linked_at: 6,
+            next_check_at: 12,
+            receipt: Some(PullReceipt {
+                merge_commit: "b".repeat(40),
+                merged_at: 10,
+                merged_by: "owner".into(),
+                reviewer: Some("reviewer".into()),
+                reviewed_at: Some(9),
+                checks: vec![],
+                failed_checks: vec![],
+                observed_at: 12,
+            }),
+        });
+        // Exercise the old persisted shape, rather than relying on a fresh link action.
+        let saved = serde_json::to_string(&book).unwrap();
+        let mut restored: Book = serde_json::from_str(&saved).unwrap();
+        j.save(&mut restored).unwrap();
+        files
+            .host(&j)
+            .with_pulls(Box::new(Merged))
+            .tick(&mut d, 12)
+            .unwrap();
+        let held = item(&j);
+        assert_eq!((held.phase, held.index), (Phase::Blocked, 0));
+        assert_eq!(held.verification, failed.verification);
+        assert_eq!(d.sends.len(), 2);
+    }
+}
+
+#[test]
+fn pull_rechecks_the_change_limit_and_finishes_once_with_independent_review() {
+    let files = Files::default();
+    let mut tasks = limited_tasks();
+    tasks.as_array_mut().unwrap().truncate(1);
+    tasks[0]["acceptanceCriteria"] = json!(["changes-only:src/", "pr-merge:6", "pr-review:6"]);
+    let (j, mut d) = start(&files, &tasks);
+    files.write("outside.txt", "unexpected");
+    report(&mut d, "T1", "done", "ready");
+    files.host(&j).tick(&mut d, 5).unwrap();
+    let g = item(&j);
+    assert_eq!(g.phase, Phase::Blocked);
+    let host = files.host(&j).with_pulls(Box::new(Merged));
+    host.control(&mut d, &pull_request(&g, 1, Some(2)), 6)
+        .unwrap();
+    host.tick(&mut d, 12).unwrap();
+    let held = item(&j);
+    assert_eq!(held.phase, Phase::Blocked);
+    let record = held.verification.unwrap();
+    assert_eq!(record.status, CriterionStatus::Failed);
+    assert_eq!(record.criteria[0], g.verification.unwrap().criteria[0]);
+    assert!(
+        record.criteria[1..]
+            .iter()
+            .all(|row| row.source == CriterionSource::GithubCheck
+                && row.status == CriterionStatus::Passed)
+    );
+    assert!(
+        held.events
+            .iter()
+            .any(|e| e.message.contains("outside.txt"))
+    );
+    files.remove("outside.txt");
+    let check = |d: &mut Driver| {
+        let p = json!({"action":"check","id":"one","revision":item(&j).revision});
+        host.control(d, &p, 13).unwrap();
+    };
+    check(&mut d);
+    assert_eq!(item(&j).phase, Phase::Blocked, "no changes");
+    files.write("src/a.rs", "ok");
+    check(&mut d);
+    host.tick(&mut d, 400_000).unwrap();
+    let done = item(&j);
+    assert_eq!(done.phase, Phase::Done);
+    assert_eq!(
+        (
+            done.verified_steps.len(),
+            done.pull_history.len(),
+            d.sends.len()
+        ),
+        (1, 1, 2)
+    );
+}
+
+#[test]
+fn a_restored_automatic_confirmation_rechecks_the_same_files_as_a_person() {
+    let files = Files::default();
+    let (j, mut d) = start(&files, &limited_tasks());
+    files.write("src/a.rs", "ok");
+    let mut book = j.load().unwrap();
+    let g = &mut book.goals[0];
+    g.last = g.active.take();
+    g.phase = Phase::Verify;
+    g.verification = Some(super::completion::verified(g));
+    j.save(&mut book).unwrap();
+    files.write("outside.txt", "later");
+    let host = files.host(&j);
+    let p = json!({"action":"confirm","id":"one","revision":item(&j).revision});
+    assert!(host.control(&mut d, &p, 5).is_err());
+    host.tick(&mut d, 6).unwrap();
+    let held = item(&j);
+    assert_eq!((held.phase, held.index), (Phase::Verify, 0));
+    assert_eq!(
+        held.verification.unwrap().criteria[0].status,
+        CriterionStatus::Failed
+    );
+    assert_eq!(d.sends.len(), 2);
+}
+
+#[test]
+fn a_merged_pull_uses_only_the_current_host_attempt_start() {
+    struct HostCheck;
+    impl GoalVerifierPort for HostCheck {
+        fn verify(
+            &self,
+            room: &Room,
+            task: &Task,
+            attempt: VerifyGoalAttempt<'_>,
+            _: &str,
+        ) -> VerificationEvidence {
+            let matched = attempt.send_started_at == Some(4)
+                && room.last.as_deref() == Some(attempt.request_id);
+            Verifier.verify(
+                room,
+                task,
+                attempt,
+                if matched { "ready" } else { "unavailable" },
+            )
+        }
+    }
+    for current in [false, true] {
+        let mut tasks = proposed_tasks();
+        tasks.as_array_mut().unwrap().truncate(1);
+        tasks[0]["acceptanceCriteria"] = json!(["host-check:t:c", "pr-merge:6"]);
+        let (j, mut d) = start(&Files::default(), &tasks);
+        d.observed = Some(Activity {
+            available: true,
+            send_started_at: Some(4),
+            account_match: AccountMatch::Match,
+            room_match: Some(true),
+            marker_observed_at: Some(5),
+            observed_at: 5,
+            ..Activity::default()
+        });
+        report(&mut d, "T1", "done", "ready");
+        let host =
+            GoalService::new(Box::new(j.clone()), Box::new(HostCheck)).with_pulls(Box::new(Merged));
+        host.tick(&mut d, 5).unwrap();
+        host.control(&mut d, &pull_request(&item(&j), 1, None), 6)
+            .unwrap();
+        if !current {
+            let mut book = j.load().unwrap();
+            book.goals[0].execution.as_mut().unwrap().generation += 1;
+            j.save(&mut book).unwrap();
+        }
+        host.tick(&mut d, 12).unwrap();
+        let checked = item(&j);
+        assert_eq!(checked.phase == Phase::Done, current);
+        let row = &checked.verification.as_ref().unwrap().criteria[0];
+        assert_eq!(row.source, CriterionSource::HostVerification);
+        assert_eq!(row.status == CriterionStatus::Passed, current);
+        assert_eq!(d.sends.len(), 2);
     }
 }

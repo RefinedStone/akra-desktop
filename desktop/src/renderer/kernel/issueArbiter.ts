@@ -1,18 +1,26 @@
+import { t } from "../../shared/i18n";
+import { codexTooOldNote, tooOldCodex } from "../session/codexVersion";
 import type { IssueArbiterWaitReason, IssueDecisionBasisRecord, IssueDecisionFactRecord, IssueDetailAnswer, KernelEvent } from "./protocol";
 
 export type IssueArbiterFinishedRecord = Extract<Extract<KernelEvent, { type: "recorded" }>["event"], { kind: "issue_decision_arbiter_finished" }>;
 
 export const ISSUE_ARBITER_WAIT_TEXT: Record<IssueArbiterWaitReason, string> = {
-  low_confidence: "중재자의 판단 확신이 기준에 미치지 못했습니다.",
-  blockers_present: "중재자가 진행을 막는 조건을 확인했습니다.",
-  invalid_response: "중재자의 응답을 유효한 결정으로 확인하지 못했습니다.",
-  outcome_unknown: "중재자의 검토 결과를 확인하지 못했습니다.",
-  model_unavailable: "중재자 검토를 진행할 수 없습니다.",
-  budget_exhausted: "중재자 검토 예산 한도에 도달했습니다.",
-  evidence_unavailable: "검토에 필요한 근거를 확인하지 못했습니다.",
-  evidence_changed: "검토 중 저장소 근거가 바뀌었습니다.",
-  context_unavailable: "현재 결정 기준을 확인하지 못했습니다.",
+  low_confidence: t("kernel.arbiterUnsure"),
+  blockers_present: t("kernel.arbiterBlockers"),
+  invalid_response: t("kernel.arbiterInvalid"),
+  outcome_unknown: t("kernel.arbiterUnknown"),
+  model_unavailable: t("kernel.arbiterModel"),
+  budget_exhausted: t("kernel.arbiterBudget"),
+  evidence_unavailable: t("kernel.arbiterEvidence"),
+  evidence_changed: t("kernel.arbiterChanged"),
+  context_unavailable: t("kernel.arbiterContext"),
 };
+
+/** 옛 Codex 로는 중재자를 부르지 않는다. 커널은 까닭을 `model_unavailable` 로만 적으므로, Gateway 의 판으로 할 일을 더한다. */
+export function issueArbiterWaitText(reason: IssueArbiterWaitReason, codexVersion: string | null | undefined): string {
+  const old = reason === "model_unavailable" ? tooOldCodex(codexVersion) : null;
+  return old ? `${ISSUE_ARBITER_WAIT_TEXT[reason]} ${codexTooOldNote(old)}` : ISSUE_ARBITER_WAIT_TEXT[reason];
+}
 
 export function isIssueArbiterWaitReason(value: unknown): value is IssueArbiterWaitReason {
   return typeof value === "string" && Object.hasOwn(ISSUE_ARBITER_WAIT_TEXT, value);
@@ -20,10 +28,10 @@ export function isIssueArbiterWaitReason(value: unknown): value is IssueArbiterW
 
 export function issueDecisionAnswerOrigin(by?: IssueDecisionFactRecord["answer_by"]): string | null {
   switch (by) {
-    case "human": return "사람이 답변했습니다.";
-    case "agent": return "에이전트가 답변했습니다.";
-    case "default": return "기한에 따라 기본 선택을 적용했습니다.";
-    case "arbiter": return "중재자가 답변했습니다.";
+    case "human": return t("kernel.answeredByPerson");
+    case "agent": return t("kernel.answeredByAgent");
+    case "default": return t("kernel.answeredByDeadline");
+    case "arbiter": return t("kernel.answeredByArbiter");
     default: return null;
   }
 }

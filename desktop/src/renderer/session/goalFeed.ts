@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { create } from "zustand";
+import { t } from "../../shared/i18n";
 import { CHATGPT_POC_HOST, type DesktopSession } from "./desktopSession";
 import { remoteHostStore } from "./desktopStore";
 import { attentionNotices, type Goal, type GoalCommand } from "./goalControl";
@@ -41,12 +42,12 @@ let active: Binding | null = null;
 export async function changeGoal(session: DesktopSession, input: GoalCommand) {
   const binding = active;
   const { busy, offline, goals } = useGoalFeed.getState();
-  if (binding?.session !== session || busy || offline || !goals) throw new Error("목표 상태를 다시 확인하세요.");
+  if (binding?.session !== session || busy || offline || !goals) throw new Error(t("session.goalCheckAgain"));
   ++binding.epoch;
   useGoalFeed.setState({ busy: true });
   try {
     const result = await session.goalControl(input);
-    if (binding !== active) throw new Error("연결이 변경되었습니다. 목표 상태를 다시 확인하세요.");
+    if (binding !== active) throw new Error(t("session.goalConnectionChanged"));
     useGoalFeed.setState({ goals: result, checkedAt: Date.now() });
     return result;
   } finally {
@@ -114,7 +115,7 @@ export function useObserveGoals(sessions: RefObject<Map<string, DesktopSession>>
     if (!enabled) return;
     const session = sessions.current.get(CHATGPT_POC_HOST);
     if (!connected || !session) {
-      useGoalFeed.setState({ busy: false, offline: "연결 끊김" });
+      useGoalFeed.setState({ busy: false, offline: t("common.connectionLost") });
       return;
     }
     return observeGoals(session, () => foreground.current);

@@ -1,7 +1,9 @@
-import { Fragment, type ReactNode, useId, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
-import { isPanelId, type Panel, panelGroups, type PanelId } from "../extensions/panelDefinitions";
+import { matchZoom } from "../design/matchZoom";
+import { isPanelId, type Panel, findPanels, panelGroups, type PanelId } from "../extensions/panelDefinitions";
 import { openSettings, togglePanel, useUiStore } from "../session/uiStore";
 
 const storage = "akra.topbar.pins";
@@ -14,6 +16,12 @@ function savedPins(): PanelId[] {
 
 export function useToolPins() {
   const [pins, update] = useState(savedPins);
+  // 다른 창이 고정한 것도 보인다. 옛 목록을 들고 있으면 여기서 고정할 때 그것을 지운다.
+  useEffect(() => {
+    const sync = (event: StorageEvent) => { if (event.key === storage) update(savedPins()); };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
   return { pins, toggle(id: PanelId) {
     const next = pins.includes(id) ? pins.filter(pin => pin !== id) : [...pins, id];
     update(next);
@@ -34,7 +42,7 @@ export function ToolMenu({ tools, label, name, testId, className, top }: {
   const opener = useRef<HTMLButtonElement>(null);
   const [filter, search] = useState("");
   const panel = useUiStore(state => state.panel);
-  const entries = tools.filter(tool => tool.label.toLowerCase().includes(filter.trim().toLowerCase()));
+  const entries = findPanels(tools, filter);
   function close() {
     popup.current?.hidePopover();
     opener.current?.focus();
@@ -45,15 +53,15 @@ export function ToolMenu({ tools, label, name, testId, className, top }: {
     {createPortal(<div className="tool-menu" role="dialog" aria-label={name} ref={popup}
       id={id} popover="auto" onBeforeToggle={event => {
         // 누른 단추의 바로 아래에 연다. 창의 왼쪽 끝을 넘지 않는다.
-        const from = opener.current!.getBoundingClientRect();
-        const right = Math.min(window.innerWidth - from.right, window.innerWidth - MENU_WIDTH_PX - EDGE_PX);
-        Object.assign(event.currentTarget.style, { top: `${from.bottom + 6}px`, right: `${Math.max(EDGE_PX, right)}px` });
+        const zoom = matchZoom(event.currentTarget, opener.current!), from = opener.current!.getBoundingClientRect();
+        const right = Math.min(window.innerWidth - from.right, window.innerWidth - MENU_WIDTH_PX * zoom - EDGE_PX);
+        Object.assign(event.currentTarget.style, { top: `${(from.bottom + 6) / zoom}px`, right: `${Math.max(EDGE_PX, right) / zoom}px` });
       }} onToggle={event => {
         if (event.currentTarget.matches(":popover-open")) event.currentTarget.querySelector("input")?.focus();
         else search("");
       }}>
       <div className="palette-input"><Icon name="search" />
-        <input value={filter} onChange={event => search(event.target.value)} placeholder="도구 검색" aria-label="도구 검색"
+        <input value={filter} onChange={event => search(event.target.value)} placeholder={t("views.findTools")} aria-label={t("views.findTools")}
           onKeyDown={event => {
             if (!event.nativeEvent.isComposing && event.key === "Enter" && !event.repeat && entries.length) {
               event.preventDefault();
@@ -71,16 +79,16 @@ export function ToolMenu({ tools, label, name, testId, className, top }: {
             <Icon name={tool.icon} />{tool.label}
           </button>
           {top && tool.id !== "review" && <button type="button" className="subtle-button" aria-pressed={saved}
-            aria-label={tool.label + (saved ? " 고정 해제" : " 고정")} onClick={() => top.pinned.toggle(tool.id)}>
-            {saved ? "고정 해제" : "고정"}
+            aria-label={tool.label + (saved ? ` ${t("common.unpin")}` : ` ${t("common.pin")}`)} onClick={() => top.pinned.toggle(tool.id)}>
+            {saved ? t("common.unpin") : t("common.pin")}
           </button>}
         </div>;
         })}</Fragment>;
       })}
-      {!entries.length && <p className="empty-row">일치하는 도구가 없습니다.</p>}
+      {!entries.length && <p className="empty-row">{t("views.noTools")}</p>}
       {top && <button type="button" className="tool-launch manage-tools" data-testid="extensions-manage"
         onClick={() => { close(); openSettings("extensions"); }}>
-        <Icon name="sliders" />확장 관리
+        <Icon name="sliders" />{t("views.manageExtensions")}
       </button>}
     </div>, document.body)}
   </>;

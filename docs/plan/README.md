@@ -79,3 +79,11 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 57 | [57. 처음 쓰는 사람이 준비할 것을 알고 첫 부탁을 보내기](57-first-run.md) | 완료 | 2026-12-25 |
 | 58 | [58. 끝난 턴에서 질문과 답을 바로 잇기](58-finished-turn.md) | 완료 | 2026-12-25 |
 | 59 | [59. 긴 대화에서 질문을 잃지 않기](59-question-nav.md) | 완료 | 2026-12-25 |
+| 60 | [60. 다국어 지원: 한국어와 영어로 쓰는 Akra](60-localization.md) | 구현 중 | 2026-12-28 |
+| 61 | [61. Akra 패널에서 사람을 기다리는 것부터 보이기](61-akra-panel.md) | 완료 | 2026-12-28 |
+| 62 | [62. 커밋 그래프에서 내 브랜치의 자리부터 보이기](62-git-graph-branch-first.md) | 완료 | 2026-12-28 |
+| 63 | [63. 스킬 패널에서 찾고, 읽고, 대화에 넣기](63-skills-panel.md) | 완료 | 2026-12-28 |
+| 64 | [64. 저장 공간 패널에서 비울 것을 찾기](64-storage-panel.md) | 완료 | 2026-12-28 |
+| 65 | [65. 모든 프로젝트를 아우르는 Akra: 생각은 전문 봇이 하고 Akra 는 부른다](65-borrowed-context.md) | 구현 중 | 2027-01-02 |
+| 65 | [65-D1. 맥락 저장소: 모으고, 찾고, 빌려주기](65-d1-context-store.md) | 부분 구현 | 2027-01-01 |
+| 65 | [65-D2. dot 에게 던지고 확인하기](65-d2-throw-to-dots.md) | 제안 | 2026-12-29 |

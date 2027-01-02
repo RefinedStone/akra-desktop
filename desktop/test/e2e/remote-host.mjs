@@ -96,6 +96,13 @@ try {
   // "세션 한 번 허용": 경고를 확인하면 입력창이 나타난다. 보낸 글은 가짜 Gateway 의 방에 들어간다.
   await page.getByTestId("dot-allow-send").click();
   await page.getByTestId("dot-composer-input").fill("ship it");
+  await page.evaluate(() => { window.moved = []; for (const id of ["dot-chat", "conversation"]) document.querySelector(`[data-testid=${id}]`).scrollBy = () => window.moved.push(id); });
+  await page.getByTestId("dot-composer-input").press("PageUp");
+  await page.getByTestId("composer-input").press("PageUp");
+  check("a page key moves the conversation of its own input", (await page.evaluate(() => window.moved.join())) === "dot-chat,conversation");
+  await page.getByTestId("new-thread").first().click();
+  await page.getByTestId("home").getByTestId("composer-input").press("PageUp");
+  check("a page key in the new thread screen leaves the dot chat", (await page.getByTestId("dot-dock").count()) === 1 && (await page.evaluate(() => window.moved.length)) === 2);
   // 다른 대화를 열어도 옆 칸은 남는다. 클라우드 스레드는 읽기 전용이다.
   await page.getByTestId("remote-thread-entry").first().click();
   await page.getByTestId("remote-banner").waitFor({ timeout: 10_000 });
@@ -159,6 +166,10 @@ try {
   check("the detached Dot window does not request another history list", gateway.remoteReceivedMethods.filter((method) => method === "akra/chats/list").length === 1);
   check("moving the chat to a window closes the side chat", (await page.getByTestId("dot-dock").count()) === 0);
   check("the dot window shows only the chat with the dot", (await dotWindow.getByTestId("dot-window").count()) === 1 && (await dotWindow.getByTestId("thread-entry").count()) === 0 && (await dotWindow.getByTestId("dot-pop-out").count()) === 0);
+  // 두 창은 주소의 query 만 다르다. main 은 query 가 아니라 등록한 창으로 본 창을 안다.
+  const askToolHosts = (window) => window.evaluate(() => window.akra.tunnel.toolHosts().then(() => "answered", (error) => error.message));
+  check("main answers a main window request and refuses it from the dot window",
+    (await askToolHosts(page)) === "answered" && (await askToolHosts(dotWindow)) === "기본 Desktop 창에서 열어 주세요.");
   // 보내기 허락은 앱을 켠 동안 하나이다. 창을 옮겨도 다시 묻지 않는다.
   await dotWindow.getByTestId("dot-composer-input").waitFor({ timeout: 10_000 });
   check("the dot window keeps the permission to send", warnings.length === 2);

@@ -10,6 +10,7 @@ use std::fmt;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::domain::handed_work::HandedWorkTerms;
 use crate::domain::parallel_mode::PrValidationRecord;
 use crate::domain::planning::{PriorityQueueProjection, TaskAuthorityDocument};
 
@@ -390,6 +391,16 @@ impl std::error::Error for PlanningWorkOrderError {}
 /// A neutral outbound boundary owned by planning. One implementation also owns its task authority,
 /// so callers cannot accidentally persist the task and its durable lineage in different stores.
 pub trait PlanningWorkOrderRepositoryPort: PlanningTaskRepositoryPort {
+    /// 맡긴 일의 조건을 work order 를 등록하기 전에 적는다. 이미 등록한 work order 의 조건은 바꾸지 않는다.
+    fn store_handed_work_terms(
+        &self,
+        _workspace: &str,
+        _attempt_id: &str,
+        _terms: &HandedWorkTerms,
+    ) -> Result<()> {
+        bail!("handed work is unavailable")
+    }
+
     /// 원본 CAS, 현재 제어/정책 세대, 후속 기록/계보/성공 영수증을 같은 transaction에서 검사한다.
     fn recover_work_order_validation(
         &self,

@@ -1,6 +1,7 @@
 // Notion 패널이 Gateway 의 MCP hub 를 쓰는 길이다 (plan 21 3단계). 로그인과 토큰은 hub 가 가진다. 패널은
 // `akra/mcp/statuses` 로 연결 상태와 도구 목록을 읽고, `akra/mcp/call` 로 Notion MCP 도구를 부른다.
 // Notion MCP 결과에는 출력 스키마가 없다. 결과 JSON 을 방어적으로 읽고, 모르는 모양이면 오류로 알린다.
+import { t } from "../../shared/i18n";
 
 export const NOTION_SERVER = "notion";
 export const MCP_METHOD = { statuses: "akra/mcp/statuses", call: "akra/mcp/call" } as const;
@@ -84,7 +85,7 @@ export function hubState(result: unknown): NotionHubState {
   const search = pick(available, TOOL_CANDIDATES.search);
   const fetch = pick(available, TOOL_CANDIDATES.fetch);
   if (!search || !fetch) {
-    return { kind: "failed", detail: detail ?? "Notion 서버에서 검색 도구를 찾지 못했습니다." };
+    return { kind: "failed", detail: detail ?? t("work.notionNoSearch") };
   }
   const recent = pick(available, TOOL_CANDIDATES.recent);
   return { kind: "ready", tools: recent ? { search, fetch, recent } : { search, fetch } };
@@ -95,40 +96,40 @@ export function toolPayload(result: unknown): unknown {
   const tool = (record(result) ?? {}) as ToolResult;
   const firstText = tool.content?.find((item) => item?.type === "text")?.text;
   if (tool.isError) {
-    throw new Error(firstText?.trim() || "Notion 도구가 오류를 돌려주었습니다.");
+    throw new Error(firstText?.trim() || t("work.notionToolError"));
   }
   if (tool.structuredContent !== undefined && tool.structuredContent !== null) {
     return tool.structuredContent;
   }
-  if (firstText === undefined) throw new Error("Notion 도구가 내용을 돌려주지 않았습니다.");
+  if (firstText === undefined) throw new Error(t("work.notionToolEmpty"));
   try {
     return JSON.parse(firstText) as unknown;
   } catch {
-    throw new Error("Notion 도구의 결과 형식을 알 수 없습니다.");
+    throw new Error(t("work.notionToolFormat"));
   }
 }
 
 /** 검색이나 최근 목록 결과의 페이지들이다. 제목이나 주소가 없는 항목은 뺀다. */
 export function pagesFrom(result: unknown): NotionPage[] {
   const results = record(toolPayload(result))?.results;
-  if (!Array.isArray(results)) throw new Error("Notion 결과에 목록이 없습니다.");
+  if (!Array.isArray(results)) throw new Error(t("work.notionNoList"));
   return results.flatMap((entry) => {
     const item = record(entry);
     const url = text(item?.url);
     if (!url) return [];
     const type = text(item?.type);
-    return [{ title: text(item?.title) ?? "(제목 없음)", url, ...(type ? { type } : {}) }];
+    return [{ title: text(item?.title) ?? t("common.untitled"), url, ...(type ? { type } : {}) }];
   });
 }
 
 export function fetchedPageFrom(result: unknown): NotionFetchedPage {
   const page = record(toolPayload(result));
   const url = text(page?.url);
-  if (!page || !url) throw new Error("Notion 페이지를 읽지 못했습니다.");
+  if (!page || !url) throw new Error(t("work.notionPageFailed"));
   const path = text(page.path);
   const lastEditedAt = text(page.page_last_edited_at);
   return {
-    title: text(page.title) ?? "(제목 없음)",
+    title: text(page.title) ?? t("common.untitled"),
     url,
     text: typeof page.text === "string" ? page.text : "",
     ...(path ? { path } : {}),
@@ -137,17 +138,17 @@ export function fetchedPageFrom(result: unknown): NotionFetchedPage {
 }
 
 function clip(value: string, max: number): string {
-  return value.length > max ? `${value.slice(0, max)}…(생략)` : value;
+  return value.length > max ? t("work.clipped", { text: value.slice(0, max) }) : value;
 }
 
 /** 페이지 내용으로 새 스레드의 첫 메시지를 만든다. 보내기는 사용자가 한다. */
 export function pagePrompt(page: NotionFetchedPage): string {
-  const lines = ["다음 Notion 페이지를 확인하고 작업해 주세요.", `페이지: ${page.title} (${page.url})`];
-  const facts = [page.path && `위치: ${page.path}`, page.lastEditedAt && `마지막 수정: ${page.lastEditedAt}`].filter(Boolean);
+  const lines = [t("work.draftNotion"), t("work.draftPage", { title: page.title, url: page.url })];
+  const facts = [page.path && t("work.draftPath", { path: page.path }), page.lastEditedAt && t("work.draftEdited", { time: page.lastEditedAt })].filter(Boolean);
   if (facts.length > 0) lines.push(facts.join(" · "));
-  lines.push("", "내용:", page.text.trim() ? clip(page.text.trim(), MAX_PAGE_TEXT_CHARS) : "(내용이 없습니다.)");
+  lines.push("", t("work.draftContent"), page.text.trim() ? clip(page.text.trim(), MAX_PAGE_TEXT_CHARS) : t("work.draftNoContent"));
   // 에이전트가 이 글을 낡은 복사본으로 다루고, 고칠 때는 hub 로 다시 읽게 한다.
-  lines.push("", `페이지를 다시 읽거나 고칠 때는 \`akra mcp\` 의 \`${NOTION_SERVER}\` 서버 도구를 쓰세요.`);
+  lines.push("", t("work.draftNotionTools", { server: NOTION_SERVER }));
   return clip(lines.join("\n").trim(), MAX_PROMPT_CHARS);
 }
 

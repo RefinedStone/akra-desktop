@@ -3,6 +3,10 @@
   box-sizing: border-box;
 }
 
+html {
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+
 html,
 body,
 #root {
@@ -16,6 +20,9 @@ body {
   font-family: var(--font-sans);
   font-size: var(--text-m);
   line-height: 1.45;
+  /* 한국어는 낱말 사이에서 줄을 바꾼다. 줄보다 긴 낱말만 가운데서 끊는다. 글자마다 바꾸면 표의 열과 단추가 한 글자 폭까지 준다. */
+  word-break: keep-all;
+  overflow-wrap: break-word;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
@@ -35,6 +42,22 @@ button {
 
 button:disabled {
   cursor: default;
+}
+
+/* 누를 곳은 가로와 세로가 24px 이상이다 (WCAG 2.5.8). 크기가 뜻을 갖거나 글줄 안에 있는 단추는 자기 규칙으로 뺀다. */
+:where(button, summary) {
+  min-width: 24px;
+  min-height: 24px;
+}
+
+:where(summary) {
+  align-content: center;
+}
+
+/* 링크, 펼침 줄과 스크롤 영역도 운영체제의 색이 아니라 앱의 색을 쓴다. 자리마다 정한 모양이 이긴다. */
+:where(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 button:focus-visible,
@@ -87,6 +110,10 @@ kbd {
 
 /* ---- 공통 부품 ---- */
 
+.icon {
+  zoom: var(--icon-scale, 1);
+}
+
 .icon-button {
   display: inline-flex;
   align-items: center;
@@ -103,6 +130,24 @@ kbd {
 .icon-button.selected {
   background: var(--bg-active);
   color: var(--text);
+}
+
+/* 점이 생겨도 옆 단추의 자리는 그대로이다. */
+.sidebar-toggle {
+  position: relative;
+}
+
+.sidebar-toggle > .status-mark {
+  position: absolute;
+  top: var(--space-half);
+  right: var(--space-half);
+}
+
+.sidebar-toggle > .status-mark,
+.review-back > .status-mark {
+  width: 8px;
+  height: 8px;
+  margin: 0;
 }
 
 .button {
@@ -177,6 +222,23 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   font-size: var(--text-s);
 }
 
+/* 고르는 칸은 글과 단추의 왼쪽 끝에 서고 앱의 색을 쓴다. 브라우저의 여백은 자리마다 간격을 다르게 하고, 색은 파랑이다. */
+input:where([type="checkbox"], [type="radio"]),
+:where(.akra-focus-meter) {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* 찾기 칸의 지우기 단추도 브라우저의 파랑이다. */
+input::-webkit-search-cancel-button { filter: grayscale(1); }
+
+label:where(:not([class]):has(> input:is([type="checkbox"], [type="radio"]):first-child)) {
+  display: inline-flex;
+  align-items: first baseline;
+  gap: var(--space-1-half);
+}
+
 /* 답을 기다리는 작은 창이다 (`askConfirm`, 자동 실행, 새 대화). */
 .confirm-dialog {
   width: min(440px, 90vw);
@@ -191,13 +253,14 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   overflow-wrap: anywhere;
 }
 .confirm-dialog::backdrop { background: rgb(0 0 0 / 35%); }
+.chat-start label strong { display: block; max-height: 30vh; overflow-y: auto; font-weight: normal; white-space: pre-line; }
 .confirm-dialog #confirm-message { max-height: 50vh; overflow-y: auto; color: var(--text); white-space: pre-line; }
 .confirm-dialog :is(.confirm-actions, .goal-actions) { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
 
 .button.primary kbd {
   border-color: transparent;
   color: inherit;
-  opacity: 0.75;
+  opacity: 0.9;
 }
 
 .ghost {
@@ -234,7 +297,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   color: var(--text);
 }
 
-.delivery-chip-label {
+.chip-folder {
   max-inline-size: 12ch;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -285,6 +348,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 
 .segmented {
   display: inline-flex;
+  flex-wrap: wrap;
   padding: var(--space-half);
   border-radius: var(--radius-s);
   background: var(--bg-hover);
@@ -298,11 +362,12 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 }
 
 .segmented button.selected {
-  background: var(--bg-elevated);
+  background: var(--bg-segment);
   color: var(--text);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
 }
 
+/* 끝없이 도는 움직임은 `steps()` 로 초당 10번만 그린다. 턴이 도는 몇 시간 동안 모니터의 주사율로 그리면 CPU 와 GPU 를 계속 쓴다. */
 .spinner,
 .status-mark-running {
   flex: none;
@@ -311,7 +376,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   border: 1.6px solid var(--accent);
   border-top-color: transparent;
   border-radius: 50%;
-  animation: spin 800ms linear infinite;
+  animation: spin 800ms steps(8) infinite;
 }
 
 @keyframes spin {
@@ -395,7 +460,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  height: 30px;
+  min-height: 30px;
   padding: 0 var(--space-2);
   border-radius: var(--radius-s);
   color: var(--text-2);
@@ -445,6 +510,17 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   white-space: nowrap;
 }
 
+/* 자리가 모자라면 위 폴더가 줄어든다. 폴더의 이름은 남는다. */
+.project-name > span:has(+ .project-parent) {
+  flex: none;
+  max-width: 70%;
+}
+
+.project-name > .project-parent {
+  color: var(--text-3);
+  font-weight: 400;
+}
+
 .project-name {
   display: flex;
   flex: 1;
@@ -490,10 +566,6 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   padding: var(--space-1-half) var(--space-2);
 }
 
-.archived-row .button {
-  flex: none;
-}
-
 .thread.selected {
   background: var(--bg-active);
 }
@@ -507,14 +579,15 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   flex: none;
   width: 10px;
   height: 10px;
-  margin-top: var(--space-1);
+  /* 제목 줄의 가운데이다. */
+  margin-top: round(down, calc(0.725 * var(--text-m) - var(--space-1) - 1px), 1px);
   border-radius: 50%;
 }
 
 .status-mark-approval {
   background: var(--warn);
   box-shadow: 0 0 0 3px var(--warn-bg);
-  animation: pulse 1.6s ease-in-out infinite;
+  animation: pulse 1.6s steps(8) infinite;
 }
 
 .status-mark-question {
@@ -580,6 +653,17 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   max-width: 70%;
 }
 
+/* 짧은 이유는 다 보인다. 그때는 폴더 이름이 줄어든다. 뒤에 아무것도 없으면 폴더 이름이 줄의 끝까지 쓴다. */
+.thread-folder:only-child,
+.thread-folder:has(+ .thread-reason.whole) {
+  flex: 0 1 auto;
+  max-width: none;
+}
+
+.thread-reason.whole {
+  flex: none;
+}
+
 .thread-folder + .thread-reason::before {
   content: "· ";
 }
@@ -595,7 +679,8 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   flex: none;
   color: var(--text-3);
   font-size: var(--text-xs);
-  line-height: 18px;
+  /* 제목 줄과 같은 높이이다. */
+  line-height: round(down, calc(1.45 * var(--text-m)), 1px);
 }
 
 .row-actions {
@@ -671,11 +756,14 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   flex: 1;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
+  white-space: nowrap;
   color: var(--text-3);
   font-size: var(--text-xs);
 }
 
 .connection-dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -698,7 +786,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 
 .tool-menu {
   position: fixed; inset: auto; margin: 0; padding: var(--space-1-half);
-  width: min(300px, 92vw); max-height: min(74vh, 600px); overflow: auto;
+  width: min(300px, 92vw / var(--area-zoom, 1)); max-height: min(74vh / var(--area-zoom, 1), 600px); overflow: auto;
   color: var(--text); background: var(--bg-elevated); border: 1px solid var(--line);
   border-radius: var(--radius-l); box-shadow: var(--shadow); -webkit-app-region: no-drag;
 }
@@ -713,7 +801,9 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 @media (max-width: 1152px) {
   .top-bar { padding-inline: var(--space-1-half); gap: var(--space-half); }
   .top-bar .chip-button { padding-inline: var(--space-1); gap: var(--space-1); }
-  .top-bar .terminal-label { display: none; }
+}
+@media (max-width: 1366px) {
+  .top-bar .bar-label { display: none; }
 }
 .top-bar button {
   -webkit-app-region: no-drag;
@@ -728,9 +818,10 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   opacity: 0.35;
 }
 
+/* 단추가 다음 줄로 가기 전에 이름이 준다: 제목은 열두 글자, 폴더와 브랜치는 그보다 짧게. 남는 자리는 폴더와 브랜치가 먼저 쓴다. */
 .top-title {
   display: flex;
-  flex-shrink: 0;
+  flex: 1000 0 min-content;
   align-items: center;
   gap: var(--space-1-half);
   min-width: 0;
@@ -738,16 +829,37 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   margin-left: var(--space-1-half);
 }
 
-.top-title .muted {
-  flex: none;
+.top-title .muted,
+.top-title strong,
+.top-branch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.top-title .muted,
+.top-title > .chip:has(> .top-branch) {
+  flex: 1000 1 auto;
+  width: calc-size(max-content, min(size, 7em));
+  max-width: max-content;
+}
+
+.top-title > .chip:has(> .top-branch) {
+  width: calc-size(max-content, min(size, 11em));
+  min-width: 0;
+}
+
+.top-title > .chip-button {
+  flex: none;
+}
+
+/* 비율이 작으면 폴더와 브랜치도 0.1px 쯤 줄고, 그만큼으로도 줄임표가 두 글자를 가린다. */
 .top-title strong {
-  overflow: hidden;
+  flex: 1 0 auto;
+  width: calc-size(max-content, min(size, 12em, 20vw));
+  max-width: max-content;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .blueprint-tag {
@@ -809,8 +921,8 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 }
 
 .question-list {
-  width: min(420px, 80vw);
-  max-height: min(380px, 50vh);
+  width: min(420px, 80vw / var(--area-zoom, 1));
+  max-height: min(380px, 50vh / var(--area-zoom, 1));
   overflow-y: auto;
   /* 초점의 테두리가 잘리지 않게 한다. */
   padding: var(--space-half);
@@ -882,6 +994,20 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   gap: var(--space-1-half);
 }
 
+/* 긴 파일 이름이 대화를 옆으로 늘이지 않는다. 전체 경로는 풍선 도움말에 있다. */
+.sent-attachment {
+  max-width: 100%;
+}
+
+.sent-attachment > .chip {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
 /* 줄에 단 의견은 그 파일의 이름 옆에 한 줄을 다 쓴다. */
 .sent-attachment.noted {
   flex-basis: 100%;
@@ -910,6 +1036,10 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   max-height: 160px;
 }
 
+.picture-waiting .picture img {
+  background: var(--bg-sunken);
+}
+
 .turn-pictures {
   display: flex;
   flex-wrap: wrap;
@@ -918,6 +1048,32 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 
 .step-image {
   margin: var(--space-1) 0 0 26px;
+}
+
+.activity-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.seen-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 var(--space-2) var(--space-5);
+}
+
+.seen-pictures .picture {
+  margin: 0;
+}
+
+/* 크기는 큰 자리에 맞춘 값이 줄 안에 적혀 있다. 여기서는 높이만 정하고 비율은 그대로 쓴다. */
+.seen-pictures .picture img {
+  width: auto !important;
+  height: 96px;
+  object-fit: contain;
 }
 
 .picture-view {
@@ -935,16 +1091,27 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   background: rgb(0 0 0 / 60%);
 }
 
-.picture-view > img,
-.picture-view > video {
-  display: block;
-  margin: 0 auto;
+.picture-area,
+.picture-area:not(.actual) > :is(img, video) {
   max-width: 94vw;
   max-height: calc(94vh - 72px);
 }
 
-.picture-view > img {
+.picture-area {
+  overflow: auto;
+}
+
+.picture-area > :is(img, video) {
+  display: block;
+  margin: 0 auto;
+}
+
+.picture-area > img {
   cursor: zoom-out;
+}
+
+.picture-area.reduced:not(.actual) > img {
+  cursor: zoom-in;
 }
 
 .picture-view > footer {
@@ -980,6 +1147,20 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   mask-image: linear-gradient(#000 70%, transparent);
 }
 
+/* 붙여넣은 글이다. 사람의 말보다 작게 보이고, 길면 앞의 몇 줄만 보인다. */
+.sent-paste {
+  margin: var(--space-1) 0 var(--space-2);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--line-strong);
+  color: var(--text-2);
+  font-size: var(--text-m);
+  overflow-wrap: anywhere;
+}
+
+.conversation:not(.finding) .sent-paste .sent-text-short {
+  max-height: calc(4 * 1.55em);
+}
+
 .finding .message-more {
   display: none;
 }
@@ -1006,13 +1187,15 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   user-select: none;
 }
 
-.message-copy,
-.message-tools {
-  top: 100%;
+/* 메시지 사이의 간격(12px)보다 높다. 위로 당겨서 다음 글의 첫 줄을 가리지 않는다. */
+.message-copy {
+  top: calc(100% - var(--space-1));
 }
 
 .message-tools {
+  top: calc(100% - var(--space-2));
   display: flex;
+  border-radius: var(--radius-s);
   white-space: nowrap;
 }
 
@@ -1041,6 +1224,12 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   opacity: 1;
 }
 
+/* 안내 글에 이어지는 단추이다. 한 줄에 함께 둔다. */
+.note-actions {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
 /* 대화 안 찾기 */
 .find-bar {
   position: absolute;
@@ -1048,6 +1237,9 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   right: 24px;
   z-index: 5;
   display: flex;
+  /* 패널을 열어 대화가 좁으면 단추가 막대 밖으로 나간다. */
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--space-1);
   padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2-half);
@@ -1059,11 +1251,17 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 }
 
 .find-bar input {
-  flex: 0 1 200px;
+  flex: 1 1 80px;
   min-width: 80px;
+  max-width: 200px;
   border: 0;
   outline: 0;
   background: transparent;
+}
+
+.find-bar [aria-pressed="true"] {
+  background: var(--accent-bg);
+  color: var(--accent);
 }
 
 .find-count {
@@ -1074,11 +1272,25 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   text-align: right;
 }
 
-::highlight(akra-find) {
+/* 문서의 좁은 머리줄 밑에 한 줄로 둔다. 글을 가리지 않는다. */
+.document-find {
+  position: static;
+  margin: var(--space-2) var(--space-3) 0;
+  max-width: none;
+  box-shadow: none;
+}
+
+.document-find input {
+  flex: 1 1 0;
+}
+
+::highlight(akra-find),
+::highlight(akra-find-document) {
   background: var(--warn-bg);
 }
 
-::highlight(akra-find-current) {
+::highlight(akra-find-current),
+::highlight(akra-find-document-current) {
   background: var(--warn);
   color: var(--accent-text);
 }
@@ -1127,7 +1339,6 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   background: var(--bg-sunken);
 }
 .settings-nav .palette-input { margin-bottom: var(--space-2); }
-.settings-nav .palette-input input { width: 0; }
 .settings-nav > button {
   display: flex;
   align-items: center;
@@ -1161,6 +1372,11 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   gap: var(--space-2) var(--space-4);
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--line);
+}
+
+.settings-row > input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
 }
 
 .settings-text {
@@ -1271,8 +1487,6 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
-  /* 한글도 낱말로 줄을 바꾼다. 글자마다 바꾸면 긴 경로가 있는 표에서 열이 한 글자 폭이 된다. */
-  word-break: keep-all;
 }
 
 /* 긴 경로는 줄을 바꾸되, 읽을 만한 폭은 남긴다. */
@@ -1303,6 +1517,29 @@ a {
   list-style: none;
 }
 
+.thought {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-half);
+  padding: var(--space-half);
+  color: var(--text-2);
+  font-size: var(--text-m);
+  overflow-wrap: anywhere;
+}
+
+.thought svg,
+.reasoning summary svg {
+  flex: none;
+}
+
+.reasoning {
+  overflow-wrap: anywhere;
+}
+
+.reasoning summary {
+  align-items: baseline;
+}
+
 .reasoning summary::-webkit-details-marker {
   display: none;
 }
@@ -1317,6 +1554,7 @@ a {
   padding-left: var(--space-3);
   border-left: 2px solid var(--line);
   color: var(--text-2);
+  white-space: pre-wrap;
 }
 
 /* 접지 않는 과정은 묶지 않은 것과 같게 놓인다. */
@@ -1346,6 +1584,8 @@ a {
 
 .step-line {
   display: flex;
+  /* 글자가 아주 크고 칸이 좁으면 끝의 시간이 잘린다. 대화 전체가 옆으로 움직이지는 않는다. */
+  overflow: hidden;
   align-items: center;
   gap: var(--space-2);
   width: 100%;
@@ -1376,15 +1616,30 @@ a {
   white-space: nowrap;
 }
 
+/* 찾은 글이 줄의 끝에서 잘리지 않게 한다. */
+.step-found > .step-line > code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .step-failed code {
   color: var(--bad);
 }
 
-.step-duration {
+/* 시간이 없는 줄에서도 화살표는 오른쪽 끝에 있다. */
+.step-duration,
+.step-line > code ~ .icon {
   flex: none;
   margin-left: auto;
+}
+
+.step-duration {
   color: var(--text-3);
   font-size: var(--text-xs);
+}
+
+.step-line > .step-duration + .icon {
+  margin-left: 0;
 }
 
 .step-output {
@@ -1396,16 +1651,64 @@ a {
   background: var(--bg-sunken);
   color: var(--text-2);
   font-size: var(--text-code);
+  /* 터미널처럼 줄을 바꾼다. 명령은 대개 한 줄이 길어서 끝이 가려진다. */
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* 웹에서 찾은 페이지이다. 명령의 출력과 같은 자리에 글로 쓴다. */
+.step-pages {
+  display: grid;
+  gap: var(--space-2);
+  list-style: none;
+  font-size: var(--text-s);
+}
+
+.step-pages p {
+  margin: 0;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+.step-request {
+  color: var(--text);
+}
+
+/* 긴 명령이 출력을 밀어내지 않는다. */
+.step-command {
+  max-height: 110px;
+  color: var(--text);
+}
+
+/* 사람이 모두 보기를 눌렀다. */
+.step-output.step-whole {
+  max-height: none;
+}
+
+.step-more {
+  margin: 0 0 var(--space-1-half) 26px;
+  font-size: var(--text-s);
+}
+
+/* 고른 글에 넣지 않는다. 터미널에 붙여넣으면 명령이 실행되지 않는다. */
+.prompt {
+  color: var(--text-3);
+  user-select: none;
 }
 
 .step-line .badge {
   flex: none;
 }
 
-.step-error {
+.step-error,
+.step-note {
   margin: var(--space-half) 0 var(--space-half) 26px;
   color: var(--bad);
   font-size: var(--text-s);
+}
+
+.step-note {
+  color: var(--text-3);
 }
 
 .step-review,
@@ -1481,7 +1784,7 @@ a {
 .plan-active .plan-mark {
   border-color: var(--accent);
   border-top-color: transparent;
-  animation: spin 800ms linear infinite;
+  animation: spin 800ms steps(8) infinite;
 }
 
 .working {
@@ -1496,7 +1799,7 @@ a {
   height: 8px;
   border-radius: 50%;
   background: var(--accent);
-  animation: breathe 1.2s ease-in-out infinite;
+  animation: breathe 1.2s steps(6) infinite;
 }
 
 .working.waiting .working-dot {
@@ -1516,7 +1819,7 @@ a {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: shimmer 1.8s linear infinite;
+  animation: shimmer 1.8s steps(18) infinite;
 }
 
 @keyframes shimmer {
@@ -1601,6 +1904,7 @@ a {
 
 .turn-footer .ghost {
   opacity: 0;
+  user-select: none;
   font-size: var(--text-xs);
 }
 
@@ -1657,6 +1961,49 @@ a {
   align-items: center;
   gap: var(--space-2-half);
   font-size: var(--text-s);
+}
+
+.running-commands .subtle-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-half);
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+.running-commands code,
+.codex-goal-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codex-goal-text {
+  color: var(--text-3);
+}
+
+.pop-panel .leftover-actions {
+  padding: 0 var(--space-1);
+}
+
+.codex-goal-objective {
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.running-commands ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.running-commands li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
 }
 
 .dot-jobs {
@@ -1716,8 +2063,26 @@ a {
   padding: 0 var(--space-5) var(--space-4);
 }
 
+/* 입력창 위에 여러 줄이 쌓여도 대화가 조금은 보인다. 그만큼 승인 카드가 줄어든다. */
+.main-view > .conversation-wrap {
+  min-height: calc(120px / var(--area-zoom, 1));
+}
+
+.main-view > .composer-area {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.main-view > .composer-area > .column {
+  min-height: 0;
+}
+
 .composer-area .column {
   display: grid;
+  /* 줄이지 못하는 내용이 있어도 입력창과 보내기 단추는 창 안에 남는다. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
 }
 
@@ -1855,6 +2220,17 @@ a {
   border: 1px solid var(--line-strong);
 }
 
+/* Esc 를 한 번 눌렀다. 한 번 더 누르면 멈춘다. */
+.round-button.stop.armed {
+  width: auto;
+  gap: var(--space-1-half);
+  padding-inline: var(--space-2-half);
+  border-radius: var(--radius-m);
+  border-color: var(--bad);
+  color: var(--bad);
+  white-space: nowrap;
+}
+
 .stop-square {
   width: 10px;
   height: 10px;
@@ -1909,6 +2285,8 @@ a {
   /* 처음 그릴 때의 위치와 상관없이 같은 크기를 잰다. */
   width: max-content;
   min-width: 200px;
+  max-height: calc(100vh / var(--area-zoom, 1) - 8px);
+  overflow-y: auto;
   margin: 0;
   padding: var(--space-1-half);
   color: var(--text);
@@ -2053,7 +2431,7 @@ a {
 }
 
 .chip-label {
-  max-width: 160px;
+  max-width: 14em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2069,6 +2447,7 @@ a {
 
 .menu-check {
   display: inline-flex;
+  flex: none;
   width: 12px;
   color: var(--accent);
 }
@@ -2112,7 +2491,9 @@ a {
 }
 
 .approval-cwd {
+  min-width: 0;
   margin-left: auto;
+  overflow-wrap: anywhere;
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -2127,8 +2508,13 @@ a {
   white-space: pre-wrap;
 }
 
-.approval-command .prompt {
+.full-command > summary {
   color: var(--text-3);
+  font-size: var(--text-s);
+}
+
+.step > .full-command > summary {
+  margin-left: 26px;
 }
 
 .approval-card p {
@@ -2138,6 +2524,7 @@ a {
 
 .approval-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   margin-top: var(--space-2-half);
 }
@@ -2439,6 +2826,8 @@ a {
 }
 
 .diff-comment-button {
+  min-width: 0;
+  min-height: 0;
   position: absolute;
   left: 6px;
   top: 2px;
@@ -2558,6 +2947,13 @@ a {
 .offer-buttons {
   display: flex;
   gap: var(--space-2);
+}
+
+.offer-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-half);
+  margin-bottom: var(--space-2-half);
 }
 
 .slots li,
@@ -2704,6 +3100,7 @@ a {
 
 .home-inner {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   max-width: 720px;
   margin: 8vh auto 0;
@@ -2745,14 +3142,91 @@ a {
 .start-checks > p { margin-top: var(--space-3); color: var(--text-3); font-size: var(--text-s); }
 
 .home-pickers {
+  position: relative;
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   justify-content: center;
   gap: var(--space-1-half);
 }
 
+.home-pickers > label {
+  white-space: nowrap;
+}
+
+/* 고르는 칸은 가장 긴 브랜치 이름만큼 넓어진다. */
+.home-pickers select {
+  max-width: 240px;
+  text-overflow: ellipsis;
+}
+
+.remote-fetch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1-half);
+}
+
+/* 메뉴는 단추가 아니라 줄의 폭을 쓴다. 폴더가 많으면 그 안에서 스크롤한다. */
+.home-pickers > .picker {
+  position: static;
+  min-width: 0;
+}
+
+.home-pickers > .picker > .chip-button {
+  max-width: 100%;
+}
+
+.picker-name,
+.picker-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 경로가 다 줄어든 뒤에 이름이 줄어든다. 비율이 작으면 이름도 0.1px 쯤 줄고 줄임표가 생긴다. */
+.picker-path {
+  flex-shrink: 1000000;
+  color: var(--text-3);
+}
+
+/* 긴 경로는 칸 전체를 쓰고, 짧은 것은 단추 줄의 가운데에 온다. */
 .home-pickers .menu {
   top: calc(100% + 6px);
+  right: 0;
   bottom: auto;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  max-width: 100%;
+  max-height: 50vh;
+  margin-inline: auto;
+}
+
+/* 찾는 동안 줄이 줄어도 칸의 폭은 그대로이다. */
+.home-pickers .menu:has(.palette-input) {
+  width: 520px;
+}
+
+.home-pickers .menu ul {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.home-pickers .menu > button {
+  flex: none;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+
+.menu .palette-input {
+  padding: var(--space-1-half) var(--space-2);
+  margin-bottom: var(--space-1);
+}
+
+.menu .palette-input input {
+  font-size: var(--text-m);
 }
 
 .home .composer-area {
@@ -2995,6 +3469,13 @@ details > .fleet-list {
   font-size: var(--text-s);
 }
 
+.fleet-unused {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  color: var(--text-2);
+}
+
 .fleet-unknown {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-m);
@@ -3189,8 +3670,33 @@ p.fleet-unknown,
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding-top: 14vh;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  border: none;
+  padding: 14vh 0 0;
+  color: inherit;
   background: rgba(0, 0, 0, 0.28);
+}
+
+.overlay::backdrop {
+  background: none;
+}
+
+/* 기본 크기의 창에서도 단축키 목록이 창보다 길다. 머리는 두고 안에서 스크롤한다. */
+.overlay > .dialog {
+  max-height: calc(100% - var(--space-5));
+  overflow-y: auto;
+  /* 내용이 길면 열 때 창 자체가 포커스를 받는다 (화살표 키로 스크롤한다). 뒤가 막혀 있으므로 둘레를 표시하지 않는다. */
+  outline: none;
+}
+
+.overlay > .dialog > header {
+  position: sticky;
+  top: 0;
+  background: var(--bg-elevated);
 }
 
 .palette,
@@ -3214,6 +3720,7 @@ p.fleet-unknown,
 }
 
 .palette-input input {
+  min-width: 0;
   flex: 1;
   border: 0;
   outline: 0;
@@ -3274,7 +3781,7 @@ p.fleet-unknown,
 }
 
 .palette-snippet mark {
-  color: inherit;
+  color: var(--text);
   background: var(--warn-bg);
 }
 
@@ -3283,6 +3790,14 @@ p.fleet-unknown,
   margin-left: auto;
   color: var(--text-3);
   font-size: var(--text-s);
+}
+
+.palette-age {
+  flex: none;
+  min-width: 3.5em;
+  color: var(--text-3);
+  font-size: var(--text-s);
+  text-align: right;
 }
 
 .dialog {
@@ -3299,24 +3814,37 @@ p.fleet-unknown,
 
 .dialog dl {
   display: grid;
-  gap: var(--space-2);
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
   margin: 0;
   padding: var(--space-4) var(--space-4);
 }
 
 .dialog dl > div {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.dialog dt {
-  width: 56px;
+  display: contents;
 }
 
 .dialog dd {
   margin: 0;
   color: var(--text-2);
+}
+
+.new-features > :not(header) {
+  margin: var(--space-3) var(--space-4);
+}
+
+.new-features h3 {
+  color: var(--text-3);
+  font-size: var(--text-s);
+}
+
+.new-features ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
 }
 
 .terminal-dock {
@@ -3330,13 +3858,41 @@ p.fleet-unknown,
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  height: 34px;
-  padding: 0 var(--space-2);
+  min-height: 34px;
+  padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--line);
+}
+
+.terminal-dock header > button {
+  flex: none;
+}
+
+/* 두 줄까지 보이고, 더 많으면 세로로 스크롤한다. 뒤의 단추는 밀려나지 않는다. */
+.terminal-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-half) var(--space-1);
+  min-width: 0;
+  max-height: calc(2 * 24px + var(--space-half));
+  overflow-y: auto;
+}
+
+.terminal-tab > button:first-child {
+  display: inline-flex;
+  min-width: 0;
+  white-space: pre;
+}
+
+.terminal-tab > button > span {
+  max-width: 13em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .terminal-tab {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   gap: var(--space-1-half);
   height: 24px;
@@ -3386,8 +3942,11 @@ p.fleet-unknown,
 }
 
 .toast {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
   max-width: min(420px, 65vw);
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
   overflow-wrap: anywhere;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-m);
@@ -3397,9 +3956,49 @@ p.fleet-unknown,
   animation: rise var(--motion) ease-out;
 }
 
+/* 알림 아래의 단추는 그대로 누를 수 있다. 닫기 단추만 누름을 받는다. */
+.toast .button {
+  flex: none;
+  margin: calc(var(--space-1) * -1) 0;
+  pointer-events: auto;
+}
+
+.toast .icon-button {
+  width: 24px;
+  height: 24px;
+  margin: calc(var(--space-1) * -1) 0;
+  pointer-events: auto;
+}
+
+/* Windows 의 고대비 모드는 배경색과 그림자를 지운다. 그것만으로 말하던 것을 시스템 색으로 다시 보인다. 새 상태 점과 새 "고른 모양"도 여기에 더한다. */
+@media (forced-colors: active) {
+  .status-mark-approval,
+  .status-mark-question,
+  .status-mark-unread,
+  .status-mark-failed {
+    background: Highlight;
+  }
+
+  .stop-square {
+    background: ButtonText;
+  }
+
+  :is(.selected, .chosen, [aria-selected="true"], [aria-pressed="true"], button[aria-current="true"], li[aria-current]):not(:focus-visible) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+
+  /* 함께 고른 대화이다. 열린 대화와 다른 선이라야 무엇을 보관하는지 안다. */
+  .thread.chosen:not(:focus-visible) {
+    outline: 2px dashed Highlight;
+    outline-offset: -2px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important; /* 없으면 멈추지 않고 매 프레임 아무 모양이나 그린다. */
     transition-duration: 0.01ms !important;
   }
 }
@@ -3407,12 +4006,19 @@ p.fleet-unknown,
 /* 모델의 묻기 카드이다 (plan 36 §5.7). 승인 카드의 경고 색을 쓰지 않는다: 승인처럼 보이면 안 된다. */
 .agent-ask {
   display: grid;
+  overflow-wrap: anywhere; /* 모델의 긴 낱말이 카드의 열을 넓히지 않는다. */
   gap: var(--space-2);
   margin: var(--space-2) 0;
   padding: var(--space-3) var(--space-4);
   border: 1px dashed var(--accent);
   border-radius: var(--radius-m);
   background: var(--accent-bg);
+}
+
+/* 이미 답한 물음이다. 할 일이 없으므로 눈에 띄지 않게 한다. */
+.agent-ask.settled {
+  border: 1px solid var(--line);
+  background: none;
 }
 
 .agent-ask-head {
@@ -3444,6 +4050,8 @@ p.fleet-unknown,
 /* 모델이 그린 view 이다 (plan 36 §5.7, `ui_present`). 묻기 카드와 같은 틀을 쓴다. */
 .agent-view {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: var(--space-2);
   margin: var(--space-2) 0;
   padding: var(--space-3) var(--space-4);
@@ -3495,4 +4103,86 @@ p.fleet-unknown,
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
+}
+
+/* 찾은 줄로 가도 찾기 칸과 찾은 곳이 보인다. 위의 40px 는 `.review-head` 이다. */
+.review-search.found {
+  position: sticky;
+  z-index: 3;
+  top: 40px;
+  background: var(--bg);
+}
+
+/* 바뀐 줄에서 찾은 곳이다. 파일 목록 위에 있고, 많으면 이 칸 안에서 스크롤한다. */
+.found-lines {
+  border-bottom: 1px solid var(--line);
+}
+
+.found-lines > p {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-s);
+}
+
+.found-lines > ul {
+  max-height: 30vh;
+  margin: 0;
+  padding: 0 0 var(--space-1);
+  overflow-y: auto;
+  list-style: none;
+}
+
+.found-line {
+  display: flex;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-half) var(--space-2);
+  font-size: var(--text-s);
+  text-align: left;
+}
+
+.found-line:hover {
+  background: var(--bg-hover);
+}
+
+.found-line[aria-current] {
+  background: var(--bg-active);
+}
+
+.found-line mark {
+  background: var(--warn-bg);
+  color: inherit;
+}
+
+.found-line > .found-place {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.found-line > code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.changed-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+}
+
+.changed-pictures figure {
+  flex: 1 1 140px;
+  min-width: 0;
+  margin: 0;
+}
+
+.changed-pictures figcaption {
+  margin-bottom: var(--space-1);
 }

@@ -1,4 +1,4 @@
-// 화면 시험 (#2625): 다른 Codex 앱이 쓰기 잠금을 가진 대화에서 "채팅 브랜치"로 새 대화를 만든다. 실제 codex 와 턴은
+// 화면 시험 (#2625): 다른 Codex 앱이 쓰기 잠금을 가진 대화에서 "대화 분기"로 새 대화를 만든다. 실제 codex 와 턴은
 // 쓰지 않는다 (가짜 Gateway 의 합성 답). userData 는 임시 폴더를 쓴다. AKRA_QA_SCREENSHOT_DIR 이 있으면 화면을 저장한다.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -75,7 +75,7 @@ try {
   await page.getByTestId("writer-elsewhere-card").waitFor({ timeout: 15_000 });
   const forkButton = page.getByTestId("writer-elsewhere-fork");
   await page.waitForFunction(() => !document.querySelector('[data-testid="writer-elsewhere-fork"]')?.hasAttribute("disabled"), null, { timeout: 10_000 });
-  check("the locked thread offers a chat fork next to reconnect", (await forkButton.textContent())?.includes("채팅 브랜치") === true);
+  check("the locked thread offers a chat fork next to reconnect", (await forkButton.textContent())?.includes("대화 분기") === true);
   check("the fork button explains that Git files are not separated", ((await forkButton.getAttribute("title")) ?? "").includes("Git 작업 파일과 브랜치는 나뉘지 않고"));
   check("the locked card replaces the input", (await page.getByTestId("composer-input").count()) === 0 && (await page.getByTestId("composer-interrupt").count()) === 0);
   check("the locked card offers a retry", (await page.getByTestId("writer-elsewhere-reconnect").textContent()) === "다시 시도");
@@ -87,6 +87,7 @@ try {
   const fork = requests.find((request) => request.method === "thread/fork");
   check("one thread/fork pins the newest finished turn", requests.filter((request) => request.method === "thread/fork").length === 1
     && fork?.params.lastTurnId === "turn-2" && fork.params.excludeTurns === true && fork.params.ephemeral === false, JSON.stringify(fork?.params));
+  check("the fork of an empty input has an empty input", await page.getByTestId("composer-input").inputValue() === "");
   check("the locked source gets no resume, turn, or unsubscribe after the fork",
     JSON.stringify(methodsFor(SOURCE).slice(methodsFor(SOURCE).indexOf("thread/fork") - 2)) === JSON.stringify(["thread/read", "thread/turns/list", "thread/fork"]), JSON.stringify(methodsFor(SOURCE)));
   check("the fork is not resumed again", !methodsFor(CHILD).includes("thread/resume"), JSON.stringify(methodsFor(CHILD)));
@@ -96,7 +97,7 @@ try {
   check("the sidebar marks the fork once", (await page.getByTestId("fork-badge").count()) === 1);
   check("the fork shows the inherited history", (await page.getByTestId("turn").count()) === 2);
   check("the fork accepts input", !(await page.getByTestId("composer-input").isDisabled()));
-  check("a normal thread offers the fork action in the top bar", (await page.getByTestId("thread-fork").textContent())?.includes("채팅 브랜치") === true);
+  check("a normal thread offers the fork action in the top bar", (await page.getByTestId("thread-fork").textContent())?.includes("대화 분기") === true);
   if (shotDir) await page.screenshot({ path: join(shotDir, "forked-thread.png"), animations: "disabled" });
 
   await page.getByTestId("forked-from-open").click();

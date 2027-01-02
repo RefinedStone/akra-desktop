@@ -7,12 +7,7 @@ use crate::domain::issue_work::IssueReference;
 
 impl NativeClientRuntime {
     pub(super) fn issue_timeline(&self, issue: &IssueReference) -> IssueTimelineProjection {
-        let Some((log, workspace_dir)) = self.journal.log() else {
-            return IssueTimelineProjection::Unavailable;
-        };
-        let Ok(Some(records)) =
-            log.load_recent_issue_kernel_events(workspace_dir, issue, ISSUE_TIMELINE_READ_LIMIT)
-        else {
+        let Ok(Some(records)) = self.journal.issue_records(issue, ISSUE_TIMELINE_READ_LIMIT) else {
             return IssueTimelineProjection::Unavailable;
         };
         project_issue_timeline(issue, &records, self.journal.recent())
@@ -91,7 +86,7 @@ mod tests {
             reads: AtomicUsize::new(0),
         });
         runtime.journal.attach(log.clone(), "/workspace", 2);
-        runtime.journal.publish(vec![record(1), record(2)]);
+        runtime.journal.publish_for_test(vec![record(1), record(2)]);
         runtime.take_published_kernel_records();
         let IssueTimelineProjection::Ready { entries, has_older } =
             runtime.issue_timeline(&reference())
@@ -115,7 +110,7 @@ mod tests {
     #[test]
     fn issue_timeline_runtime_does_not_present_partial_history_as_ready_after_read_failure() {
         let (mut runtime, _) = recording_runtime_for_test();
-        runtime.journal.publish(vec![record(1)]);
+        runtime.journal.publish_for_test(vec![record(1)]);
         assert_eq!(
             runtime.issue_timeline(&reference()),
             IssueTimelineProjection::Unavailable

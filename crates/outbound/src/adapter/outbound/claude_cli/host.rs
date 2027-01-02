@@ -3,12 +3,17 @@
 //!
 //! 명령은 작업 폴더만 쓰는 sandbox 에서 묻지 않고 실행한다. 그 밖의 권한은 `approvals` 가 사용자에게 묻는다.
 mod approvals;
+mod input;
 mod items;
 mod records;
+mod search;
+mod settings;
 mod state;
 mod store;
+mod talk;
 #[cfg(all(test, unix))]
 mod tests;
+mod turns;
 mod wire;
 
 use std::path::{Path, PathBuf};
@@ -24,10 +29,14 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 pub(super) use self::approvals::ApprovalInbox;
 pub use self::approvals::{PERMISSION_COMMAND, ask_permission};
+use self::input::UserInput;
 use self::items::ItemReader;
 use self::records::ClaudeRecords;
+use self::search::Search;
+use self::settings::TurnSettings;
 use self::state::{HostState, MAX_MESSAGE_BYTES};
 use self::store::TurnStatus;
+pub use self::talk::ClaudeTalks;
 use super::process::{ClaudeProcess, ProcessOutput};
 use super::stream::{self, ClaudeEvent};
 use super::{ClaudeCliWorkerAdapter, Session, Turn, TurnIdentity, terminal_outcome};
@@ -49,6 +58,7 @@ const CONVERSATION_INSTRUCTION: &str = "The user talks to you in Akra Desktop. S
 
 pub struct ClaudeGatewayUpstream {
     host: Arc<ClaudeHost>,
+    claude_config_dir: PathBuf,
     started_at: String,
     generation: watch::Sender<u64>,
 }
@@ -59,6 +69,8 @@ struct ClaudeHost {
     /// 켜면 Claude 가 턴마다 요청을 한 번 더 할 수 있다. 그래서 기본은 꺼짐이다.
     prompt_suggestions: bool,
     state: Mutex<HostState>,
+    /// 대화의 글에서 찾는 동안 잠근다.
+    searching: Mutex<()>,
 }
 
 /// `turn/start` 가 저장했고 아직 실행하지 않은 턴이다.
@@ -68,8 +80,19 @@ struct PendingTurn {
     session_id: String,
     session_started: bool,
     cwd: String,
-    prompt: String,
+    prompt: UserInput,
+    settings: TurnSettings,
     stop: Arc<AtomicBool>,
+}
+
+/// 답한 뒤에 상태를 잠그지 않고 할 일이다.
+enum Pending {
+    Turn(PendingTurn),
+    Search {
+        connection: u64,
+        id: serde_json::Value,
+        search: Search,
+    },
 }
 
 impl ClaudeGatewayUpstream {
@@ -100,12 +123,20 @@ impl ClaudeGatewayUpstream {
                 prompt_suggestions,
                 state: Mutex::new(HostState::open(
                     directory,
-                    ClaudeRecords::new(claude_config_dir),
+                    ClaudeRecords::new(claude_config_dir.clone()),
                 )?),
+                searching: Mutex::new(()),
             }),
+            claude_config_dir,
             started_at: chrono::Utc::now().to_rfc3339(),
             generation: watch::channel(0).0,
         })
+    }
+
+    /// 이 PC 의 Claude Code 대화에서 말만 읽는 길이다. 만들 때는 기록을 읽지 않는다.
+    pub fn talks(&self) -> ClaudeTalks {
+        let records = ClaudeRecords::new(self.claude_config_dir.clone());
+        ClaudeTalks::new(self.host.clone(), records)
     }
 }
 
@@ -180,9 +211,9 @@ async fn serve_connection(stream: tokio::io::DuplexStream, host: Arc<ClaudeHost>
                     let pending = tokio::task::spawn_blocking(move || {
                         handler.state().handle_text(connection, text.as_str())
                     });
-                    if let Ok(Some(turn)) = pending.await {
+                    if let Ok(Some(pending)) = pending.await {
                         let host = host.clone();
-                        std::thread::spawn(move || host.run_turn(&turn));
+                        std::thread::spawn(move || host.run(pending));
                     }
                 }
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
@@ -201,6 +232,23 @@ async fn serve_connection(stream: tokio::io::DuplexStream, host: Arc<ClaudeHost>
 impl ClaudeHost {
     fn state(&self) -> MutexGuard<'_, HostState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn run(&self, pending: Pending) {
+        match pending {
+            Pending::Turn(turn) => self.run_turn(&turn),
+            Pending::Search {
+                connection,
+                id,
+                search,
+            } => {
+                // 기록 하나가 200 MB 를 넘기도 한다. 한 번에 하나만 훑어 메모리에 하나만 올린다.
+                let one = self.searching.lock();
+                let found = search.run(|| self.state().wants_search(connection, &id));
+                drop(one);
+                self.state().answer_search(connection, &id, found);
+            }
+        }
     }
 
     fn run_turn(&self, turn: &PendingTurn) {
@@ -233,7 +281,7 @@ impl ClaudeHost {
             &Turn {
                 cwd: &turn.cwd,
                 evidence_root: None,
-                prompt: &turn.prompt,
+                prompt: &turn.prompt.text,
                 service_name: "akra-desktop",
                 session: if turn.session_started {
                     Session::Resumed {
@@ -248,23 +296,31 @@ impl ClaudeHost {
                 environment: Vec::new(),
                 continuation_permit: None,
                 approvals: Some(&approvals),
+                user_settings: Some(&turn.settings.terminal),
             },
             &turn.session_id,
         )?;
         command.arg("--include-partial-messages");
+        command.args(&turn.settings.arguments);
+        // 글 입력은 그림을 싣지 못한다.
+        let stdin = if turn.prompt.images.is_empty() {
+            turn.prompt.text.clone()
+        } else {
+            command.args(["--input-format", "stream-json"]);
+            turn.prompt.stream_json()
+        };
         if self.prompt_suggestions {
             // 값을 받을 수 있는 옵션이다. 뒤의 인자를 값으로 읽지 않게 마지막에 둔다.
             command.arg("--prompt-suggestions");
         }
         let stop = || turn.stop.load(Ordering::Relaxed);
-        let mut process = ClaudeProcess::spawn(command, &turn.prompt)?;
+        let mut process = ClaudeProcess::spawn(command, &stdin)?;
         let identity = TurnIdentity {
             session_id: turn.session_id.clone(),
             thread_id: turn.thread_id.clone(),
             turn_id: turn.turn_id.clone(),
         };
-        let model = self
-            .worker
+        self.worker
             .wait_for_init(&mut process, &turn.cwd, &identity, &stop)?;
         let mut last_result = None;
         let mut session_started = turn.session_started;
@@ -323,7 +379,7 @@ impl ClaudeHost {
             let mut state = self.state();
             if !session_started {
                 session_started = true;
-                state.session_started(&turn.thread_id, model.clone());
+                state.session_started(&turn.thread_id);
             }
             state.apply_items(turn, events);
         }

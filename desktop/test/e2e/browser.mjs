@@ -15,6 +15,7 @@ const electronPath = createRequire(import.meta.url)("electron");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
 
 // /set 은 쿠키를 심고, /echo 는 받은 쿠키를 제목에 보여 준다.
+let echoes = 0;
 const site = createServer((request, response) => {
   const page = (title) => `<!doctype html><title>${title}</title><p>${title}</p>`;
   if (request.url === "/set") {
@@ -27,6 +28,7 @@ const site = createServer((request, response) => {
     response.writeHead(200, { "content-type": "text/html" });
     response.end('<!doctype html><title>zoom fixture</title><main style="min-height: 300vh">Zoom fixture</main>');
   } else {
+    if (request.url === "/echo") echoes += 1;
     response.writeHead(200, { "content-type": "text/html" });
     response.end(page(`cookie:${request.headers.cookie ?? ""}`));
   }
@@ -80,6 +82,56 @@ try {
   check("the panel opens a page", await titleIs("set"), await slot.getAttribute("title"));
   await go("/echo");
   check("the default profile keeps its cookie", await titleIs("cookie:akra=1"), await slot.getAttribute("title"));
+
+  // 페이지에서 누른 글쇠이다. 브라우저처럼 앞뒤로 가고 다시 읽는다.
+  const pressInPage = (keyCode, ...modifiers) => app.evaluate(({ BrowserWindow }, event) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find((child) => child.webContents).webContents;
+    contents.sendInputEvent({ ...event, type: "keyDown" });
+    contents.sendInputEvent({ ...event, type: "keyUp" });
+  }, { keyCode, modifiers });
+  const mac = process.platform === "darwin";
+  if (!mac) {
+    await pressInPage("Left", "alt");
+    check("Alt+Left in the page goes back", await titleIs("set"), await slot.getAttribute("title"));
+    await pressInPage("Right", "alt");
+    check("Alt+Right in the page goes forward", await titleIs("cookie:akra=1"), await slot.getAttribute("title"));
+  }
+  const readsBefore = echoes;
+  await pressInPage("F5");
+  for (let waited = 0; echoes === readsBefore && waited < 5_000; waited += 50) await page.waitForTimeout(50);
+  check("F5 in the page reads it again", echoes > readsBefore);
+
+  // 앱 메뉴의 Ctrl+W 는 창을 닫는다. 페이지나 패널이 있으면 그것만 닫는다.
+  await pressInPage("W", mac ? "meta" : "control");
+  await page.getByTestId("browser-panel").waitFor({ state: "detached", timeout: 5_000 });
+  check("Ctrl+W in the page closes the panel and keeps the window", await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length) === 1);
+  // 메뉴의 단축키는 보이는 창에서만 돈다. 그래서 화면이 글쇠를 가져가서 메뉴로 보내지 않는지를 본다.
+  await page.evaluate(() => window.addEventListener("keydown", (event) => { if (event.code === "KeyW") window.tookClose = event.defaultPrevented; }));
+  const takesClose = async (...more) => {
+    await page.evaluate(() => { window.tookClose = null; });
+    await app.evaluate(({ BrowserWindow }, modifiers) => {
+      const { webContents } = BrowserWindow.getAllWindows()[0];
+      webContents.sendInputEvent({ type: "keyDown", keyCode: "W", modifiers });
+      webContents.sendInputEvent({ type: "keyUp", keyCode: "W", modifiers });
+    }, [mac ? "meta" : "control", ...more]);
+    return (await page.waitForFunction(() => window.tookClose !== null && { took: window.tookClose }, null, { timeout: 5_000 })).evaluate(({ took }) => took);
+  };
+  check("Ctrl+W without a panel is left to the window", !(await takesClose()));
+  check("a held Ctrl+W does not reach the window", await takesClose("isautorepeat"));
+  await clickTool(page, "issues-toggle");
+  await page.getByTestId("issues-maximize").click();
+  await page.locator(".with-maximized-panel").waitFor();
+  check("Ctrl+W in the app closes the open panel", await takesClose());
+  await page.getByTestId("right-panel").waitFor({ state: "detached", timeout: 5_000 });
+  check("closing a maximized panel shows the thread again", await page.locator(".with-maximized-panel").count() === 0);
+  await clickTool(page, "browser-toggle");
+  await page.getByTestId("browser-panel").waitFor({ timeout: 10_000 });
+  await page.getByTestId("settings-open").click();
+  await page.locator("dialog.settings-modal[open]").waitFor({ timeout: 5_000 });
+  const tookDialog = await takesClose();
+  await page.locator("dialog.settings-modal[open]").waitFor({ state: "detached", timeout: 5_000 });
+  check("Ctrl+W closes an open dialog before the panel", tookDialog && await page.getByTestId("browser-panel").count() === 1);
+
 
   // #3379: Command+wheel is delivered through Blink. Use a native CDP input event, not a DOM dispatch.
   await go("/zoom");
@@ -218,11 +270,45 @@ try {
   await useProfile("QA", "qa");
   await go("/set");
   check("the new profile gets its own login and its name is on the toolbar", await titleIs("set") && (await page.getByTestId("browser-profile").innerText()) === "QA");
+  // 페이지에 쓰던 것은 다른 탭에 갔다 와도 남는다. 다른 프로필로 열면 페이지가 닫힌다.
+  await app.evaluate(({ webContents }, address) => webContents.getAllWebContents().find((each) => each.getURL() === `http://${address}/set`).executeJavaScript('window.typed = "half"'), origin);
+  await clickTool(page, "issues-toggle");
+  await slot.waitFor({ state: "detached" });
+  await clickTool(page, "browser-toggle");
+  await page.waitForFunction(() => document.querySelector('[data-testid="browser-slot"]')?.getAttribute("data-active-profile"));
+  const back = await app.evaluate(({ webContents }, address) => webContents.getAllWebContents().find((each) => each.getURL() === `http://${address}/set`)?.executeJavaScript("window.typed") ?? "closed", origin);
+  check("another panel leaves the page of the chosen profile open", back === "half" && (await slot.getAttribute("data-active-profile")) === "qa", back);
   await page.getByTestId("browser-menu").click();
   await shoot("browser-menu.png");
   await page.getByTestId("browser-menu-favorite").click();
   await waitForAppliedProfile("default");
   check("a favorite switches to its profile and opens its address", await titleIs("cookie:akra=1"), await slot.getAttribute("title"));
+
+  // 메뉴보다 낮은 창에서도 메뉴의 끝까지 스크롤해서 누를 수 있다. 가장 작은 창(600)에는 지금 메뉴가 다 들어가므로 더 줄인다.
+  const fullSize = await app.evaluate(({ BrowserWindow }) => { const own = BrowserWindow.getAllWindows()[0], size = own.getSize(); own.setMinimumSize(800, 400); own.setSize(800, 400); return size; });
+  await page.evaluate(() => { for (let step = 0; step < 5; step += 1) window.akra.zoom.step("panel:browser", "in"); });
+  await page.waitForFunction(() => innerWidth <= 800 && document.querySelector(".panel-body").currentCSSZoom === 2);
+  // 줄이 모자라면 주소 칸이 다음 줄로 간다.
+  const readableBar = await page.waitForFunction(() => {
+    const bar = document.querySelector(".browser-toolbar"), edge = bar.getBoundingClientRect().right;
+    const boxes = [...bar.querySelectorAll("button, input")].map((child) => child.getBoundingClientRect()).filter((box) => box.width > 0);
+    const covered = boxes.some((a, at) => a.right > edge + 1 || boxes.slice(at + 1).some((b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1));
+    return bar.querySelector("input").clientWidth >= 80 && !covered;
+  }, undefined, { timeout: 10_000 }).then(() => true, () => false);
+  check("the address is readable and nothing covers another in a narrow bar", readableBar);
+  await shoot("browser-narrow.png");
+  await page.getByTestId("browser-menu").click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="browser-menu-list"]').currentCSSZoom === 2);
+  const tall = await page.getByTestId("browser-menu-list").evaluate((menu) => {
+    menu.scrollTop = menu.scrollHeight;
+    const box = menu.getBoundingClientRect(), last = [...menu.querySelectorAll("button")].at(-1).getBoundingClientRect();
+    return { top: box.top, below: innerHeight - box.bottom, last: box.bottom - last.bottom, scrolls: menu.scrollHeight > menu.clientHeight };
+  });
+  check("a menu taller than the window scrolls to its last item", tall.top >= 0 && tall.below >= 0 && tall.last >= 0 && tall.scrolls, JSON.stringify(tall));
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.akra.zoom.step("panel:browser", "reset"));
+  await app.evaluate(({ BrowserWindow }, [width, height]) => BrowserWindow.getAllWindows()[0].setSize(width, height), fullSize);
+  await page.waitForFunction(() => innerWidth > 800 && document.querySelector(".panel-body").currentCSSZoom === 1);
 
   // 지운 프로필의 로그인은 같은 이름으로 다시 만들어도 돌아오지 않는다.
   await page.getByTestId("browser-menu").click();
@@ -237,6 +323,27 @@ try {
   await go("/echo");
   check("a removed profile leaves no login behind", await titleIs("cookie:"), await slot.getAttribute("title"));
   check("a page has one line of controls above it", (await page.getByTestId("browser-start").count()) === 0 && (await page.getByTestId("browser-agent-status").count()) === 0);
+  // 지우는 창이 그 프로필을 보고 있으면 메뉴가 열린 동안 보기가 없다. 그 창도 다시 지운 결과를 받는다.
+  const removeSecond = async () => {
+    await page.getByTestId("browser-profile-remove").nth(1).click();
+    await page.getByTestId("browser-profile-remove-confirm").press("Enter");
+  };
+  await app.evaluate(({ session }) => {
+    const target = session.fromPartition("persist:akra-browser-qa");
+    target.clearData = async () => { delete target.clearData; throw new Error("쓰는 중입니다."); };
+  });
+  await page.getByTestId("browser-menu").click();
+  await removeSecond();
+  await page.getByTestId("browser-message").filter({ hasText: "지우지 못했습니다" }).waitFor({ timeout: 10_000 });
+  await removeSecond();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="browser-menu-profile"]').length === 1, null, { timeout: 10_000 });
+  await page.evaluate(() => window.addEventListener("keydown", (event) => { if (event.key === "Escape") window.leakedEscape = true; }, { once: true }));
+  await page.keyboard.press("Escape");
+  await waitForAppliedProfile("default");
+  check("the window that shows a profile leaves it when its removal succeeds on the second try", (await page.getByTestId("browser-profile").count()) === 0);
+  check("Escape after a removal closes only the menu and returns the focus to its button",
+    await page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "browser-menu" && window.leakedEscape === undefined));
+  await addQa();
   await useProfile("기본", "default");
   await page.getByTestId("browser-start-favorite").click();
   await pressed(true);
@@ -248,6 +355,37 @@ try {
   await page.getByTestId("browser-address").press("Enter");
   await page.getByTestId("browser-message").waitFor({ timeout: 5_000 });
   check("non-http addresses are refused", true);
+
+  // 개발 서버가 꺼져 있으면 까닭과 "다시 시도"가 있다. 서버를 켜고 누르면 페이지가 열리고 글은 없어진다.
+  const failure = page.getByTestId("browser-failure");
+  let answers = 0;
+  const devServer = createServer(({ url }, response) => response.end(url === "/" ? `<title>dev server ${answers += 1}</title>` : ""));
+  const shown = (title) => page.locator(`[data-testid="browser-slot"][title="${title}"]`).waitFor({ timeout: 10_000 });
+  const listen = (port) => new Promise((resolve) => devServer.listen(port, "127.0.0.1", resolve));
+  const closeServer = () => new Promise((resolve) => { devServer.close(resolve); devServer.closeAllConnections(); });
+  await listen(0);
+  const devPort = devServer.address().port;
+  await closeServer();
+  await page.getByTestId("browser-address").fill(`localhost:${devPort}`);
+  await page.getByTestId("browser-address").press("Enter");
+  await failure.filter({ hasText: `localhost:${devPort} 에 연결할 수 없습니다.` }).waitFor({ timeout: 10_000 });
+  check("the refused address is no longer named", (await page.getByTestId("browser-message").count()) === 0);
+  await clickTool(page, "browser-toggle");
+  await failure.waitFor({ state: "detached" });
+  await clickTool(page, "browser-toggle");
+  await failure.waitFor({ timeout: 10_000 });
+  check("a reopened panel still says why the page is empty", true);
+  await listen(devPort);
+  await page.getByTestId("browser-retry").click();
+  await shown("dev server 1");
+  check("a page that opens takes the failure away", (await failure.count()) === 0);
+  await app.evaluate(({ webContents }, port) => webContents.getAllWebContents().find((each) => each.getURL().includes(`:${port}/`)).forcefullyCrashRenderer(), devPort);
+  await failure.filter({ hasText: "페이지가 멈췄습니다." }).waitFor({ timeout: 10_000 });
+  await page.getByTestId("browser-retry").click();
+  // 두 번째 답의 제목이다. 실제로 다시 읽었다.
+  await shown("dev server 2");
+  check("a crashed page opens again", (await failure.count()) === 0);
+  await closeServer();
 
   // 페이지는 main 의 보기라서 renderer 의 대화 상자 위에 그려진다. 팔레트가 열린 동안 보기를 숨기고, 닫으면 같은 페이지를 다시 보인다.
   const nativeView = () => app.evaluate(({ BrowserWindow }) => {

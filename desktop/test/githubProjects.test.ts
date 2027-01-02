@@ -1,9 +1,11 @@
 // GitHub Project 패널(R11)의 필터, 묶음, 폴더 찾기이다.
 import { describe, expect, it } from "vitest";
 
-import type { GitHubProjectItem } from "../src/shared/bridge";
+import type { GitHubProjectItem, GitHubPullRequest } from "../src/shared/bridge";
 import { addPrompt } from "../src/renderer/conversation/composerKeys";
-import { filterByRepository, findFolderForRepository, groupByStatus, ISSUE_HANDOFF_COPY_METHOD, readIssueHandoffPrompt, repositoriesOf } from "../src/renderer/work/githubProjects";
+import { reviewPrompt } from "../src/main/githubService";
+import { setLanguage } from "../src/shared/i18n";
+import { filterByRepository, findFolderForRepository, groupByRepository, groupByStatus, ISSUE_HANDOFF_COPY_METHOD, pullRequestStart, readIssueHandoffPrompt, repositoriesOf } from "../src/renderer/work/githubProjects";
 
 const item = (number: number, repository: string | null, status: string | null): GitHubProjectItem => ({
   kind: repository ? "issue" : "draft",
@@ -53,6 +55,40 @@ describe("GitHub Project panel rules", () => {
     expect(await findFolderForRepository("sample/lib", [...spaces, "/work/lib"], async () => "sample/lib")).toBe("/work/lib");
     expect(await findFolderForRepository("sample/lib", spaces, async () => "sample/lib")).toBeNull();
   });
+});
+
+it("groups my pull requests by repository, the shown repository first", () => {
+  const pulls = [["a/one", 1], ["b/two", 2], ["a/one", 3], ["Sample/Lib", 4]].map(([repository, number]) => ({ repository, number }) as GitHubPullRequest);
+  const shape = (current: string | null) => groupByRepository(pulls, current).map(([name, list]) => [name, ...list.map(({ number }) => number)]);
+  expect(shape("sample/lib")).toEqual([["Sample/Lib", 4], ["a/one", 1, 3], ["b/two", 2]]);
+  expect(shape(null)).toEqual([["a/one", 1, 3], ["b/two", 2], ["Sample/Lib", 4]]);
+});
+
+it("starts a handed-off PR in the folder of its branch, or says that the folder has another branch", () => {
+  const text = "다음 PR 의 충돌\n브랜치: feat/x\n\n브랜치: quoted";
+  const space = `/home/u/.akra/projects/app-${"0a".repeat(16)}/runtime/conversation-workspaces/${"b".repeat(64)}`;
+  expect(pullRequestStart({ text, folder: "/work/app-x" }, "/work/app")).toEqual({ cwd: "/work/app-x", text });
+  expect(pullRequestStart({ text, folder: null }, null)).toEqual({ cwd: null, text });
+  const away = pullRequestStart({ text, folder: null }, "/work/app");
+  expect(away.cwd).toBe("/work/app");
+  expect(away.text).toMatch(/\n브랜치: feat\/x\n지금 작업 폴더에는 이 브랜치가 없습니다\. [^\n]+\n\n브랜치: quoted$/);
+  // 보관한 스레드의 격리 공간이다. 같은 브랜치를 또 꺼낼 수 없다.
+  const archived = pullRequestStart({ text, folder: space }, "/work/app");
+  expect(archived.cwd).toBe("/work/app");
+  expect(archived.text).toContain(`격리 공간(${space})에 있습니다.`);
+  expect(archived.text).toContain("새 이름의 브랜치를 새 작업 트리에");
+});
+
+it("finds the branch line of a handed-off PR in each language", () => {
+  setLanguage("en");
+  try {
+    const prompt = reviewPrompt(JSON.stringify({ data: { repository: { pullRequest: { url: "https://github.com/acme/app/pull/7", title: "t", headRefName: "feat/x" } } } }));
+    expect(prompt).not.toMatch(/[가-힣]/);
+    const { text } = pullRequestStart({ text: prompt, folder: null }, "/work/app");
+    expect(text).toMatch(/\nBranch: feat\/x\n[^\n]*this branch[^\n]*\n/);
+  } finally {
+    setLanguage("ko");
+  }
 });
 
 describe("issue hand-off prompt (#2428)", () => {

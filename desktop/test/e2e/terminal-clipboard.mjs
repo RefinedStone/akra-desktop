@@ -32,7 +32,7 @@ try {
     globalThis.terminalWrites = [];
     ipcMain.removeHandler("akra:terminal-open");
     let nextId = 1;
-    ipcMain.handle("akra:terminal-open", () => ({ ok: true, id: nextId++, cwd: "fixture", shell: "fixture" }));
+    ipcMain.handle("akra:terminal-open", () => ({ ok: true, id: nextId++, cwd: globalThis.terminalFolder ?? "fixture", shell: "fixture" }));
     ipcMain.removeAllListeners("akra:terminal-write");
     ipcMain.on("akra:terminal-write", (_event, _id, data) => globalThis.terminalWrites.push(data));
   });
@@ -48,6 +48,17 @@ try {
     }, true);
   });
   const writes = () => app.evaluate(() => globalThis.terminalWrites.splice(0));
+  const nextWrites = async () => {
+    const deadline = performance.now() + 10_000;
+    let found = await writes();
+    while (found.length === 0 && performance.now() < deadline) {
+      await page.waitForTimeout(25);
+      found = await writes();
+    }
+    // 두 번째 입력이 늦게 오면 그것도 받는다.
+    await page.waitForTimeout(200);
+    return [...found, ...await writes()];
+  };
   const terminal = page.locator('[data-testid="terminal-view"]:not([hidden])');
   const output = (id, text) => app.evaluate(({ BrowserWindow }, [to, data]) => BrowserWindow.getAllWindows()[0].webContents.send("akra:terminal-data", to, data), [id, text]);
   const select = (text) => terminal.evaluate((element, needle) => {
@@ -91,15 +102,39 @@ try {
       assert.equal(await page.evaluate(() => window.copied.at(-1)), "error[E0308]");
       assert.deepEqual(await writes(), []);
     }
-    await terminal.locator("textarea").evaluate((input) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", "pasted text");
-      input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
-    });
-    await page.waitForTimeout(100);
-    assert.deepEqual(await writes(), ["pasted text"], "a paste event reaches the shell");
   }
   console.log("PASS terminal copy and paste keys");
+  const paste = (text) => terminal.locator("textarea").evaluate((input, pasted) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", pasted);
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, text);
+  await paste("pasted text");
+  assert.deepEqual(await nextWrites(), ["pasted text"], "a paste event reaches the shell");
+
+  // 셸은 붙여 넣은 줄을 받는 대로 실행한다. 여러 줄이면 먼저 묻고, 한 줄이면 끝의 줄바꿈을 뺀다.
+  await paste("cargo fmt\r\n");
+  assert.deepEqual(await nextWrites(), ["cargo fmt"], "one line waits for Enter");
+  const ask = page.getByTestId("confirm");
+  await paste("cargo fmt\ncargo test\n");
+  await ask.getByText("2줄입니다.").waitFor();
+  assert.match(await ask.innerText(), /cargo fmt\ncargo test/);
+  await page.keyboard.press("Escape");
+  await ask.waitFor({ state: "detached" });
+  await page.waitForTimeout(200);
+  assert.deepEqual(await writes(), [], "a cancelled paste runs nothing");
+  assert.ok(await terminal.evaluate((element) => element.contains(document.activeElement)), "the terminal has the focus again");
+  await paste("cargo fmt\ncargo test\n");
+  await ask.getByRole("button", { name: "붙여넣기" }).click();
+  assert.deepEqual(await nextWrites(), ["cargo fmt\rcargo test\r"]);
+  // 묶음 붙여넣기를 켠 프로그램은 스스로 기다리므로 묻지 않는다.
+  await output(1, "\x1b[?2004h");
+  await terminal.evaluate(async (element) => { while (!element.akraTerminal.modes.bracketedPasteMode) await new Promise(requestAnimationFrame); });
+  await paste("cargo fmt\ncargo test\n");
+  assert.deepEqual(await nextWrites(), ["\x1b[200~cargo fmt\rcargo test\r\x1b[201~"]);
+  assert.equal(await ask.count(), 0);
+  await output(1, "\x1b[?2004l");
+  console.log("PASS several pasted lines run only after the question");
 
   // 진짜 파일을 고른 입력 칸의 File 만 경로를 안다.
   const dropped = join(userData, "it's a log.txt");
@@ -111,8 +146,7 @@ try {
     dataTransfer.items.add(document.getElementById("real-file").files[0]);
     element.querySelector(".xterm-screen").dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
   });
-  await page.waitForTimeout(200);
-  assert.deepEqual(await writes(), [`'${dropped.replaceAll("'", windows ? "''" : "'\\''")}' `], "a dropped file writes its path and runs nothing");
+  assert.deepEqual(await nextWrites(), [`'${dropped.replaceAll("'", windows ? "''" : "'\\''")}' `], "a dropped file writes its path and runs nothing");
   console.log("PASS a file dropped on the terminal writes its path");
 
   const quote = page.getByTestId("terminal-quote");
@@ -121,7 +155,7 @@ try {
   assert.equal(await quote.count(), 0, "without an open conversation there is nothing to add to");
   held = Promise.withResolvers();
   await page.getByTestId("thread-entry").first().click();
-  await page.getByText("불러오는 중…", { exact: true }).first().waitFor();
+  await page.getByText("읽는 중…", { exact: true }).first().waitFor();
   assert.equal(await quote.count(), 0, "a conversation that is not read yet shows no draft to add to");
   held.resolve();
   held = null;
@@ -189,6 +223,41 @@ try {
   await quote.waitFor({ state: "detached" });
   assert.ok(!gateway.receivedMethods.some((method) => method === "turn/start" || method === "turn/steer"));
   console.log("PASS selected terminal output joins the draft of the open conversation");
+
+  // 탭이 많아도 이름은 한 줄이고, 뒤의 단추와 고른 탭은 보이는 자리에 있다.
+  await app.evaluate(() => { globalThis.terminalFolder = "/work/a-worktree-with-a-very-long-name"; });
+  const tabs = page.getByTestId("terminal-tab");
+  while (await tabs.count() < 12) {
+    const count = await tabs.count();
+    await page.getByTestId("terminal-add").click();
+    await tabs.nth(count).filter({ hasText: "a-worktree" }).waitFor();
+  }
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("akra:terminal-exit", 12, 0));
+  await tabs.last().filter({ hasText: "(끝남)" }).waitFor();
+  const bar = await page.evaluate(() => {
+    const header = document.querySelector(".terminal-dock header"), { left, right, top, bottom } = header.getBoundingClientRect();
+    const inside = (element) => { const box = element.getBoundingClientRect(); return box.left >= left && box.right <= right && box.top >= top && box.bottom <= bottom; };
+    return { tall: [...header.querySelectorAll(".terminal-tab")].filter((tab) => tab.scrollHeight > tab.clientHeight + 1 || tab.clientHeight > 24).length,
+      reachable: ["terminal-add", "terminal-hide"].every((id) => inside(header.querySelector(`[data-testid="${id}"]`))) && inside(header.querySelector(".selected")),
+      height: bottom - top, scrolled: document.scrollingElement.scrollLeft + document.body.scrollLeft };
+  });
+  assert.deepEqual({ ...bar, height: bar.height <= 64 }, { tall: 0, reachable: true, height: true, scrolled: 0 }, JSON.stringify(bar));
+  // 고른 탭은 탭 영역 안에 있다: 새 탭, 첫 탭, 그리고 폭이 바뀌어 줄이 바뀐 뒤.
+  const selectedShown = () => page.waitForFunction(() => {
+    const row = document.querySelector(".terminal-tabs").getBoundingClientRect(), tab = document.querySelector(".terminal-tab.selected").getBoundingClientRect();
+    return tab.top >= row.top - 1 && tab.bottom <= row.bottom + 1;
+  }, undefined, { timeout: 10_000 });
+  await selectedShown();
+  await tabs.first().focus();
+  await page.keyboard.press("Enter");
+  await selectedShown();
+  await tabs.nth(7).click();
+  await selectedShown();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(640, 480));
+  await page.waitForFunction(() => window.innerWidth < 900);
+  await selectedShown();
+  await tabs.nth(7).click({ trial: true });
+  console.log("PASS twelve terminal tabs stay on one line each and push no button away");
 } finally {
   if (app) await app.close();
   await gateway.close();

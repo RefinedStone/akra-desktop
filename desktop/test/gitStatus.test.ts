@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { discardCommands, editorUrl, executeGitFilePlan, NO_HELPER_PROGRAMS, parseNumstat, parsePorcelainStatus, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile, resolveInside, runGit } from "../src/main/gitStatus";
+import { readBranchSummary } from "../src/main/gitBranch";
 import { isConflictStatus, stageState } from "../src/shared/gitChange";
 import { parseGitDiff } from "../src/renderer/conversation/diff";
 
@@ -18,7 +19,7 @@ describe("git status parsing", () => {
   it("reads the branch, renames, untracked folders and plain changes", () => {
     const output = ["## main...origin/main [ahead 1]", " M src/a.ts", "R  new name.ts", "old name.ts", "?? build/", "?? 한글.txt", ""].join("\0");
     const { branch, files } = parsePorcelainStatus(output);
-    expect(branch).toBe("main...origin/main [ahead 1]");
+    expect(branch).toBe("main");
     expect(files.map((file) => [file.status, file.path, file.originalPath, file.untracked, file.directory])).toEqual([
       [" M", "src/a.ts", null, false, false],
       ["R ", "new name.ts", "old name.ts", false, false],
@@ -78,6 +79,24 @@ describe("git file actions", () => {
     expect(output.code).toBe(0);
     expect(output.stdout).toMatch(/^git version /);
     expect(await readGitStatus(root, true)).toMatchObject({ ok: true });
+  });
+
+  it("names the branch as the branch summary does, with and without an upstream or a commit", async () => {
+    const { root, git } = repository();
+    const names = async () => {
+      const [status, summary] = [await readGitStatus(root), await readBranchSummary(root, false, undefined, true)];
+      return [status.ok && status.branch, summary.ok && summary.branch];
+    };
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("remote", "add", "origin", "https://example.invalid/a.git");
+    git("branch", "--set-upstream-to=origin/main");
+    git("commit", "-q", "--allow-empty", "-m", "ahead");
+    expect(git("status", "--porcelain=v1", "--branch").trim()).toBe("## main...origin/main [ahead 1]");
+    expect(await names()).toEqual(["main", "main"]);
+    git("checkout", "-q", "--detach");
+    expect(await names()).toEqual([null, null]);
+    git("checkout", "-q", "--orphan", "feat/new.one");
+    expect(await names()).toEqual(["feat/new.one", "feat/new.one"]);
   });
 
   it("reads local review status without updating the index or running worktree filters", async () => {
@@ -214,6 +233,7 @@ describe("git file actions", () => {
     expect(editorUrl("C:\\work\\my app\\한글.ts")).toBe("vscode://file/C:/work/my%20app/%ED%95%9C%EA%B8%80.ts");
     expect(editorUrl("/home/me/a#b.ts")).toBe("vscode://file//home/me/a%23b.ts");
     expect(editorUrl("C:\\work\\a.ts", 12)).toBe("vscode://file/C:/work/a.ts:12");
+    expect(editorUrl("\\\\server.example\\share\\a.ts", 12, "cursor")).toBe("cursor://file///server.example/share/a.ts:12");
   });
 
   it("stages, unstages and discards one file and leaves the other files alone", async () => {
@@ -439,7 +459,31 @@ describe("git file actions", () => {
     expect((await runGitFileAction(root, "stage", "assets/")).ok).toBe(false);
     expect((await runGitFileAction(root, "stage", "top.bin")).ok).toBe(false);
     expect((await runGitFileAction(root, "discard", "top.bin")).ok).toBe(false);
-    expect(await statuses()).toMatchObject({ "assets/": "??", "top.bin": "??" });
+    expect(await statuses()).toMatchObject({ "assets/big.bin": "??", "top.bin": "??" });
+  });
+
+  it("stages and discards one file of a new folder", async () => {
+    const { root, write, statuses } = repository();
+    mkdirSync(join(root, "docs"));
+    for (const name of ["a", "b", "c"]) write("docs/" + name + ".txt", name + "\n");
+    expect(await runGitFileAction(root, "discard", "docs/a.txt")).toEqual({ ok: true });
+    expect(await runGitFileAction(root, "stage", "docs/b.txt")).toEqual({ ok: true });
+    expect(await statuses()).toEqual({ "docs/b.txt": "A ", "docs/c.txt": "??" });
+    expect((await runGitFileAction(root, "stage", "docs/a.txt")).ok).toBe(false);
+  });
+
+  it("keeps another repository in a new folder as one row that can be staged but not discarded", async () => {
+    const { root, git, write, statuses } = repository();
+    mkdirSync(join(root, "new", "nested"), { recursive: true });
+    write("new/a.txt", "a\n");
+    git("-C", "new/nested", "init", "-q");
+    git("-C", "new/nested", "commit", "-q", "--allow-empty", "-m", "inside");
+    const status = await readGitStatus(root);
+    expect(status.ok && status.files.map((file) => [file.path, file.directory])).toEqual([["new/a.txt", false], ["new/nested/", true]]);
+    expect((await runGitFileAction(root, "discard", "new/nested/")).ok).toBe(false);
+    expect(existsSync(join(root, "new", "nested", ".git"))).toBe(true);
+    expect(await runGitFileAction(root, "stage", "new/nested/")).toEqual({ ok: true });
+    expect(await statuses()).toEqual({ "new/a.txt": "??", "new/nested": "A " });
   });
 
   it("never reads content behind an untracked symlink outside the repository", async () => {
@@ -509,7 +553,13 @@ describe("git status in a real repository", () => {
     writeFileSync(join(root, "new.txt"), "hello\n");
     writeFileSync(join(root, "blob.bin"), Buffer.from([1, 0, 2]));
     mkdirSync(join(root, "folder"));
-    writeFileSync(join(root, "folder", "inside.txt"), "x\n");
+    mkdirSync(join(root, "folder", "deep"));
+    writeFileSync(join(root, "folder", "inside.txt"), "x\ny");
+    writeFileSync(join(root, "folder", "deep", "새 [1].txt"), "z\n");
+    writeFileSync(join(root, "folder", "skipped.log"), "log\n");
+    writeFileSync(join(root, ".git", "info", "exclude"), "*.log\n");
+    mkdirSync(join(root, "many"));
+    for (let index = 0; index <= 200; index += 1) writeFileSync(join(root, "many", index + ".txt"), "");
 
     const status = await readGitStatus(root);
     expect(status.ok).toBe(true);
@@ -517,8 +567,15 @@ describe("git status in a real repository", () => {
     expect(status.branch).toBe("main");
     const byPath = new Map(status.files.map((file) => [file.path, file]));
     expect(byPath.get("tracked.txt")).toMatchObject({ status: " M", added: 2, removed: 1, untracked: false });
-    expect(byPath.get("new.txt")).toMatchObject({ status: "??", untracked: true, added: null });
-    expect(byPath.get("folder/")).toMatchObject({ directory: true });
+    expect(byPath.get("new.txt")).toMatchObject({ status: "??", untracked: true, added: 1, removed: 0 });
+    expect(byPath.get("blob.bin")).toMatchObject({ added: null, removed: null });
+    // 새 폴더의 파일은 하나씩 나온다. 무시하는 파일은 없고, 파일이 아주 많은 폴더는 한 줄이다.
+    expect(byPath.get("folder/inside.txt")).toMatchObject({ status: "??", directory: false, newFolder: "folder/", added: 2 });
+    expect(status.files.filter((file) => file.untracked).map((file) => file.path).sort()).toEqual(
+      ["blob.bin", "folder/deep/새 [1].txt", "folder/inside.txt", "many/", "new.txt"]);
+    const inside = await readGitFileDiff(root, "folder/deep/새 [1].txt", true, "untracked", true);
+    expect(inside).toMatchObject({ kind: "content", text: "z\n", snapshot: { source: "untracked" } });
+    await expect(readGitFileDiff(root, "folder/skipped.log", true, "untracked", true)).rejects.toThrow();
 
     const tracked = await readGitFileDiff(root, "tracked.txt", false);
     expect(tracked.kind === "gitDiff" && tracked.text).toContain("+TWO");
@@ -563,8 +620,13 @@ describe("git status in a real repository", () => {
   it("reports a folder that is not a git repository", async () => {
     const plain = mkdtempSync(join(tmpdir(), "akra-plain-"));
     try {
-      const status = await readGitStatus(plain);
-      expect(status.ok).toBe(false);
+      expect(await readGitStatus(plain)).toEqual({ ok: false, message: "이 폴더는 Git 저장소가 아닙니다.", outsideRepository: true });
+      // 저장소가 있는데 읽지 못한 것은 저장소가 없는 것과 다르다.
+      writeFileSync(join(plain, ".git"), "gitdir: lost-worktree");
+      const broken = await readGitStatus(plain);
+      // git 의 판에 따라 잃은 경로를 적지 않기도 한다.
+      expect(broken).toMatchObject({ ok: false, message: expect.stringContaining("fatal:") });
+      expect(broken).not.toHaveProperty("outsideRepository");
     } finally {
       rmSync(plain, { recursive: true, force: true, maxRetries: 5 });
     }

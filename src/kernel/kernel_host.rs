@@ -12,7 +12,10 @@ use crate::application::port::inbound::issue_automation_policy_query_port::Issue
 use crate::application::port::inbound::stored_command_port::{
     StoredCommand, StoredCommandOutcome, StoredCommandResult,
 };
-use crate::core::app::{AppCommand, AppEvent, AppSnapshot, CoreInput, ThreadActivitySummary};
+use crate::core::app::{
+    AppCommand, AppEvent, AppSnapshot, CoreInput, PlanningRuntimeRefreshCorrelation,
+    ThreadActivitySummary,
+};
 use crate::core::native_client_port::{
     NativeClientDispatchOutcome, NativeClientEvent, ParallelModeControlPlaneCommand,
     ParallelModeControlPlanePresentationEvent,
@@ -205,13 +208,13 @@ impl KernelInbox {
         &self,
         timeout: Duration,
     ) -> anyhow::Result<(KernelHostView, LiveAttentionSources)> {
-        let (reply, answer) = mpsc::channel();
-        self.send(KernelHostInput::Query { reply })?;
-        let view = wait_reply(&answer, timeout)?;
+        // 이 답은 첫 계획 읽기를 기다린다. 그래서 상태보다 먼저 묻는다.
         let (reply, answer) = mpsc::channel();
         self.send(KernelHostInput::LiveAttention { reply })?;
         let live = wait_reply(&answer, timeout)?.map_err(anyhow::Error::msg)?;
-        Ok((view, live))
+        let (reply, answer) = mpsc::channel();
+        self.send(KernelHostInput::Query { reply })?;
+        Ok((wait_reply(&answer, timeout)?, live))
     }
     /// 기록을 넣기만 하고 커널을 기다리지 않는다.
     pub(crate) fn record_observed_turn_end(
@@ -683,6 +686,8 @@ struct KernelHostLoop {
     held_stored_answers: Vec<HeldStoredAnswer>,
     /// 증거를 기다리는 PR 생성 등록 결정의 답이다 (#2819). 열쇠는 런타임이 준 번호이다.
     held_pr_decisions: BTreeMap<u64, Sender<KernelCommandOutcome>>,
+    stored_plan: StoredPlanRead,
+    held_attention: Vec<Sender<Result<LiveAttentionSources, String>>>,
 }
 
 /// 저장 명령의 미룬 답이다. 커널의 planning 이 `planning_revision` 에 닿거나 `deadline` 이 지나면 보낸다.
@@ -705,6 +710,41 @@ fn is_pr_creation_decision(command: &KernelClientCommand) -> bool {
         KernelClientCommand::Stored(stored)
             if matches!(stored.as_ref(), StoredCommand::DecidePrCreationOffer { .. })
     )
+}
+
+/// 이 커널이 저장된 계획을 읽은 적이 있는가. 한 번 읽었으면 뒤의 실패는 마지막 계획을 남긴다.
+#[derive(Debug, PartialEq)]
+enum StoredPlanRead {
+    Unread,
+    Reading(PlanningRuntimeRefreshCorrelation),
+    Read,
+}
+
+impl StoredPlanRead {
+    fn observe(&mut self, event: &AppEvent) {
+        if *self == Self::Read {
+            return;
+        }
+        match event {
+            AppEvent::PlanningRuntimeRefreshStarted { correlation } => {
+                *self = Self::Reading(correlation.clone());
+            }
+            AppEvent::PlanningRuntimeRefreshed { result, .. } => {
+                *self = if result.is_ok() {
+                    Self::Read
+                } else {
+                    Self::Unread
+                };
+            }
+            // 새 읽기가 밀어낸 이전 읽기의 취소는 세지 않는다.
+            AppEvent::PlanningRuntimeRefreshCancelled { correlation }
+                if *self == Self::Reading(correlation.clone()) =>
+            {
+                *self = Self::Unread;
+            }
+            _ => {}
+        }
+    }
 }
 
 fn stored_change_being_read(outcome: &KernelCommandOutcome) -> Option<i64> {
@@ -747,6 +787,7 @@ fn stored_change_being_read(outcome: &KernelCommandOutcome) -> Option<i64> {
         StoredCommandOutcome::Rejected(rejection) => rejection.planning_revision?,
         StoredCommandOutcome::Done(
             StoredCommandResult::IssueAutomationModeChanged { .. }
+            | StoredCommandResult::WorkHandedOver { .. }
             | StoredCommandResult::TaskVerificationRequested { .. }
             | StoredCommandResult::EvidencePrepared { .. }
             | StoredCommandResult::CriterionEvidenceRecorded { .. }
@@ -800,10 +841,14 @@ impl KernelHostLoop {
             client_inputs_left: false,
             held_stored_answers: Vec::new(),
             held_pr_decisions: BTreeMap::new(),
+            stored_plan: StoredPlanRead::Unread,
+            held_attention: Vec::new(),
         }
     }
 
     fn run(mut self) {
+        // 저장된 계획을 먼저 읽는다. 읽지 않은 계획은 "할 일 없음" 으로 보인다.
+        self.refresh_planning();
         while self.run_once() {}
     }
 
@@ -998,11 +1043,12 @@ impl KernelHostLoop {
                 let _ = reply.send(self.runtime.issue_automation_policy());
             }
             KernelHostInput::LiveAttention { reply } => {
-                let sources = self
-                    .runtime
-                    .live_attention_sources()
-                    .map_err(|_| "issue decision local state could not be read".to_string());
-                let _ = reply.send(sources);
+                self.held_attention.push(reply);
+                // 첫 읽기가 실패했으면 물을 때 다시 읽는다.
+                if self.stored_plan == StoredPlanRead::Unread {
+                    self.refresh_planning();
+                }
+                self.answer_held_attention();
             }
             KernelHostInput::Issues { query, reply } => {
                 let page = self
@@ -1150,12 +1196,14 @@ impl KernelHostLoop {
                 if let AppEvent::ThreadActivityChanged(activity) = &event {
                     self.thread_activity = activity.clone();
                 }
+                self.stored_plan.observe(&event);
                 self.broadcast(KernelHostEvent::Core(Box::new(event)));
             }
             if core.snapshot.planning_parallel.planning_runtime != self.planning {
                 self.planning = core.snapshot.planning_parallel.planning_runtime.clone();
                 self.broadcast(KernelHostEvent::Planning(self.planning.clone()));
             }
+            self.answer_held_attention();
         }
         self.broadcast_published_records();
         if let Some(state) = self.runtime.take_issue_collection_update(now) {
@@ -1212,7 +1260,7 @@ impl KernelHostLoop {
     }
 
     /// 병렬 제어부가 그 작업 공간의 planning 투영을 다시 읽으라고 알렸다. TUI 는 화면을 위해 이것을 따른다. 커널은
-    /// 보는 클라이언트가 있을 때만 따른다. 클라이언트는 붙을 때 스스로 `refresh_planning` 을 보낸다.
+    /// 보는 클라이언트가 있을 때만 따른다. 새로 읽은 값이 필요한 클라이언트는 `refresh_planning` 을 보낸다.
     fn is_planning_refresh_request(
         &self,
         event: &ParallelModeControlPlanePresentationEvent,
@@ -1225,6 +1273,24 @@ impl KernelHostLoop {
                 && self.runtime.execution_workspace()
                     == Some(workspace_directory.as_str())
         )
+    }
+
+    /// 읽지 않은 계획은 빈 계획과 같아 보인다. 읽는 동안은 답을 미루고, 읽지 못했으면 실패로 답한다.
+    fn answer_held_attention(&mut self) {
+        let has_plan = self.runtime.execution_workspace().is_some();
+        if has_plan && matches!(self.stored_plan, StoredPlanRead::Reading(_)) {
+            return;
+        }
+        for reply in std::mem::take(&mut self.held_attention) {
+            let sources = if has_plan && self.stored_plan == StoredPlanRead::Unread {
+                Err("the stored plan could not be read".to_string())
+            } else {
+                self.runtime
+                    .live_attention_sources()
+                    .map_err(|_| "issue decision local state could not be read".to_string())
+            };
+            let _ = reply.send(sources);
+        }
     }
 
     fn refresh_planning(&mut self) {
@@ -1413,7 +1479,7 @@ mod supervisor_view_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::app::{CoreEffectCompletion, TurnStreamEvent};
+    use crate::core::app::{CoreEffectCompletion, PlanningRuntimeRefreshSnapshot, TurnStreamEvent};
     use crate::core::native_client_port::{NativeParallelDispatchOutcome, ParallelViewState};
     use crate::domain::conversation_runtime_envelope::{
         ConversationRuntimeConfigurationRequest, ConversationRuntimeEnvelope,
@@ -1443,6 +1509,82 @@ mod tests {
             }
         }
         false
+    }
+
+    #[test]
+    fn a_kernel_reads_its_stored_plan_without_a_command() {
+        // 현황판은 붙기만 하고 `refresh_planning` 을 보내지 않는다. 읽지 않은 계획은 "할 일 없음" 으로 보였다.
+        struct SentEffects(Sender<crate::core::app::CoreEffect>);
+        impl crate::core::runtime::CoreEffectExecutor for SentEffects {
+            fn run_effect(&self, effect: crate::core::app::CoreEffect) -> Option<CoreInput> {
+                let _ = self.0.send(effect);
+                None
+            }
+        }
+        let planning = crate::test_utils::kernel_services::test_planning_services(Arc::new(
+            crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter::new(),
+        ));
+        let parallel =
+            crate::test_utils::kernel_services::test_parallel_mode_control_plane_composition(
+                planning,
+            );
+        let (sender, effects) = mpsc::channel();
+        let (mut runtime, core_inputs) = NativeClientRuntime::new_with_effect_executor_for_test(
+            parallel,
+            Box::new(SentEffects(sender)),
+        );
+        runtime.bind_repository_workspace("/repo").unwrap();
+        let host = KernelHost::start(runtime).expect("kernel host thread should start");
+        let started_read = || match effects.recv_timeout(EVENT_TIMEOUT) {
+            Ok(crate::core::app::CoreEffect::LoadPlanningRuntime { correlation }) => correlation,
+            other => panic!("expected a plan read, got {other:?}"),
+        };
+        let end_read = |correlation, result| {
+            let completion = CoreEffectCompletion::PlanningRuntimeLoaded {
+                correlation,
+                result,
+            };
+            core_inputs
+                .send(CoreInput::EffectCompleted(completion))
+                .expect("the kernel should take the plan");
+        };
+        let ask = || {
+            let reader = host.reader();
+            std::thread::spawn(move || {
+                let answer = reader.attention_view(EVENT_TIMEOUT);
+                answer.err().map(|error| error.to_string())
+            })
+        };
+        let unread = Some("the stored plan could not be read".to_string());
+
+        let first = started_read();
+        assert_eq!(first.workspace_directory, "/repo");
+        // 읽지 못한 계획을 빈 계획으로 답하지 않는다. 다음 질문은 다시 읽고 그 끝을 기다린다.
+        let client = host.attach().expect("attach");
+        end_read(first, Err("locked".to_string()));
+        assert!(wait_for(&client, |event| matches!(
+            event,
+            KernelHostEvent::Core(core) if matches!(**core, AppEvent::PlanningRuntimeRefreshed { .. })
+        )));
+        let asked = ask();
+        end_read(started_read(), Err("locked".to_string()));
+        assert_eq!(asked.join().unwrap(), unread);
+
+        let asked = ask();
+        end_read(
+            started_read(),
+            Ok(Box::new(PlanningRuntimeRefreshSnapshot::new(
+                RuntimeProjection::invalid("stored plan"),
+            ))),
+        );
+        // 이 시험의 커널에는 이슈 저장소가 없다. 계획을 읽은 뒤의 답은 그 사실이다.
+        let read = Some("issue decision local state could not be read".to_string());
+        assert_eq!(asked.join().unwrap(), read);
+        assert_eq!(ask().join().unwrap(), read);
+        assert!(
+            effects.try_recv().is_err(),
+            "a plan that was read is not read again"
+        );
     }
 
     #[test]
@@ -2404,7 +2546,6 @@ mod tests {
     fn a_command_refused_for_a_stale_revision_waits_for_the_current_planning() {
         // plan 18 K4-9d: the caller reads `planning` after the refusal and sends the command again.
         use crate::application::port::inbound::stored_command_port::StoredCommandRejection;
-        use crate::core::app::PlanningRuntimeRefreshCorrelation;
         use crate::domain::kernel_event::ReasonCode;
         let refused = |reason, planning_revision| KernelCommandOutcome::Handled {
             events: vec![AppEvent::PlanningRuntimeRefreshStarted {

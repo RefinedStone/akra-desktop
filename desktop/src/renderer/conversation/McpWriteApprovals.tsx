@@ -2,7 +2,9 @@
 // 호출 한 번을 실행하고, 거부하거나 답하지 않으면 실행하지 않는다.
 import { useState } from "react";
 
+import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
+import { useSettledClicks } from "../design/useSettledClicks";
 import { type McpWriteApprovalRequest, useMcpWriteApprovals } from "../session/mcpWriteApprovals";
 
 const ARGUMENT_PREVIEW_CHARS = 600;
@@ -15,7 +17,7 @@ export function ArgumentsView({ value }: { value: unknown }) {
     <>
       <pre className="approval-command">{`${text.slice(0, ARGUMENT_PREVIEW_CHARS)}…`}</pre>
       <details className="mcp-write-arguments" data-testid="mcp-write-arguments">
-        <summary>전체 인수 보기 ({text.length.toLocaleString()}자)</summary>
+        <summary>{t("conversation.allArguments", { count: text.length })}</summary>
         <pre className="approval-command">{text}</pre>
       </details>
     </>
@@ -35,18 +37,18 @@ function McpWriteApproval({ request, onAnswer }: { request: McpWriteApprovalRequ
       .finally(() => setSending(false));
   };
   return (
-    <div className="approval-card" role="alertdialog" aria-label="MCP 쓰기 도구 승인" data-testid="mcp-write-approval">
+    <div className="approval-card" role="alertdialog" aria-label={t("conversation.mcpWriteApproval")} data-testid="mcp-write-approval">
       <header>
         <Icon name="alert" />
-        <strong>MCP 쓰기 도구 승인</strong>
+        <strong>{t("conversation.mcpWriteApproval")}</strong>
         <span className="approval-cwd">{request.server} / {request.tool}</span>
       </header>
-      <p>에이전트가 외부 서비스에 쓰는 도구를 부르려 합니다. 허용하면 이 호출 한 번만 실행합니다.</p>
+      <p>{t("conversation.mcpWriteHint")}</p>
       <ArgumentsView value={request.arguments} />
-      {error && <p role="alert">답을 보내지 못했습니다. 이 요청은 아직 답을 기다릴 수 있습니다: {error}</p>}
+      {error && <p role="alert">{t("conversation.approvalNotSent", { reason: error })}</p>}
       <div className="approval-buttons">
-        <button type="button" className="button primary" disabled={sending} onClick={() => answer(true)} data-testid="mcp-write-approve">허용</button>
-        <button type="button" className="button" disabled={sending} onClick={() => answer(false)} data-testid="mcp-write-decline">거부</button>
+        <button type="button" className="button primary" disabled={sending} onClick={() => answer(true)} data-testid="mcp-write-approve">{t("common.allow")}</button>
+        <button type="button" className="button" disabled={sending} onClick={() => answer(false)} data-testid="mcp-write-decline">{t("common.deny")}</button>
       </div>
     </div>
   );
@@ -54,9 +56,10 @@ function McpWriteApproval({ request, onAnswer }: { request: McpWriteApprovalRequ
 
 export function McpWriteApprovals({ onAnswer }: { onAnswer: Answer }) {
   const requests = useMcpWriteApprovals((state) => state.requests);
+  const cards = useSettledClicks(requests.map(({ id }) => id).join());
   if (requests.length === 0) return null;
   return (
-    <section className="mcp-write-approvals" data-testid="mcp-write-approvals">
+    <section ref={cards} className="mcp-write-approvals" data-testid="mcp-write-approvals">
       {requests.map((request) => <McpWriteApproval key={request.id} request={request} onAnswer={onAnswer} />)}
     </section>
   );

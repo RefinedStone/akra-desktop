@@ -1,6 +1,9 @@
-// 사이드바 스레드의 오른쪽 클릭 메뉴와 이름 바꾸기 칸이다 (#2841). 로컬 스레드에만 쓴다. 원격·dot 스레드는 읽기 전용이다.
+// 사이드바 스레드의 오른쪽 클릭 메뉴와 이름 바꾸기 칸이다 (#2841). 로컬 스레드와 Claude 대화에 쓴다. 다른 원격·dot 스레드는 읽기 전용이다.
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
+import { t } from "../../shared/i18n";
+import { copyText } from "../conversation/copyText";
+import { openInCodexApp, useCodexApp } from "../session/codexApp";
 import type { WorkspaceFolder, WorkspaceThread } from "../session/desktopStore";
 import { useMenuDismissal } from "../views/menuDismissal";
 import { useFittedMenuPosition } from "../views/menuPosition";
@@ -14,37 +17,42 @@ export interface ThreadActions {
   rename(threadId: string, name: string): Promise<void>;
   archive(threadId: string): Promise<void>;
   unarchive(threadId: string): Promise<void>;
+  /** 보관한 대화를 지운다. 되돌릴 수 없으므로 부르기 전에 묻는다. */
+  remove(threadId: string): Promise<void>;
+  pin(threadId: string, pinned: boolean): Promise<void>;
+  markUnread(threadId: string): void;
   /** 보관한 스레드의 한 쪽이다. 처음은 `null` 로 읽는다. */
   listArchived(cursor: string | null): Promise<{ folders: WorkspaceFolder[]; nextCursor: string | null }>;
-  openFolder(path: string): Promise<boolean>;
 }
 
 export interface ThreadMenuProps {
   thread: WorkspaceThread;
-  readonly candidate: string | undefined;
   folder: string;
-  running: boolean;
-  /** 여러 스레드를 고른 채로 열면 그 가운데 보관할 수 있는 수이다. 그때는 모두에게 하는 일만 보인다. */
-  many: number | null;
-  onChoose(): void;
-  canSuggestTitle: boolean;
   pinned?: boolean;
   onTogglePin?(): void;
   onMarkUnread(): void;
   position: { x: number; y: number };
-  onRename(): void;
-  onSuggestTitle(): void;
-  onArchive(): void;
+  /** Codex 대화에만 있는 일이다. Akra 의 Claude host 에는 이름과 보관을 바꾸는 요청이 없다. */
+  codex?: {
+    readonly candidate: string | undefined;
+    running: boolean;
+    /** 여러 스레드를 고른 채로 열면 그 가운데 보관할 수 있는 수이다. 그때는 모두에게 하는 일만 보인다. */
+    many: number | null;
+    onChoose(): void;
+    canSuggestTitle: boolean;
+    onRename(): void;
+    onSuggestTitle(): void;
+    onArchive(): void;
+  };
   onOpenFolder(): void;
+  /** 복사할 id 가 스레드의 id 가 아닐 때만 있다. */
+  onCopyId?(): void;
   onClose(): void;
 }
 
-function copy(text: string): void {
-  void navigator.clipboard.writeText(text).catch(() => undefined);
-}
-
-export function ThreadMenu({ thread, candidate, folder, running, many, onChoose, canSuggestTitle, position, pinned, onTogglePin, onMarkUnread, onRename, onSuggestTitle, onArchive, onOpenFolder, onClose }: ThreadMenuProps) {
+export function ThreadMenu({ thread, folder, position, pinned, onTogglePin, onMarkUnread, codex, onOpenFolder, onCopyId, onClose }: ThreadMenuProps) {
   const menu = useRef<HTMLUListElement>(null);
+  const codexApp = useCodexApp((state) => state.knows);
   const fitted = useFittedMenuPosition(menu, position);
   useMenuDismissal(menu, onClose);
   useEffect(() => { menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); }, []);
@@ -54,26 +62,29 @@ export function ThreadMenu({ thread, candidate, folder, running, many, onChoose,
         onClick={() => { onClose(); action(); }}>{label}</button>
     </li>
   );
-  const archive = item(many === null ? "보관" : `고른 스레드 ${many}개 보관`, onArchive, (many === null ? running : many === 0)
-    ? { disabled: true, title: "진행 중인 턴이 있어 보관할 수 없습니다. 턴이 끝난 뒤에 하십시오.", testId: "thread-menu-archive" }
+  const archive = codex && item(codex.many === null ? t("common.archive") : t("sidebar.archiveChosen", { count: codex.many }), codex.onArchive, (codex.many === null ? codex.running : codex.many === 0)
+    ? { disabled: true, title: t("sidebar.archiveBlocked"), testId: "thread-menu-archive" }
     : { testId: "thread-menu-archive" });
-  if (many !== null) return (
-    <ul ref={menu} className="thread-menu" role="menu" aria-label="고른 스레드 메뉴" style={{ left: fitted.x, top: fitted.y }} data-testid="thread-menu">{archive}</ul>
+  if (codex && codex.many !== null) return (
+    <ul ref={menu} className="thread-menu" role="menu" aria-label={t("sidebar.chosenMenu")} style={{ left: fitted.x, top: fitted.y }} data-testid="thread-menu">{archive}</ul>
   );
   return (
-    <ul ref={menu} className="thread-menu" role="menu" aria-label="스레드 메뉴" style={{ left: fitted.x, top: fitted.y }} data-testid="thread-menu">
-      {onTogglePin && item(pinned ? "고정 해제" : "고정", onTogglePin, { testId: "thread-menu-pin" })}
-      {item("읽지 않음으로 표시", onMarkUnread, { testId: "thread-menu-unread" })}
-      {item(candidate === undefined ? "이름 바꾸기" : "제목 후보 검토 및 저장…", onRename, { testId: "thread-menu-rename" })}
-      {item("AI 로 제목 다시 만들기…", onSuggestTitle, canSuggestTitle
-        ? { testId: "thread-menu-suggest-title" }
-        : { disabled: true, title: "이 창에서 보낸 마지막 턴이 끝난 뒤에 한 번 쓸 수 있습니다.", testId: "thread-menu-suggest-title" })}
-      {archive}
-      {item("여러 개 고르기", onChoose, { testId: "thread-menu-choose" })}
-      {item("폴더 열기", onOpenFolder, { testId: "thread-menu-open-folder" })}
-      {item("경로 복사", () => copy(folder), { testId: "thread-menu-copy-path" })}
-      {thread.branch && item("브랜치 복사", () => copy(thread.branch!), { testId: "thread-menu-copy-branch" })}
-      {item("ID 복사", () => copy(thread.id), { testId: "thread-menu-copy-id" })}
+    <ul ref={menu} className="thread-menu" role="menu" aria-label={t("sidebar.threadMenu")} style={{ left: fitted.x, top: fitted.y }} data-testid="thread-menu">
+      {onTogglePin && item(pinned ? t("common.unpin") : t("common.pin"), onTogglePin, { testId: "thread-menu-pin" })}
+      {item(t("sidebar.markUnread"), onMarkUnread, { testId: "thread-menu-unread" })}
+      {codex && <>
+        {item(codex.candidate === undefined ? t("common.rename") : t("sidebar.titleReview"), codex.onRename, { testId: "thread-menu-rename" })}
+        {item(t("sidebar.titleSuggest"), codex.onSuggestTitle, codex.canSuggestTitle
+          ? { testId: "thread-menu-suggest-title" }
+          : { disabled: true, title: t("sidebar.titleSuggestHint"), testId: "thread-menu-suggest-title" })}
+        {archive}
+        {item(t("sidebar.chooseMany"), codex.onChoose, { testId: "thread-menu-choose" })}
+        {codexApp && item(t("sidebar.openInCodex"), () => void openInCodexApp(thread.id), { testId: "thread-menu-codex-app" })}
+      </>}
+      {item(t("common.openFolder"), onOpenFolder, { testId: "thread-menu-open-folder" })}
+      {item(t("common.copyPath"), () => copyText(folder, t("sidebar.pathCopied")), { testId: "thread-menu-copy-path" })}
+      {thread.branch && item(t("sidebar.copyBranch"), () => copyText(thread.branch!, t("sidebar.branchCopied")), { testId: "thread-menu-copy-branch" })}
+      {item(t("sidebar.copyId"), onCopyId ?? (() => copyText(thread.id, t("sidebar.idCopied"))), { testId: "thread-menu-copy-id" })}
     </ul>
   );
 }
@@ -98,7 +109,7 @@ export function ThreadRenameInput({ title, candidate, suggested, onSubmit, onCan
   };
   return (
     <form className="thread-rename" onSubmit={submit}>
-      <input autoFocus aria-label="스레드 이름" value={value} maxLength={200} data-testid="thread-rename-input"
+      <input autoFocus aria-label={t("sidebar.threadName")} value={value} maxLength={200} data-testid="thread-rename-input"
         onChange={(event) => setValue(event.target.value)} onBlur={onCancel}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();

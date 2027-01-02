@@ -70,6 +70,9 @@ pub(super) struct TurnRecord {
     pub(super) client_request: Option<ClientRequestBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) web_host_id: Option<String>,
+    /// The Web Host profile that bound this turn to its own stop. `None`: the turn has no stop scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) stop_host_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) approval_clicks: Vec<ApprovalClickRecord>,
     /// Also the driver request id of the turn's one send. A restart observes the same id again.

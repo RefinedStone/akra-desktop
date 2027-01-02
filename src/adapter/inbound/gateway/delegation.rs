@@ -20,7 +20,8 @@ use crate::application::port::outbound::agent_backend_port::{
 #[cfg(test)]
 use crate::application::port::outbound::chat_page_driver_port::ApprovalDecision;
 use crate::application::port::outbound::chat_page_driver_port::{
-    ApprovalOutcome, ChatPageApproval,
+    ApprovalOutcome, ChatPageApproval, ChatPageStopReceipt, ChatPageStopScope, ChatPageStopState,
+    is_stop_scope_id,
 };
 use crate::application::port::outbound::delegation_store_port::DelegationStorePort;
 use crate::domain::delegation::policy::{CHAT, CODEX, DOT_ROOM};
@@ -36,11 +37,15 @@ struct RegisteredDriver {
     protocol_version: u64,
     account_bound_submit: bool,
     native_web_approval: bool,
+    bound_stop_host_id: Option<String>,
 }
 const ID_PREFIX: &str = "akra-delegation-driver:";
 const RPC_TIMEOUT: Duration = Duration::from_secs(4);
 // The core waits up to its 60 s decision window for Stop to go, then 5 s for the card to close.
 const APPROVAL_RPC_TIMEOUT: Duration = Duration::from_secs(70);
+// The Web Host refuses the click after this time, and the reply must still arrive.
+const STOP_TTL: Duration = Duration::from_secs(15);
+const STOP_RPC_TIMEOUT: Duration = Duration::from_secs(20);
 type PendingReplies = HashMap<u64, (u64, oneshot::Sender<Value>)>;
 pub(super) type DelegationStore = Arc<dyn DelegationStorePort>;
 
@@ -236,6 +241,32 @@ impl Delegations {
             .map(|driver| driver.web_host_id.clone())
     }
 
+    pub(super) fn stop_host_id(&self) -> Option<String> {
+        self.driver
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|driver| driver.account_bound_submit && !driver.outbox.is_closed())
+            .and_then(|driver| driver.bound_stop_host_id.clone())
+    }
+
+    /// Asks the Web Host that sent the turn. No failure leads to the unbound `stop`.
+    pub(super) async fn stop_page_turn(
+        &self,
+        scope: &ChatPageStopScope,
+        account_id: &str,
+    ) -> Result<ChatPageStopState> {
+        let expires_at = chrono::Utc::now() + STOP_TTL;
+        let params = json!({
+            "jobId": scope.turn_id(), "scope": scope, "expectedAccountId": account_id,
+            "expiresAtMs": expires_at.timestamp_millis(),
+        });
+        let receipt: ChatPageStopReceipt = self
+            .call_within(STOP_RPC_TIMEOUT, "stopBound", params, None)
+            .await?;
+        Ok(receipt.state)
+    }
+
     /// Clicks Allow once or Deny of the card the attempt showed, bound to the current account.
     /// Never retried: after a timeout the click is unknown, and the driver refuses a second choice.
     #[cfg(test)]
@@ -324,6 +355,14 @@ impl Delegations {
                     || params.get("nativeConfirmation").is_none()
                     || driver.native_web_approval,
                 "web host cannot request native approval"
+            );
+            anyhow::ensure!(
+                name != "stopBound"
+                    || driver
+                        .bound_stop_host_id
+                        .as_deref()
+                        .is_some_and(|id| params["scope"]["webHostId"] == id),
+                "the web host that sent this turn is not registered"
             );
             self.pending
                 .lock()
@@ -452,6 +491,8 @@ struct DriverRegistration {
     account_bound_submit: bool,
     #[serde(default)]
     native_web_approval: bool,
+    #[serde(default)]
+    bound_stop_host_id: Option<String>,
 }
 
 impl DriverConnection {
@@ -475,6 +516,10 @@ impl DriverConnection {
                 .filter(|registration| {
                     registration.protocol_version == CONTROL_DRIVER_VERSION
                         && registration.role == "webHost"
+                        && registration
+                            .bound_stop_host_id
+                            .as_deref()
+                            .is_none_or(is_stop_scope_id)
                 })
                 .ok_or("unsupported Web Host registration role or protocol version"),
         )
@@ -508,6 +553,7 @@ impl DriverConnection {
             protocol_version,
             account_bound_submit,
             native_web_approval,
+            bound_stop_host_id,
             ..
         } = registration;
         let mut driver = self.service.driver.lock().unwrap();
@@ -524,6 +570,7 @@ impl DriverConnection {
                     && driver.protocol_version == protocol_version
                     && driver.account_bound_submit == account_bound_submit
                     && driver.native_web_approval == native_web_approval
+                    && driver.bound_stop_host_id == bound_stop_host_id
             })
             .map_or_else(
                 || format!("web-host-{:032x}", rand::random::<u128>()),
@@ -536,6 +583,7 @@ impl DriverConnection {
             protocol_version,
             account_bound_submit,
             native_web_approval,
+            bound_stop_host_id,
         });
         Ok(if protocol_version == 0 {
             json!({})
@@ -828,6 +876,54 @@ mod tests {
         let text = json!({"jsonrpc":"2.0", "id":request["id"], "result":result}).to_string();
         let (id, value) = response(&text).unwrap();
         driver.answer(id, value);
+    }
+
+    #[tokio::test]
+    async fn a_bound_stop_goes_only_to_the_web_host_profile_that_sent_the_turn() {
+        let service = Service::new(Delegations::default());
+        let (outbox, mut messages) = mpsc::channel(4);
+        let driver = service.connection(outbox);
+        let register = |host: &str| {
+            let text = json!({"jsonrpc": "2.0", "params": {
+                "role": "webHost", "protocolVersion": 1, "accountBoundSubmit": true,
+                "nativeWebApproval": true, "boundStopHostId": host,
+            }})
+            .to_string();
+            let reply = driver.control_request(json!(1), &format!("{PREFIX}register"), &text);
+            serde_json::from_str::<Value>(&reply).unwrap()
+        };
+        assert_eq!(register("not plain")["error"]["code"], -32602);
+        assert!(register("profile-1").get("result").is_some());
+        assert_eq!(service.stop_host_id().as_deref(), Some("profile-1"));
+        let registration = service.web_host_id();
+        let scope = ChatPageStopScope::new("profile-1", "fingerprint", "thread", "turn").unwrap();
+        let stop = service.stop_page_turn(&scope, "account");
+        let browser = async {
+            let request = request(&mut messages, "stopBound").await;
+            let params = &request["params"];
+            assert_eq!(params["jobId"], "turn");
+            assert_eq!(params["expectedAccountId"], "account");
+            assert_eq!(
+                params["scope"],
+                json!({"version": 1, "webHostId": "profile-1", "accountFingerprint": "fingerprint",
+                    "threadId": "thread", "turnId": "turn"})
+            );
+            // The core refuses a request that ends more than 30 s later.
+            let left =
+                params["expiresAtMs"].as_i64().unwrap() - chrono::Utc::now().timestamp_millis();
+            assert!((1..=30_000).contains(&left), "{left}");
+            reply(&driver, &request, json!({"state": "unconfirmed"}));
+        };
+        let (state, ()) = tokio::join!(stop, browser);
+        assert_eq!(state.unwrap(), ChatPageStopState::Unconfirmed);
+        // Another profile is another registration, and it never gets the request.
+        register("profile-2");
+        assert_ne!(service.web_host_id(), registration);
+        assert!(service.stop_page_turn(&scope, "account").await.is_err());
+        driver.request(json!(2), &format!("{PREFIX}register"));
+        assert_eq!(service.stop_host_id(), None);
+        assert!(service.stop_page_turn(&scope, "account").await.is_err());
+        assert!(messages.try_recv().is_err());
     }
 
     #[tokio::test]

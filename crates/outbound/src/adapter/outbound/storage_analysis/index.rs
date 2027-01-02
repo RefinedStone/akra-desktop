@@ -19,6 +19,8 @@ type IndexedNodeRow = (
     String,
     Option<String>,
 );
+/// The largest page number of SQLite.
+const MAX_PAGES: u64 = 4_294_967_294;
 pub(super) struct StorageIndex {
     pub conn: Connection,
     pub known_total: std::cell::Cell<u64>,
@@ -32,6 +34,8 @@ pub(super) struct Observation {
     pub logical: u64,
     pub allocated: Option<u64>,
     pub identity: Option<String>,
+    /// The file system knows no other path of this file.
+    pub one_path: bool,
     pub issue: Option<StorageIssue>,
 }
 #[derive(Serialize, Deserialize)]
@@ -58,16 +62,17 @@ impl StorageIndex {
     pub fn create(dir: &Path, id: &str, volume: &StorageVolume) -> Result<Self> {
         let conn = Connection::open(dir.join("index.sqlite3"))?;
         conn.busy_timeout(std::time::Duration::from_millis(250))?;
-        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA cache_size=-8192; PRAGMA temp_store=FILE;
+        // An unfinished index is never used, so a scan does not wait for the disk after each folder.
+        // `make_durable` writes the finished index to the disk.
+        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=OFF; PRAGMA cache_size=-32768; PRAGMA temp_store=FILE;
         CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-        CREATE TABLE nodes(id INTEGER PRIMARY KEY,parent INTEGER,name TEXT NOT NULL,path TEXT NOT NULL,kind TEXT NOT NULL,
-            logical TEXT NOT NULL,known TEXT NOT NULL,unknown INTEGER NOT NULL DEFAULT 0,
+        CREATE TABLE nodes(id INTEGER PRIMARY KEY,parent INTEGER,name TEXT NOT NULL,path TEXT,kind TEXT NOT NULL,
+            alone INTEGER NOT NULL DEFAULT 0,logical TEXT NOT NULL,known TEXT NOT NULL,unknown INTEGER NOT NULL DEFAULT 0,
             issues TEXT NOT NULL DEFAULT '[]',protection TEXT NOT NULL DEFAULT '[]',classification TEXT NOT NULL DEFAULT '[]',
             object_key TEXT,pending INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX node_parent ON nodes(parent,kind);
-        CREATE INDEX pending_dirs ON nodes(pending,id);
-        CREATE INDEX object_paths ON nodes(object_key);
-        CREATE TABLE objects(key TEXT PRIMARY KEY,owner INTEGER NOT NULL,allocated TEXT,logical TEXT NOT NULL,links INTEGER NOT NULL);
+        CREATE INDEX pending_dirs ON nodes(id) WHERE pending=1;
+        CREATE TABLE objects(key TEXT UNIQUE,owner INTEGER NOT NULL,allocated TEXT,logical TEXT NOT NULL,links INTEGER NOT NULL);
         CREATE INDEX object_owner ON objects(owner);
         ")?;
         let snapshot = StorageSnapshot {
@@ -144,6 +149,11 @@ impl StorageIndex {
         )?;
         Ok(())
     }
+    /// The next commit flushes the whole index file.
+    pub fn make_durable(&self) -> Result<()> {
+        self.conn.execute_batch("PRAGMA synchronous=FULL")?;
+        Ok(())
+    }
     pub fn finish(&mut self, state: StorageState, issue: Option<StorageIssue>) -> Result<()> {
         let mut s = self.snapshot()?;
         s.state = state;
@@ -179,64 +189,118 @@ impl StorageIndex {
             .identity
             .clone()
             .unwrap_or_else(|| format!("unknown:{}", rand::random::<u128>()));
-        let unknown =
-            o.issue.is_some() || (!o.directory && (o.allocated.is_none() || o.identity.is_none()));
+        // A symbolic link has its own known size. Only its target is not followed.
+        let unknown = o
+            .issue
+            .as_ref()
+            .is_some_and(|issue| issue.code != super::native::SYMLINK)
+            || (!o.directory && (o.allocated.is_none() || o.identity.is_none()));
         let issues = o.issue.into_iter().collect::<Vec<_>>();
-        self.conn.execute("INSERT INTO nodes(parent,name,path,kind,logical,known,unknown,issues,object_key,pending)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![o.parent,o.name,o.path.to_string_lossy(),
+        // No other path leads to this file, so the table of shared files does not need it.
+        let alone = !o.directory && o.one_path && o.identity.is_some() && o.allocated.is_some();
+        // Most rows are files. The folder already holds the rest of the path of a file.
+        let path = o.directory.then(|| o.path.to_string_lossy());
+        self.conn.execute("INSERT INTO nodes(parent,name,path,kind,logical,known,unknown,issues,object_key,pending,alone)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![o.parent,o.name,path,
             if o.directory{"directory"}else{"file"},padded(o.logical),padded(o.allocated.unwrap_or(0)),
             unknown,serde_json::to_string(&issues)?,Some(key.clone()),
-            i64::from(o.directory && !unknown)])?;
+            i64::from(o.directory && !unknown),alone])?;
         let id = self.conn.last_insert_rowid();
-        if !o.directory {
-            let previous: Option<(i64, Option<String>, u64, String)> = self
-                .conn
-                .query_row(
-                    "SELECT owner,allocated,links,logical FROM objects WHERE key=?1",
-                    [&key],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-                )
-                .optional()?;
+        if alone {
+            self.add_known(o.allocated.unwrap_or(0))?;
+        } else if !o.directory {
             let allocated = o.allocated.filter(|_| o.identity.is_some()).map(padded);
-            if let Some((owner, old, links, old_logical)) = previous {
-                let lca = self.lca(owner, o.parent)?;
-                // Conflicting observations of one identity are explicitly unknown.
-                let same = old == allocated && old_logical == padded(o.logical);
-                self.conn.execute(
-                    "UPDATE objects SET owner=?1,links=?2,allocated=?3 WHERE key=?4",
-                    params![lca, links + 1, if same { old.clone() } else { None }, key],
-                )?;
-                if !same {
-                    if let Some(old) = old {
-                        self.known_total
-                            .set(self.known_total.get().saturating_sub(number(&old)?));
-                    }
-                    self.mark_issue(
-                        lca,
-                        StorageIssue::one(
-                            "metadata_changed",
-                            "The same file identity changed during the scan",
-                        ),
-                    )?;
-                }
-            } else {
-                self.conn.execute(
-                    "INSERT INTO objects(key,owner,allocated,logical,links) VALUES(?1,?2,?3,?4,1)",
-                    params![key, o.parent, allocated, padded(o.logical)],
-                )?;
-                if let Some(value) = allocated {
-                    self.known_total.set(
-                        self.known_total
-                            .get()
-                            .checked_add(number(&value)?)
-                            .ok_or_else(|| anyhow!("storage_size_overflow"))?,
-                    );
-                }
-            }
+            self.record_shared(&key, o.parent, allocated, padded(o.logical))?;
         }
         Ok(id)
     }
-    fn parent(&self, id: i64) -> Result<Option<i64>> {
+    /// The files that can have more than one path. Their size counts once, in the folder that holds each path.
+    fn record_shared(
+        &self,
+        key: &str,
+        parent: i64,
+        allocated: Option<String>,
+        size: String,
+    ) -> Result<()> {
+        let previous: Option<(i64, Option<String>, u64, String)> = self
+            .conn
+            .query_row(
+                "SELECT owner,allocated,links,logical FROM objects WHERE key=?1",
+                [key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        if let Some((owner, old, links, old_logical)) = previous {
+            let lca = self.lca(owner, parent)?;
+            // Conflicting observations of one identity are explicitly unknown.
+            let same = old == allocated && old_logical == size;
+            self.conn.execute(
+                "UPDATE objects SET owner=?1,links=?2,allocated=?3 WHERE key=?4",
+                params![lca, links + 1, if same { old.clone() } else { None }, key],
+            )?;
+            if !same {
+                if let Some(old) = old {
+                    self.known_total
+                        .set(self.known_total.get().saturating_sub(number(&old)?));
+                }
+                self.mark_issue(
+                    lca,
+                    StorageIssue::one(
+                        "metadata_changed",
+                        "The same file identity changed during the scan",
+                    ),
+                )?;
+            }
+        } else {
+            self.conn.execute(
+                "INSERT INTO objects(key,owner,allocated,logical,links) VALUES(?1,?2,?3,?4,1)",
+                params![key, parent, allocated, size],
+            )?;
+            if let Some(value) = allocated {
+                self.add_known(number(&value)?)?;
+            }
+        }
+        Ok(())
+    }
+    /// A file that moves during the scan is seen at both paths, each time as a file with one path.
+    fn merge_moved_files(&self) -> Result<()> {
+        let moved = self
+            .conn
+            .prepare(
+                "SELECT id,parent,object_key,known,logical FROM nodes WHERE alone=1 AND object_key IN(
+                   SELECT object_key FROM nodes WHERE kind='file' GROUP BY object_key
+                   HAVING count(*)>1 AND max(alone)=1) ORDER BY id",
+            )?
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<rusqlite::Result<Vec<(i64, i64, String, String, String)>>>()?;
+        for (id, parent, key, known, logical) in moved {
+            self.known_total
+                .set(self.known_total.get().saturating_sub(number(&known)?));
+            self.conn
+                .execute("UPDATE nodes SET alone=0 WHERE id=?1", [id])?;
+            self.record_shared(&key, parent, Some(known), logical)?;
+        }
+        Ok(())
+    }
+    /// The index may use only this many more bytes. After that, SQLite reports a full disk in every step.
+    pub fn limit_growth(&self, bytes: u64) -> Result<()> {
+        let count = |name: &str| {
+            self.conn
+                .query_row(&format!("PRAGMA {name}"), [], |r| r.get::<_, u64>(0))
+        };
+        let pages = count("page_count")? + bytes / count("page_size")?;
+        self.conn
+            .execute_batch(&format!("PRAGMA max_page_count={}", pages.min(MAX_PAGES)))?;
+        Ok(())
+    }
+    fn add_known(&self, bytes: u64) -> Result<()> {
+        self.known_total
+            .set(add_bytes(self.known_total.get(), bytes)?);
+        Ok(())
+    }
+    pub(super) fn parent(&self, id: i64) -> Result<Option<i64>> {
         self.conn
             .query_row("SELECT parent FROM nodes WHERE id=?1", [id], |r| r.get(0))
             .map_err(Into::into)
@@ -259,7 +323,7 @@ impl StorageIndex {
     }
     pub fn aggregate(&self) -> Result<()> {
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
-        if let Err(error) = self.sum_folders() {
+        if let Err(error) = self.merge_moved_files().and_then(|_| self.sum_folders()) {
             let _ = self.conn.execute_batch("ROLLBACK");
             return Err(error);
         }
@@ -279,6 +343,7 @@ impl StorageIndex {
             }
             let mut known = 0_u64;
             let mut logical = 0_u64;
+            let mut alone = (0_u64, 0_u64, 0_u64);
             let mut unknown: bool = self.conn.query_row(
                 "SELECT unknown OR pending FROM nodes WHERE id=?1",
                 [id],
@@ -286,26 +351,29 @@ impl StorageIndex {
             )?;
             let mut children = self
                 .conn
-                .prepare("SELECT kind,logical,known,unknown FROM nodes WHERE parent=?1")?;
+                .prepare("SELECT kind,logical,known,unknown,alone FROM nodes WHERE parent=?1")?;
             for row in children.query_map([id], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, bool>(3)?,
+                    r.get::<_, bool>(4)?,
                 ))
             })? {
-                let (kind, l, k, u) = row?;
+                let (kind, l, k, u, one) = row?;
                 if kind == "directory" {
                     logical = add_bytes(logical, number(&l)?)?;
                     known = add_bytes(known, number(&k)?)?;
+                } else if one {
+                    alone.0 = add_bytes(alone.0, number(&k)?)?;
+                    alone.1 = add_bytes(alone.1, number(&l)?)?;
+                    alone.2 += 1;
                 }
                 unknown |= u;
             }
             for shared in [false, true] {
-                let mut own = 0_u64;
-                let mut own_logical = 0_u64;
-                let mut count = 0_u64;
+                let (mut own, mut own_logical, mut count) = if shared { (0, 0, 0) } else { alone };
                 let mut missing = false;
                 let mut stmt = self.conn.prepare(
                     "SELECT allocated,logical FROM objects WHERE owner=?1 AND (links>1)=?2",
@@ -327,8 +395,8 @@ impl StorageIndex {
                     } else {
                         "direct_files"
                     };
-                    self.conn.execute("INSERT INTO nodes(parent,name,path,kind,logical,known,unknown) SELECT ?1,?2,path,?3,?4,?5,?6 FROM nodes WHERE id=?1",
-                        params![id,if shared{"공유 파일"}else{"직속 파일"},kind,padded(own_logical),padded(own),missing])?;
+                    self.conn.execute("INSERT INTO nodes(parent,name,kind,logical,known,unknown) VALUES(?1,?2,?3,?4,?5,?6)",
+                        params![id,if shared{"Files with more than one path"}else{"Files in this folder"},kind,padded(own_logical),padded(own),missing])?;
                 }
                 known = add_bytes(known, own)?;
                 logical = add_bytes(logical, own_logical)?;
@@ -410,6 +478,8 @@ impl StorageIndex {
                     r.get::<_, i64>(0)
                 })
                 .optional()?
+                // A file with one path is not in `objects`. Its own folder holds it.
+                .or(parent.filter(|_| kind == "file"))
                 .map(|id| format!("n{id}"))
         } else {
             None
@@ -477,11 +547,21 @@ impl StorageIndex {
     }
     pub fn path(&self, node: &str) -> Result<PathBuf> {
         let id = self.authorize(node, None)?;
-        Ok(PathBuf::from(self.conn.query_row(
-            "SELECT path FROM nodes WHERE id=?1",
-            [id],
-            |r| r.get::<_, String>(0),
-        )?))
+        let (path, folder, name, kind): (Option<String>, Option<String>, String, String) =
+            self.conn.query_row(
+                "SELECT n.path,p.path,n.name,n.kind FROM nodes n LEFT JOIN nodes p ON p.id=n.parent WHERE n.id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+        if let Some(path) = path {
+            return Ok(path.into());
+        }
+        let folder = PathBuf::from(folder.ok_or_else(|| anyhow!("storage_disconnected_tree"))?);
+        Ok(if kind == "file" {
+            folder.join(name)
+        } else {
+            folder
+        })
     }
     pub fn ancestors(&self, node: &str, root: Option<&str>) -> Result<Vec<StorageNode>> {
         let mut id = self.authorize(node, root)?;

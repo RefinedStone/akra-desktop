@@ -6,7 +6,25 @@ import { NextTurnQueue, type PreparedAttachment } from "./nextTurnQueue";
 const thread = "thread";
 const completed = "previous";
 const preparation = () => ({
-  wire: "frozen", beforeSend: vi.fn(), accepted: vi.fn(), rejected: vi.fn(),
+  wire: "frozen", beforeSend: vi.fn(), accepted: vi.fn(), failed: vi.fn(),
+});
+
+it("gives back only the text that was not sent", async () => {
+  const send = vi.fn().mockRejectedValueOnce(new Error("connection lost"));
+  const queue = new NextTurnQueue(send, () => true);
+  queue.enqueue(thread, "in doubt", null);
+  await vi.waitFor(() => expect(queue.snapshot(thread).items[0]?.state).toBe("unknown"));
+  queue.enqueue(thread, "first", null, undefined, ["data:image/png;base64,aGk="]);
+  queue.enqueue("other", "second", "turn");
+  queue.enqueue("other", "third", "turn", undefined, ["data:image/png;base64,aGk="]);
+  queue.enqueue("other", "fourth", "turn");
+  for (const [index, text] of ["second, changed", "", ""].entries()) queue.setEditing("other", queue.snapshot("other").items[index]!.id, text);
+  expect(queue.takeQueued()).toEqual([{ threadId: thread, text: "first", images: ["data:image/png;base64,aGk="] }, { threadId: "other", text: "second, changed", images: [] },
+    { threadId: "other", text: "", images: ["data:image/png;base64,aGk="] }, { threadId: "other", text: "fourth", images: [] }]);
+  expect(queue.takeQueued()).toEqual([]);
+  expect(queue.reservationCount()).toBe(0);
+  expect(queue.snapshot(thread).items.map((item) => item.text)).toEqual(["in doubt"]);
+  expect(send).toHaveBeenCalledOnce();
 });
 
 it("keeps user reservations queued across a managed completion and a confirmed goal conflict", async () => {
@@ -26,6 +44,19 @@ it("keeps user reservations queued across a managed completion and a confirmed g
   queue.resume(thread, null);
   await vi.waitFor(() => expect(queue.snapshot(thread).waitingTurnId).toBe("manual-turn"));
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a refused reservation with the reason, and does not know the result of a server error", async () => {
+  const send = vi.fn()
+    .mockRejectedValueOnce(new JsonRpcError(-32602, "이 대화는 다른 Claude Code 에 열려 있습니다."))
+    .mockRejectedValueOnce(new JsonRpcError(-32603, "internal"));
+  const queue = new NextTurnQueue(send, () => true);
+  queue.enqueue(thread, "later", null);
+  await vi.waitFor(() => expect(queue.snapshot(thread).paused).toBe("이 대화는 다른 Claude Code 에 열려 있습니다."));
+  expect(queue.snapshot(thread).items[0]?.state).toBe("queued");
+  expect(send).toHaveBeenCalledOnce();
+  queue.resume(thread, null);
+  await vi.waitFor(() => expect(queue.snapshot(thread).items[0]?.state).toBe("unknown"));
 });
 
 it("sends the images of a reservation with its text, and needs text only without images", async () => {
@@ -80,13 +111,14 @@ describe("attachment reservations", () => {
     queue.enqueue(thread, "draft", completed, attachment);
     queue.terminal(thread, completed, "completed");
     await vi.waitFor(() => expect(queue.snapshot(thread).attachmentNotice?.message).toContain("explicit rejection"));
-    expect(prepared.rejected).toHaveBeenCalledOnce();
+    expect(prepared.failed).toHaveBeenCalledExactlyOnceWith(expect.any(JsonRpcError));
     expect(send).toHaveBeenCalledOnce();
     queue.enqueue(thread, "draft", null, attachment);
     await vi.waitFor(() => expect(queue.snapshot(thread).items[0]?.state).toBe("unknown"));
     expect(queue.reservationCount()).toBe(0);
     expect(() => queue.resume(thread, null)).toThrow("결과 불명");
     expect(send).toHaveBeenCalledTimes(2);
+    expect(prepared.failed).toHaveBeenCalledTimes(2);
     expect(prepared.accepted).not.toHaveBeenCalled();
   });
 });

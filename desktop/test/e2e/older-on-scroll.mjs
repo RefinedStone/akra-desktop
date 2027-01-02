@@ -8,15 +8,18 @@ import { fileURLToPath } from "node:url";
 
 import { _electron as electron } from "playwright-core";
 
+import { drawAlways } from "./fixtures/hiddenWindow.mjs";
 import * as fake from "../fake-gateway/fakeGateway.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-older-on-scroll-"));
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const turns = Array.from({ length: 30 }, (_, index) => 30 - index).map((number) => ({
-  id: `turn-${number}`, status: "completed", error: null, startedAt: null, completedAt: null, durationMs: null,
+  // 모두 같은 지난 날의 턴이다. 날짜의 줄은 읽은 첫 턴에만 있다.
+  id: `turn-${number}`, status: "completed", error: null, startedAt: 86_400 * 30 + number, completedAt: null, durationMs: null,
   // 턴의 높이가 서로 다르다.
-  items: [{ type: "agentMessage", id: `a-${number}`, phase: null, text: Array.from({ length: 5 + (number % 7) * 6 }, (_, line) => `turn ${number} line ${line}`).join("\n\n") }],
+  items: [{ type: "agentMessage", id: `a-${number}`, phase: null,
+    text: Array.from({ length: 5 + (number % 7) * 6 }, (_, line) => `turn ${number} line ${line}`).join("\n\n") + (number === 28 ? "\n\n![늦은 그림](late.png)" : number === 26 ? "\n\n![걸친 그림](edge.png)" : "") }],
 }));
 /** 화면보다 조금만 긴 대화이다. 마지막 턴은 진행 중이다. */
 const shortTurns = turns.map((turn, index) => ({ ...turn, status: index === 0 ? "inProgress" : "completed",
@@ -46,11 +49,72 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(10_000);
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await app.evaluate(({ ipcMain, nativeImage }) => {
+    const url = nativeImage.createFromBitmap(Buffer.alloc(240 * 200 * 4, 160), { width: 240, height: 200 }).toDataURL();
+    ipcMain.removeHandler("akra:read-answer-image");
+    const asked = new Map();
+    ipcMain.handle("akra:read-answer-image", (_event, _folder, path) => new Promise((resolve) => asked.set(path, () => resolve(url))));
+    globalThis.sendPicture = (path) => asked.get(path)();
+  });
   await page.getByTestId("thread-entry").first().click();
   await page.getByText("turn 30 line 16", { exact: true }).waitFor();
   const conversation = page.getByTestId("conversation");
   await page.waitForTimeout(300);
   assert.deepEqual(reads, [0], "opening a conversation reads one page");
+
+  // 위로 올리는 동안 턴의 그림이 늦게 온다. 읽던 글은 올린 만큼만 움직인다.
+  await drawAlways(app);
+  /** 1px 씩 올리다가 그림을 보낸다. 글이 올린 만큼보다 더 움직인 가장 큰 거리를 준다. */
+  const climb = async (text, alt, path) => {
+    const drift = text.evaluate(async (element, picture) => {
+      const view = document.querySelector("[data-testid=conversation]"), frame = () => new Promise(requestAnimationFrame);
+      const top = () => element.getBoundingClientRect().top, drawn = () => view.querySelector(`img[alt="${picture}"]`) !== null;
+      let largest = 0;
+      window.climbing = true;
+      for (let left = 15, steps = 0; left > 0 && steps < 400; steps += 1) {
+        if (drawn()) left -= 1;
+        const before = top();
+        view.scrollTop -= 1;
+        await frame();
+        await frame();
+        largest = Math.max(largest, Math.abs(top() - before - 1));
+      }
+      window.climbing = false;
+      return { largest, drawn: drawn() };
+    }, alt);
+    await page.waitForFunction(() => window.climbing);
+    await app.evaluate((_, asked) => globalThis.sendPicture(asked), path);
+    const { largest, drawn } = await drift;
+    assert.ok(drawn, `${alt} is drawn`);
+    return largest;
+  };
+  /** 대화의 위쪽 끝에서 잰 자리이다. */
+  const placeOf = (element) => element.evaluate((each) => {
+    const { top, bottom } = each.getBoundingClientRect(), view = document.querySelector("[data-testid=conversation]").getBoundingClientRect().top;
+    return { top: top - view, bottom: bottom - view };
+  });
+  const late = page.getByText("늦은 그림", { exact: true });
+  await late.waitFor({ state: "attached" });
+  await conversation.evaluate((view) => { view.scrollTop -= 100; }); // 맨 아래를 따라가는 거리에서 벗어난다.
+  await page.waitForTimeout(100);
+  assert.ok((await placeOf(late)).bottom < 0, "the picture is above the view");
+  const pushed = await climb(page.getByText("turn 30 line 0", { exact: true }), "늦은 그림", "late.png");
+  assert.ok(pushed <= 3, `a late picture above does not push the text: moved ${pushed}px`);
+  console.log("PASS a late picture above the view does not push the text that the person reads");
+
+  // 턴의 끝이 화면의 위쪽 끝에 조금 남아 있다. 목록 앞의 여백과 단추만큼 어긋나게 견주면 이 턴을 화면 위에 있는 것으로 본다.
+  await conversation.evaluate((view) => { view.scrollTop -= 600; });
+  await page.getByText("걸친 그림", { exact: true }).waitFor({ state: "attached" });
+  const edge = page.locator('[data-turn-id="turn-26"] p').last();
+  await conversation.evaluate((view, top) => { view.scrollTop += top + 60; }, (await placeOf(edge)).top);
+  await page.waitForTimeout(100);
+  const row = await placeOf(page.locator(".turn-row").filter({ has: edge }));
+  const before26 = await conversation.evaluate((view) => view.querySelector(".turn-list").offsetTop - view.offsetTop);
+  assert.ok(row.bottom > 0 && row.bottom + 60 < before26, `the end of the turn is in view: ${row.bottom}px of ${before26}px`);
+  const jumped = await climb(edge, "걸친 그림", "edge.png");
+  assert.ok(jumped <= 3, `a picture in the turn at the edge does not move the view: moved ${jumped}px`);
+  await conversation.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  console.log("PASS a late picture in the turn at the upper edge does not move the view");
   /** 휠처럼 조금씩 위로 올린다. `until` 이 참이면 멈춘다. */
   const scrollUp = async (until) => {
     for (let step = 0; step < 200 && !until(); step += 1) {
@@ -79,8 +143,9 @@ try {
   fail = true;
   await scrollUp(() => reads.length > 2);
   await page.getByText("읽기 실패").waitFor();
-  await scrollUp(() => false || reads.length > 3).catch(() => undefined);
-  assert.deepEqual(reads, [0, 10, 20], "a failed read is not repeated by scrolling");
+  // 거절된 읽기는 턴을 통째로 달라고 한 번 더 묻는다.
+  await scrollUp(() => reads.length > 4).catch(() => undefined);
+  assert.deepEqual(reads, [0, 10, 20, 20], "a failed read is not repeated by scrolling");
   fail = false;
   held = Promise.withResolvers();
   await page.getByTestId("load-older").click();
@@ -92,7 +157,7 @@ try {
   await page.getByTestId("load-older").waitFor({ state: "detached" });
   await page.waitForTimeout(400);
   const movedLast = Math.abs(await lastTop() - beforeLast);
-  assert.deepEqual(reads, [0, 10, 20, 20]);
+  assert.deepEqual(reads, [0, 10, 20, 20, 20]);
   assert.ok(movedLast <= 2, `the last page keeps the place too, also when the button goes away: moved ${movedLast}px`);
   console.log("PASS a failed read waits for the button");
 

@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { useDesktopStore, type WorkspaceFolder, type WorkspaceThread } from "../session/desktopStore";
-import { archiveBlocked, branchLabel, folderName, nextChoice, projectSections, threadMark, usualBranch } from "./threadStatus";
+import { archiveBlocked, branchLabel, folderName, folderParents, nextChoice, placeName, projectSections, threadMark, usualBranch } from "./threadStatus";
 
 const thread = { id: "t1", title: "작업" } as WorkspaceThread;
 
 describe("archiveBlocked", () => {
   it("blocks a running turn that waits for approval although the mark shows approval", () => {
-    const source = { activeThreadIds: ["t1"], unreadThreadIds: [], pendingApprovals: [{ threadId: "t1" }] } as never;
+    const source = { activeThreadIds: ["t1"], unreadThreadIds: [], pendingApprovals: [{ threadId: "t1", kind: "command" }] } as never;
     expect(threadMark(thread, source)).toBe("approval");
     expect(archiveBlocked("t1", source)).toBe(true);
   });
@@ -60,6 +60,43 @@ describe("isolated spaces", () => {
   it("keeps one group of its own when no folder or two folders have the name", () => {
     expect(sections(space(app, "b"), space(app, "c"))).toEqual([[space(app, "b"), 2]]);
     expect(sections("/a/my-app", "/b/my-app", space(app, "b"))).toEqual([["/a/my-app", 1], ["/b/my-app", 1], [space(app, "b"), 1]]);
+  });
+});
+
+describe("folders with the same name", () => {
+  it("get the nearest folder above that tells them apart", () => {
+    const parents = folderParents(["C:\\work\\app", "C:/home/app", "C:\\work\\api", "C:\\a\\web\\client", "C:\\b\\web\\client", "C:\\c\\client", "/app"]);
+    expect([...parents]).toEqual([["C:\\work\\app", "work"], ["C:/home/app", "home"], ["C:\\a\\web\\client", "a/web"], ["C:\\b\\web\\client", "b/web"], ["C:\\c\\client", "c"], ["/app", "/"]]);
+    expect(placeName("C:\\work\\app", parents)).toBe("app (work)");
+    expect(placeName("C:\\work\\api", parents)).toBe("api");
+  });
+
+  it("are not two spellings of one folder, and not an isolated space or a chat without a project", () => {
+    expect(folderParents(["C:\\work\\app", "c:/work/app/", "/x/app"]).get("c:/work/app/")).toBe("work");
+    expect(folderParents(["C:\\work\\app", "c:/work/app/"]).size).toBe(0);
+    expect([...folderParents(["C:\\work\\App", "c:/work/app", "C:\\home\\App"]).values()]).toEqual(["work", "work", "home"]);
+    expect(folderParents(["\\\\NAS\\share\\app", "\\\\nas\\share\\app"]).size).toBe(0);
+    expect(folderParents(["/work/App", "/home/app"]).size).toBe(0);
+    expect(folderParents(["C:\\w\\my-app", `C:\\Users\\u\\.akra\\projects\\my-app-${"0a".repeat(16)}\\runtime\\conversation-workspaces\\${"b".repeat(64)}`]).size).toBe(0);
+    expect(folderParents(["C:\\Users\\u\\Documents\\Codex\\2026-12-01\\hello", "C:\\w\\hello"]).size).toBe(0);
+  });
+});
+
+describe("chats without a project", () => {
+  const sections = (...cwds: string[]) => projectSections(cwds.map((cwd) => ({ cwd, threads: [] }))).map(({ cwd, startCwd, members }) => [folderName(cwd), startCwd, members.length]);
+
+  it("are one group, because the Codex app makes a folder for each of them", () => {
+    const chats = "C:\\Users\\u\\Documents\\Codex";
+    expect(sections(`${chats}\\2026-12-25\\fix-it`, "C:\\w\\app", `${chats}\\2026-12-24\\what-is`)).toEqual([["프로젝트 없음", null, 2], ["app", "C:\\w\\app", 1]]);
+    expect(sections("/home/u/Documents/Codex/2026-12-25/a")).toEqual([["프로젝트 없음", null, 1]]);
+  });
+
+  it("stay apart from threads of the folder that holds them", () => {
+    expect(sections("/w/Codex", "/w/Codex/2026-12-25/a", "/w/Codex/2026-12-24/b")).toEqual([["Codex", "/w/Codex", 1], ["프로젝트 없음", null, 2]]);
+  });
+
+  it("do not take the folder of a project", () => {
+    for (const cwd of ["C:\\w\\Codex", "/w/Codex/app", "/w/notes/2026-12-25/a", "/w/Codex/2026-12-25/a/src"]) expect(sections(cwd)[0]![1]).toBe(cwd);
   });
 });
 

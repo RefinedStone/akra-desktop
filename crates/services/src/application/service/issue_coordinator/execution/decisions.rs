@@ -15,8 +15,8 @@ use crate::domain::issue_automation::collection::IssueCollectionItem;
 use crate::domain::issue_automation::coordinator::IssueWorkCheckpoint;
 use crate::domain::issue_automation::decision::{
     IssueDecisionAnswerBy, IssueDecisionBasis, IssueDecisionDefinition, IssueDecisionId,
-    IssueDecisionKind, IssueDecisionOption, IssueDecisionRequest, IssueDecisionSharedText,
-    IssueDecisionState, IssueDecisionSubject, IssueDecisionTimeout,
+    IssueDecisionKind, IssueDecisionOption, IssueDecisionRequest, IssueDecisionState,
+    IssueDecisionSubject, IssueDecisionText, IssueDecisionTimeout,
 };
 use crate::domain::issue_automation::execution::{
     IssueExecutionQuestion, IssueExecutionRecord, IssueExecutionState,
@@ -340,17 +340,16 @@ fn question_definition(
     question: &IssueExecutionQuestion,
     basis: IssueDecisionBasis,
 ) -> Result<IssueDecisionDefinition> {
-    let text = |value: &str| IssueDecisionSharedText::new_shared(value);
     Ok(IssueDecisionDefinition {
         delivery_review: None,
         subject: IssueDecisionSubject::Issue(work.order.issue.clone()),
         gate: IssueAutomationGate::Spec,
         kind: IssueDecisionKind::AgentQuestion,
-        question: text("작업 대화에서 질문을 확인하고 답변을 입력해 주세요.")?,
+        question: IssueDecisionText::WorkerQuestion.shared()?,
         options: vec![IssueDecisionOption {
             id: "reply".into(),
-            label: text("답변 전달")?,
-            effect: text("같은 작업 대화에 이 답변을 한 번 전달합니다.")?,
+            label: IssueDecisionText::Reply.shared()?,
+            effect: IssueDecisionText::ReplyEffect.shared()?,
         }],
         recommended: None,
         basis,

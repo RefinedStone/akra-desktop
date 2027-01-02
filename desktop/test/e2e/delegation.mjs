@@ -68,7 +68,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
             detailReads.push(params.query.id);
             return { replyAfter, result: { type: "delegation", delegation: records.get(params.query.id) ?? null } };
           case "delegation_result":
-            return { result: { type: "delegation_result", text: params.query.id === finished.id ? "First line.\nSecond line." : null } };
+            return { result: { type: "delegation_result", text: params.query.id === finished.id ? "First **bold** line.\n\n- one\n- two" : null } };
           case "delegation_backends":
             return { replyAfter, result: { type: "delegation_backends",
               chatgpt_chat: migrationReason
@@ -137,10 +137,12 @@ try {
 
   await clickTool(page, "tunnel-toggle");
   const monitor = page.getByRole("region", { name: "Tunnel 연결 상태" });
+  await monitor.getByRole("status").filter({ hasText: "Tunnel 이 설치되지 않았습니다." }).waitFor();
+  await monitor.getByTestId("tunnel-facts").locator("summary").click();
   await monitor.getByText("설치 파일 없음", { exact: true }).waitFor();
   if (env.AKRA_DESKTOP_TUNNEL_RECEIPT) {
     await monitor.getByRole("button", { name: "Tunnel 설치", exact: true }).click();
-    await monitor.getByText("Desktop에서 설치", { exact: true }).waitFor({ timeout: 45_000 });
+    await monitor.getByText("Desktop 에서 설치", { exact: true }).waitFor({ timeout: 45_000 });
     await monitor.locator("dd").filter({ hasText: "설치됨" }).waitFor();
     assert.equal(await monitor.getByRole("button", { name: "Tunnel 설치", exact: true }).count(), 0);
     if (env.AKRA_E2E_TUNNEL_CONTROL === "1") {
@@ -163,7 +165,11 @@ try {
   await monitor.getByText(/새 위임을 보내지 않습니다|이 실행 환경에서는 위임을 켤 수 없습니다/).waitFor();
   await monitor.getByRole("button", { name: "이미지 작업 보기" }).click();
   await monitor.getByText("release-card").waitFor();
+  await writeFile(join(jobDir, "result.png"), "broken");
   await monitor.getByRole("button", { name: "결과 미리보기" }).click();
+  await monitor.getByRole("alert").filter({ hasText: "보관된 결과를 열 수 없습니다. 작업 기록을 다시 읽으세요." }).waitFor();
+  await writeFile(join(jobDir, "result.png"), pixel);
+  await monitor.getByRole("button", { name: "작업 기록 새로 고침" }).click();
   const preview = monitor.getByRole("img", { name: "release-card 이미지 결과" });
   await preview.waitFor();
   assert.equal(await preview.evaluate(image => image.decode().then(() => image.naturalWidth)), 1);
@@ -207,12 +213,49 @@ try {
   await tunnelId.fill(fixtureId);
   await runtimeApiKey.fill(fixtureKey);
   await saveTunnel.click();
-  await monitor.getByRole("button", { name: "Tunnel 시작", exact: true }).waitFor();
+  const start = monitor.getByRole("button", { name: "Tunnel 시작", exact: true });
+  await start.waitFor();
   assert.equal(await runtimeApiKey.count(), 0);
   assert.deepEqual(await app.evaluate(() => globalThis.tunnelConfigureAttempts),
     Array(3).fill({ operation: "configure", tunnelId: fixtureId, runtimeApiKey: fixtureKey }));
   await clickTool(page, "tunnel-toggle");
   console.log("PASS busy Tunnel configuration keeps the form available for retry");
+
+  // 시작한 뒤에는 이어질 때까지 저절로 다시 확인한다. 창으로 돌아와서 다시 읽는 동안에는 앞의 상태를 둔다.
+  await app.evaluate(({ ipcMain }) => {
+    globalThis.tunnelState = { connection: "offline", reason: "runtime_stopped" };
+    ipcMain.removeHandler("akra:tunnel-observe");
+    ipcMain.handle("akra:tunnel-observe", async () => {
+      await globalThis.tunnelHeld;
+      await new Promise((resolve) => { setTimeout(resolve, globalThis.tunnelDelay ?? 0); });
+      if (globalThis.tunnelState === null) throw new Error("fixture");
+      return { install: "ready", managedInstall: "installed", managedControl: true, chatLogin: "off", delegation: "off", checkedAt: new Date().toISOString(), ...globalThis.tunnelState };
+    });
+    ipcMain.removeHandler("akra:tunnel-control");
+    ipcMain.handle("akra:tunnel-control", (_event, request) => {
+      if (request.operation === "start") globalThis.tunnelState = { connection: "offline", reason: "runtime_unready" };
+      return { status: "ok", configured: true };
+    });
+  });
+  await clickTool(page, "tunnel-toggle");
+  const verdict = (text) => monitor.getByRole("status").filter({ hasText: text });
+  await verdict("Tunnel 이 꺼져 있습니다. 아래에서 시작하세요.").waitFor();
+  await start.click();
+  await verdict("Tunnel 이 아직 준비되지 않았습니다.").waitFor();
+  // 한 번 읽는 시간이 다시 읽는 간격보다 길다.
+  await app.evaluate(() => { globalThis.tunnelDelay = 3_500; globalThis.tunnelState = { connection: "connected", pollAgeSeconds: 4 }; });
+  await verdict("연결되어 있습니다.").waitFor({ timeout: 15_000 });
+  await app.evaluate(() => { globalThis.tunnelDelay = 0; });
+  await app.evaluate(() => { globalThis.tunnelHeld = new Promise((resolve) => { globalThis.tunnelRelease = resolve; }); });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await monitor.locator("button:disabled", { hasText: "연결 상태 새로 고침" }).waitFor();
+  assert.equal(await verdict("연결되어 있습니다.").count(), 1, "reading again keeps the last state");
+  await app.evaluate(() => { globalThis.tunnelState = null; globalThis.tunnelRelease(); globalThis.tunnelHeld = undefined; });
+  await monitor.getByRole("alert").filter({ hasText: "지금 상태를 읽지 못했습니다." }).waitFor();
+  assert.equal(await verdict("연결되어 있습니다.").count(), 0, "a failed read does not show the old state as the present one");
+  await app.evaluate(() => { globalThis.tunnelState = { connection: "offline", reason: "runtime_stopped" }; });
+  await clickTool(page, "tunnel-toggle");
+  console.log("PASS the Tunnel panel says its conclusion, follows a start, and keeps the state while it reads");
 
   // Replace the login handler in this Electron test process before reloading the renderer.
   // This uses the real renderer and sandboxed preload bridge without creating a ChatGPT view.
@@ -242,8 +285,8 @@ try {
   console.log("PASS the delegation panel attaches again after a refused attach");
 
   await clickTool(page, "tunnel-toggle");
-  await monitor.getByText("로그인 필요", { exact: true }).waitFor();
-  await monitor.getByRole("button", { name: "위임에서 계정 확인" }).click();
+  await verdict("ChatGPT 에 로그인해야 합니다.").waitFor();
+  await monitor.getByRole("button", { name: "위임 열기" }).click();
   const detail = panel.getByTestId("delegation-detail");
   const input = panel.getByLabel("위임 지시");
   const submit = panel.getByRole("button", { name: "텍스트 위임" });
@@ -293,7 +336,14 @@ try {
   assert.match(await panel.getByTestId(`delegation-job-${finished.id}`).innerText(), /Task of fixture-finished/, "a row shows the instruction, not the id");
   await panel.getByTestId(`delegation-job-${finished.id}`).click();
   await detail.getByTestId("delegation-result").waitFor();
-  assert.equal(await detail.getByTestId("delegation-result").textContent(), "First line.\nSecond line.");
+  assert.equal(await detail.getByTestId("delegation-result").locator("strong").innerText(), "bold", "the result shows its Markdown");
+  assert.equal(await detail.getByTestId("delegation-result").locator("li").count(), 2);
+  await page.getByTestId("composer-input").fill("쓰던 글");
+  await page.getByTestId("delegation-maximize").click();
+  await detail.getByRole("button", { name: "대화에 인용" }).click();
+  await page.getByTestId("composer-input").waitFor();
+  assert.match(await page.getByTestId("composer-input").inputValue(), /^쓰던 글\n\n> First \*\*bold\*\* line\./, "the result goes to the draft of the open conversation");
+  await page.getByTestId("composer-input").fill("");
   assert.equal(await detail.getByRole("button", { name: "위임 취소" }).count(), 0);
   assert.deepEqual(await app.evaluate(() => globalThis.delegationManualOpens), []);
   await detail.getByTestId("delegation-trace").locator("> summary").click();
@@ -381,7 +431,9 @@ try {
   gateway.sendKernelEvent({ type: "delegations", revision: 31 });
   await panel.getByTestId("delegation-job-fixture-late").waitFor();
   assert.equal(reads.delegation_backends, before.delegation_backends + 1, "the person's refresh checks the backends once");
+  assert.equal(await panel.locator(".work-header").getByRole("button", { name: "읽는 중…" }).isDisabled(), true, "the button shows the read");
   releaseBackends();
+  await refresh.waitFor();
   await settle();
   // 상단의 로그인 창을 닫아도 상태를 한 번 다시 확인한다.
   await app.evaluate(() => { globalThis.delegationManualOpens.length = 0; });

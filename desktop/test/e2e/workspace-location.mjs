@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
+import { everyFolderExists } from "./fixtures/folders.mjs";
 import { BASIC_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
 
 const desktopDir = resolve(fileURLToPath(new URL("../../", import.meta.url)));
@@ -55,6 +56,7 @@ try {
   await row.click();
   assert.equal(await page.locator(".top-title > .muted").innerText(), "my-app");
   await page.getByTestId("new-folder-thread").click();
+  await everyFolderExists(app, page);
   const picker = page.getByTestId("home").locator(".home-pickers .picker").first();
   await picker.locator(":scope > button").click();
   await picker.getByRole("option", { name: main.cwd }).waitFor();

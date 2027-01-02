@@ -6,6 +6,7 @@ import { connect } from "node:net";
 import WebSocket from "ws";
 
 import type { ConnectionState } from "../shared/bridge";
+import { t } from "../shared/i18n";
 
 const RECONNECT_INITIAL_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
@@ -140,8 +141,8 @@ export class GatewayConnection {
       if (code === CLOSE_UNKNOWN_HOST) {
         const detail =
           reason.toString() === LOGIN_REJECTED_REASON
-            ? "클라우드가 로그인을 거절했습니다. codex 로 다시 로그인한 뒤 클라우드 에이전트를 껐다 켜세요."
-            : `Gateway 에 호스트 ${host ?? "local"} 가 없습니다.`;
+            ? t("main.cloudLogin")
+            : t("main.hostMissing", { host: host ?? "local" });
         this.options.onState({ phase: "disconnected", endpoint, detail });
         return;
       }

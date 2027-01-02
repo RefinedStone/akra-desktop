@@ -3,9 +3,12 @@ pub(crate) mod feature;
 mod issue_timeline;
 pub(crate) mod journal;
 mod pr_creation_offer;
+mod recorded_effect;
 #[cfg(test)]
 pub(crate) use pr_creation_offer::PrCreationWorker;
 pub(crate) use pr_creation_offer::{PrDecisionStart, unix_seconds_text};
+#[cfg(test)]
+mod persistence_tests;
 #[cfg(test)]
 mod task_evidence_tests;
 #[cfg(test)]
@@ -62,20 +65,22 @@ use crate::domain::issue_automation::collection::{
 };
 use crate::domain::issue_work::IssueReference;
 use crate::domain::kernel_event::{
-    APPROVAL_KINDS, AUTO_FOLLOW_KINDS, ApprovalResolution, CALLER_NAME_MAX_CHARS, COMMAND_KINDS,
-    CommandMemory, CommandRecall, KernelCommandDescriptor, KernelEvent, KernelEventPage,
-    OPERATION_KINDS, OperationReceipt, OperationStatus, ReasonCode, RecordedKernelEvent,
-    THREAD_PROMPT_QUEUE_KINDS, command_failure_detail, open_approvals, open_queued_thread_prompts,
-    restart_closures,
+    APPROVAL_KINDS, AUTO_FOLLOW_KINDS, ApprovalResolution, COMMAND_KINDS, CommandMemory,
+    CommandRecall, KernelCommandDescriptor, KernelEvent, KernelEventPage, OPERATION_KINDS,
+    OperationReceipt, OperationStatus, ReasonCode, RecordedKernelEvent, THREAD_PROMPT_QUEUE_KINDS,
+    command_failure_detail, open_approvals, open_queued_thread_prompts, restart_closures,
 };
 use crate::domain::planning::PostTurnContinuationAction;
 use crate::kernel::core_effect_runner::CoreEffectRunner;
 use crate::kernel::issue_observer::{
     IssueCollectionHostView, IssueObserver, IssueObserverCommittedFact,
 };
+use crate::kernel::kernel_event_recorder::WriteOutcome;
+use crate::kernel::stored_command_recording::StoredFollowUp;
 use crate::kernel::stored_command_recording::{self, StoredCommandRecordEnd};
 use feature::KernelFeature;
 use journal::KernelJournal;
+use recorded_effect::RecordedEffect;
 
 /*
  * 클라이언트가 커널에 낸 명령이다. core 명령, 로컬 데이터를 바꾸는 저장 명령, 관찰을 요청하는 명령을 나눈다.
@@ -164,7 +169,9 @@ pub(crate) struct NativeClientRuntime {
     // 판단 사건 기록이다 (plan 19 Q3-1). 화면 없는 커널만 저장소를 붙인다. 붙이지 않으면 사건을 버린다.
     journal: KernelJournal,
     /// 이 sequence 까지 저장되면 낼 효과이다 (#3934). 낸 차례대로이다.
-    effects_awaiting_write: VecDeque<(i64, CoreEffect)>,
+    effects_awaiting_write: VecDeque<RecordedEffect>,
+    /// Local failure facts join the next synchronous dispatch through the sole Core ingress.
+    withheld_effect_records: Vec<KernelEvent>,
     /// 붙은 순서로 주기마다 부르는 기능이다 (#3932). 커널 본체는 어떤 기능인지 모른다.
     features: Vec<Box<dyn KernelFeature>>,
     // 저장 명령의 실행기와 그 작업 공간이다 (plan 18 K4-9d). 저장소 커널만 붙인다. 없으면 저장 명령은 실패한다.
@@ -596,6 +603,7 @@ impl NativeClientRuntime {
             next_wait: None,
             journal: KernelJournal::default(),
             effects_awaiting_write: VecDeque::new(),
+            withheld_effect_records: Vec::new(),
             features: Vec::new(),
             stored_commands: None,
             pr_creation_offers: None,
@@ -746,6 +754,7 @@ impl NativeClientRuntime {
         &mut self,
         mut core_outcome: CoreDispatchOutcome,
     ) -> NativeClientDispatchOutcome {
+        let failure_records = std::mem::take(&mut self.withheld_effect_records);
         let mut parallel_events = Vec::new();
         let mut routed = false;
         for _ in 0..MAX_POST_TURN_HOST_STEPS {
@@ -795,13 +804,50 @@ impl NativeClientRuntime {
         );
         strip_post_turn_markers(&mut core_outcome);
         // 판단 사건은 화면용 이벤트와 따로 꺼낸다. 기록기가 없으면(TUI) 버린다 (plan 19 Q3-2).
-        let events = self.core.runtime.take_kernel_records();
-        self.journal.record(events);
+        let mut events = self.core.runtime.take_kernel_records();
+        let settlements: Vec<_> = events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    KernelEvent::ThreadPromptSettled {
+                        settlement: crate::domain::kernel_event::ThreadPromptSettlement::Submitted,
+                        ..
+                    }
+                )
+            })
+            .cloned()
+            .collect();
+        recorded_effect::merge_failure_records(&mut events, failure_records);
+        let batch = self.journal.record_for_effects(events);
         let held = self.core.runtime.take_held_effects();
         if !held.is_empty() {
             let sequence = self.journal.last_sequence();
-            self.effects_awaiting_write
-                .extend(held.into_iter().map(|effect| (sequence, effect)));
+            for held in held {
+                let effect = held.effect;
+                let operation = held.operation;
+                let barrier = self
+                    .journal
+                    .effect_barrier(&batch, operation.as_ref().map(|(id, _)| *id));
+                let queue_settlement = match &effect {
+                    CoreEffect::SubmitTurn { request, .. } => settlements
+                        .iter()
+                        .rev()
+                        .find(|event| {
+                            request.thread_id.as_deref() == Some(event.thread_id())
+                                && event.op_id() == operation.as_ref().map(|(id, _)| *id)
+                        })
+                        .cloned(),
+                    _ => None,
+                };
+                self.effects_awaiting_write.push_back(RecordedEffect::new(
+                    sequence,
+                    barrier,
+                    effect,
+                    operation,
+                    queue_settlement,
+                ));
+            }
             // 다음 주기가 저장을 확인하고, 아직이면 기록기가 다시 깨운다.
             self.host_waker().wake();
         }
@@ -823,12 +869,28 @@ impl NativeClientRuntime {
     fn release_written_effects(&mut self) -> Vec<NativeClientDispatchOutcome> {
         let mut outcomes = Vec::new();
         let waker = self.host_waker();
-        while let Some((sequence, effect)) = self.effects_awaiting_write.pop_front() {
-            if !self.journal.has_written(sequence, &waker) {
-                self.effects_awaiting_write.push_front((sequence, effect));
+        // A failed or pending request must not prevent an unrelated durable request from running.
+        for _ in 0..self.effects_awaiting_write.len() {
+            let Some(pending) = self.effects_awaiting_write.pop_front() else {
                 break;
-            }
-            if let Some(input) = self.core.runtime.run_held_effect(effect) {
+            };
+            let (input, failure_records) = match pending.barrier.poll(&waker) {
+                WriteOutcome::Pending => {
+                    self.effects_awaiting_write.push_back(pending);
+                    continue;
+                }
+                WriteOutcome::Written => (
+                    self.core.runtime.run_held_effect(pending.effect),
+                    Vec::new(),
+                ),
+                failure => {
+                    let (input, record) = pending.blocked(failure);
+                    (Some(input), record)
+                }
+            };
+            if let Some(input) = input {
+                debug_assert!(self.withheld_effect_records.is_empty());
+                self.withheld_effect_records = failure_records;
                 outcomes.push(self.dispatch_core_input(input));
             }
         }
@@ -855,7 +917,10 @@ impl NativeClientRuntime {
     /// 강제 종료 때 아직 나가지 않은 효과와, 그 효과가 기다린 sequence 이다.
     #[cfg(test)]
     pub(super) fn take_effects_awaiting_write_for_test(&mut self) -> Vec<(i64, CoreEffect)> {
-        self.effects_awaiting_write.drain(..).collect()
+        self.effects_awaiting_write
+            .drain(..)
+            .map(|pending| (pending.sequence, pending.effect))
+            .collect()
     }
 
     /// The oldest command cleanup of a closed automation epoch that still fails.
@@ -1295,26 +1360,7 @@ impl NativeClientRuntime {
         human_confirmation: Option<VerifiedHumanConfirmation>,
     ) -> ClientCommandDispatch {
         let kind = command.kind();
-        let is_issue_command = matches!(
-            &command,
-            StoredCommand::SetIssueAutomationMode { .. }
-                | StoredCommand::SetIssueAutonomy { .. }
-                | StoredCommand::SetIssueBindingPaused { .. }
-                | StoredCommand::RetryIssueAccountQuota { .. }
-                | StoredCommand::AnswerIssueDecision { .. }
-                | StoredCommand::AskIssueDecision { .. }
-                | StoredCommand::InterveneIssue { .. }
-                | StoredCommand::ApplyIssueCommentRequest { .. }
-        );
-        let is_binding_pause_command =
-            matches!(&command, StoredCommand::SetIssueBindingPaused { .. });
-        let is_evidence_command = matches!(
-            &command,
-            StoredCommand::PrepareEvidence { .. }
-                | StoredCommand::RecordEvidence { .. }
-                | StoredCommand::WaiveCriterion { .. }
-                | StoredCommand::RequestTaskVerification { .. }
-        );
+        let follow_up = StoredFollowUp::for_command(&command);
         let context =
             crate::application::port::inbound::stored_command_port::StoredCommandContext {
                 caller: caller.map(str::to_string),
@@ -1386,14 +1432,10 @@ impl NativeClientRuntime {
                 observer.request_sync(Instant::now());
             }
         }
-        if is_binding_pause_command {
-            self.published_issue_change = true;
-        }
-        if let StoredCommandEnd::Finished(StoredCommandOutcome::Done(result)) = &end {
+        if follow_up == StoredFollowUp::PrCreation
+            && let StoredCommandEnd::Finished(StoredCommandOutcome::Done(result)) = &end
+        {
             self.record_pr_creation_decision(result);
-        }
-        if is_issue_command {
-            self.refresh_issue_autonomy_keepalive();
         }
         let rejection = match &end {
             StoredCommandEnd::Finished(StoredCommandOutcome::Rejected(rejection)) => {
@@ -1411,23 +1453,7 @@ impl NativeClientRuntime {
         if let Some(event) = records.closing {
             self.record_command_closing(event);
         }
-        if is_binding_pause_command {
-            self.drain_binding_pause_outbox(Instant::now());
-        }
-        if is_evidence_command {
-            self.catch_up_features(Instant::now());
-        }
-        let outcome =
-            match workspace_directory.filter(|_| !is_issue_command && !is_evidence_command) {
-                Some(workspace_directory) => self.dispatch_client_event(NativeClientEvent::core(
-                    CoreInput::Command(AppCommand::RefreshPlanningRuntime {
-                        workspace_directory,
-                    }),
-                )),
-                None => NativeClientDispatchOutcome::Parallel(
-                    NativeParallelDispatchOutcome::from_events(Vec::new()),
-                ),
-            };
+        let outcome = self.after_stored_command(follow_up, workspace_directory);
         ClientCommandDispatch::Ran {
             outcome,
             operation: op_id.map(|op_id| OperationReceipt {
@@ -1437,6 +1463,35 @@ impl NativeClientRuntime {
             }),
             stored: Some(end),
         }
+    }
+
+    fn after_stored_command(
+        &mut self,
+        follow_up: StoredFollowUp,
+        workspace_directory: Option<String>,
+    ) -> NativeClientDispatchOutcome {
+        match follow_up {
+            StoredFollowUp::BindingPause => {
+                self.published_issue_change = true;
+                self.refresh_issue_autonomy_keepalive();
+                self.drain_binding_pause_outbox(Instant::now());
+            }
+            StoredFollowUp::Issue => self.refresh_issue_autonomy_keepalive(),
+            StoredFollowUp::Evidence => self.catch_up_features(Instant::now()),
+            StoredFollowUp::PrCreation => (),
+            StoredFollowUp::RefreshPlanning => {
+                if let Some(workspace_directory) = workspace_directory {
+                    return self.dispatch_client_event(NativeClientEvent::core(
+                        CoreInput::Command(AppCommand::RefreshPlanningRuntime {
+                            workspace_directory,
+                        }),
+                    ));
+                }
+            }
+        }
+        NativeClientDispatchOutcome::Parallel(
+            NativeParallelDispatchOutcome::from_events(Vec::new()),
+        )
     }
 
     /*
@@ -1506,20 +1561,9 @@ impl NativeClientRuntime {
                 CommandRecall::Unknown => {}
             }
         }
-        let op_id = self.journal.last_sequence() + 1;
-        self.journal.record(vec![KernelEvent::CommandReceived {
-            op_id,
-            command: descriptor.command.name().to_string(),
-            thread_id: descriptor.thread_id.clone(),
-            fingerprint: descriptor.fingerprint.clone(),
-            idempotency_key: descriptor.idempotency_key.clone(),
-            // 받을 때의 규칙을 적는다. 연산의 상태는 이 값으로 계산한다 (plan 18 K4-4).
-            completion: Some(descriptor.command.spec().completion),
-            caller: descriptor
-                .caller
-                .as_deref()
-                .map(|caller| caller.chars().take(CALLER_NAME_MAX_CHARS).collect()),
-        }]);
+        let Ok(op_id) = self.journal.receive_command(descriptor) else {
+            return CommandAdmission::KeyUnavailable;
+        };
         if let Some(key) = &descriptor.idempotency_key {
             self.command_memory
                 .remember(key, op_id, &descriptor.fingerprint);
@@ -1963,14 +2007,8 @@ impl NativeClientRuntime {
             self.issue_work_outbox_waits = true;
             return;
         }
-        let Some((log, workspace)) = self.journal.log() else {
-            return;
-        };
-        let stored = log.has_issue_work_event(workspace, &event_id);
         let result = (|| -> anyhow::Result<()> {
-            if !stored? {
-                self.journal.append_now(event)?;
-            }
+            self.journal.commit_fact(event)?;
             if let Some(coordinator) = self
                 .issue_collection
                 .as_ref()
@@ -2111,6 +2149,7 @@ mod issue_observer_tests;
 #[cfg(test)]
 pub(crate) mod tests {
     mod binding_pause;
+    mod stored_follow_up;
     use std::cell::Cell;
     use std::sync::Arc;
 
@@ -2707,7 +2746,8 @@ pub(crate) mod tests {
     /// 턴 실행 요청만 기록하는 포트이다. 실제 app-server 는 부르지 않는다.
     #[derive(Clone, Default)]
     struct RecordingTurnRuntimePort {
-        turns: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+        turns: RecordedTurns,
+        steers: RecordedSteers,
         gate: TurnGate,
     }
 
@@ -2782,6 +2822,15 @@ pub(crate) mod tests {
 
         fn request_stop_all_sessions(&self) -> anyhow::Result<()> {
             unreachable!("headless test does not run stop effects")
+        }
+
+        fn steer_turn(
+            &self,
+            request: crate::domain::conversation::ConversationTurnSteerRequest,
+        ) -> anyhow::Result<crate::domain::conversation::ConversationTurnSteerReceipt> {
+            let turn_id = request.expected_turn_id.clone();
+            self.steers.lock().expect("recorded steers should lock").push(request);
+            Ok(crate::domain::conversation::ConversationTurnSteerReceipt { turn_id })
         }
 
         fn run_new_thread_stream(
@@ -3792,10 +3841,30 @@ pub(crate) mod tests {
         recording_runtime_with_turn_gate_for_test(TurnGate::default())
     }
 
+    pub(super) type RecordedSteers =
+        Arc<std::sync::Mutex<Vec<crate::domain::conversation::ConversationTurnSteerRequest>>>;
+
     pub(crate) fn recording_runtime_with_turn_gate_for_test(
         gate: TurnGate,
     ) -> (NativeClientRuntime, RecordedTurns) {
-        let planning = test_planning_services(Arc::new(FilesystemPlanningWorkspaceAdapter::new()));
+        let (runtime, turns, _) = recording_runtime_with_spies(gate);
+        (runtime, turns)
+    }
+
+    pub(super) fn recording_runtime_with_steers_for_test()
+    -> (NativeClientRuntime, RecordedTurns, RecordedSteers) {
+        recording_runtime_with_spies(TurnGate::default())
+    }
+
+    fn recording_runtime_with_spies(
+        gate: TurnGate,
+    ) -> (NativeClientRuntime, RecordedTurns, RecordedSteers) {
+        // 제품처럼 저장소의 계획을 읽는다. Windows 는 폴더의 계획 파일을 바로 읽지 않는다.
+        let planning = test_planning_services(Arc::new(
+            FilesystemPlanningWorkspaceAdapter::with_repo_scoped_store(Arc::new(
+                crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter::new(),
+            )),
+        ));
         let parallel = test_parallel_mode_control_plane_composition(planning.clone());
         let parallel_turns = parallel.parallel_mode_turn_service();
         let port = Arc::new(RecordingTurnRuntimePort {
@@ -3803,6 +3872,7 @@ pub(crate) mod tests {
             ..RecordingTurnRuntimePort::default()
         });
         let turns = port.turns.clone();
+        let steers = port.steers.clone();
         let runtime = NativeClientRuntime::new_for_test(
             SessionService::new(port.clone()),
             ConversationService::new(port),
@@ -3810,7 +3880,7 @@ pub(crate) mod tests {
             parallel_turns,
             parallel,
         );
-        (runtime, turns)
+        (runtime, turns, steers)
     }
 
     /// 정책 query 경로만 붙인다. 조회 자체가 장부를 초기화하는지 구별하기 위해 관찰자는 시작하지 않는다.

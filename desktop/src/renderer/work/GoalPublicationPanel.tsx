@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import { askConfirm } from "../design/askConfirm";
 import { useRef, useState } from "react";
 import type { DesktopSession } from "../session/desktopSession";
@@ -29,7 +30,7 @@ export function GoalPublicationPanel({ goal, session }: { goal: Goal; session: D
   const missingPrerequisite = chosen.some(task => task.dependsOn.some(id => !selected.has(id)));
   const run = async (confirmed: boolean) => {
     if (lock.current || !repository.trim() || hasInvalidNumber || missingPrerequisite || (confirmed && (!preview?.preview || published))) return;
-    if (confirmed && !await askConfirm(repository + " 저장소에 미리 본 이슈를 발행할까요? 외부에 공개될 수 있습니다.", "발행")) return;
+    if (confirmed && !await askConfirm(repository + ` ${t("work.askPublish")}`, t("work.publish"))) return;
     lock.current = true;
     setBusy(true);
     setError("");
@@ -41,20 +42,20 @@ export function GoalPublicationPanel({ goal, session }: { goal: Goal; session: D
       setPublished(confirmed);
     } catch (cause) {
       setPreview(null);
-      setError(String(cause));
+      setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusy(false);
       lock.current = false;
     }
   };
   return <section className="goal-host goal-form">
-    <strong>GitHub 이슈 발행 · 선택 사항</strong>
+    <strong>{t("work.publishOptional")}</strong>
     <fieldset className="goal-fields" disabled={busy}>
-      <label>GitHub 저장소
+      <label>{t("work.githubRepository")}
         <input placeholder="owner/repo" value={repository} onChange={event => { setRepository(event.target.value); reset(); }} />
       </label>
-      <label>기존 상위 이슈 번호
-        <input inputMode="numeric" placeholder="비워 두면 새 상위 이슈를 만듭니다" value={epic}
+      <label>{t("work.parentIssue")}
+        <input inputMode="numeric" placeholder={t("work.parentIssueHint")} value={epic}
           onChange={event => { setEpic(event.target.value.trim()); reset(); }} />
       </label>
       {goal.tasks.map(task => {
@@ -70,16 +71,16 @@ export function GoalPublicationPanel({ goal, session }: { goal: Goal; session: D
             }} />
             {task.id} · {task.title}
           </label>
-          {checked && <input aria-label={task.id + " 기존 이슈 번호"} inputMode="numeric"
-            placeholder="비워 두면 새 이슈를 만듭니다" value={selected.get(task.id) ?? ""}
+          {checked && <input aria-label={task.id + ` ${t("work.existingIssue")}`} inputMode="numeric"
+            placeholder={t("work.existingIssueHint")} value={selected.get(task.id) ?? ""}
             onChange={event => { setSelected(new Map(selected).set(task.id, event.target.value.trim())); reset(); }} />}
         </div>;
       })}
-      {hasInvalidNumber && <p role="alert">이슈 번호에 양의 정수를 입력하세요.</p>}
-      {missingPrerequisite && <p role="alert">선택한 작업의 선행 단계도 선택하세요.</p>}
+      {hasInvalidNumber && <p role="alert">{t("work.issueNumberInvalid")}</p>}
+      {missingPrerequisite && <p role="alert">{t("work.chooseDependencies")}</p>}
       <div className="goal-actions">
         <button type="button" disabled={!repository.trim() || hasInvalidNumber || missingPrerequisite}
-          onClick={() => void run(false)}>미리 보기</button>
+          onClick={() => void run(false)}>{t("work.preview")}</button>
       </div>
     </fieldset>
     {error && <p role="alert">{error}</p>}
@@ -88,11 +89,11 @@ export function GoalPublicationPanel({ goal, session }: { goal: Goal; session: D
       {preview.links?.length ? <ul className="goal-links">
         {preview.links.map(link => <li key={link.number}>
           <button type="button" onClick={() => void window.akra.github.openExternal(link.url)}>
-            {link.taskId ?? "상위 이슈"} · #{link.number}
+            {link.taskId ?? t("work.parent")} · #{link.number}
           </button>
         </li>)}
       </ul> : preview.urls.map(url => <button type="button" key={url} onClick={() => void window.akra.github.openExternal(url)}>{url}</button>)}
-      {!published && <button type="button" disabled={busy || !preview.preview} onClick={() => void run(true)}>이슈 발행 확인</button>}
+      {!published && <button type="button" disabled={busy || !preview.preview} onClick={() => void run(true)}>{t("work.confirmPublish")}</button>}
     </>}
   </section>;
 }

@@ -21,7 +21,7 @@
   padding: var(--space-2-half);
   color: inherit;
   background: var(--bg);
-  font: 12px/1.5 monospace;
+  font: 12px/1.5 var(--font-mono);
 }
 @media (max-width: 650px) { .diagnostics-inventory { grid-template-columns: 1fr; gap: 0; } }
 .diagnostic-connection { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; }

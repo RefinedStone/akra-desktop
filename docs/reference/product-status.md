@@ -65,7 +65,7 @@ npm --prefix desktop run dev
 ```
 
 The [predev script](../../desktop/scripts/prepare-dev.mjs) prepares Electron and builds
-`akra-gateway`. Desktop starts/connects to the Gateway; choose a workspace in the app. If an
+`akra-gateway` with `opt-level = 1`; set `CARGO_PROFILE_DEV_OPT_LEVEL` for another level. Desktop starts/connects to the Gateway; choose a workspace in the app. If an
 explicit `AKRA_GATEWAY_ENDPOINT` or `AKRA_GATEWAY_BIN` is supplied, predev skips its Gateway build.
 The [Desktop guide](../../desktop/AGENTS.md) documents the development overrides.
 

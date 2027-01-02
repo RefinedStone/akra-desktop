@@ -55,6 +55,24 @@ describe("design tokens", () => {
     expect(raw).toEqual([]);
   });
 
+  it("draws an endless animation ten times a second, and none for a person who asked for less motion", () => {
+    const smooth = files.filter((path) => path.endsWith(".css")).flatMap((path) => [...read(path).matchAll(/animation:[^;]*\binfinite\b[^;]*;/g)].filter(([rule]) => !rule.includes("steps(")).map(([rule]) => `${path}: ${rule}`));
+    expect(smooth).toEqual([]);
+    expect(read("design/app.css")).toMatch(/prefers-reduced-motion: reduce\) \{\s*\* \{[^}]*animation-iteration-count: 1 !important;/);
+  });
+
+  it("colors every checkbox and radio button with one rule", () => {
+    expect(files.filter((path) => path.endsWith(".css")).flatMap((path) => [...read(path).matchAll(/accent-color:\s*([^;]+);/g)].map(([rule]) => `${path}: ${rule}`)))
+      .toEqual([expect.stringMatching(/app\.css: accent-color: var\(--accent\);$/)]);
+  });
+
+  it("draws the Hangul in code with a named font", () => {
+    // 한글 글꼴을 적지 않은 고정폭 글꼴은 Windows 에서 굴림체가 된다.
+    const stacks = files.flatMap((path) => [...read(path).matchAll(/[^;\n]*\bmonospace\b/g)].map(([rule]) => `${path}: ${rule.trim()}`));
+    expect(stacks.length).toBeGreaterThan(0);
+    expect(stacks.filter((rule) => !rule.includes('"Malgun Gothic", monospace'))).toEqual([]);
+  });
+
   it.each(["light", "dark"] as const)("keeps text readable in the %s theme", (theme) => {
     const values = tokens(theme);
     const value = (name: string) => values.get(name)!;
@@ -64,18 +82,31 @@ describe("design tokens", () => {
       const ratio = contrast(parse(value(text)).rgb, background);
       if (ratio < 4.5) low.push(`${text} on ${where}: ${ratio.toFixed(2)}`);
     };
+    for (const name of ["--bg", "--bg-sidebar", "--bg-elevated", "--bg-sunken"]) {
+      expect(contrast(parse(value("--scroll-thumb")).rgb, parse(value(name)).rgb), `--scroll-thumb on ${name}`).toBeGreaterThanOrEqual(3);
+    }
     for (const [name, background] of solid) {
       for (const text of ["--text", "--text-2", "--text-3"]) {
         check(text, name, background);
         check(text, `${name} + --bg-active`, over(value("--bg-active"), background));
       }
-      for (const [text, tint] of [["--ok", "--add-bg"], ["--warn", "--warn-bg"], ["--bad", "--bad-bg"]] as const) {
+      for (const [text, tint] of [["--ok", "--add-bg"], ["--warn", "--warn-bg"], ["--bad", "--bad-bg"], ["--accent", "--accent-bg"]] as const) {
         check(text, name, background);
         check(text, `${name} + ${tint}`, over(value(tint), background));
+        if (text === "--accent") continue; // 강조 색 배지는 고른 줄 위에 놓지 않는다.
         // 고른 줄 위의 배지이다.
         check(text, `${name} + --bg-active + ${tint}`, over(value(tint), over(value("--bg-active"), background)));
       }
     }
     expect(low).toEqual([]);
+  });
+
+  it.each(["light", "dark"] as const)("draws the chosen segment lighter than its track in the %s theme", (theme) => {
+    const value = (name: string) => parse(tokens(theme).get(name)!).rgb;
+    for (const surface of ["--bg", "--bg-sidebar", "--bg-elevated"]) {
+      const track = over(tokens(theme).get("--bg-hover")!, value(surface));
+      expect(luminance(value("--bg-segment")), surface).toBeGreaterThan(luminance(track));
+      expect(contrast(value("--bg-segment"), track), surface).toBeGreaterThan(1.09);
+    }
   });
 });

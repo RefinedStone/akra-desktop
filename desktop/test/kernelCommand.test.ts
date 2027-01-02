@@ -84,6 +84,9 @@ const commands = {
   },
   save_parallel_agent_profiles: { type: "save_parallel_agent_profiles", profiles: [] },
   retry_issue_account_quota: { type: "retry_issue_account_quota", lane: "start", expected_revision: 7 },
+  hand_over_work: {
+    type: "hand_over_work", attempt_id: "attempt-1", title: "Add the button", task: "Write the button.", base_branch: "dev",
+  },
   decide_pr_creation_offer: { type: "decide_pr_creation_offer", repository: "acme/project", number: 42, revision: 1, decision: "register" },
 } as const satisfies Record<KernelCommand["type"], KernelCommand>;
 

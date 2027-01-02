@@ -1,3 +1,13 @@
+/* 입력창 위의 한 줄이다. 펼쳐도 입력창을 창 밖으로 밀지 않게 안에서 스크롤한다. */
+.sent-comments { margin-bottom: var(--space-2); font-size: var(--text-s); }
+.sent-comments[open] { max-height: 40vh; overflow: auto; }
+.sent-comments summary { cursor: pointer; }
+.sent-comments ul { margin: 0; padding: 0; list-style: none; }
+.sent-comments li { padding-block: var(--space-2); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.sent-comments p { margin: 0; }
+.sent-comment-row, .sent-request { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-half); }
+.sent-comment-row .muted, .sent-request span { flex: 1; min-width: 12rem; }
+.sent-request { margin: 0 0 var(--space-2); font-size: var(--text-s); }
 .file-attachments {
   display: flex;
   flex-wrap: wrap;
@@ -10,7 +20,7 @@
 }
 .file-attachments summary { cursor: pointer; padding-block: .25rem; }
 .file-attachments fieldset { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
-.file-attachments label { display: inline-flex; align-items: center; gap: .25rem; }
+.file-attachments label { display: inline-flex; align-items: center; gap: var(--space-1-half); }
 .file-attachments input[type="number"] { width: 4rem; }
 .file-attachments pre { white-space: pre-wrap; user-select: text; }
 .file-attachments:empty { display: none; }
@@ -22,6 +32,6 @@
 .file-attachment-card details { margin-block: .25rem; }
 .file-attachment-card button, .diff-feedback-editor button { padding: .25rem .5rem; border-radius: .25rem; }
 .file-attachment-card mark { background: var(--line); color: var(--text); font-weight: 600; }
-.composer .file-attachments textarea { min-height: 3em; padding: var(--space-1-half) var(--space-2); border: 1px solid var(--line-strong); font-size: var(--text-s); background: var(--bg-elevated); resize: vertical; }
+.composer-area .file-attachments textarea { width: 100%; min-height: 3em; padding: var(--space-1-half) var(--space-2); border: 1px solid var(--line-strong); font-size: var(--text-s); background: var(--bg-elevated); resize: vertical; }
 .file-attachments .diff-feedback-editor { align-items: start; }
 .diff-feedback-editor pre, .diff-feedback-editor p { flex-basis: 100%; margin: 0; }

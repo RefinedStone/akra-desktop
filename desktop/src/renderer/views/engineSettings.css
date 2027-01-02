@@ -1,0 +1,4 @@
+.engine-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+.engine-controls > :is(select, span) { max-width: 100%; overflow-wrap: anywhere; }
+.engine-controls > span { flex-basis: 100%; font-size: var(--text-s); }
+.engine-controls .segmented { flex-wrap: wrap; }

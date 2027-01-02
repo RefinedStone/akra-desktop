@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub mod hotspots;
 mod live;
 pub use live::*;
+mod text;
+pub use text::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -47,6 +49,13 @@ impl StorageIssue {
 pub struct StorageEvidence {
     pub code: String,
     pub detail: String,
+    /// 옛 분석 결과와 글이 영어뿐인 근거에는 없다.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_text"
+    )]
+    pub text: Option<StorageEvidenceText>,
     pub observed_at: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -61,6 +70,10 @@ pub struct StorageVolume {
     pub root_path: String,
     pub kind: String,
     pub supported: bool,
+    /// None means that the system did not give the size. It does not mean zero.
+    pub capacity_bytes: Option<String>,
+    /// The space that this user can still write.
+    pub available_bytes: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct StorageRatio {
@@ -267,6 +280,38 @@ pub struct StorageHotspot {
     pub node: StorageNode,
     pub role: String,
     pub reason: String,
+}
+
+/// Folders that a person can look at to free space. This is an observation, not permission to delete.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct StorageCleanup {
+    pub snapshot_id: String,
+    pub revision: u64,
+    /// Outermost build results, installed packages and caches that a tool can make again.
+    pub rebuildable: StorageCleanupGroup,
+    /// Linked Git worktrees. `total_bytes` leaves out what `rebuildable` already counts.
+    pub worktrees: StorageCleanupGroup,
+    /// Large folders outside the other groups. Small folders of the other groups can be in them.
+    pub large: StorageCleanupGroup,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct StorageCleanupGroup {
+    pub items: Vec<StorageCleanupItem>,
+    /// This can be larger than the number of items.
+    pub total_count: u64,
+    pub total_bytes: String,
+    /// True when a size is not fully known. The total is then a minimum.
+    pub provisional: bool,
+}
+/// The path is for the local screen only. A shared read never contains it.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct StorageCleanupItem {
+    pub node: StorageNode,
+    pub path: String,
+    /// The nearest folder with Git observations: this folder or one above it.
+    pub repository: Option<StorageNode>,
+    /// The main checkout of a linked worktree.
+    pub main_checkout: Option<String>,
 }
 
 #[cfg(test)]

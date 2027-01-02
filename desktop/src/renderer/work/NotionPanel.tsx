@@ -4,6 +4,7 @@
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 
 import type { NotionBridge } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { type GatewayRequest, NOTION_SERVER, NotionHub, type NotionHubState, type NotionPage, type NotionTools } from "./notionHub";
 import { useAction } from "./useAction";
@@ -32,10 +33,13 @@ function Commands({ commands, note }: { commands: string[]; note: string }) {
           {command}
         </pre>
       ))}
-      <p className="muted">로그인은 모든 세션과 Akra 가 같이 씁니다. 끝나면 "다시 확인" 을 누르세요.</p>
+      <p className="muted">{t("work.notionLogin")}</p>
     </div>
   );
 }
+
+/** Notion MCP 가 주는 종류의 이름이다. 모르는 종류는 그대로 보인다. */
+const TYPE_LABEL = new Map([["page", t("work.page")], ["database", t("work.database")]]);
 
 function PageRow({
   page,
@@ -54,9 +58,9 @@ function PageRow({
         {page.title}
       </button>
       <div className="work-meta">
-        {page.type && <span className="muted">{page.type}</span>}
+        {page.type && <span className="muted">{TYPE_LABEL.get(page.type) ?? page.type}</span>}
         <button type="button" onClick={() => void handOff()} disabled={busy} data-testid="notion-hand-off">
-          {busy ? "읽는 중…" : "스레드로 넘기기"}
+          {busy ? t("common.loading") : t("work.toThread")}
         </button>
       </div>
       {error && <div className="error">{error}</div>}
@@ -103,13 +107,13 @@ export function NotionPanel({
 
   useEffect(check, [hub]);
   useEffect(() => {
-    if (tools?.recent) load("최근 본 페이지", (ready) => hub.recent(ready));
+    if (tools?.recent) load(t("work.recentPages"), (ready) => hub.recent(ready));
   }, [tools]);
 
   const search = (event: FormEvent) => {
     event.preventDefault();
     const words = query.trim();
-    if (words) load(`검색: ${words}`, (ready) => hub.search(ready, words));
+    if (words) load(t("work.search", { words }), (ready) => hub.search(ready, words));
   };
   const handOff = async (page: NotionPage) => {
     if (!tools) return;
@@ -123,13 +127,13 @@ export function NotionPanel({
         <span className="muted">MCP hub</span>
         <span className="work-actions">
           <button type="button" onClick={check} disabled={view.phase === "loading"} data-testid="notion-recheck">
-            {view.phase === "loading" ? "확인 중…" : "다시 확인"}
+            {view.phase === "loading" ? t("common.checking") : t("common.checkAgain")}
           </button>
         </span>
       </div>
       {view.phase === "unsupported" && (
         <div className="error work-section" data-testid="notion-unsupported">
-          이 Gateway 는 MCP hub 를 지원하지 않습니다. akra-gateway 를 새 버전으로 다시 시작하세요.
+          {t("work.hubUnsupported")}
         </div>
       )}
       {view.phase === "error" && (
@@ -138,10 +142,10 @@ export function NotionPanel({
         </div>
       )}
       {view.phase === "state" && view.state.kind === "unregistered" && (
-        <Commands commands={[ADD_COMMAND, LOGIN_COMMAND]} note="MCP hub 에 Notion 서버가 없습니다. 터미널에서 등록하고 로그인하세요." />
+        <Commands commands={[ADD_COMMAND, LOGIN_COMMAND]} note={t("work.hubNoNotion")} />
       )}
       {view.phase === "state" && view.state.kind === "needsLogin" && (
-        <Commands commands={[LOGIN_COMMAND]} note="Notion 에 로그인해야 합니다. 명령이 보여 주는 주소를 브라우저에서 여세요." />
+        <Commands commands={[LOGIN_COMMAND]} note={t("work.notionSignIn")} />
       )}
       {view.phase === "state" && view.state.kind === "failed" && (
         <div className="error work-section" data-testid="notion-error">
@@ -150,13 +154,13 @@ export function NotionPanel({
       )}
       {tools && (
         <div className="work-scroll">
-          <form className="work-section work-form" onSubmit={search} data-testid="notion-search">
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Notion 검색" aria-label="Notion 검색" />
+          <form className="work-section publish-buttons" onSubmit={search} data-testid="notion-search">
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("work.notionSearch")} aria-label={t("work.notionSearch")} />
             <button type="submit" disabled={!query.trim() || list.phase === "loading"}>
-              검색
+              {t("work.searchButton")}
             </button>
           </form>
-          {list.phase === "loading" && <p className="muted work-section">읽는 중…</p>}
+          {list.phase === "loading" && <p className="muted work-section">{t("common.loading")}</p>}
           {list.phase === "failed" && (
             <div className="error work-section" data-testid="notion-error">
               {list.message}
@@ -167,7 +171,7 @@ export function NotionPanel({
               <h3>
                 {list.title} ({list.pages.length})
               </h3>
-              {list.pages.length === 0 && <p className="muted">페이지가 없습니다.</p>}
+              {list.pages.length === 0 && <p className="muted">{t("work.noPages")}</p>}
               <ul>
                 {list.pages.map((page) => (
                   <PageRow key={page.url} page={page} notion={notion} onHandOff={handOff} />

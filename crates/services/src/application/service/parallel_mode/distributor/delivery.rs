@@ -79,6 +79,7 @@ pub(super) fn process_distributor_queue_record(
     integration_target_oid: &str,
     integration_is_published: bool,
     autonomous_delivery_allowed: &Result<bool, String>,
+    project_locks: Option<&dyn ProjectContextStorePort>,
 ) -> Result<Vec<String>, String> {
     if planning_authority
         .worker_task_requires_preservation(workspace_dir, &record.task_id)
@@ -205,6 +206,7 @@ pub(super) fn process_distributor_queue_record(
             automation_permit,
             claim_permit,
             autonomous_delivery_allowed,
+            project_locks,
         )?);
         if record.queue_state == ParallelModeQueueItemState::Blocked {
             return Ok(notices);

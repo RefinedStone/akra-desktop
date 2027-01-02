@@ -1,4 +1,5 @@
 import { CHAT_CONVERSATION, type DelegatedChatSession } from "../../shared/delegatedChat";
+import { locale, t } from "../../shared/i18n";
 import { KERNEL_METHOD } from "../kernel/protocol";
 import type { DelegationActions, DelegationSummary } from "./DelegationPanel";
 import { backendHint, delegationReasonHint, delegationWord } from "./delegationHints";
@@ -8,15 +9,15 @@ function hintField(hint: string | undefined) {
 }
 
 const STATE_LABELS = {
-  queued: "대기 중",
-  dispatching: "전달 중",
-  running: "실행 중",
-  interrupted: "중단됨",
-  awaiting_human: "사용자 확인 필요",
-  succeeded: "완료",
-  failed: "실패",
-  cancelled: "취소됨",
-  expired: "기한 만료",
+  queued: t("common.waiting"),
+  dispatching: t("work.dispatching"),
+  running: t("common.runningNow"),
+  interrupted: t("common.stopped"),
+  awaiting_human: t("work.awaitingHuman"),
+  succeeded: t("common.done"),
+  failed: t("common.failed"),
+  cancelled: t("common.cancelled"),
+  expired: t("work.expired"),
 } as const;
 
 interface Evidence { source: string; at: number; delivery: string; phase: string }
@@ -82,7 +83,7 @@ function summary(record: DelegationRecord): DelegationSummary {
   const preview = record.instruction_preview?.trim();
   return {
     id: record.id,
-    label: preview ? preview + (preview.length >= PREVIEW_CHARS ? "…" : "") : `위임 ${record.id.slice(0, 12)}`,
+    label: preview ? preview + (preview.length >= PREVIEW_CHARS ? "…" : "") : t("work.delegationLabel", { id: record.id.slice(0, 12) }),
     status: STATE_LABELS[record.state] ?? record.state,
     backend: backendName(record.current_backend ?? record.requested_backend ?? "—"),
     updatedAt: record.updated_at,
@@ -100,7 +101,7 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
     if (response.failure) throw new Error(delegationWord(response.failure));
     const expected = command.type === "submit_delegation" ? "delegation_submitted"
       : command.type === "retry_delegation" ? "delegation_retried" : "delegation_cancelled";
-    if (!response.processed || response.result?.type !== expected) throw new Error("Gateway 에서 위임 요청의 결과를 확인할 수 없습니다.");
+    if (!response.processed || response.result?.type !== expected) throw new Error(t("work.delegationUnconfirmed"));
     return response.result.delegation;
   };
   return {
@@ -108,10 +109,10 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
     async accountStatus() {
       const response = await read<{ chatgpt_chat: BackendStatus }>({ type: "delegation_backends" });
       const chat = response.chatgpt_chat;
-      if (chat.tunnel?.readiness === "login_required") return "로그인 필요";
-      if (chat.account_match === "mismatch") return "계정 불일치";
-      if (chat.account_match === "match") return "계정 일치";
-      return "미확인";
+      if (chat.tunnel?.readiness === "login_required") return "login_required";
+      if (chat.account_match === "mismatch") return "mismatch";
+      if (chat.account_match === "match") return "match";
+      return "unknown";
     },
     async jobs() {
       const [list, attention] = await Promise.all([
@@ -132,14 +133,14 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
         needsLogin: value.tunnel?.readiness === "login_required" || value.account_match === "mismatch",
         ...hintField(backendHint(value.reason)),
         details: [value.reason, value.circuit === "closed" ? null : value.circuit, value.tunnel?.readiness, value.account_match,
-          value.tunnel?.install && `설치 ${value.tunnel.install}`, value.tunnel?.connection && `연결 ${value.tunnel.connection}`].filter(
+          value.tunnel?.install && t("work.installState", { state: value.tunnel.install }), value.tunnel?.connection && t("work.connectionState", { state: value.tunnel.connection })].filter(
           (item): item is string => typeof item === "string" && item.length > 0,
         ).map(delegationWord),
       }));
     },
     async detail(id) {
       const { delegation } = await read<{ type: "delegation"; delegation: DelegationRecord | null }>({ type: "delegation", id });
-      if (!delegation || delegation.id !== id) throw new Error("위임 작업을 찾을 수 없습니다.");
+      if (!delegation || delegation.id !== id) throw new Error(t("work.delegationMissing"));
       const { text } = await read<{ type: "delegation_result"; text: string | null }>({ type: "delegation_result", id });
       const url = delegation.conversation_url ?? (delegation.session?.mode === "continue" ? delegation.session.chat_url : undefined);
       return {
@@ -148,15 +149,15 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
         canCancel: delegation.can_cancel === true,
         canRetry: delegation.can_retry === true,
         conversationUrl: url && CHAT_CONVERSATION.test(url) ? url : undefined,
-        reason: [delegation.outcome_unknown ? "전달 여부를 확인하지 못했습니다." : null, delegation.reason && delegationWord(delegation.reason)].filter(Boolean).join(" "),
+        reason: [delegation.outcome_unknown ? t("work.deliveryUnknown") : null, delegation.reason && delegationWord(delegation.reason)].filter(Boolean).join(" "),
         ...hintField(delegationReasonHint(delegation.reason)),
         result: text ?? undefined,
         attempts: delegation.attempts?.map((item) => [
           backendName(item.backend), delegationWord(item.delivery), delegationWord(item.phase), item.reason && delegationWord(item.reason),
-          item.recovery && item.recovery !== "none" && `복구 ${delegationWord(item.recovery)}${item.resumes === undefined ? "" : ` (${item.resumes}회)`}`,
+          item.recovery && item.recovery !== "none" && (item.resumes === undefined ? t("work.recovery", { state: delegationWord(item.recovery) }) : t("work.recoveryTimes", { state: delegationWord(item.recovery), count: item.resumes })),
         ].filter(Boolean).join(" · ")),
         fallbacks: delegation.fallbacks?.map(({ from, to, reason, at }) =>
-          `${backendName(from)} → ${backendName(to)} · ${delegationWord(reason)} · ${new Date(at).toLocaleString()}`,
+          `${backendName(from)} → ${backendName(to)} · ${delegationWord(reason)} · ${new Date(at).toLocaleString(locale())}`,
         ),
         evidence: delegation.attempts?.flatMap((item) => item.observations.map((evidence) => ({
           source: delegationWord(evidence.source),
@@ -176,7 +177,7 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
       return (await run({ type: "retry_delegation", id }, key)).id;
     },
     async openLogin(url) {
-      if (!await open(url)) throw new Error(url ? "대상 대화를 열지 못했습니다. 열린 위임 창에서 기존 초안을 확인한 뒤 직접 이동하세요." : "이 창에서 ChatGPT 로그인을 열 수 없습니다.");
+      if (!await open(url)) throw new Error(url ? t("work.chatNotOpened") : t("work.loginNotHere"));
     },
   };
 }

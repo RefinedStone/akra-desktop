@@ -22,6 +22,8 @@ pub struct ChatPageSubmit<'a> {
     pub expected_account_id: Option<&'a str>,
     /// The registration that passed this request's account check.
     pub expected_web_host_id: Option<&'a str>,
+    /// Binds this turn to its scope: afterwards only `stop_bound` can stop it (#3787).
+    pub stop_scope: Option<&'a ChatPageStopScope>,
     /// The typed model and effort input of the driver. `None` keeps the page's current choice.
     pub model: Option<&'a str>,
     pub effort: Option<u32>,
@@ -29,6 +31,80 @@ pub struct ChatPageSubmit<'a> {
     pub connector: Option<&'a ChatPageConnector>,
     /// Images the page uploads before typing (plan 37 §7.2). Empty sends text only.
     pub images: &'a [ChatPageImage],
+}
+
+/// The one turn that a bound stop may reach. The Web Host proves each part again in the task that clicks (#3787).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatPageStopScope {
+    version: u8,
+    web_host_id: String,
+    account_fingerprint: String,
+    thread_id: String,
+    turn_id: String,
+}
+
+impl ChatPageStopScope {
+    /// `None` when an ID has a form that the driver refuses. The turn is then sent without a scope.
+    pub fn new(
+        web_host_id: &str,
+        account_fingerprint: &str,
+        thread_id: &str,
+        turn_id: &str,
+    ) -> Option<Self> {
+        [web_host_id, thread_id, turn_id]
+            .into_iter()
+            .all(is_stop_scope_id)
+            .then(|| Self {
+                version: 1,
+                web_host_id: web_host_id.to_owned(),
+                account_fingerprint: account_fingerprint.to_owned(),
+                thread_id: thread_id.to_owned(),
+                turn_id: turn_id.to_owned(),
+            })
+    }
+
+    pub fn web_host_id(&self) -> &str {
+        &self.web_host_id
+    }
+
+    pub fn account_fingerprint(&self) -> &str {
+        &self.account_fingerprint
+    }
+
+    pub fn turn_id(&self) -> &str {
+        &self.turn_id
+    }
+}
+
+pub fn is_stop_scope_id(id: &str) -> bool {
+    (1..=256).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+/// What a bound stop did. Only `Stopped` confirms the end of the turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatPageStopState {
+    Stopped,
+    /// The open approval prompt ended. The page still shows the card.
+    ApprovalCancelled,
+    /// The click was possible, but its result is unknown.
+    Unconfirmed,
+    /// An earlier request used the one stop of this turn.
+    Replayed,
+    // The remaining states changed nothing on the page.
+    Stale,
+    Expired,
+    Denied,
+    Unsupported,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChatPageStopReceipt {
+    pub state: ChatPageStopState,
 }
 
 /// One image of a send. The Desktop driver checks the bytes again and writes the file the page uploads.
@@ -108,6 +184,10 @@ impl ChatPageStatus {
 
 pub trait ChatPageDriverPort: Send + Sync {
     fn web_host_id(&self) -> Option<String>;
+    /// The lasting identity of the Web Host profile. `None`: this host cannot bind a stop to one turn.
+    fn stop_host_id(&self) -> Option<String> {
+        None
+    }
     /// The ChatGPT account of the bearer token, if known.
     fn account_id(&self) -> BoxFuture<'_, Option<String>>;
     /// Driver readiness and the page account comparison. Never fails: an unreachable driver is
@@ -118,6 +198,12 @@ pub trait ChatPageDriverPort: Send + Sync {
     /// The collected answer and its identity. Older drivers omit the marker.
     fn read_result<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<ChatPageResult>>;
     fn stop<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<()>>;
+    /// Stops the turn of this scope only. A repeat is safe: the driver clicks at most once for a turn.
+    fn stop_bound<'a>(
+        &'a self,
+        scope: &'a ChatPageStopScope,
+        account_id: &'a str,
+    ) -> BoxFuture<'a, Result<ChatPageStopState>>;
     /// Clicks Allow once or Deny of the card the request showed last, bound to the current account.
     /// Never retried: after a failure the click is unknown.
     fn resolve_approval<'a>(

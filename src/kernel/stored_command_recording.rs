@@ -1,10 +1,53 @@
 //! Pure journal planning for stored commands. Owners still admit and execute the command,
-//! number and persist records, and run path-specific runtime effects.
+//! and run path-specific effects. KernelJournal owns numbering and persistence.
 
-use crate::application::port::inbound::stored_command_port::StoredCommandResult;
+use crate::application::port::inbound::stored_command_port::{StoredCommand, StoredCommandResult};
 use crate::domain::issue_automation::decision::{IssueDecisionFact, IssueDecisionState};
 use crate::domain::kernel_event::{KernelEvent, OperationEnd};
 use crate::domain::kernel_spec::ReasonCode;
+
+/// One exhaustive policy for live and command-only execution. A new stored
+/// command must explicitly choose its follow-up, even on rejection or error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StoredFollowUp {
+    Issue,
+    BindingPause,
+    Evidence,
+    PrCreation,
+    RefreshPlanning,
+}
+
+impl StoredFollowUp {
+    pub(crate) fn for_command(command: &StoredCommand) -> Self {
+        use StoredCommand::*;
+        match command {
+            SetIssueAutomationMode { .. }
+            | SetIssueAutonomy { .. }
+            | RetryIssueAccountQuota { .. }
+            | AnswerIssueDecision { .. }
+            | AskIssueDecision { .. }
+            | InterveneIssue { .. }
+            | ApplyIssueCommentRequest { .. } => Self::Issue,
+            SetIssueBindingPaused { .. } => Self::BindingPause,
+            PrepareEvidence { .. }
+            | RecordEvidence { .. }
+            | WaiveCriterion { .. }
+            | RequestTaskVerification { .. } => Self::Evidence,
+            DecidePrCreationOffer { .. } => Self::PrCreation,
+            CreateTask { .. }
+            | HandOverWork { .. }
+            | UpdateTask { .. }
+            | DeleteTask { .. }
+            | CreateDirection { .. }
+            | UpdateDirection { .. }
+            | DeleteDirection { .. }
+            | ExportPlanningFiles
+            | ApplyPlanningFiles
+            | PromoteDraft { .. }
+            | SaveParallelAgentProfiles { .. } => Self::RefreshPlanning,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum StoredCommandRecordEnd<'a> {
