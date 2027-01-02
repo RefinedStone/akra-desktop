@@ -10,6 +10,7 @@ use crate::adapter::outbound::app_server::cloud_dots::dots_account;
 use crate::adapter::outbound::app_server::cloud_upstream::codex_auth_path;
 use crate::adapter::outbound::app_server::codex_thread::CodexThreadBackend;
 use crate::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
+use crate::adapter::outbound::db::sqlite_project_context_store::SqliteProjectContextStore;
 use crate::adapter::outbound::git::akra_work_code::GitAkraWorkCodeAdapter;
 use crate::adapter::outbound::git::repository_state::GitRepositoryStateAdapter;
 use crate::adapter::outbound::github::issue_snapshot::GithubApiAccessError;
@@ -158,7 +159,10 @@ fn open_host(
     context: Option<Arc<ProjectContext>>,
     many: bool,
 ) -> Result<Arc<AkraWorkHost>> {
-    let store = Arc::new(SqliteAkraWorkStore::open(&work_directory(home))?);
+    let store = Arc::new(SqliteAkraWorkStore::open_with_context(
+        &work_directory(home),
+        Arc::new(SqliteProjectContextStore::new(home)),
+    )?);
     let clock = now.clone();
     let throw_account = account.clone();
     let throws = Arc::new(DotThrowService::new(

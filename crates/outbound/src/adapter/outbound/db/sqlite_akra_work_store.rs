@@ -4,7 +4,7 @@
 mod many;
 
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Result, anyhow, ensure};
 use rusqlite::{OptionalExtension, Params, Transaction, TransactionBehavior, params};
@@ -15,6 +15,7 @@ use serde_json::Value;
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, ManyProjectStore, WorkChange,
 };
+use crate::application::port::outbound::project_context_store_port::ProjectContextStorePort;
 use crate::domain::akra_work::attempt::{
     Attempt, MessageKind, RECEIPT_LINE_MAX_CHARS, Receipt, ThrowMessage,
 };
@@ -39,10 +40,25 @@ const TABLES: [&str; 5] = [
     "CREATE TABLE work (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL)",
 ];
 
-pub struct SqliteAkraWorkStore(Mutex<PrivateConnection>);
+pub struct SqliteAkraWorkStore(
+    Mutex<PrivateConnection>,
+    Option<Arc<dyn ProjectContextStorePort>>,
+);
 
 impl SqliteAkraWorkStore {
     pub fn open(home: &Path) -> Result<Self> {
+        Self::open_inner(home, None)
+    }
+
+    /// The real Gateway reads durable context tombstones even when V4 is disabled.
+    pub fn open_with_context(
+        home: &Path,
+        context: Arc<dyn ProjectContextStorePort>,
+    ) -> Result<Self> {
+        Self::open_inner(home, Some(context))
+    }
+
+    fn open_inner(home: &Path, context: Option<Arc<dyn ProjectContextStorePort>>) -> Result<Self> {
         let mut db = private_sqlite::open_or_create_strict(home, FILES, Synchronous::Full)?;
         let (connection, guard) = db.parts();
         guard.verify_identity()?;
@@ -55,7 +71,28 @@ impl SqliteAkraWorkStore {
         ensure_known_schema(&tx)?;
         guard.verify_identity()?;
         tx.commit()?;
-        Ok(Self(Mutex::new(db)))
+        let store = Self(Mutex::new(db), context);
+        store.reconcile_forgotten(false)?;
+        Ok(store)
+    }
+
+    /// Replay the context ledger's already committed tombstones without creating
+    /// a work ledger for a user who has never used it. A failed purge is retryable.
+    pub fn reconcile_existing(
+        home: &Path,
+        context: Arc<dyn ProjectContextStorePort>,
+    ) -> Result<()> {
+        if let Some(db) = private_sqlite::open_existing(home, FILES, Synchronous::Full)? {
+            Self(Mutex::new(db), Some(context)).reconcile_forgotten(true)?;
+        }
+        Ok(())
+    }
+
+    fn reconcile_forgotten(&self, replay: bool) -> Result<()> {
+        if self.1.is_some() {
+            self.write(|tx| self.purge_forgotten_watches(tx, replay))?;
+        }
+        Ok(())
     }
 
     /// 읽기와 쓰기 하나하나가 한 거래이다. 거절되면 아무것도 남지 않는다.

@@ -1,8 +1,8 @@
 //! User-adopted GitHub Actions checks. The only effect is reading an existing result;
 //! no generic repair, workflow dispatch, merge or command execution is allowed.
 use super::*;
-use crate::application::port::outbound::akra_work_code_port::CiSnapshot;
-use crate::application::port::outbound::akra_work_store_port::CiWatch;
+use crate::application::port::outbound::akra_work_code_port::{CiAttemptCursor, CiSnapshot};
+use crate::application::port::outbound::akra_work_store_port::{CiAttemptWatermark, CiWatch};
 use sha2::{Digest, Sha256};
 
 const POLL: i64 = 15 * 60 * 1000;
@@ -25,6 +25,10 @@ fn valid_sha(sha: &str) -> bool {
     sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+fn valid_cursor(cursor: &CiAttemptCursor) -> bool {
+    cursor.id > 0 && cursor.attempt > 0 && cursor.suite_id > 0 && cursor.app_id > 0
+}
+
 fn valid_snapshot(snapshot: &CiSnapshot, repository: &str, workflow_id: u64) -> bool {
     snapshot.repository_id == repository
         && snapshot.workflow_id == workflow_id
@@ -32,21 +36,53 @@ fn valid_snapshot(snapshot: &CiSnapshot, repository: &str, workflow_id: u64) -> 
         && valid_sha(&snapshot.head)
         && valid_sha(&snapshot.definition)
         && snapshot.path.starts_with(".github/workflows/")
+        && !(snapshot.run.is_some() && snapshot.pending.is_some())
         && snapshot
             .run
             .as_ref()
-            .is_none_or(|r| r.id > 0 && r.attempt > 0 && r.suite_id > 0 && r.app_id > 0)
+            .is_none_or(|r| valid_cursor(&r.into()))
+        && snapshot.pending.as_ref().is_none_or(valid_cursor)
 }
 
-fn same_check(baseline: &CiSnapshot, current: &CiSnapshot) -> bool {
+fn same_definition(baseline: &CiSnapshot, current: &CiSnapshot) -> bool {
     valid_snapshot(current, &baseline.repository_id, baseline.workflow_id)
         && current.path == baseline.path
         && current.definition == baseline.definition
+}
+
+fn same_check(baseline: &CiSnapshot, current: &CiSnapshot) -> bool {
+    same_definition(baseline, current)
         && baseline
             .run
             .as_ref()
             .zip(current.run.as_ref())
             .is_some_and(|(old, new)| old.app_id == new.app_id)
+}
+
+fn attempt_observation(snapshot: &CiSnapshot) -> Option<CiAttemptWatermark> {
+    let (cursor, completed) = match (&snapshot.run, &snapshot.pending) {
+        (Some(run), None) => (run.into(), Some(run.passed)),
+        (None, Some(cursor)) => (cursor.clone(), None),
+        _ => return None,
+    };
+    Some(CiAttemptWatermark {
+        head: snapshot.head.clone(),
+        cursor,
+        completed,
+    })
+}
+
+fn same_attempt_source(
+    ci: &CiWatch,
+    snapshot: &CiSnapshot,
+    observation: &CiAttemptWatermark,
+) -> bool {
+    same_definition(&ci.baseline, snapshot)
+        && ci
+            .baseline
+            .run
+            .as_ref()
+            .is_some_and(|base| base.app_id == observation.cursor.app_id)
 }
 
 fn evidence(s: &CiSnapshot) -> Option<String> {
@@ -125,6 +161,7 @@ pub(super) fn adopt(
             decision_digest: digest(w),
             reads_left: READS - 1,
             until,
+            attempts: Vec::new(),
         }),
     })
 }
@@ -231,26 +268,48 @@ fn begin_read(w: &Work, row: &mut Row, now: i64) -> Result<u64> {
     Ok(ci.baseline.workflow_id)
 }
 
-/// A provider retry must not regress to a previous attempt of the same run.
-/// The durable observation ledger (rather than the transient current slot) is
-/// the authority after an interrupted or unavailable read.
+/// An attempt cursor cannot regress, change run identity, or contradict a
+/// completed result. A verified pending attempt can subsequently complete.
+fn follows(old: &CiAttemptWatermark, new: &CiAttemptWatermark) -> bool {
+    old.head == new.head
+        && old.cursor.app_id == new.cursor.app_id
+        && (new.cursor.attempt > old.cursor.attempt
+            || (new.cursor == old.cursor
+                && old
+                    .completed
+                    .is_none_or(|passed| new.completed == Some(passed))))
+}
+
+/// The durable watermark and the old completed observation ledger both
+/// constrain results. Old serialized rows have no watermark field, so their
+/// adopted receipt and original completed evidence must continue to count.
 fn run_not_stale(row: &Row, snapshot: &CiSnapshot) -> bool {
-    let Some(run) = snapshot.run.as_ref() else {
+    let Some(candidate) = attempt_observation(snapshot) else {
         return true;
     };
     let Some(ci) = row.ci.as_ref() else {
         return false;
     };
-    if let Some(base) = ci.baseline.run.as_ref().filter(|r| r.id == run.id)
-        && (ci.baseline.head != snapshot.head
-            || run.attempt < base.attempt
-            || (run.attempt == base.attempt && run != base))
+    if !same_attempt_source(ci, snapshot, &candidate) {
+        return true; // Display as unknown; do not record a watermark.
+    }
+    let run_id = candidate.cursor.id;
+    if let Some(base) = attempt_observation(&ci.baseline).filter(|base| base.cursor.id == run_id)
+        && !follows(&base, &candidate)
+    {
+        return false;
+    }
+    if !ci
+        .attempts
+        .iter()
+        .filter(|old| old.cursor.id == run_id)
+        .all(|old| follows(old, &candidate))
     {
         return false;
     }
     let prefix = format!(
         "github-actions:{}:{}:{}:",
-        snapshot.workflow_id, snapshot.definition, run.id
+        snapshot.workflow_id, snapshot.definition, run_id
     );
     let current_evidence = evidence(snapshot);
     row.watch.results().iter().all(|old| {
@@ -261,10 +320,33 @@ fn run_not_stale(row: &Row, snapshot: &CiSnapshot) -> bool {
             return false;
         };
         old.ticket.observation.head.as_deref() == Some(snapshot.head.as_str())
-            && (run.attempt > attempt
-                || (run.attempt == attempt
+            && (candidate.cursor.attempt > attempt
+                || (candidate.cursor.attempt == attempt
                     && current_evidence.as_deref() == Some(old.evidence.as_str())))
     })
+}
+
+/// Called only after result authority and expiry are checked. No eviction:
+/// one read can add at most one run, and the lifetime read budget is bounded.
+fn remember_attempt(ci: &mut CiWatch, snapshot: &CiSnapshot) -> bool {
+    let Some(candidate) = attempt_observation(snapshot) else {
+        return true;
+    };
+    if !same_attempt_source(ci, snapshot, &candidate) {
+        return true;
+    }
+    if let Some(old) = ci
+        .attempts
+        .iter_mut()
+        .find(|old| old.cursor.id == candidate.cursor.id)
+    {
+        *old = candidate;
+    } else if ci.attempts.len() < READS as usize {
+        ci.attempts.push(candidate);
+    } else {
+        return false;
+    }
+    true
 }
 
 fn finish_read(w: &Work, row: &mut Row, now: i64, result: Option<CiSnapshot>) -> Result<()> {
@@ -278,7 +360,9 @@ fn finish_read(w: &Work, row: &mut Row, now: i64, result: Option<CiSnapshot>) ->
     if now < row.checked_at || ci.until <= now {
         return Ok(());
     }
-    ci.current = result.filter(|s| valid_snapshot(s, &repository.id.0, ci.baseline.workflow_id));
+    ci.current = result.filter(|s| {
+        valid_snapshot(s, &repository.id.0, ci.baseline.workflow_id) && remember_attempt(ci, s)
+    });
     row.checked_at = now;
     if let Some(s) = &ci.current {
         row.last_commit = s.head.clone();

@@ -9,6 +9,7 @@ use crate::application::port::outbound::akra_work_store_port::{
 };
 use crate::domain::akra_work::share::{Limits, Place};
 use crate::domain::akra_work::speech::{PartState, ProjectKey, SpeechPart, legacy_part};
+use crate::domain::project_context::ForgottenProject;
 
 pub(super) const VERSION: i64 = 2;
 pub(super) const WITH_SOURCES: i64 = 3;
@@ -33,9 +34,121 @@ pub(super) fn prepare(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+fn forgotten_watch(row: &WatchRecord, markers: &[ForgottenProject]) -> bool {
+    let forgotten = |project: &ProjectKey| {
+        markers.iter().any(|marker| {
+            project.id == marker.project_id
+                && project.generation.checked_add(1) == Some(marker.generation)
+        })
+    };
+    forgotten(&row.watch.target().project)
+        || row
+            .watch
+            .check()
+            .sources
+            .iter()
+            .any(|source| forgotten(&source.project))
+}
+
+fn rewrite_watch_table(tx: &Transaction<'_>) -> Result<()> {
+    // As in the context ledger, remove obsolete cell bytes which can survive
+    // movement between SQLite pages despite secure_delete.
+    tx.execute_batch(
+        "CREATE TEMP TABLE kept_watch AS SELECT * FROM work_watch;
+         DELETE FROM work_watch;
+         INSERT INTO work_watch SELECT * FROM kept_watch;
+         DROP TABLE kept_watch;",
+    )?;
+    Ok(())
+}
+
+impl SqliteAkraWorkStore {
+    pub(super) fn purge_forgotten_watches(&self, tx: &Transaction<'_>, replay: bool) -> Result<()> {
+        let Some(context) = &self.1 else {
+            return Ok(());
+        };
+        if schema_version(tx)? < WITH_WATCH {
+            return Ok(());
+        }
+        let watches = rows::<WatchRecord>(tx, "SELECT payload FROM work_watch", [])?;
+        if watches.is_empty() && !replay {
+            return Ok(());
+        }
+        // Lock order is work transaction -> committed context read. The context
+        // transaction is never held while beginning a work transaction.
+        let markers = context.forgotten()?;
+        let mut removed = false;
+        for row in watches.iter().filter(|row| forgotten_watch(row, &markers)) {
+            removed |= tx.execute("DELETE FROM work_watch WHERE work_id=?1", [&row.work_id])? > 0;
+        }
+        // On explicit replay, also handle the case where an earlier poll
+        // already removed the logical row. Routine reads need not rewrite.
+        if removed || (replay && !markers.is_empty()) {
+            rewrite_watch_table(tx)?;
+        }
+        Ok(())
+    }
+}
+
+/// The marker snapshot is read while the writer holds its work transaction.
+/// A forget committed after that snapshot waits for this transaction and
+/// replays the new marker, including any watch committed by this writer.
+pub(super) fn set_watch_in(
+    tx: &Transaction<'_>,
+    work: &Work,
+    expected: u64,
+    next: Option<&WatchRecord>,
+    update_work: bool,
+    markers: &[ForgottenProject],
+) -> Result<()> {
+    if let Some(row) = next {
+        ensure!(!forgotten_watch(row, markers), AkraWorkStoreError::Stale);
+    }
+    prepare(tx)?;
+    if schema_version(tx)? == VERSION {
+        tx.execute_batch(SOURCES)?;
+        tx.pragma_update(None, "user_version", WITH_SOURCES)?;
+    }
+    if schema_version(tx)? == WITH_SOURCES {
+        tx.execute_batch(WATCH)?;
+        tx.pragma_update(None, "user_version", WITH_WATCH)?;
+        ensure_known_schema(tx)?;
+    }
+    let old = rows::<WatchRecord>(
+        tx,
+        "SELECT payload FROM work_watch WHERE work_id=?1",
+        [&work.id],
+    )?
+    .pop();
+    ensure!(
+        old.as_ref().map_or(0, |row| row.version) == expected,
+        AkraWorkStoreError::Stale
+    );
+    if update_work {
+        write_work(tx, work)?;
+    } else {
+        ensure!(
+            read_work(tx, &work.id)?.as_ref() == Some(work),
+            AkraWorkStoreError::Stale
+        );
+    }
+    if let Some(row) = next {
+        ensure!(
+            row.work_id == work.id && Some(row.version) == expected.checked_add(1),
+            AkraWorkStoreError::Stale
+        );
+        tx.execute("INSERT INTO work_watch VALUES(?1,?2) ON CONFLICT(work_id) DO UPDATE SET payload=excluded.payload", params![&work.id, payload(row)?])?;
+    } else if tx.execute("DELETE FROM work_watch WHERE work_id=?1", [&work.id])? > 0 {
+        // A poll or revoke can win the race with context replay.
+        rewrite_watch_table(tx)?;
+    }
+    Ok(())
+}
+
 impl ManyProjectStore for SqliteAkraWorkStore {
     fn watches(&self) -> StoreResult<Vec<WatchRecord>> {
-        self.read(|tx| {
+        self.write(|tx| {
+            self.purge_forgotten_watches(tx, false)?;
             if schema_version(tx)? < WITH_WATCH {
                 return Ok(Vec::new());
             }
@@ -50,29 +163,14 @@ impl ManyProjectStore for SqliteAkraWorkStore {
         next: Option<&WatchRecord>,
         update_work: bool,
     ) -> StoreResult<()> {
-        self.write(|tx|{
-            prepare(tx)?;
-            if schema_version(tx)?==VERSION{
-                tx.execute_batch(SOURCES)?;
-                tx.pragma_update(None,"user_version",WITH_SOURCES)?;
-            }
-            if schema_version(tx)?==WITH_SOURCES{
-                tx.execute_batch(WATCH)?;
-                tx.pragma_update(None,"user_version",WITH_WATCH)?;
-                ensure_known_schema(tx)?;
-            }
-            let old=rows::<WatchRecord>(tx,"SELECT payload FROM work_watch WHERE work_id=?1",[&work.id])?.pop();
-            ensure!(old.as_ref().map_or(0,|row|row.version)==expected, AkraWorkStoreError::Stale);
-            if update_work {write_work(tx,work)?;}else{
-                ensure!(read_work(tx,&work.id)?.as_ref()==Some(work),AkraWorkStoreError::Stale);
-            }
-            if let Some(row)=next {
-                ensure!(row.work_id==work.id && Some(row.version)==expected.checked_add(1),AkraWorkStoreError::Stale);
-                tx.execute("INSERT INTO work_watch VALUES(?1,?2) ON CONFLICT(work_id) DO UPDATE SET payload=excluded.payload",params![&work.id,payload(row)?])?;
-            }else{
-                tx.execute("DELETE FROM work_watch WHERE work_id=?1",[&work.id])?;
-            }
-            Ok(())
+        self.write(|tx| {
+            // A late observer cannot recreate a forgotten generation, even if
+            // its original row is already gone and it retries version zero.
+            let markers = match (next, &self.1) {
+                (Some(_), Some(context)) => context.forgotten()?,
+                _ => Vec::new(),
+            };
+            set_watch_in(tx, work, expected, next, update_work, &markers)
         })
     }
 

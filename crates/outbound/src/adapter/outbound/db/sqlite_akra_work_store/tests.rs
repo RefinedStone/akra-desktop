@@ -3,8 +3,10 @@ use std::sync::Barrier;
 
 use super::*;
 
+mod ci_watch;
 mod conversation;
 mod many_projects;
+mod watch_forget;
 use crate::domain::akra_work::attempt::{
     AttemptState, Candidate, Finding, LinkedBy, LinkedPull, ReceiptResult, SentMessage,
 };

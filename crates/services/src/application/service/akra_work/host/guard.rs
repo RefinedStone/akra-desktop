@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 mod ci;
+pub(in crate::application::service::akra_work) mod dispatch;
 #[cfg(test)]
 mod moves_tests;
 mod patch;

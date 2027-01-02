@@ -30,6 +30,7 @@ const FIX: FollowUp<'static> = FollowUp::Fix {
 struct FakeStore {
     works: Mutex<Vec<Work>>,
     attempts: Mutex<Vec<Attempt>>,
+    watch_rows: Mutex<Vec<crate::application::port::outbound::akra_work_store_port::WatchRecord>>,
     /// 다음 저장 앞에 다른 쓰기가 끼어든다.
     other_write: AtomicBool,
     /// 다음 저장에서 적기 전에 멈춘다.
@@ -65,6 +66,12 @@ fn messages(attempt: &Attempt) -> &[ThrowMessage] {
 }
 
 impl AkraWorkStorePort for FakeStore {
+    fn many(
+        &self,
+    ) -> Option<&dyn crate::application::port::outbound::akra_work_store_port::ManyProjectStore>
+    {
+        (!self.watch_rows.lock().unwrap().is_empty()).then_some(self)
+    }
     fn say(&self, _: &Said) -> Result<u64, AkraWorkStoreError> {
         unimplemented!()
     }
@@ -1229,3 +1236,5 @@ fn specialist_requires_the_granted_repository_and_correlated_dot_answer() {
     world.restart();
     assert_eq!(world.service.ready_at().unwrap(), Some(START + MIN_GAP_MS));
 }
+
+mod watch_dispatch;

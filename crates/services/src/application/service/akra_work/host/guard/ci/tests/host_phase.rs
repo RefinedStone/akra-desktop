@@ -201,47 +201,50 @@ fn reservation_cas_and_authority_reread_prevent_any_provider_call() {
 }
 
 #[test]
-fn in_flight_result_cannot_overwrite_revocation_replacement_or_lock_change() {
+fn in_flight_completed_or_pending_attempt_cannot_overwrite_revocation_replacement_or_lock_change() {
     let w = work();
     let original = adopted(&w);
-    for race in [Race::Revoke, Race::Work, Race::Watch, Race::Lock] {
-        let mut row = original.clone();
-        let ledger = Ledger::new(&w, &row, None);
-        let read = CiRead {
-            ledger: &ledger,
-            store: &ledger,
-            fresh: &|| ledger.fresh(),
-            now: &|| ledger.now(),
-        };
-        let mut calls = 0;
-        let result = read.poll(&w, &mut row, NOW, |repository, workflow| {
-            calls += 1;
-            assert_eq!(workflow, 42);
-            assert_eq!(repository.id.0, "R_1");
-            let mut state = ledger.state.lock().unwrap();
-            assert_eq!(state.writes, 1);
-            let reserved = state.row.as_ref().unwrap();
-            assert_eq!(reserved.version, original.version + 1);
-            assert_eq!(reserved.checked_at, NOW);
-            assert_eq!(
-                reserved.ci.as_ref().unwrap().reads_left + 1,
-                original.ci.as_ref().unwrap().reads_left
-            );
-            assert!(reserved.ci.as_ref().unwrap().current.is_none());
-            ledger.alter(&mut state, race);
-            Ok(Some(snapshot('b', 2, false)))
-        });
-        assert_eq!(calls, 1);
-        assert!(result.is_err(), "{race:?}");
-        let state = ledger.state.lock().unwrap();
-        assert_eq!(state.writes, if race == Race::Lock { 1 } else { 2 });
-        if race == Race::Revoke {
-            assert!(state.row.is_none());
-        } else {
-            let stored = state.row.as_ref().unwrap();
-            assert!(stored.ci.as_ref().unwrap().current.is_none());
-            assert!(stored.watch.results().is_empty());
-            assert!(stored.watch.problem().is_none());
+    for response in [snapshot('b', 2, false), pending('b', 2, 3)] {
+        for race in [Race::Revoke, Race::Work, Race::Watch, Race::Lock] {
+            let mut row = original.clone();
+            let ledger = Ledger::new(&w, &row, None);
+            let read = CiRead {
+                ledger: &ledger,
+                store: &ledger,
+                fresh: &|| ledger.fresh(),
+                now: &|| ledger.now(),
+            };
+            let mut calls = 0;
+            let result = read.poll(&w, &mut row, NOW, |repository, workflow| {
+                calls += 1;
+                assert_eq!(workflow, 42);
+                assert_eq!(repository.id.0, "R_1");
+                let mut state = ledger.state.lock().unwrap();
+                assert_eq!(state.writes, 1);
+                let reserved = state.row.as_ref().unwrap();
+                assert_eq!(reserved.version, original.version + 1);
+                assert_eq!(reserved.checked_at, NOW);
+                assert_eq!(
+                    reserved.ci.as_ref().unwrap().reads_left + 1,
+                    original.ci.as_ref().unwrap().reads_left
+                );
+                assert!(reserved.ci.as_ref().unwrap().current.is_none());
+                ledger.alter(&mut state, race);
+                Ok(Some(response.clone()))
+            });
+            assert_eq!(calls, 1);
+            assert!(result.is_err(), "{race:?}");
+            let state = ledger.state.lock().unwrap();
+            assert_eq!(state.writes, if race == Race::Lock { 1 } else { 2 });
+            if race == Race::Revoke {
+                assert!(state.row.is_none());
+            } else {
+                let stored = state.row.as_ref().unwrap();
+                assert!(stored.ci.as_ref().unwrap().current.is_none());
+                assert!(stored.watch.results().is_empty());
+                assert!(stored.ci.as_ref().unwrap().attempts.is_empty());
+                assert!(stored.watch.problem().is_none());
+            }
         }
     }
 }
@@ -250,35 +253,50 @@ fn in_flight_result_cannot_overwrite_revocation_replacement_or_lock_change() {
 fn same_phase_publishes_exactly_one_result_or_unknown_after_expiry() {
     let w = work();
     let original = adopted(&w);
-    for expired in [false, true] {
-        let mut row = original.clone();
-        let ledger = Ledger::new(&w, &row, None);
-        let read = CiRead {
-            ledger: &ledger,
-            store: &ledger,
-            fresh: &|| ledger.fresh(),
-            now: &|| ledger.now(),
-        };
-        let mut calls = 0;
-        read.poll(&w, &mut row, NOW, |_, _| {
-            calls += 1;
-            if expired {
-                ledger.clock.store(NOW + WEEK, Ordering::SeqCst);
-            }
-            Ok(Some(snapshot('b', 2, false)))
-        })
-        .unwrap();
-        read.ensure_current(&w, &row).unwrap();
-        let state = ledger.state.lock().unwrap();
-        assert_eq!(state.writes, 2);
-        assert_eq!(calls, 1);
-        let stored = state.row.as_ref().unwrap();
-        assert_eq!(stored, &row);
-        assert_eq!(stored.ci.as_ref().unwrap().current.is_none(), expired);
-        assert_eq!(
-            card(&w, stored, ledger.now()).unwrap()["status"],
-            if expired { "stopped" } else { "changed" }
-        );
-        assert_eq!(stored.watch.results().len(), usize::from(!expired));
+    for response in [snapshot('b', 2, false), pending('b', 2, 3)] {
+        for expired in [false, true] {
+            let mut row = original.clone();
+            let ledger = Ledger::new(&w, &row, None);
+            let read = CiRead {
+                ledger: &ledger,
+                store: &ledger,
+                fresh: &|| ledger.fresh(),
+                now: &|| ledger.now(),
+            };
+            let mut calls = 0;
+            read.poll(&w, &mut row, NOW, |_, _| {
+                calls += 1;
+                if expired {
+                    ledger.clock.store(NOW + WEEK, Ordering::SeqCst);
+                }
+                Ok(Some(response.clone()))
+            })
+            .unwrap();
+            read.ensure_current(&w, &row).unwrap();
+            let state = ledger.state.lock().unwrap();
+            assert_eq!(state.writes, 2);
+            assert_eq!(calls, 1);
+            let stored = state.row.as_ref().unwrap();
+            assert_eq!(stored, &row);
+            assert_eq!(stored.ci.as_ref().unwrap().current.is_none(), expired);
+            assert_eq!(
+                card(&w, stored, ledger.now()).unwrap()["status"],
+                if expired {
+                    "stopped"
+                } else if response.pending.is_some() {
+                    "unknown"
+                } else {
+                    "changed"
+                }
+            );
+            assert_eq!(
+                stored.watch.results().len(),
+                usize::from(!expired && response.run.is_some())
+            );
+            assert_eq!(
+                stored.ci.as_ref().unwrap().attempts.len(),
+                usize::from(!expired)
+            );
+        }
     }
 }

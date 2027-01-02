@@ -19,6 +19,7 @@ mod moved;
 mod new_folders;
 mod ranking;
 mod sources;
+mod watch_forget;
 
 const LONG: Duration = Duration::from_secs(20);
 /// 읽기가 멈춰 있어도 답해야 하는 요청의 시간이다.

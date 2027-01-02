@@ -41,6 +41,12 @@ pub trait AkraWorkCodePort: Send + Sync {
             }))
     }
 
+    /// Read the authenticated remote dev HEAD for this exact repository identity.
+    /// Local tracking refs and cached observations cannot prove current remote authority.
+    fn remote_dev_head(&self, _repository: &WorkRepository) -> anyhow::Result<String> {
+        anyhow::bail!("akra_remote_dev_head_unavailable")
+    }
+
     /// None revision means the current remote dev tip. Some means an exact integrated commit.
     fn ci_check(
         &self,
@@ -79,6 +85,29 @@ pub struct CiSnapshot {
     pub path: String,
     pub definition: String,
     pub run: Option<CiRun>,
+    /// Independently verified observation of a nonterminal attempt. Never a pass/fail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<CiAttemptCursor>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CiAttemptCursor {
+    pub id: u64,
+    pub attempt: u64,
+    pub suite_id: u64,
+    pub app_id: u64,
+}
+
+impl From<&CiRun> for CiAttemptCursor {
+    fn from(run: &CiRun) -> Self {
+        Self {
+            id: run.id,
+            attempt: run.attempt,
+            suite_id: run.suite_id,
+            app_id: run.app_id,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
