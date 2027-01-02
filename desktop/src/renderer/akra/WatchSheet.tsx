@@ -80,6 +80,18 @@ const statusLabels = {
   stopped: "akra.guard.stopped",
 } as const satisfies Record<WatchCard["status"], string>;
 
+const ciStatusLabels = {
+  healthy: "akra.guard.ciPassed",
+  changed: "akra.guard.ciFailed",
+  paused: "akra.guard.ciDeferred",
+  unknown: "akra.guard.ciUnknown",
+} as const;
+function labelFor(card: WatchCard) {
+  if (card.kind === "ci" && card.status in ciStatusLabels)
+    return ciStatusLabels[card.status as keyof typeof ciStatusLabels];
+  return statusLabels[card.status];
+}
+
 function displayValue(value: WatchCard["observed"]): string {
   if (value === true) return t("akra.guard.on");
   if (value === false) return t("akra.guard.off");
@@ -91,20 +103,34 @@ export function WatchSheet({ view, state, back }: { view: WorkView; state: Retur
   const { card, problem, busy, run } = state;
   const [path, setPath] = useState("");
   const [pointer, setPointer] = useState("");
+  const [kind, setKind] = useState<"json" | "ci">("json");
+  const [workflow, setWorkflow] = useState("");
+  const workflowId = Number(workflow);
+  const validWorkflow = /^[1-9][0-9]*$/.test(workflow) && Number.isSafeInteger(workflowId);
+  const ci = card?.kind === "ci" ? card.ci : undefined;
   const first = useRef<HTMLButtonElement>(null);
   useEffect(() => { first.current?.focus(); }, [work.id, card?.status]);
   const act = (action: Exclude<WatchRequest["action"],"list">) => void run({ action, workId: work.id, version: card?.version ?? 0, workVersion: work.version,
-    ...(action === "register" ? {path, pointer} : {}) });
+    ...(action === "register" ? kind === "ci" ? {workflowId} : {path, pointer} : {}) });
   const decide = card?.status === "changed" || card?.status === "paused";
   return <section className="akra-projects akra-guard" id="akra-project-progress" data-testid="akra-guard" data-detail-open="true">
     <div className="akra-line"><b className="akra-grow">{shortLabel(work.project,36)}</b><button className="akra-link" onClick={back}>{t("akra.guard.close")}</button></div>
     <div className="akra-scroll" aria-live="polite">
-      <h2>{card ? t(statusLabels[card.status]) : t("akra.guard.watch")}</h2>
+      <h2>{card ? t(labelFor(card)) : t("akra.guard.watch")}</h2>
       <p>{shortLabel(work.goal,120)}</p>
-      {problem ? <p role="alert">{t("akra.guard.failure")}</p> : card ? <>
+      {problem ? <p role="alert">{t("akra.guard.failure")}</p> : card && ci ? <>
+        <p className="akra-guard-path">{t("akra.guard.ciWorkflow")} #{ci.workflowId} · {card.path}</p>
+        <p>{t("akra.guard.ciNotifyOnly")}</p>
+        <dl>
+          <dt>{t("akra.guard.base")}</dt><dd><strong>{t("akra.guard.ciRun",{id:ci.baselineRun, attempt:ci.baselineAttempt})}</strong> · <span title={card.baseline}>{card.baseline.slice(0,9)}</span></dd>
+          <dt>{t("akra.guard.current")}</dt><dd>{ci.currentRun && ci.currentAttempt ? t("akra.guard.ciRun",{id:ci.currentRun, attempt:ci.currentAttempt}) : "?"} · <span title={card.commit ?? undefined}>{card.commit?.slice(0,9) ?? "?"}</span>{card.checkedAt > 0 && <> · {new Date(card.checkedAt).toLocaleString()}</>}</dd>
+        </dl>
+        <p>{t("akra.guard.ciRemaining",{count:ci.readsLeft,until:new Date(ci.until).toLocaleString()})}</p>
+        <button className="akra-link" disabled={busy} onClick={() => act("revoke")}>{t("akra.guard.ciRevoke")}</button>
+      </> : card ? <>
         <p className="akra-guard-path">{card.path} · {card.pointer}</p>
         <dl><dt>{t("akra.guard.base")}</dt><dd><strong>{displayValue(card.expected)}</strong> · {card.baseline.slice(0,9)}</dd>
-          <dt>{t("akra.guard.current")}</dt><dd><strong>{displayValue(card.observed)}</strong> · {card.commit.slice(0,9)} · {new Date(card.checkedAt).toLocaleString()}</dd></dl>
+          <dt>{t("akra.guard.current")}</dt><dd><strong>{displayValue(card.observed)}</strong> · {card.commit?.slice(0,9) ?? "?"} · {new Date(card.checkedAt).toLocaleString()}</dd></dl>
         {decide && <p>{t("akra.guard.scope")}</p>}
         {card.repairsLeft > 0 && <p>{t("akra.guard.remaining",{ count: card.repairsLeft, until: new Date(card.deadline).toLocaleString() })}</p>}
         {["merged","restored","failed"].includes(card.status) && <p>{t("akra.guard.unverified")}</p>}
@@ -116,19 +142,30 @@ export function WatchSheet({ view, state, back }: { view: WorkView; state: Retur
         </details>}
         <button className="akra-link" disabled={busy} onClick={() => act("revoke")}>{t("akra.guard.revoke")}</button>
       </> : <>
-        <p>{t("akra.guard.register")}</p>
-        <label>{t("akra.guard.path")}<input value={path} placeholder="preferences.json" onChange={e => setPath(e.target.value)}/></label>
-        <label>{t("akra.guard.pointer")}<input value={pointer} placeholder="/rememberModel" onChange={e => setPointer(e.target.value)}/></label>
+        <label>{t("akra.guard.checkKind")}<select value={kind} onChange={e => setKind(e.target.value === "ci" ? "ci" : "json")}>
+          <option value="json">{t("akra.guard.jsonKind")}</option>
+          <option value="ci">{t("akra.guard.ciKind")}</option>
+        </select></label>
+        {kind === "ci" ? <>
+          <p>{t("akra.guard.ciRegister")}</p>
+          <label>{t("akra.guard.ciWorkflow")}<input inputMode="numeric" value={workflow} placeholder="123456" onChange={e => setWorkflow(e.target.value)}/></label>
+        </> : <>
+          <p>{t("akra.guard.register")}</p>
+          <label>{t("akra.guard.path")}<input value={path} placeholder="preferences.json" onChange={e => setPath(e.target.value)}/></label>
+          <label>{t("akra.guard.pointer")}<input value={pointer} placeholder="/rememberModel" onChange={e => setPointer(e.target.value)}/></label>
+        </>}
       </>}
     </div>
     <div className="akra-options">
-      {card?.status === "reconfirm" && <button type="button" ref={first} className="primary" disabled={busy || !card.ready}
+      {!ci && card?.status === "reconfirm" && <button type="button" ref={first} className="primary" disabled={busy || !card.ready}
         onClick={() => act("reconfirm")}>{t("akra.guard.resume")}</button>}
-      {decide && card && <>
+      {!ci && decide && card && <>
         <button type="button" ref={first} className="primary" disabled={busy || !card.ready} onClick={() => act("once")}>{t("akra.guard.once")}</button>
         <button type="button" disabled={busy} onClick={() => act("later")}>{t("akra.guard.later")}</button>
       </>}
-      {!problem && !card && <button className="primary" disabled={busy || !path || !pointer} onClick={() => act("register")}>{t("akra.guard.start")}</button>}
+      {ci && card?.status === "changed" && <button type="button" disabled={busy} onClick={() => act("later")}>{t("akra.guard.ciLater")}</button>}
+      {ci && card?.status !== "stopped" && card?.status !== "replaced" && <button type="button" disabled={busy} onClick={() => act("recheck")}>{t("akra.guard.ciRecheck")}</button>}
+      {!problem && !card && <button className="primary" disabled={busy || (kind === "ci" ? !validWorkflow : !path || !pointer)} onClick={() => act("register")}>{t("akra.guard.start")}</button>}
       <button disabled={busy} onClick={() => void run({ action: "list" })}>{t("akra.guard.refresh")}</button>
     </div>
   </section>;

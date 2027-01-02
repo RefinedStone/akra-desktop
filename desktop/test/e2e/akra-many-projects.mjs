@@ -1097,7 +1097,22 @@ async function watch(s) {
     return false;
   }, "stable completion version");
   const base = {workId:work.id, workVersion:work.version};
-  await watch("register", {...base, version:0, path:"preferences.json", pointer:"/rememberModel"});
+  if (s.label === "watch") {
+    const completed = ui.at("akra-focus-completed");
+    await completed.locator("summary").click();
+    await tab(ui, repo).click();
+    await ui.at("akra-watch-open").click();
+    const panel = ui.at("akra-guard");
+    await panel.getByPlaceholder("preferences.json").fill("preferences.json");
+    await panel.getByPlaceholder("/rememberModel").fill("/rememberModel");
+    await panel.getByRole("button", { name: "알림만 켜기", exact: true }).click();
+    await panel.getByText("기준과 같은 설정입니다", { exact: true }).waitFor();
+    await panel.getByRole("button", { name: "진행 목록으로" }).click();
+    assert.equal(s.messages.length, 2);
+    passed("V4 completed work registered from Desktop without authorizing repair");
+  } else {
+    await watch("register", {...base, version:0, path:"preferences.json", pointer:"/rememberModel"});
+  }
   const [card] = await watch("list");
   assert.equal(card.status,"healthy");
   if (s.label === "auto" || s.label === "moving") {

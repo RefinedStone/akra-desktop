@@ -2188,8 +2188,15 @@ goal is separate. It allows up to two repairs within seven days and ten combined
 by the existing work budget. A one-time approval expires within a day. No grant is inherited
 by another goal. The selected Dot builds and Codex reviews. The normal PR requirements apply.
 After merge, the same check must pass at the integrated commit to confirm recovery.
-The watch checks local `origin/dev` on startup, on changes and once a minute. It does not fetch,
-execute repository scripts or verify deployed behavior. See the [V4 evaluation](../validation/akra-v4-verdict.md).
+The JSON watch checks local `origin/dev` on startup, on changes and once a minute. It does not fetch,
+execute repository scripts or verify deployed behavior.
+
+As an alternative, select a trusted GitHub Actions workflow ID for the completed work. Akra reads
+existing `dev` push runs for the integrated commit and subsequent branch heads. It checks the
+repository, workflow definition, provider and run attempt. Missing, ambiguous or changed evidence
+is inconclusive. This watch only notifies. It never dispatches a workflow or authorizes a repair.
+It checks about every 15 minutes for at most seven days or 512 observations, including registration
+and manual checks. See the [V4 evaluation](../validation/akra-v4-verdict.md).
 
 ## Recovery and Limits
 

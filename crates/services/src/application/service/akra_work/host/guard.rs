@@ -17,6 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+mod ci;
 mod patch;
 pub(in crate::application::service::akra_work) use patch::within_scope;
 const DAY: i64 = 86_400_000;
@@ -34,12 +35,14 @@ pub(super) struct Request {
     work_version: u64,
     path: Option<String>,
     pointer: Option<String>,
+    workflow_id: Option<u64>,
 }
 #[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum Action {
     List,
     Register,
+    Recheck,
     Once,
     Reconfirm,
     Later,
@@ -167,6 +170,7 @@ fn track(
         repairs_left: 0,
         deadline: 0,
         failed: false,
+        ci: None,
     })
 }
 
@@ -267,6 +271,7 @@ fn observe(
 }
 
 fn reserve(w: &mut Work, row: &mut Row, access: &WatchAccess, once: bool) -> Result<()> {
+    ensure!(row.ci.is_none(), "CI checks are notification-only");
     let now = access.now;
     let builder = access
         .allowed_dots
@@ -363,6 +368,9 @@ pub(in crate::application::service::akra_work) fn authorized(
     else {
         return false;
     };
+    if row.ci.is_some() {
+        return false;
+    }
     if chunk.state != ChunkState::Merged {
         let Some(repair) = row
             .watch
@@ -469,6 +477,17 @@ impl AkraWorkHost {
                     .then_some((sha, &a.id))
             })
             .context("no verified integrated pass")?;
+        if let Some(workflow_id) = q.workflow_id {
+            ensure!(q.path.is_none() && q.pointer.is_none(), "mixed watch types");
+            return ci::adopt(
+                w,
+                workflow_id,
+                sha,
+                proof,
+                now,
+                self.planner.get().context("planner missing")?.code.as_ref(),
+            );
+        }
         track(
             w,
             q.path.context("missing path")?,
@@ -494,12 +513,23 @@ impl AkraWorkHost {
                 "stale watch"
             );
             let mut run = false;
+            let ci_only = current.as_ref().is_some_and(|r| r.ci.is_some());
             let next = if q.action == Action::Register {
                 ensure!(version == 0, "already registered");
                 Some(self.adopt(&w, q, now)?)
             } else {
                 let mut r = current.context("watch missing")?;
-                if q.action == Action::Revoke {
+                if ci_only {
+                    match q.action {
+                        Action::Revoke => None,
+                        Action::Recheck | Action::Later => {
+                            ci::act(&w, &mut r, q.action, now)?;
+                            r.version += 1;
+                            Some(r)
+                        }
+                        _ => anyhow::bail!("CI checks are notification-only"),
+                    }
+                } else if q.action == Action::Revoke {
                     if r.follow_up.is_some()
                         && w.stage != WorkStage::Done
                         && w.stage != WorkStage::Stopped
@@ -642,6 +672,9 @@ impl AkraWorkHost {
         locks: u64,
         automatic: bool,
     ) -> Result<Value> {
+        if r.ci.is_some() {
+            return self.check_ci(w, r, locks);
+        }
         let old = r.clone();
         let now = (self.now)();
         let dot = self.watch_dot(&w);

@@ -85,6 +85,21 @@ impl Source {
 }
 
 impl AkraWorkCodePort for GitAkraWorkCodeAdapter {
+    fn ci_check(
+        &self,
+        repository: &WorkRepository,
+        workflow_id: u64,
+        revision: Option<&str>,
+    ) -> Result<crate::application::port::outbound::akra_work_code_port::CiSnapshot> {
+        let root = checked_workspace(&repository.workspace.0)?;
+        crate::adapter::outbound::github::pr_validation::read_ci_check(
+            &root,
+            repository,
+            workflow_id,
+            revision,
+        )
+    }
+
     fn paths(&self, repository: &WorkRepository) -> Result<Vec<String>> {
         let source = Source::open(repository)?;
         let args = ["ls-tree", "-r", "-z", "--name-only", &source.commit];

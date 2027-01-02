@@ -17,6 +17,16 @@ pub struct PinnedFile {
 }
 
 pub trait AkraWorkCodePort: Send + Sync {
+    /// None revision means the current remote dev tip. Some means an exact integrated commit.
+    fn ci_check(
+        &self,
+        _repository: &WorkRepository,
+        _workflow_id: u64,
+        _revision: Option<&str>,
+    ) -> anyhow::Result<CiSnapshot> {
+        anyhow::bail!("akra_ci_check_unavailable")
+    }
+
     /// 봇에게 보여도 되는 파일의 경로이다. 숨은 파일, 비밀, 글이 아닌 것은 뺀다.
     fn paths(&self, repository: &WorkRepository) -> anyhow::Result<Vec<String>>;
 
@@ -33,4 +43,26 @@ pub trait AkraWorkCodePort: Send + Sync {
     ) -> anyhow::Result<Option<PinnedFile>> {
         anyhow::bail!("akra_code_at_unavailable")
     }
+}
+
+/** A read-only GitHub Actions observation. No workflow or repository command is executed. */
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CiSnapshot {
+    pub repository_id: String,
+    pub head: String,
+    pub workflow_id: u64,
+    pub path: String,
+    pub definition: String,
+    pub run: Option<CiRun>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CiRun {
+    pub id: u64,
+    pub attempt: u64,
+    pub suite_id: u64,
+    pub app_id: u64,
+    pub passed: bool,
 }
