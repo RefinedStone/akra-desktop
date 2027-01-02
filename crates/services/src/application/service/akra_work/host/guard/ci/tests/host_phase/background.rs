@@ -53,11 +53,18 @@ fn a_blocked_provider_does_not_hold_the_list_or_other_work_gate_and_revoke_wins(
                 now: &|| ledger.now(),
                 gate,
             };
-            let result = read.poll(w, &mut row, |_, _| {
-                entered_tx.send(()).unwrap();
-                release_rx.recv().unwrap();
-                Ok(Some(pending('b', 2, 3)))
-            });
+            let notified = std::cell::Cell::new(false);
+            let result = read.poll(
+                w,
+                &mut row,
+                || notified.set(true),
+                |_, _| {
+                    assert!(notified.get());
+                    entered_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    Ok(Some(pending('b', 2, 3)))
+                },
+            );
             // The claim is held until the actual provider returns.
             drop(permit);
             result
@@ -144,10 +151,15 @@ fn final_cas_rejects_changes_that_win_after_the_last_authority_reread() {
         };
         let mut calls = 0;
         assert!(
-            read.poll(&w, &mut row, |_, _| {
-                calls += 1;
-                Ok(Some(pending('b', 2, 3)))
-            })
+            read.poll(
+                &w,
+                &mut row,
+                || {},
+                |_, _| {
+                    calls += 1;
+                    Ok(Some(pending('b', 2, 3)))
+                }
+            )
             .is_err()
         );
         assert_eq!(calls, 1);
@@ -206,9 +218,12 @@ fn stale_cache_never_fetches_and_queued_expired_or_replaced_work_is_not_charged(
         };
         assert!(
             worker
-                .poll(&w, &mut row, |_, _| panic!(
-                    "stale queued job reached provider"
-                ))
+                .poll(
+                    &w,
+                    &mut row,
+                    || {},
+                    |_, _| panic!("stale queued job reached provider")
+                )
                 .is_err()
         );
         let state = ledger.state.lock().unwrap();
@@ -242,7 +257,12 @@ fn abandoned_fetch_keeps_the_charge_unknown_on_restart() {
     };
     assert!(
         worker
-            .poll(&w, &mut row, |_, _| anyhow::bail!("worker disappeared"))
+            .poll(
+                &w,
+                &mut row,
+                || {},
+                |_, _| anyhow::bail!("worker disappeared")
+            )
             .is_err()
     );
     let durable = ledger.watches().unwrap().pop().unwrap();
@@ -278,24 +298,29 @@ fn recheck_while_provider_is_active_queues_one_new_read_without_duplicate_charge
     let mut calls = 0;
     assert!(
         worker
-            .poll(&w, &mut row, |_, _| {
-                calls += 1;
-                // Same persisted action as watch_request, while the first read is in flight.
-                let mut recheck = ledger.watches().unwrap().pop().unwrap();
-                let version = recheck.version;
-                act(&w, &mut recheck, Action::Recheck, NOW).unwrap();
-                recheck.version += 1;
-                ledger
-                    .set_watch(&w, version, Some(&recheck), false)
-                    .unwrap();
-                assert!(workers.claim(&w.id).is_none());
-                assert_eq!(
-                    recheck.ci.as_ref().unwrap().reads_left + 1,
-                    original.ci.as_ref().unwrap().reads_left
-                );
-                assert_eq!(worker.cached(&w, &recheck).unwrap()["status"], "unknown");
-                Ok(Some(pending('b', 2, 3)))
-            })
+            .poll(
+                &w,
+                &mut row,
+                || {},
+                |_, _| {
+                    calls += 1;
+                    // Same persisted action as watch_request, while the first read is in flight.
+                    let mut recheck = ledger.watches().unwrap().pop().unwrap();
+                    let version = recheck.version;
+                    act(&w, &mut recheck, Action::Recheck, NOW).unwrap();
+                    recheck.version += 1;
+                    ledger
+                        .set_watch(&w, version, Some(&recheck), false)
+                        .unwrap();
+                    assert!(workers.claim(&w.id).is_none());
+                    assert_eq!(
+                        recheck.ci.as_ref().unwrap().reads_left + 1,
+                        original.ci.as_ref().unwrap().reads_left
+                    );
+                    assert_eq!(worker.cached(&w, &recheck).unwrap()["status"], "unknown");
+                    Ok(Some(pending('b', 2, 3)))
+                }
+            )
             .is_err()
     );
     assert_eq!(calls, 1);
@@ -306,10 +331,15 @@ fn recheck_while_provider_is_active_queues_one_new_read_without_duplicate_charge
     let next = workers.claim(&w.id).unwrap();
     assert!(workers.claim(&w.id).is_none());
     worker
-        .poll(&w, &mut due, |_, _| {
-            calls += 1;
-            Ok(Some(attempt('b', 2, 3, true)))
-        })
+        .poll(
+            &w,
+            &mut due,
+            || {},
+            |_, _| {
+                calls += 1;
+                Ok(Some(attempt('b', 2, 3, true)))
+            },
+        )
         .unwrap();
     drop(next);
     assert_eq!(calls, 2);

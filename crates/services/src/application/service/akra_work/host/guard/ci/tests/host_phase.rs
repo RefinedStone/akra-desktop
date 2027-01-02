@@ -186,9 +186,12 @@ fn reservation_cas_and_authority_reread_prevent_any_provider_call() {
             gate: &Mutex::new(()),
         };
         assert!(
-            read.poll(&w, &mut row, |_, _| panic!(
-                "provider called after {race:?}"
-            ))
+            read.poll(
+                &w,
+                &mut row,
+                || {},
+                |_, _| panic!("provider called after {race:?}")
+            )
             .is_err(),
             "{race:?}"
         );
@@ -225,23 +228,28 @@ fn in_flight_completed_or_pending_attempt_cannot_overwrite_revocation_replacemen
                 gate: &Mutex::new(()),
             };
             let mut calls = 0;
-            let result = read.poll(&w, &mut row, |repository, workflow| {
-                calls += 1;
-                assert_eq!(workflow, 42);
-                assert_eq!(repository.id.0, "R_1");
-                let mut state = ledger.state.lock().unwrap();
-                assert_eq!(state.writes, 1);
-                let reserved = state.row.as_ref().unwrap();
-                assert_eq!(reserved.version, original.version + 1);
-                assert_eq!(reserved.checked_at, NOW);
-                assert_eq!(
-                    reserved.ci.as_ref().unwrap().reads_left + 1,
-                    original.ci.as_ref().unwrap().reads_left
-                );
-                assert!(reserved.ci.as_ref().unwrap().current.is_none());
-                ledger.alter(&mut state, race);
-                Ok(Some(response.clone()))
-            });
+            let result = read.poll(
+                &w,
+                &mut row,
+                || {},
+                |repository, workflow| {
+                    calls += 1;
+                    assert_eq!(workflow, 42);
+                    assert_eq!(repository.id.0, "R_1");
+                    let mut state = ledger.state.lock().unwrap();
+                    assert_eq!(state.writes, 1);
+                    let reserved = state.row.as_ref().unwrap();
+                    assert_eq!(reserved.version, original.version + 1);
+                    assert_eq!(reserved.checked_at, NOW);
+                    assert_eq!(
+                        reserved.ci.as_ref().unwrap().reads_left + 1,
+                        original.ci.as_ref().unwrap().reads_left
+                    );
+                    assert!(reserved.ci.as_ref().unwrap().current.is_none());
+                    ledger.alter(&mut state, race);
+                    Ok(Some(response.clone()))
+                },
+            );
             assert_eq!(calls, 1);
             assert!(result.is_err(), "{race:?}");
             let state = ledger.state.lock().unwrap();
@@ -275,13 +283,18 @@ fn same_phase_publishes_exactly_one_result_or_unknown_after_expiry() {
                 gate: &Mutex::new(()),
             };
             let mut calls = 0;
-            read.poll(&w, &mut row, |_, _| {
-                calls += 1;
-                if expired {
-                    ledger.clock.store(NOW + WEEK, Ordering::SeqCst);
-                }
-                Ok(Some(response.clone()))
-            })
+            read.poll(
+                &w,
+                &mut row,
+                || {},
+                |_, _| {
+                    calls += 1;
+                    if expired {
+                        ledger.clock.store(NOW + WEEK, Ordering::SeqCst);
+                    }
+                    Ok(Some(response.clone()))
+                },
+            )
             .unwrap();
             read.ensure_current(&w, &row).unwrap();
             let state = ledger.state.lock().unwrap();

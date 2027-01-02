@@ -554,6 +554,7 @@ impl CiRead<'_> {
         &self,
         w: &Work,
         row: &mut Row,
+        reserved: impl FnOnce(),
         fetch: impl FnOnce(&crate::domain::akra_work::WorkRepository, u64) -> Result<Option<CiSnapshot>>,
     ) -> Result<()> {
         let workflow = {
@@ -572,6 +573,8 @@ impl CiRead<'_> {
             self.ledger.set_watch(w, version, Some(row), false)?;
             workflow
         };
+        // Make the unknown reservation visible while the provider is blocked.
+        reserved();
         // A concurrent revoke, decision edit, or new watch can win after the
         // reservation CAS. Re-read authority immediately before provider I/O.
         self.ensure_current(w, row)?;
@@ -669,15 +672,20 @@ impl AkraWorkHost {
             fresh()?;
             ledger.set_watch(&w, version, Some(&row), false)?;
         } else {
-            read.poll(&w, &mut row, |repository, workflow| {
-                Ok(self
-                    .planner
-                    .get()
-                    .context("planner missing")?
-                    .code
-                    .ci_check(repository, workflow, None)
-                    .ok())
-            })?;
+            read.poll(
+                &w,
+                &mut row,
+                || self.changes.send_replace(()),
+                |repository, workflow| {
+                    Ok(self
+                        .planner
+                        .get()
+                        .context("planner missing")?
+                        .code
+                        .ci_check(repository, workflow, None)
+                        .ok())
+                },
+            )?;
         }
         Ok(())
     }
