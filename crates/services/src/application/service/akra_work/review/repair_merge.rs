@@ -1,6 +1,9 @@
 //! Select the outbound capability before any repair integration is sent.
 use crate::application::port::outbound::{
-    akra_work_store_port::{AkraWorkStorePort, WatchRecord},
+    akra_work_store_port::{
+        AkraWorkStoreError, AkraWorkStorePort, WatchMergeRefusal, WatchMergeRefusalReason,
+        WatchRecord,
+    },
     github_pr_validation_port::GithubPrValidationError,
     github_pull_request_port::{
         GithubExactRepairMergeRequest, GithubPullRequestMergeOutcome as Outcome,
@@ -8,7 +11,7 @@ use crate::application::port::outbound::{
     },
 };
 use crate::domain::akra_work::{
-    Work,
+    Work, WorkStage,
     attempt::{Attempt, Role},
     engine::Engine,
     pull_merge::MergePermit,
@@ -36,6 +39,92 @@ pub(super) fn route(
         None => None,
     };
     classify(work, builder, permit, row.as_slice())
+}
+
+pub(super) fn recorded_refusal(
+    ledger: &dyn AkraWorkStorePort,
+    work: &Work,
+    builder: &Attempt,
+) -> Option<Outcome> {
+    let request_id = builder.chunk_id.as_ref()?;
+    let row = ledger.many()?.watch_for_work(&work.id).ok()??;
+    let refusal = row.merge_refusal.as_ref()?;
+    if row.follow_up.as_ref() != Some(request_id) || &refusal.request_id != request_id {
+        return None;
+    }
+    // A changed head or mismatched legacy identity cannot resurrect an
+    // automatic merge of this same request. A distinct request ignores it.
+    let exact = row.adoption_version == refusal.adoption_version
+        && refusal.builder_attempt_id == builder.id
+        && builder.linked.as_ref().map(|linked| &linked.pull) == Some(&refusal.pull);
+    Some(
+        if exact && refusal.reason == WatchMergeRefusalReason::Unsupported {
+            Outcome::AtomicBaseUnsupported
+        } else {
+            Outcome::BlockedByRules
+        },
+    )
+}
+
+pub(super) fn persist_refusal(
+    ledger: &dyn AkraWorkStorePort,
+    work: &Work,
+    builder: &Attempt,
+    review: &Attempt,
+    permit: &MergePermit,
+    reason: WatchMergeRefusalReason,
+) -> anyhow::Result<bool> {
+    let Some(store) = ledger.many() else {
+        return Ok(false);
+    };
+    // Recheck the current identity with both Work and watch versions. If
+    // either has been replaced, the already-reserved review remains Looking.
+    for _ in 0..3 {
+        let Some(latest) = ledger.work(&work.id)? else {
+            return Ok(false);
+        };
+        if latest.stage != WorkStage::Doing
+            || latest.project_id != work.project_id
+            || latest.repository != work.repository
+            || latest.goal != work.goal
+            || latest.check != work.check
+            || latest.revision != work.revision
+            || latest.decisions != work.decisions
+        {
+            return Ok(false);
+        }
+        let Some(mut row) = store.watch_for_work(&work.id)? else {
+            return Ok(false);
+        };
+        if classify(&latest, builder, permit, std::slice::from_ref(&row)) != Route::ExactRepair
+            || !ledger
+                .attempts(Some(&work.id))?
+                .iter()
+                .any(|attempt| attempt == review)
+        {
+            return Ok(false);
+        }
+        let expected = row.version;
+        let Some(next) = expected.checked_add(1) else {
+            return Ok(false);
+        };
+        row.version = next;
+        row.merge_refusal = Some(WatchMergeRefusal {
+            request_id: builder.chunk_id.clone().expect("classified repair"),
+            adoption_version: row.adoption_version,
+            builder_attempt_id: builder.id.clone(),
+            review_attempt_id: review.id.clone(),
+            pull: permit.pull.clone(),
+            base_sha: permit.base_sha.clone(),
+            reason,
+        });
+        match store.set_watch(&latest, expected, Some(&row), false) {
+            Ok(()) => return Ok(true),
+            Err(AkraWorkStoreError::Stale) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(false)
 }
 
 fn classify(work: &Work, builder: &Attempt, permit: &MergePermit, rows: &[WatchRecord]) -> Route {
@@ -79,6 +168,10 @@ fn classify(work: &Work, builder: &Attempt, permit: &MergePermit, rows: &[WatchR
         || row.ci.is_some()
         || row.failed
         || row.follow_up.as_ref() != Some(id)
+        || row
+            .merge_refusal
+            .as_ref()
+            .is_some_and(|refusal| &refusal.request_id == id)
         || row.watch.check().method_version != "json-pointer-v1"
         || target.goal_id != work.id
         || work.project_id.as_ref() != Some(&target.project)
@@ -322,6 +415,7 @@ mod tests {
             repairs_left: 0,
             deadline: 10,
             failed: false,
+            merge_refusal: None,
             ci: None,
         };
         assert_eq!(

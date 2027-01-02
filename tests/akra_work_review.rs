@@ -1485,6 +1485,7 @@ fn malformed_unrelated_watch_never_blocks_ordinary_merge_but_target_malformed_de
                     repairs_left: 0,
                     deadline: 10,
                     failed: false,
+                    merge_refusal: None,
                     ci: None,
                 };
                 db.set_watch(&work, 0, Some(&row), false).unwrap();

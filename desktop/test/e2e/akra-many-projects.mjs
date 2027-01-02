@@ -434,6 +434,10 @@ function auditModel(s, input) {
 function audit(s) {
   if (watchScenario(s.label)) {
     assert.equal(s.merged.length, ["watch", "atomic-race", "atomic-unsupported"].includes(s.label) ? 1 : 2);
+    // Audited after the hidden UI and Gateway have been stopped, not just
+    // immediately after reboot when a duplicate reservation may still race.
+    assert.equal(s.events.filter(e => e.method === "github.mergeExactRepair").length, s.label === "watch" ? 0 : 1);
+    assert.equal(s.events.filter(e => e.method === "github.merge" && e.input.query.number !== 31).length, 0);
     assert.equal(s.messages.filter(m => !m.fromDot).length, 2);
     assert.equal(s.jobs.size, 0);
     return [];
@@ -1239,12 +1243,19 @@ async function watch(s) {
       assert.equal(exact().length,1);
       assert.equal(genericRepair().length,0);
       assert.equal(read(join(repo.folder,"preferences.json")).rememberModel,false);
+      const before = (await s.get()).works[0].work.questions.find(q => q.text.includes("#" + repair.number));
+      assert.ok(before?.id);
+      assert.equal((await watch("list"))[0].status,"stopped");
       await reboot(s,ui);
+      await until(s, () => s.events.some(e => e.method === "github.read" && e.input.query.number === repair.number && e.at > exact()[0].reply), "read-only check after restart");
+      await wait(6000); // let the resident scheduler settle; final audit repeats these checks
       assert.equal(s.merged.length,1);
       assert.equal(exact().length,1);
       assert.equal(genericRepair().length,0);
-      assert.notEqual((await watch("list"))[0].status,"restored");
-      passed("V4 exact atomic repair refusal is unsent and never falls back after restart: " + s.label);
+      assert.equal((await watch("list"))[0].status,"stopped");
+      const after = (await s.get()).works[0].work.questions.find(q => q.text.includes("#" + repair.number));
+      assert.deepEqual(after, before, "same durable manual-needed prompt after reboot");
+      passed("V4 exact atomic repair refusal remains manual-needed and never falls back after restart: " + s.label);
       return;
     }
     if (s.label === "atomic-lost") {

@@ -216,6 +216,7 @@ fn track(
         repairs_left: 0,
         deadline: 0,
         failed: false,
+        merge_refusal: None,
         ci: None,
     })
 }
@@ -891,7 +892,14 @@ impl AkraWorkHost {
         {
             status = if state == Some(WatchState::Passed) {
                 "external"
-            } else if w.stage == WorkStage::Stopped || r.deadline <= now || r.dot.is_none() {
+            } else if w.stage == WorkStage::Stopped
+                || r.deadline <= now
+                || r.dot.is_none()
+                || (c.state != ChunkState::Merged
+                    && r.merge_refusal
+                        .as_ref()
+                        .is_some_and(|refusal| &refusal.request_id == id))
+            {
                 "stopped"
             } else if c.state == ChunkState::Merged {
                 let sha = self

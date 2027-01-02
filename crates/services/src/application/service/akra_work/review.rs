@@ -8,7 +8,7 @@ pub use risk_patch::PatchMatch;
 
 use super::{SpecialistInput, SpecialistRequest, SpecialistService};
 use crate::application::port::outbound::akra_work_store_port::{
-    AkraWorkStoreError, EngineSettingsPort, WorkChange,
+    AkraWorkStoreError, EngineSettingsPort, WatchMergeRefusalReason, WorkChange,
 };
 use crate::application::port::outbound::github_pull_request_port::{
     GithubMergeMethod, GithubPullRequestMergeOutcome as Outcome, GithubPullRequestMergeRequest,
@@ -200,6 +200,10 @@ impl ReviewService<'_> {
         )
     }
 
+    pub(super) fn blocked_repair(&self, work: &Work, builder: &Attempt) -> Option<Outcome> {
+        repair_merge::recorded_refusal(self.specialist.ledger, work, builder)
+    }
+
     fn run_inner(
         &self,
         request: ReviewRequest<'_>,
@@ -212,6 +216,9 @@ impl ReviewService<'_> {
         let mut current = self.current(&request)?;
         if !self.allowed(&current.work, now(), cancel, &authority) {
             return Ok(ReviewOutcome::Next(Next::AskPerson));
+        }
+        if let Some(refusal) = self.blocked_repair(&current.work, &current.builder) {
+            return Ok(ReviewOutcome::Merge(refusal));
         }
         let read = self.github.read(request.target)?;
         let kind = self.policy.kind(&read.pull_request.base_branch);
@@ -704,7 +711,7 @@ impl ReviewService<'_> {
                 review.id.clone(),
             )
         });
-        let result = if allowed && !cancel.load(Ordering::Acquire) {
+        let mut result = if allowed && !cancel.load(Ordering::Acquire) {
             Some(repair_merge::dispatch(
                 self.github,
                 route,
@@ -723,6 +730,39 @@ impl ReviewService<'_> {
         } else {
             None
         };
+        if route == repair_merge::Route::ExactRepair
+            && let Some(outcome) = &result
+            && !matches!(
+                outcome,
+                Ok(Outcome::Unknown
+                    | Outcome::Merged { .. }
+                    | Outcome::Reconciled { .. }
+                    | Outcome::AlreadyMerged { .. })
+            )
+        {
+            let reason = if matches!(outcome, Ok(Outcome::AtomicBaseUnsupported)) {
+                WatchMergeRefusalReason::Unsupported
+            } else {
+                WatchMergeRefusalReason::Blocked
+            };
+            if !repair_merge::persist_refusal(
+                self.specialist.ledger,
+                &current.work,
+                &current.builder,
+                &review,
+                &permit,
+                reason,
+            )? {
+                return Ok(ReviewOutcome::Next(Next::Wait));
+            }
+            // This precise repair must now be handled by a person. Keep the
+            // independent PASS receipt; do not reserve review/merge again.
+            result = Some(Ok(if reason == WatchMergeRefusalReason::Unsupported {
+                Outcome::AtomicBaseUnsupported
+            } else {
+                Outcome::BlockedByRules
+            }));
+        }
         // The port distinguishes a definite non-merge (including Err) from
         // a lost response. Only the former permits a fresh B2 check.
         if !matches!(

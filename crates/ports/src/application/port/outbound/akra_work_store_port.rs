@@ -59,8 +59,32 @@ pub struct WatchRecord {
     pub deadline: i64,
 
     pub failed: bool,
+    /// Definite exact-merge refusal for a single reserved repair. Does not
+    /// apply to a different request or create new authority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_refusal: Option<WatchMergeRefusal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ci: Option<CiWatch>,
+}
+
+/// Durable manual-needed decision, saved before releasing the merge intent.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WatchMergeRefusal {
+    pub request_id: String,
+    pub adoption_version: Option<u64>,
+    pub builder_attempt_id: String,
+    pub review_attempt_id: String,
+    pub pull: crate::domain::akra_work::attempt::PullRef,
+    pub base_sha: String,
+    pub reason: WatchMergeRefusalReason,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WatchMergeRefusalReason {
+    Unsupported,
+    Blocked,
 }
 
 /// General checks are notification-only. Old JSON watch rows have no ci field.

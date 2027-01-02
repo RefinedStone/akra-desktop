@@ -81,6 +81,7 @@ fn candidate(store: &SqliteAkraWorkStore, id: &str, project: &Project) -> (Work,
         repairs_left: 1,
         deadline: i64::MAX,
         failed: false,
+        merge_refusal: None,
         ci: None,
     };
     (work, row)
