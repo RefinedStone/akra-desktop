@@ -89,6 +89,12 @@ fn question(text: &str) -> Option<Query> {
     let suffix = [
         "기획어느정도진행되었어",
         "어느정도진행되었어",
+        "어느정도진행됐어",
+        "어느정도진행되었나요",
+        "어느정도진행됐나요",
+        "어디까지진행되었어",
+        "어디까지진행되었나요",
+        "어디까지진행됐나요",
         "어디까지진행됐어",
         "어디까지됐어",
         "어디까지했어",
@@ -101,6 +107,9 @@ fn question(text: &str) -> Option<Query> {
         "진척도",
         "진행어떻게됐어",
         "얼마나진행됐어",
+        "얼마나진행되었어",
+        "얼마나진행되었나요",
+        "얼마나진행됐나요",
         "진행됐어",
         "어디까지됐나요",
         "status",
@@ -108,13 +117,20 @@ fn question(text: &str) -> Option<Query> {
     ]
     .into_iter()
     .find_map(|end| s.strip_suffix(end))?;
-    let name = suffix
-        .trim_end_matches(['는', '은'])
+    let subject = suffix.trim_end_matches(['는', '은']);
+    let name = subject
         .trim_end_matches("기획")
         .trim_end_matches(['는', '은']);
     if matches!(name, "" | "현재" | "지금" | "이작업" | "이번작업") {
         return Some(Query::Progress);
     }
+    // A plan label is optional only for an explicit stage reference. Do not
+    // strip arbitrary project names or turn a bare execution verb into a query.
+    let name = ["계획", "plan"]
+        .into_iter()
+        .find_map(|label| subject.strip_suffix(label))
+        .unwrap_or(name)
+        .trim_end_matches(['는', '은']);
     let (plan, stage) = name.split_once('v')?;
     let plan = if plan.is_empty() {
         None
@@ -125,6 +141,54 @@ fn question(text: &str) -> Option<Query> {
         return None;
     }
     Some(Query::Stage(plan, format!("V{stage}")))
+}
+
+#[test]
+fn natural_stage_status_questions_keep_the_registered_stage_identity() {
+    for text in [
+        "v3 기획 어느정도 진행되었어 ?",
+        "V4 PLAN 진행 상황",
+        "V4 계획 어디까지 진행됐어?",
+        "V4 진행 상황 알려줘",
+        "V4 얼마나 진행됐나요?",
+        "V4 기획은 어느 정도 진행됐어?",
+        "V4 계획 진행 상황 알려줘",
+        "V4 plan 어디까지 진행됐나요?",
+    ] {
+        let stage = if text.starts_with("v3") { "V3" } else { "V4" };
+        assert_eq!(
+            question(text),
+            Some(Query::Stage(None, stage.into())),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        question("계획 65 V4 PLAN 진행 상황"),
+        Some(Query::Stage(Some(65), "V4".into()))
+    );
+}
+
+#[test]
+fn status_lookup_does_not_intercept_commands_or_unregistered_name_syntax() {
+    for text in [
+        "V4 PLAN 진행",
+        "V4 구현 진행해줘",
+        "V4 계획 진행해줘",
+        "V4 진행 상황 알려주고 구현해줘",
+        "키딸 V4 진행 상황",
+        "키딸 진행 상황 알려줘",
+        "V4 키딸 진행 상황",
+        "V4 구현 진행 상황",
+        "V4 PLAN PLAN 진행 상황",
+        "계획 진행 상황",
+        "PLAN 진행 상황",
+        "V4 PLAN 기획 진행 상황",
+        "V4x 진행 상황",
+    ] {
+        assert_eq!(question(text), None, "{text}");
+    }
+    assert_eq!(question("진행 상황 알려줘"), Some(Query::Progress));
+    assert_eq!(question("내가 정할 것?"), Some(Query::Decisions));
 }
 
 impl AkraWorkHost {
