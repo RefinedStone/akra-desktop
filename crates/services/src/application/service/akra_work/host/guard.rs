@@ -18,6 +18,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 mod ci;
+#[cfg(test)]
+mod moves_tests;
 mod patch;
 pub(in crate::application::service::akra_work) use patch::within_scope;
 const DAY: i64 = 86_400_000;
@@ -99,7 +101,11 @@ fn setting(
     pointer: &str,
 ) -> Option<(String, Value)> {
     let file = code.read_at(root, revision, path).ok()??;
-    let doc: Value = serde_json::from_str(&file.text).ok()?;
+    Some((file.commit, scalar(&file.text, pointer)?))
+}
+
+fn scalar(text: &str, pointer: &str) -> Option<Value> {
+    let doc: Value = serde_json::from_str(text).ok()?;
     let v = doc.pointer(pointer)?;
     if !matches!(v, Value::Bool(_) | Value::Number(_))
         && !v.as_str().is_some_and(|s| {
@@ -110,7 +116,27 @@ fn setting(
     {
         return None;
     }
-    Some((file.commit, v.clone()))
+    Some(v.clone())
+}
+
+/// The marker remains even if the source moves back to its original path.
+/// A relocated watch remains readable but never inherits its old repair authority.
+fn resolved_path(row: &Row) -> Option<&str> {
+    row.watch
+        .observation()?
+        .sources
+        .iter()
+        .find(|s| {
+            s.kind == SourceKind::File
+                && s.project == row.watch.target().project
+                && s.tracking_ref == row.path
+        })?
+        .resolved_ref
+        .as_deref()
+}
+
+fn has_relocated(row: &Row) -> bool {
+    resolved_path(row).is_some()
 }
 
 fn track(
@@ -188,22 +214,68 @@ fn observe(
     dot: Option<String>,
 ) -> Result<WatchAccess> {
     let t = target(w)?;
+    let current_decision = decision(w);
+    let retired = matches!(
+        row.watch.state(),
+        WatchState::Replaced | WatchState::Revoked
+    );
+    if retired || t != *row.watch.target() || current_decision != row.watch.check().decision {
+        // Do not read a previous adoption from a newly selected target or decision.
+        let access = WatchAccess {
+            target: t.clone(),
+            decision: current_decision,
+            policy_version: 1,
+            readable_projects: vec![t.project],
+            enabled: true,
+            cycle_enabled: false,
+            allowed_dots: vec![],
+            current_head: None,
+            current_sources: vec![],
+            now,
+        };
+        if !retired {
+            apply(row, &access, WatchEvent::Invalidate)?;
+            row.repairs_left = 0;
+            row.deadline = 0;
+            row.dot = None;
+        }
+        return Ok(access);
+    }
     let root = &w
         .repository
         .as_ref()
         .context("repository missing")?
         .workspace
         .0;
-    let path = row.path.clone();
+    let previous_resolved = resolved_path(row).map(str::to_owned);
+    let path = previous_resolved
+        .clone()
+        .unwrap_or_else(|| row.path.clone());
+    let anchor = row.last_commit.clone();
     let pointer = row.pointer.clone();
-    let current = || setting(code, root, "origin/dev", &path, &pointer);
+    let current = || {
+        let located = code.watch_file(root, &anchor, &path).ok()??;
+        if !valid_path(&located.path, &pointer) {
+            return None;
+        }
+        let value = scalar(&located.file.text, &pointer)?;
+        Some((located.file.commit, located.path, value))
+    };
     let found = current();
     let head = found.as_ref().map(|v| v.0.clone());
+    // Keep the last proven address on incomplete evidence, not its old value.
+    let resolved = found
+        .as_ref()
+        .and_then(|(_, found_path, _)| {
+            (previous_resolved.is_some() || found_path != &path).then(|| found_path.clone())
+        })
+        .or(previous_resolved);
+    let relocated = resolved.is_some();
     let source = ObservedSource {
         project: t.project.clone(),
         kind: SourceKind::File,
         tracking_ref: row.path.clone(),
-        resolved_ref: None,
+        resolved_ref: resolved,
         version: head
             .clone()
             .map_or(SourceVersion::Unknown, SourceVersion::Present),
@@ -214,24 +286,24 @@ fn observe(
         policy_version: 1,
         readable_projects: vec![t.project.clone()],
         enabled: true,
-        cycle_enabled: dot.is_some(),
-        allowed_dots: dot.into_iter().collect(),
+        cycle_enabled: dot.is_some() && !relocated,
+        allowed_dots: dot.filter(|_| !relocated).into_iter().collect(),
         current_head: head.clone(),
         current_sources: vec![source],
         now,
     };
-    if matches!(
-        row.watch.state(),
-        WatchState::Replaced | WatchState::Revoked
-    ) {
-        return Ok(access);
-    }
-    if t != *row.watch.target() || access.decision != row.watch.check().decision {
-        apply(row, &access, WatchEvent::Invalidate)?;
+
+    if relocated {
         row.repairs_left = 0;
-        return Ok(access);
+        row.deadline = 0;
+        row.dot = None;
     }
-    if row.watch.observation().is_some_and(|o| o.head == head) && !row.watch.needs_refresh(now) {
+    if row
+        .watch
+        .observation()
+        .is_some_and(|o| o.head == head && o.sources == access.current_sources)
+        && !row.watch.needs_refresh(now)
+    {
         return Ok(access);
     }
     let obs = Observation {
@@ -243,7 +315,7 @@ fn observe(
     };
     apply(row, &access, WatchEvent::Observe(obs))?;
     row.checked_at = now;
-    if let Some((commit, actual)) = found.as_ref() {
+    if let Some((commit, _, actual)) = found.as_ref() {
         row.last_commit = commit.clone();
         if row.watch.state() == WatchState::Pending && row.watch.budget().can_send(now) {
             let request_id = format!("{}-{}", row.work_id, row.watch.version());
@@ -271,7 +343,10 @@ fn observe(
 }
 
 fn reserve(w: &mut Work, row: &mut Row, access: &WatchAccess, once: bool) -> Result<()> {
-    ensure!(row.ci.is_none(), "CI checks are notification-only");
+    ensure!(
+        row.ci.is_none() && !has_relocated(row),
+        "check is notification-only"
+    );
     let now = access.now;
     let builder = access
         .allowed_dots
@@ -368,7 +443,7 @@ pub(in crate::application::service::akra_work) fn authorized(
     else {
         return false;
     };
-    if row.ci.is_some() {
+    if row.ci.is_some() || has_relocated(&row) {
         return false;
     }
     if chunk.state != ChunkState::Merged {
@@ -558,6 +633,10 @@ impl AkraWorkHost {
                         r.watch.version() == previous
                             && (w.stage == WorkStage::Done || q.action == Action::Reconfirm),
                         "check changed"
+                    );
+                    ensure!(
+                        !has_relocated(&r) || q.action == Action::Later,
+                        "relocated checks require new adoption for repair"
                     );
                     match q.action {
                         Action::Grant => {
@@ -787,21 +866,23 @@ impl AkraWorkHost {
                 self.start_cycle(&w.id)
             }
         }
+        let visible_path = resolved_path(&r).unwrap_or(&r.path);
         let observed = access.current_head.as_ref().and_then(|sha| {
             setting(
                 code,
                 &w.repository.as_ref()?.workspace.0,
                 sha,
-                &r.path,
+                visible_path,
                 &r.pointer,
             )
+            .filter(|(commit, _)| commit == sha)
             .map(|(_, v)| v)
         });
         self.fresh(locks)?;
         Ok(
-            json!({"expected":r.expected,"observed":observed,"workId":w.id,"version":r.version,"status":status,"path":r.path,"pointer":r.pointer,
+            json!({"expected":r.expected,"observed":observed,"workId":w.id,"version":r.version,"status":status,"path":visible_path,"pointer":r.pointer,
             "baseline":r.watch.check().passed_commit,"commit":r.last_commit,"checkedAt":r.checked_at,
-            "repairsLeft":r.repairs_left,"deadline":r.deadline,"ready":dot.is_some()}),
+            "repairsLeft":r.repairs_left,"deadline":r.deadline,"ready":dot.is_some() && !has_relocated(&r)}),
         )
     }
 

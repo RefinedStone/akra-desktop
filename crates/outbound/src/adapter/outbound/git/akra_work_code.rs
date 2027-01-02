@@ -5,7 +5,7 @@ use anyhow::{Result, ensure};
 
 use super::issue_assessment_evidence::{checked_workspace, current_head, git, oid_line, read_path};
 use crate::application::port::outbound::akra_work_code_port::{
-    AkraWorkCodePort, CodeFile, PinnedFile,
+    AkraWorkCodePort, CodeFile, LocatedFile, PinnedFile,
 };
 use crate::application::port::outbound::issue_assessment_evidence_port::{
     IssueAssessmentEvidenceEntry as Entry, IssueAssessmentEvidenceError as Error,
@@ -16,6 +16,8 @@ use crate::domain::issue_automation::policy::BUILTIN_ISSUE_PROTECTION_PATHS;
 use crate::domain::issue_automation::triage::matches_glob;
 use crate::domain::issue_masking::IssueTextField;
 use crate::domain::issue_secret_spans::secret_spans;
+
+mod relocation;
 
 const MAX_LISTING_BYTES: usize = 8 * 1024 * 1024;
 /// 봇 하나가 받는 글의 한도 (1 MiB) 보다 작다. 넘는 저장소는 뒤의 것이 빠진다.
@@ -85,6 +87,15 @@ impl Source {
 }
 
 impl AkraWorkCodePort for GitAkraWorkCodeAdapter {
+    fn watch_file(
+        &self,
+        workspace: &str,
+        previous_commit: &str,
+        previous_path: &str,
+    ) -> Result<Option<LocatedFile>> {
+        relocation::locate(workspace, previous_commit, previous_path)
+    }
+
     fn ci_check(
         &self,
         repository: &WorkRepository,

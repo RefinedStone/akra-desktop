@@ -16,7 +16,31 @@ pub struct PinnedFile {
     pub text: String,
 }
 
+/// The actual address of a read pinned to the prepared branch commit.
+/// A different path is returned only with unambiguous exact move evidence.
+#[derive(Debug, PartialEq, Eq)]
+pub struct LocatedFile {
+    pub path: String,
+    pub file: PinnedFile,
+}
+
 pub trait AkraWorkCodePort: Send + Sync {
+    /// Re-read a known source or resolve a provable, identical-content move.
+    /// Fakes and adapters without move evidence may only read the same path.
+    fn watch_file(
+        &self,
+        workspace: &str,
+        _previous_commit: &str,
+        previous_path: &str,
+    ) -> anyhow::Result<Option<LocatedFile>> {
+        Ok(self
+            .read_at(workspace, "origin/dev", previous_path)?
+            .map(|file| LocatedFile {
+                path: previous_path.to_owned(),
+                file,
+            }))
+    }
+
     /// None revision means the current remote dev tip. Some means an exact integrated commit.
     fn ci_check(
         &self,

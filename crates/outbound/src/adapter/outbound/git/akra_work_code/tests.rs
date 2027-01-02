@@ -187,3 +187,101 @@ fn nothing_outside_the_commit_and_no_loose_revision_is_read() {
         assert!(read.is_err(), "{revision}");
     }
 }
+
+#[test]
+fn watch_follows_exact_unique_committed_move_but_not_worktree_changes() {
+    let f = Fixture::new();
+    let original = br#"{"flag":true}"#;
+    f.write("prefs.json", original);
+    f.commit();
+    let base = f.head();
+    f.git(&["mv", "prefs.json", "new.json"]);
+    f.commit();
+    let moved = f.head();
+    f.git(&["update-ref", "refs/remotes/origin/dev", "HEAD"]);
+    f.write("new.json", br#"{"flag":false}"#);
+    let actual = GitAkraWorkCodeAdapter
+        .watch_file(&f.repository.workspace.0, &base, "prefs.json")
+        .unwrap()
+        .unwrap();
+    assert_eq!(actual.path, "new.json");
+    assert_eq!(
+        actual.file,
+        PinnedFile {
+            commit: moved.clone(),
+            text: String::from_utf8(original.to_vec()).unwrap()
+        }
+    );
+    f.commit();
+    let changed = f.head();
+    f.git(&["update-ref", "refs/remotes/origin/dev", "HEAD"]);
+    let later = GitAkraWorkCodeAdapter
+        .watch_file(&f.repository.workspace.0, &moved, "new.json")
+        .unwrap()
+        .unwrap();
+    assert_eq!(later.path, "new.json");
+    assert_eq!(later.file.commit, changed);
+    assert_eq!(later.file.text, r#"{"flag":false}"#);
+}
+
+#[test]
+fn watch_refuses_unproven_or_ambiguous_moves() {
+    for kind in [
+        "source-copy",
+        "destination-copy",
+        "edit",
+        "delete",
+        "hidden",
+        "occupied",
+    ] {
+        let f = Fixture::new();
+        f.write("prefs.json", br#"{"flag":true}"#);
+        if kind == "source-copy" {
+            f.write("copy.json", br#"{"flag":true}"#);
+        }
+        if kind == "occupied" {
+            f.write("new.json", br#"{"flag":false}"#);
+        }
+        f.commit();
+        let base = f.head();
+        f.git(&["rm", "prefs.json"]);
+        match kind {
+            "delete" => {}
+            "hidden" => f.write(".secret/new.json", br#"{"flag":true}"#),
+            "edit" => f.write("new.json", br#"{"flag":false}"#),
+            _ => f.write("new.json", br#"{"flag":true}"#),
+        }
+        if kind == "destination-copy" {
+            f.write("other.json", br#"{"flag":true}"#);
+        }
+        f.commit();
+        f.git(&["update-ref", "refs/remotes/origin/dev", "HEAD"]);
+        assert!(
+            GitAkraWorkCodeAdapter
+                .watch_file(&f.repository.workspace.0, &base, "prefs.json")
+                .unwrap()
+                .is_none(),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn watch_refuses_a_head_without_the_previous_commit() {
+    let f = Fixture::new();
+    f.write("prefs.json", br#"{"flag":true}"#);
+    f.commit();
+    let initial = f.head();
+    f.write("prefs.json", br#"{"flag":false}"#);
+    f.commit();
+    let anchor = f.head();
+    f.git(&["reset", "--hard", &initial]);
+    f.git(&["mv", "prefs.json", "new.json"]);
+    f.commit();
+    f.git(&["update-ref", "refs/remotes/origin/dev", "HEAD"]);
+    assert!(
+        GitAkraWorkCodeAdapter
+            .watch_file(&f.repository.workspace.0, &anchor, "prefs.json")
+            .is_err()
+    );
+}
