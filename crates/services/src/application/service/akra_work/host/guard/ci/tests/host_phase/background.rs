@@ -544,15 +544,25 @@ async fn panicking_provider_releases_lease_and_wakes_a_waiting_read_exactly_once
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn completion_panic_during_worker_unwind_cannot_abort_or_hold_a_lease() {
+async fn completion_panic_after_worker_panic_releases_lease_and_both_payloads() {
+    struct PanicPayload(&'static str, std::sync::mpsc::Sender<&'static str>);
+    impl Drop for PanicPayload {
+        fn drop(&mut self) {
+            let _ = self.1.send(self.0);
+        }
+    }
+
     let workers = Arc::new(CiWorkers::default());
     let (done_tx, done_rx) = channel();
+    let (payload_tx, payload_rx) = channel();
+    let worker_payload = PanicPayload("worker", payload_tx.clone());
+    let completion_payload = PanicPayload("completion", payload_tx);
     let submitted = workers.dispatch(
         "one",
-        || panic!("fixture worker panic"),
+        move || std::panic::panic_any(worker_payload),
         move || {
             done_tx.send(()).unwrap();
-            panic!("fixture completion panic")
+            std::panic::panic_any(completion_payload);
         },
     );
     assert!(submitted && done_rx.recv_timeout(Duration::from_secs(5)).is_ok());
@@ -560,4 +570,55 @@ async fn completion_panic_during_worker_unwind_cannot_abort_or_hold_a_lease() {
     let next = workers.claim("one").unwrap();
     drop(next);
     assert!(!workers.busy());
+    // No payload is leaked to prevent nested unwind. Both destructors run.
+    let dropped = std::collections::BTreeSet::from([
+        payload_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        payload_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+    ]);
+    assert_eq!(
+        dropped,
+        std::collections::BTreeSet::from(["worker", "completion"])
+    );
+}
+
+#[test]
+fn worker_and_notification_panics_are_caught_in_separate_scopes() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    for (worker_panics, notification_panics, expected) in [
+        (false, false, None),
+        (true, false, Some("worker")),
+        (false, true, Some("notification")),
+        (true, true, Some("worker")),
+    ] {
+        let workers = Arc::new(CiWorkers::default());
+        let lease = workers.claim("one").unwrap();
+        let completed = std::cell::Cell::new(0);
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            run_ci_worker(
+                lease,
+                || {
+                    assert!(workers.busy());
+                    if worker_panics {
+                        std::panic::panic_any("worker");
+                    }
+                },
+                || {
+                    assert!(!workers.busy());
+                    assert!(!std::thread::panicking());
+                    completed.set(completed.get() + 1);
+                    if notification_panics {
+                        std::panic::panic_any("notification");
+                    }
+                },
+            )
+        }));
+        assert_eq!(completed.get(), 1);
+        assert!(!workers.busy());
+        assert_eq!(
+            result
+                .err()
+                .map(|panic| *panic.downcast::<&'static str>().unwrap()),
+            expected
+        );
+    }
 }

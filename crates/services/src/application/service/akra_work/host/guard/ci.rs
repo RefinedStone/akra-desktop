@@ -469,26 +469,23 @@ struct CiLease {
     work: String,
 }
 
-/// Release the active slot before waking waiters on both return and unwind.
-/// A completion callback panic must not become a second panic inside unwinding.
-struct CiCompletion<F: FnOnce()> {
-    lease: Option<CiLease>,
-    done: Option<F>,
-}
+/// A blocking worker finishes before its lease is dropped and waiters are
+/// notified. Catch its unwind first so the notification never runs inside
+/// the worker's unwinding destructor path.
+fn run_ci_worker(lease: CiLease, run: impl FnOnce(), done: impl FnOnce()) {
+    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
-impl<F: FnOnce()> Drop for CiCompletion<F> {
-    fn drop(&mut self) {
-        drop(self.lease.take());
-        if let Some(done) = self.done.take() {
-            let already_unwinding = std::thread::panicking();
-            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(done)) {
-                if already_unwinding {
-                    // Avoid both a double panic and a panic in the payload's destructor.
-                    std::mem::forget(payload);
-                } else {
-                    std::panic::resume_unwind(payload);
-                }
-            }
+    let result = catch_unwind(AssertUnwindSafe(run));
+    drop(lease);
+    let completion = catch_unwind(AssertUnwindSafe(done));
+    match (result, completion) {
+        (Ok(()), Ok(())) => {}
+        (Err(panic), Ok(())) | (Ok(()), Err(panic)) => resume_unwind(panic),
+        (Err(worker), Err(notification)) => {
+            // Both panics were caught outside the other's unwind; dispose
+            // of the secondary payload before resuming the original panic.
+            drop(notification);
+            resume_unwind(worker);
         }
     }
 }
@@ -520,14 +517,7 @@ impl CiWorkers {
         let Some(lease) = self.claim(work) else {
             return false;
         };
-        let completion = CiCompletion {
-            lease: Some(lease),
-            done: Some(done),
-        };
-        let _job = runtime.spawn_blocking(move || {
-            let _completion = completion;
-            run();
-        });
+        let _job = runtime.spawn_blocking(move || run_ci_worker(lease, run, done));
         true
     }
     pub(in crate::application::service::akra_work) fn busy(&self) -> bool {
