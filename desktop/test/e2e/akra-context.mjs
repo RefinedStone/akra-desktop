@@ -519,7 +519,7 @@ try {
   const inFolder = (folder) => { const view = structuredClone(planned); view.work.repository.workspace = folder; works = [view]; changed("work"); };
   fresh = ["C:/fixture/new"];
   inFolder("C:/fixture/new-worktree");
-  await named("알 수 없는 프로젝트");
+  await named("프로젝트 이름 미확인");
   inFolder("C:/fixture/new");
   await named("sample/mallang");
   await shot("name-new");
@@ -534,7 +534,7 @@ try {
   // 잊으면 목록에도 없고 새 것도 아니다.
   projects.pop();
   changed("project", { lockChanges: 4 });
-  await named("알 수 없는 프로젝트");
+  await named("프로젝트 이름 미확인");
   works = [planned];
   changed("work");
   await named("sample/mallang");

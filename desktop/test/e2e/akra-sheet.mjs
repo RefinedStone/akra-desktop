@@ -885,7 +885,7 @@ try {
       assert.match(await card.innerText(), language === "ko" ? /병합 1\/2개/ : /1\/2 merged/);
       assert.equal(await card.getByTestId("akra-focus-pr").count(), 2);
       assert.equal(await card.getByTestId("akra-focus-review-wait").count(), 1);
-      const budget = language === "ko" ? "예산 소진" : "Budget exhausted";
+      const budget = language === "ko" ? "이 작업의 남은 요청 0회" : "Budget exhausted";
       assert.equal((await card.innerText()).split(budget).length - 1, 1);
       assert.ok((await card.locator(".akra-focus-title").innerText()).length < 64);
       assert.match(await overview.innerText(), language === "ko" ? /진행 대상 3개/ : /3 active work items/);
