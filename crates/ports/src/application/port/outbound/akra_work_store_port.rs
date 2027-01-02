@@ -43,6 +43,10 @@ pub trait AkraWorkStorePort: Send + Sync {
 pub struct WatchRecord {
     pub work_id: String,
     pub version: u64,
+    /// Persisted Work.version at registration (or first reservation of an
+    /// inactive legacy watch). It is not the watch's reusable CAS version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adoption_version: Option<u64>,
     pub path: String,
     pub pointer: String,
     pub expected: serde_json::Value,

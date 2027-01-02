@@ -75,6 +75,7 @@ fn ci_pending_attempt_is_reopened_and_cannot_be_published_after_revocation() {
     let mut row = WatchRecord {
         work_id: work.id.clone(),
         version: 1,
+        adoption_version: None,
         path: String::new(),
         pointer: String::new(),
         expected: Value::Null,

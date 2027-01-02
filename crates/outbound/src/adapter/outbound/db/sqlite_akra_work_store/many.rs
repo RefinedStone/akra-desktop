@@ -90,6 +90,36 @@ impl SqliteAkraWorkStore {
     }
 }
 
+fn check_adoption(
+    work: &Work,
+    prior: Option<&WatchRecord>,
+    next: &WatchRecord,
+    update_work: bool,
+) -> Result<()> {
+    let Some(prior) = prior else {
+        ensure!(
+            next.adoption_version
+                .is_none_or(|version| version == work.version),
+            AkraWorkStoreError::Stale
+        );
+        return Ok(());
+    };
+    ensure!(
+        prior.watch.target() == next.watch.target() && prior.watch.check() == next.watch.check(),
+        AkraWorkStoreError::Stale
+    );
+    let migration = prior.adoption_version.is_none()
+        && next.adoption_version == Some(work.version)
+        && prior.follow_up.is_none()
+        && next.follow_up.is_some()
+        && update_work;
+    ensure!(
+        prior.adoption_version == next.adoption_version || migration,
+        AkraWorkStoreError::Stale
+    );
+    Ok(())
+}
+
 /// The marker snapshot is read while the writer holds its work transaction.
 /// A forget committed after that snapshot waits for this transaction and
 /// replays the new marker, including any watch committed by this writer.
@@ -124,6 +154,9 @@ pub(super) fn set_watch_in(
         old.as_ref().map_or(0, |row| row.version) == expected,
         AkraWorkStoreError::Stale
     );
+    if let Some(row) = next {
+        check_adoption(work, old.as_ref(), row, update_work)?;
+    }
     if update_work {
         write_work(tx, work)?;
     } else {
