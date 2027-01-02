@@ -12,6 +12,11 @@ pub struct AkraWorkBotRequest<'a> {
 }
 
 pub trait AkraWorkBotPort: Send + Sync {
+    /// The adapter reports execution delivery via the closed ModelFailure type.
+    fn tracks_dispatch(&self) -> bool {
+        false
+    }
+
     /// 설치한 Codex 가 이 port 가 받는 판보다 오래되었으면 그 판이다. 모르면 없다. 부르지 않으므로 예산과 시도를 쓰지 않는다.
     fn old_codex(&self) -> Option<String> {
         None

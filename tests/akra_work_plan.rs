@@ -237,6 +237,7 @@ fn say_plan(db: &SqliteAkraWorkStore, work: &mut Work, id: &str) {
         throw: None,
         candidates: vec![],
         granted_projects: None,
+        model_failure: None,
         linked: None,
         findings: vec![],
         observation: None,
@@ -3308,3 +3309,44 @@ fn two_past_questions_with_one_meaning_fill_one_decision_only_when_their_answers
 
 #[path = "akra_work_plan/repeated_past.rs"]
 mod repeated_past;
+
+#[test]
+fn unknown_plan_claim_is_not_retried_by_model_change_or_budget_extension() {
+    use akra_domain::domain::akra_work::attempt::{ModelFailure, ModelFailureKind};
+    use akra_domain::domain::delegation::EndReason;
+    let world = World::new([plan("small", json!([]))]);
+    let mut left = world.db.attempts(None).unwrap().remove(0);
+    left.state = Thrown;
+    left.model_failure = Some(ModelFailure {
+        stage: Role::Plan,
+        kind: ModelFailureKind::Unknown,
+        reason: EndReason::Interrupted,
+    });
+    let mut work = world.work();
+    work.budget.sends_left = 0;
+    world
+        .db
+        .save(
+            &mut work,
+            WorkChange {
+                attempts: &[left],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    world.run();
+    assert!(world.calls().is_empty());
+    assert_eq!(world.attempts(), [(Plan, Failed)]);
+    let mut later = world.work();
+    later.budget.sends_left = 9;
+    later.questions.clear();
+    world.db.save(&mut later, WorkChange::default()).unwrap();
+    world.settings.lock().unwrap().plan = Some(ModelChoice {
+        model: "fixture-reselect".into(),
+        effort: "high".into(),
+    });
+    world.run();
+    assert!(world.calls().is_empty());
+    assert_eq!(world.attempts(), [(Plan, Failed)]);
+    assert_eq!(world.work().budget.sends_left, 9);
+}

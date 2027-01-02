@@ -248,6 +248,15 @@ impl ReviewService<'_> {
         // 검토한 뒤에 풀면 넣는 글이 다르다. 무엇을 빼고 검토했는지 남긴다.
         let without = super::cycle::unclean(&current.work)?.without();
         let first = format!("{}/review/{binding}{without}", request.builder_id);
+        if current.attempts.iter().any(|a| {
+            a.id == first
+                && a.state == AttemptState::Failed
+                && a.model_failure.is_some_and(|failure| {
+                    failure.kind == crate::domain::akra_work::attempt::ModelFailureKind::Unknown
+                })
+        }) {
+            return Ok(ReviewOutcome::Next(Next::AskPerson));
+        }
         let retried = current
             .attempts
             .iter()
@@ -303,7 +312,10 @@ impl ReviewService<'_> {
                         ..Default::default()
                     },
                 )?;
-                return Ok(ReviewOutcome::Next(if retried {
+                let uncertain = existing.model_failure.is_some_and(|failure| {
+                    failure.kind == crate::domain::akra_work::attempt::ModelFailureKind::Unknown
+                });
+                return Ok(ReviewOutcome::Next(if retried || uncertain {
                     Next::AskPerson
                 } else {
                     Next::RetryFresh(Role::Review)
@@ -407,6 +419,7 @@ impl ReviewService<'_> {
             throw: None,
             candidates: vec![],
             granted_projects: None,
+            model_failure: None,
             linked: None,
             observation: None,
             findings: vec![],
@@ -463,17 +476,23 @@ impl ReviewService<'_> {
             return Err(error);
         }
 
-        let action = next(
-            &latest.work,
-            failed,
-            None,
-            &Progress {
-                now,
-                target: Some(&target),
-                retried,
-                ..Default::default()
-            },
-        );
+        let action = if failed.model_failure.is_some_and(|failure| {
+            failure.kind == crate::domain::akra_work::attempt::ModelFailureKind::Unknown
+        }) {
+            Next::AskPerson
+        } else {
+            next(
+                &latest.work,
+                failed,
+                None,
+                &Progress {
+                    now,
+                    target: Some(&target),
+                    retried,
+                    ..Default::default()
+                },
+            )
+        };
         failed.state = AttemptState::Failed;
         self.specialist.ledger.save(
             &mut latest.work,

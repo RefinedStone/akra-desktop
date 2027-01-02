@@ -81,6 +81,18 @@ it("passes on what the listener does, and a retry writes no speech", async () =>
   expect(g.saved()).toBeNull();
 });
 
+it("forwards only the current failure and refreshes without writing speech", async () => {
+  const g = setup();
+  const sourceFailure = { stage: "review", kind: "unknown", reason: "interrupted" } as const;
+  g.api.read = async () => ({ ...empty, answering: true, listening: "failed", listenFailure: sourceFailure });
+  g.start();
+  await vi.waitFor(() => expect(state().source?.getSnapshot().listenFailure).toEqual(sourceFailure));
+  g.api.read = async () => ({ ...empty, answering: true });
+  g.change();
+  await vi.waitFor(() => expect(state().source?.getSnapshot().listenFailure).toBeUndefined());
+  expect(g.writes).toEqual([]);
+});
+
 it("follows whether the Gateway answers, and an older Gateway does not", async () => {
   const g = setup();
   g.start();
@@ -710,4 +722,21 @@ it("replaces the transcript on a catalog failure and restores it on a fresh comp
   g.api.read = async () => data;
   await vi.waitFor(() => expect(source.getSnapshot()).toEqual(data));
   expect(g.reads).toEqual([0, 2, 0, 0]);
+});
+
+it("a lost explicit retry response checks the snapshot instead of automatically resending", async () => {
+  const g = setup();
+  const failure = { stage: "read", kind: "failed", reason: "quota" } as const;
+  g.api.read = async () => ({ ...empty, answering: true, listening: "failed", listenFailure: failure, listenFailureVersion: 4 });
+  g.start();
+  await vi.waitFor(() => expect(state().source?.getSnapshot().listenFailureVersion).toBe(4));
+  g.api.write = async () => {
+    g.api.read = async () => ({ ...empty, answering: true, listening: "failed", listenFailure: { ...failure, kind: "unknown" }, listenFailureVersion: 5 });
+    throw new Error("lost response");
+  };
+  await expect(state().source!.listen()).rejects.toThrow("lost response");
+  expect(g.writes).toEqual([{ failureVersion: 4 }]);
+  expect(state().source?.getSnapshot().listenFailureVersion).toBe(5);
+  await state().source!.listen();
+  expect(g.writes).toHaveLength(1);
 });

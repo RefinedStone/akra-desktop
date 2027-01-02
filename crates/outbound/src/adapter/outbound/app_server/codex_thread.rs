@@ -16,14 +16,14 @@ use serde_json::{Value, json};
 use super::approval::AppServerApprovalBroker;
 use super::connection::{
     AppServerApprovalMode, AppServerConnection, AppServerConnectionConfig,
-    AppServerTurnInterruptSignal, codex_command,
+    AppServerTurnInterruptSignal, IsolatedTurnStartFailure, codex_command,
 };
 use super::gateway_upstream::read_codex_version;
 use super::{AppServerEventSender, AppServerEventTrySendError, protected_thread_workspace};
-use crate::adapter::outbound::openai_review::redacted;
 use crate::application::port::conversation_stream::ConversationStreamEvent;
 use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
 use crate::application::port::outbound::issue_account_quota_port::IssueAccountQuota;
+use crate::domain::akra_work::attempt::{ModelFailure, ModelFailureKind, Role};
 use crate::domain::delegation::{Delivery, EndReason};
 use crate::domain::turn_terminal::{ConversationTurnErrorInfo, ConversationTurnTerminalOutcome};
 use crate::subprocess::command_output_with_timeout;
@@ -71,7 +71,6 @@ const DISABLED_FEATURES: &[&str] = &[
     "memory_tool",
 ];
 const POLL: Duration = Duration::from_millis(25);
-const MAX_TOLD_CHARS: usize = 500;
 
 /// Codex 의 판과 부른 모델마다, 답한 모델과 그 바탕글이다.
 type CodexBases = HashMap<(String, Option<String>), (String, String)>;
@@ -89,6 +88,7 @@ pub(crate) enum CodexThreadOutcome {
     End {
         reason: EndReason,
         delivery: Delivery,
+        terminal: bool,
     },
 }
 
@@ -103,6 +103,10 @@ pub(crate) struct CodexThreadRequest<'a> {
 }
 
 impl AkraWorkBotPort for CodexThreadBackend {
+    fn tracks_dispatch(&self) -> bool {
+        true
+    }
+
     fn old_codex(&self) -> Option<String> {
         let home = crate::runtime_roots::codex_home().ok()?;
         old_codex_for_bots(&AppServerConnectionConfig::installed_codex(), &home)
@@ -122,13 +126,24 @@ impl AkraWorkBotPort for CodexThreadBackend {
             text: request.data,
             output_schema: Some(request.output_schema),
         };
-        let mut told = String::new();
-        let on_failed = |error: &str| told = error.into();
-        match self.run_authorized(turn, cancellation, timeout, None, || {}, on_failed) {
+        match self.run_authorized(turn, cancellation, timeout, None, || {}, |_| {}) {
             CodexThreadOutcome::Complete(text) => Ok(text),
-            CodexThreadOutcome::End { reason, .. } => {
-                let told: String = redacted(&told).chars().take(MAX_TOLD_CHARS).collect();
-                anyhow::bail!("akra_work_bot_ended: {reason:?} {told}")
+            CodexThreadOutcome::End {
+                reason,
+                delivery,
+                terminal,
+            } => {
+                let kind = match delivery {
+                    Delivery::NotSent => ModelFailureKind::NotSent,
+                    Delivery::Observed if terminal => ModelFailureKind::Failed,
+                    _ => ModelFailureKind::Unknown,
+                };
+                Err(ModelFailure {
+                    stage: Role::Read,
+                    kind,
+                    reason,
+                }
+                .into())
             }
         }
     }
@@ -234,6 +249,7 @@ impl CodexThreadBackend {
             return End {
                 reason: EndReason::Rejected,
                 delivery: NotSent,
+                terminal: false,
             };
         }
         let deadline = Instant::now()
@@ -244,6 +260,7 @@ impl CodexThreadBackend {
             return End {
                 reason: EndReason::Interrupted,
                 delivery: NotSent,
+                terminal: false,
             };
         }
         let prepared = (|| {
@@ -262,6 +279,7 @@ impl CodexThreadBackend {
                 return End {
                     reason: EndReason::Unavailable,
                     delivery: NotSent,
+                    terminal: false,
                 };
             }
         };
@@ -269,6 +287,7 @@ impl CodexThreadBackend {
             return End {
                 reason: EndReason::Interrupted,
                 delivery: NotSent,
+                terminal: false,
             };
         }
         let sink = FinalText::default();
@@ -317,6 +336,7 @@ impl CodexThreadBackend {
                     return End {
                         reason,
                         delivery: NotSent,
+                        terminal: false,
                     };
                 }
             }
@@ -329,6 +349,7 @@ impl CodexThreadBackend {
                     return End {
                         reason: EndReason::Interrupted,
                         delivery: NotSent,
+                        terminal: false,
                     };
                 }
             };
@@ -340,32 +361,51 @@ impl CodexThreadBackend {
                 return End {
                     reason: EndReason::Interrupted,
                     delivery: NotSent,
+                    terminal: false,
                 };
             }
-            let started = match connection.start_isolated_turn(params, &sink, &signal) {
-                Ok(started) => started,
-                Err(error) => {
-                    on_failed(&format!("{error:#}"));
+            let turn_id = match connection.start_isolated_turn(params, &sink, &signal) {
+                Err(IsolatedTurnStartFailure::NotSent) => {
                     return End {
-                        reason: EndReason::Interrupted,
-                        delivery: Uncertain,
+                        reason: EndReason::Unavailable,
+                        delivery: NotSent,
+                        terminal: false,
                     };
                 }
+                Err(IsolatedTurnStartFailure::Refused) => {
+                    return End {
+                        reason: EndReason::Rejected,
+                        delivery: NotSent,
+                        terminal: false,
+                    };
+                }
+                Ok(started) if !started.turn.id.is_empty() && started.turn.id.len() <= 4096 => {
+                    Some(started.turn.id)
+                }
+                _ => {
+                    // The isolated thread is unique to this call. Query the
+                    // original attempt, never issue another turn/start.
+                    connection
+                        .read_thread(&thread, true)
+                        .ok()
+                        .and_then(|found| found.thread.only_turn())
+                }
             };
-            if started.turn.id.is_empty() || started.turn.id.len() > 4096 {
+            let Some(turn_id) = turn_id else {
                 return End {
                     reason: EndReason::Unknown,
                     delivery: Uncertain,
+                    terminal: false,
                 };
-            }
+            };
             on_started();
             drop(action_guard);
-            let Ok(receipt) =
-                connection.wait_for_turn_stream(&thread, &started.turn.id, &signal, 0, &sink)
+            let Ok(receipt) = connection.wait_for_turn_stream(&thread, &turn_id, &signal, 0, &sink)
             else {
                 return End {
                     reason: EndReason::Interrupted,
                     delivery: Observed,
+                    terminal: false,
                 };
             };
             match receipt.outcome {
@@ -379,27 +419,32 @@ impl CodexThreadBackend {
                         _ => End {
                             reason: EndReason::ResultInvalid,
                             delivery: Observed,
+                            terminal: true,
                         },
                     }
                 }
                 ConversationTurnTerminalOutcome::Completed if stopped() => End {
                     reason: EndReason::Interrupted,
                     delivery: Observed,
+                    terminal: false,
                 },
                 ConversationTurnTerminalOutcome::Interrupted => End {
                     reason: EndReason::Interrupted,
                     delivery: Observed,
+                    terminal: false,
                 },
                 ConversationTurnTerminalOutcome::Failed { error } => {
                     on_failed(&error.summary());
                     End {
                         reason: classify(error.info.as_ref()),
                         delivery: Observed,
+                        terminal: true,
                     }
                 }
                 _ => End {
                     reason: EndReason::Unknown,
                     delivery: Observed,
+                    terminal: false,
                 },
             }
         });

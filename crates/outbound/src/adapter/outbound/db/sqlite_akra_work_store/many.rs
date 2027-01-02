@@ -23,9 +23,9 @@ pub(super) const TABLES: [&str; 4] = [
 
 /// V3 의 첫 쓰기와 함께 바꾼다. 그 쓰기가 실패하면 표와 판도 앞의 그대로이다.
 pub(super) fn prepare(tx: &Transaction<'_>) -> Result<()> {
-    if schema_version(tx)? == SCHEMA_VERSION {
+    if base_schema_version(tx)? == SCHEMA_VERSION {
         tx.execute_batch(&TABLES.join(";"))?;
-        tx.pragma_update(None, "user_version", VERSION)?;
+        set_base_schema_version(tx, VERSION)?;
         ensure_known_schema(tx)?;
     }
     Ok(())
@@ -92,7 +92,7 @@ impl ManyProjectStore for SqliteAkraWorkStore {
 
     fn pending_pieces(&self) -> StoreResult<Vec<PendingPiece>> {
         self.read(|tx| {
-            if schema_version(tx)? == SCHEMA_VERSION {
+            if base_schema_version(tx)? == SCHEMA_VERSION {
                 return Ok(vec![]);
             }
             tx.prepare(
@@ -112,7 +112,7 @@ impl ManyProjectStore for SqliteAkraWorkStore {
 
     fn finish_piece(&self, id: &str) -> StoreResult<()> {
         self.write(|tx| {
-            if schema_version(tx)? >= VERSION {
+            if base_schema_version(tx)? >= VERSION {
                 // 중복 방지에 쓰는 표지만 두고 맥락에 옮긴 글은 남기지 않는다.
                 tx.execute("UPDATE work_piece SET payload=NULL WHERE id=?1", [id])?;
             }
@@ -122,7 +122,7 @@ impl ManyProjectStore for SqliteAkraWorkStore {
 }
 
 fn parts(tx: &Transaction<'_>, said: &[Said], works: &[Work]) -> Result<Vec<SpeechPart>> {
-    let mut parts: Vec<SpeechPart> = if schema_version(tx)? >= VERSION {
+    let mut parts: Vec<SpeechPart> = if base_schema_version(tx)? >= VERSION {
         rows(
             tx,
             "SELECT payload FROM work_part ORDER BY number,ordinal",
@@ -268,9 +268,9 @@ fn write_sources(
     said: &Said,
     projects: &BTreeSet<ProjectKey>,
 ) -> Result<()> {
-    if schema_version(tx)? == VERSION {
+    if base_schema_version(tx)? == VERSION {
         tx.execute_batch(SOURCES)?;
-        tx.pragma_update(None, "user_version", WITH_SOURCES)?;
+        set_base_schema_version(tx, WITH_SOURCES)?;
         ensure_known_schema(tx)?;
     }
     let ids: BTreeSet<_> = projects.iter().map(|project| &project.id).collect();
@@ -294,7 +294,7 @@ fn source_projects(
     tx: &Transaction<'_>,
     after: u64,
 ) -> Result<BTreeMap<u64, BTreeSet<ProjectKey>>> {
-    if schema_version(tx)? < WITH_SOURCES {
+    if base_schema_version(tx)? < WITH_SOURCES {
         return Ok(BTreeMap::new());
     }
     tx.prepare("SELECT number,payload FROM work_source WHERE number>?1")?

@@ -1021,6 +1021,7 @@ impl DotThrowService {
             observation: None,
             findings: marks(attempt_id, &materials.pieces).into_iter().collect(),
             granted_projects: materials.granted_projects(),
+            model_failure: None,
         };
         self.write(&mut work, &attempt)?;
         self.send_newest(&attempts, attempt, &mut last_try, &materials)

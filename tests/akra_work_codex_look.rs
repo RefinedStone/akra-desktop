@@ -220,6 +220,7 @@ impl World {
             throw: None,
             candidates: vec![],
             granted_projects: None,
+            model_failure: None,
             linked: None,
             findings: vec![],
             observation: None,

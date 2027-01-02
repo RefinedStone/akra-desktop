@@ -14,6 +14,7 @@ const userData = mkdtempSync(join(tmpdir(), "akra-engine-settings-"));
 let settings = { on: ["codex"], dotId: null, plan: null };
 let supported = true, modelsAvailable = true, catalogFailed = false, rejectWrite = false;
 let updates = 0, readDelay = 0, serverCatalogFailed = false;
+let listenFailure, retries = 0;
 const models = ["fixture-alpha", "fixture-beta"].map((model, index) => ({ model, displayName: model,
   supportedReasoningEfforts: [{ reasoningEffort: "medium", description: "Medium" }, { reasoningEffort: "high", description: "High" }],
   defaultReasoningEffort: "medium", isDefault: index === 0 }));
@@ -24,13 +25,19 @@ const read = () => {
 };
 const workId = "fixture-work";
 const workSnapshot = () => ({
+  answering: true, ...(listenFailure && { listening: "failed", listenFailure, listenFailureVersion: 1 }),
   works: [{ work: { id: workId, version: 1, project: "Fixture Project", repository: null,
     goal: "Fixture Work", check: null, revision: 1, stage: "doing", decisions: [], chunks: [], questions: [],
     sheet: [], budget: { sendsLeft: 1, until: 0 } }, dotRoom: null }],
   said: [{ number: 1, who: "me", text: "Fixture Work", at: 1, workId, workspace: null, answers: [] }],
 });
 const endpoint = uniqueTestEndpoint();
-const gateway = await startFakeGateway(endpoint, BASIC_RECORDING, { hosts: [], workSnapshot, appServer(method, params) {
+const gateway = await startFakeGateway(endpoint, BASIC_RECORDING, { hosts: [], workSnapshot, work(method) {
+  assert.equal(method, "akra/work/listen");
+  retries++;
+  listenFailure = undefined;
+  return { result: {} };
+}, appServer(method, params) {
   if (method === "akra/engines/read") return supported ? { result: read(), ...(readDelay ? { replyAfter: new Promise(done => setTimeout(done, readDelay)) } : {}) } : { error: { code: -32601, message: "unknown method" } };
   if (method === "akra/engines/update") {
     updates++;
@@ -84,6 +91,25 @@ try {
     await model.selectOption("");
     await wait(() => !settings.stages.read);
     assert.equal(Object.keys(settings.stages).length, 5);
+    const beforeRetry = retries;
+    listenFailure = { stage: "read", kind: "unknown", reason: "interrupted" };
+    gateway.sendAppServerNotification("akra/work/changed", {});
+    await page.getByTestId("akra-model-failure").waitFor();
+    await wait(async () => await stage.inputValue() === "read");
+    assert.equal(await page.getByTestId("akra-listen").count(), 0);
+    await model.selectOption("fixture-beta");
+    await effort.selectOption("high");
+    await wait(() => settings.stages?.read?.effort === "high");
+    assert.equal(retries, beforeRetry);
+    listenFailure = { stage: "read", kind: "failed", reason: "quota" };
+    gateway.sendAppServerNotification("akra/work/changed", {});
+    await page.getByTestId("akra-listen").click();
+    await wait(() => retries === beforeRetry + 1);
+    gateway.sendAppServerNotification("akra/work/changed", {});
+    await page.getByTestId("akra-model-failure").waitFor({ state: "detached" });
+    await model.selectOption("");
+    await wait(() => !settings.stages.read);
+    check(language + ": failed stage selection changes no execution; explicit retry only");
     await stage.selectOption("plan");
     assert.equal(await model.inputValue(), "");
     await open(page);

@@ -74,6 +74,8 @@ function combine(previous: ReadResult, next: ReadResult): ReadResult {
   return {
     answering: next.answering === true, listening: LISTENING.find(state => state === next.listening),
     oldCodex: typeof next.oldCodex === "string" ? next.oldCodex : undefined,
+    listenFailure: next.listenFailure,
+    listenFailureVersion: next.listenFailureVersion,
     // 말만 증분이다. 빈 탭은 켜짐이고 네 칸이 없을 때만 이전 화면이다.
     ...(next.projects !== undefined && { projects: next.projects, others: next.others, lockChanges: next.lockChanges, parts: next.parts }),
     ...(Object.keys(proofs).length > 0 && { deliveryProofs: proofs }),
@@ -389,7 +391,14 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
       }
     },
     async listen() {
-      await client.requestBounded(methods.listen, {}, waitMs);
+      const failureVersion = snapshot.listenFailureVersion;
+      if (snapshot.listenFailure?.kind === "unknown") return;
+      if (failureVersion === undefined) {
+        await client.requestBounded(methods.listen, {}, waitMs);
+      } else {
+        try { await client.requestBounded(methods.listen, { failureVersion }, waitMs); }
+        finally { if (isCurrent()) await refresh(); }
+      }
     },
     async openRoom(room) {
       if (!room.dotId || !room.roomId || !isCurrent() || !snapshot.works.some(view => view.dotRoom?.dotId === room.dotId && view.dotRoom.roomId === room.roomId)) throw new Error("Unknown Akra room");

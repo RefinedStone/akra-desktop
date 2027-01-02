@@ -75,6 +75,11 @@ export interface AnswerParams { readonly workId: string; readonly questionId: st
 export interface SayResult { readonly number: number }
 /** `after` 뒤의 말만 받는다. 처음에는 0 이다. 일은 늘 모두 받는다. */
 export interface ReadParams { readonly after: number }
+export interface ModelFailure {
+  readonly stage: (typeof BOT_ROLES)[number];
+  readonly kind: "notSent" | "unknown" | "failed";
+  readonly reason: "unavailable" | "quota" | "transient" | "interrupted" | "needs_human" | "rejected" | "result_invalid" | "unknown";
+}
 export interface ReadResult {
   /** V3 에서만 함께 보낸다. 빈 탭과 옛 Gateway 를 구별한다. */
   readonly projects?: readonly ProjectView[];
@@ -89,6 +94,8 @@ export interface ReadResult {
   readonly answering?: boolean;
   /** 없으면 듣고 있지도 실패하지도 않았다. `failed` 이면 `listen` 으로 다시 듣는다. */
   readonly listening?: (typeof LISTENING)[number];
+  readonly listenFailure?: ModelFailure;
+  readonly listenFailureVersion?: number;
   /** 설치한 Codex 가 너무 오래되어 봇을 부르지 않는다. 그 판이다. 올린 뒤 `listen` 으로 다시 한다. */
   readonly oldCodex?: string;
 }
@@ -117,6 +124,7 @@ export interface WorkView {
   readonly notStarted?: boolean;
   /** 지금 부른 봇이다. 구조 보기만 쓴다. */
   readonly bots?: readonly CalledBot[];
+  readonly modelFailures?: readonly ModelFailure[];
   /** 한 장의 부분, 조각, 결정의 id 마다 그 글을 쓴 봇이 맥락에서 본 프로젝트이다. 없으면 보지 않았다. */
   readonly pastProjects?: Readonly<Record<string, readonly string[]>>;
 }

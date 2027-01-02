@@ -1259,6 +1259,13 @@ impl AppServerEventSender for StopAwareEventSender<'_> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum IsolatedTurnStartFailure {
+    NotSent,
+    Refused,
+    Uncertain,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ResponseWaitFailureKind {
     // A matching JSON-RPC error proves that the peer consumed this exact request,
     // so a bounded retry cannot be confused with a late response from the prior id.
@@ -1733,21 +1740,27 @@ impl AppServerConnection {
         params: Value,
         event_sender: &dyn AppServerEventSender,
         signal: &AppServerTurnInterruptSignal,
-    ) -> Result<TurnStartResponse> {
-        self.ensure_initialized()?;
-        anyhow::ensure!(
-            self.config.isolated_cwd.is_some(),
-            "isolated connection required"
-        );
-        self.send_request_with_event_sender_and_interrupt(
+    ) -> std::result::Result<TurnStartResponse, IsolatedTurnStartFailure> {
+        if self.ensure_initialized().is_err() || self.config.isolated_cwd.is_none() {
+            return Err(IsolatedTurnStartFailure::NotSent);
+        }
+        let response_timeout = self.config.response_timeout;
+        self.send_request_with_approval_context_classified(
             "turn/start",
             params,
-            event_sender,
-            ApprovalInterruptContext {
+            Some(event_sender),
+            None,
+            (!self.config.uses_shared_gateway()).then_some(RequestInterruptContext {
                 signal,
                 observed_generation: 0,
-            },
+                method: "turn/start",
+            }),
+            response_timeout,
         )
+        .map_err(|failure| match failure.kind {
+            ResponseWaitFailureKind::ExplicitRemoteError => IsolatedTurnStartFailure::Refused,
+            _ => IsolatedTurnStartFailure::Uncertain,
+        })
     }
 
     #[tracing::instrument(

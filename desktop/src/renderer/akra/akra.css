@@ -143,3 +143,6 @@
 .akra-stage-settings { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); font-size: var(--text-s); min-width: 0; }
 .akra-stage-settings select { min-width: 0; max-width: 100%; padding: var(--space-1); background: var(--bg-elevated); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius-m); font: inherit; }
 .akra-stage-settings span { overflow-wrap: anywhere; }
+
+.akra-stage-settings .akra-model-failure { flex-basis: 100%; min-width: 0; }
+.akra-stage-settings .akra-model-failure button { margin-inline-end: var(--space-1); }

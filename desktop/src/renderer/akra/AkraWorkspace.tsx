@@ -142,7 +142,7 @@ function Note({ snapshot, source }: { snapshot: ReadResult; source: AkraSurfaceS
   const failed = text === "akra.listenFailed";
   return <div className="akra-line">
     <p className="akra-dim" role="status" data-testid="akra-note">{failed && snapshot.oldCodex ? botCodexNote(snapshot.oldCodex) : t(text)}</p>
-    {failed && <button type="button" className="akra-link" data-testid="akra-listen"
+    {failed && snapshot.listenFailure?.kind !== "unknown" && <button type="button" className="akra-link" data-testid="akra-listen"
       onClick={() => void source.listen().catch(() => undefined)}>{t("common.retry")}</button>}
   </div>;
 }
@@ -335,7 +335,10 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
           {offer ? <button type="button" className="primary" disabled={!offer.submitted && !draft.trim()}
             onClick={() => void sendDraft(source, target, offer.id)}>{t("akra.resend")}</button>
             : <button type="submit" className="primary" title={t("akra.sendShortcut", { key: sendShortcut })} disabled={!draft.trim() || sending || failed === "unknown"} data-testid="akra-send">{t(sending ? "akra.sending" : "akra.say")}</button>}</div>
-        {engineSettings && <StageSettings source={engineSettings} />}
+        {engineSettings && <StageSettings source={engineSettings} failures={[
+          ...(snapshot.listenFailure ? [snapshot.listenFailure] : []),
+          ...(many ? snapshot.works.flatMap(view => view.modelFailures ?? []) : work?.modelFailures ?? []),
+        ]} />}
         <Note snapshot={snapshot} source={source} />
         {offer ? <p role="alert" className="akra-resend">{t("akra.notDelivered")} {offer.submitted
           ? offer.submitted.params.text !== draft && t("akra.previousMessage", { text: offer.submitted.params.text })

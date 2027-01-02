@@ -158,6 +158,45 @@ impl SpecialistService<'_> {
         Err(AkraWorkStoreError::Stale.into())
     }
 
+    fn record_model_failure(
+        &self,
+        attempt: &Attempt,
+        model: Option<ModelChoice>,
+        failure: crate::domain::akra_work::attempt::ModelFailure,
+    ) -> Result<()> {
+        let mut failed = attempt.clone();
+        failed.model = model;
+        failed.model_failure = Some(failure);
+        // Only a live unchanged claim may record this metadata. Re-read the
+        // work rather than persisting a copy partially changed by output parsing.
+        for _ in 0..8 {
+            let mut work = self
+                .ledger
+                .work(&attempt.work_id)?
+                .ok_or(AkraWorkStoreError::Stale)?;
+            if matches!(work.stage, WorkStage::Stopped | WorkStage::Done)
+                || !self
+                    .ledger
+                    .attempts(Some(&attempt.work_id))?
+                    .contains(attempt)
+            {
+                return Ok(());
+            }
+            match self.ledger.save(
+                &mut work,
+                WorkChange {
+                    attempts: std::slice::from_ref(&failed),
+                    ..Default::default()
+                },
+            ) {
+                Ok(()) => return Ok(()),
+                Err(AkraWorkStoreError::Stale) => continue,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(AkraWorkStoreError::Stale.into())
+    }
+
     fn verify_project(&self, work: &Work) -> Result<()> {
         if work.project_id.is_some() {
             self.check_project
@@ -243,6 +282,19 @@ impl SpecialistService<'_> {
                 })
                 .map(|job| (dots, job))
         });
+        // Research uses the planning turn that resolves open questions from explored files.
+        let stage = match &input {
+            SpecialistInput::Plan { facts, unread, .. }
+            | SpecialistInput::PlanWithContext { facts, unread, .. }
+                if (!facts.is_empty() || !unread.is_empty())
+                    && work.decisions.iter().any(|d| {
+                        d.answer.is_none() && d.by == crate::domain::akra_work::DecidedBy::Research
+                    }) =>
+            {
+                Role::Research
+            }
+            _ => attempt.role,
+        };
         let reserved = attempt.clone();
         if let Some((_, job)) = &delegation {
             for _ in 1..job.parts.len() {
@@ -250,6 +302,15 @@ impl SpecialistService<'_> {
             }
             attempt.engine = Engine::Dot;
             attempt.model = None;
+        }
+        if delegation.is_none() && self.bot.tracks_dispatch() {
+            // A crash after the claim may have sent the turn, even without a
+            // saved result. Do not convert an abandoned claim into a fresh call.
+            attempt.model_failure = Some(crate::domain::akra_work::attempt::ModelFailure {
+                stage,
+                kind: crate::domain::akra_work::attempt::ModelFailureKind::Unknown,
+                reason: crate::domain::delegation::EndReason::Unknown,
+            });
         }
         attempt.state = AttemptState::Thrown;
         cycle::admission::save(
@@ -268,6 +329,7 @@ impl SpecialistService<'_> {
             // Restore the reserved engine too, so the host can prepare it again.
             attempt.engine = Engine::Codex;
             attempt.state = AttemptState::Sending;
+            attempt.model_failure = None;
             let change = WorkChange {
                 attempts: std::slice::from_ref(&attempt),
                 ..WorkChange::default()
@@ -275,19 +337,6 @@ impl SpecialistService<'_> {
             self.ledger.save(&mut work, change)?;
             anyhow::bail!("akra_project_locked");
         }
-        // Research uses the planning turn that resolves open questions from explored files.
-        let stage = match &input {
-            SpecialistInput::Plan { facts, unread, .. }
-            | SpecialistInput::PlanWithContext { facts, unread, .. }
-                if (!facts.is_empty() || !unread.is_empty())
-                    && work.decisions.iter().any(|d| {
-                        d.answer.is_none() && d.by == crate::domain::akra_work::DecidedBy::Research
-                    }) =>
-            {
-                Role::Research
-            }
-            _ => attempt.role,
-        };
         let mut dispatched_model = None;
         let output = if let Some((dots, job)) = delegation {
             let valid = || {
@@ -334,8 +383,22 @@ impl SpecialistService<'_> {
                 },
                 cancellation,
                 timeout,
-            )?;
-            raw
+            );
+            match raw {
+                Ok(raw) => raw,
+                Err(error) => {
+                    if let Some(failure) =
+                        error.downcast_ref::<crate::domain::akra_work::attempt::ModelFailure>()
+                    {
+                        self.record_model_failure(
+                            &attempt,
+                            dispatched_model.clone(),
+                            crate::domain::akra_work::attempt::ModelFailure { stage, ..*failure },
+                        )?;
+                    }
+                    return Err(error);
+                }
+            }
         };
         // Only retry the local transaction. Never issue a second turn or apply
         // the same artifact twice to a partially mutated copy of the work.
@@ -374,8 +437,26 @@ impl SpecialistService<'_> {
             }
             let mut completed = attempt.clone();
             completed.model = dispatched_model.clone();
+            completed.model_failure = None;
             let receipt =
-                answer::record(&mut work, &mut completed, &input, models, &schema, &output)?;
+                match answer::record(&mut work, &mut completed, &input, models, &schema, &output) {
+                    Ok(receipt) => receipt,
+                    Err(error) => {
+                        if attempt.engine == Engine::Codex && self.bot.tracks_dispatch() {
+                            self.record_model_failure(
+                                &attempt,
+                                dispatched_model.clone(),
+                                crate::domain::akra_work::attempt::ModelFailure {
+                                    stage,
+                                    kind:
+                                        crate::domain::akra_work::attempt::ModelFailureKind::Failed,
+                                    reason: crate::domain::delegation::EndReason::ResultInvalid,
+                                },
+                            )?;
+                        }
+                        return Err(error);
+                    }
+                };
             // The host still owns the verdict on the builder.
             completed.state = AttemptState::Passed;
             match self.ledger.save(

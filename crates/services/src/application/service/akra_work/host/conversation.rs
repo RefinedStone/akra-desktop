@@ -410,6 +410,18 @@ impl AkraWorkHost {
                     _ => false,
                 };
                 let past_projects = Origins::of(&work, own.iter().copied()).of_texts(&work);
+                let mut scopes = std::collections::BTreeSet::new();
+                let model_failures = own
+                    .iter()
+                    .rev()
+                    .filter(|a| scopes.insert((a.role, a.chunk_id.as_deref())))
+                    .filter(|a| {
+                        a.role == crate::domain::akra_work::attempt::Role::Build
+                            || a.state.is_closed()
+                    })
+                    .filter_map(|a| a.model_failure)
+                    .filter(|_| !matches!(work.stage, WorkStage::Done | WorkStage::Stopped))
+                    .collect();
                 let bots = own
                     .into_iter()
                     .filter(|a| {
@@ -429,10 +441,12 @@ impl AkraWorkHost {
                     dot_room,
                     not_started,
                     bots,
+                    model_failures,
                     past_projects,
                 }
             })
             .collect();
+        let (listen_failure, listen_failure_version) = self.listener_failure();
         ReadResponse {
             delivery_proofs: Default::default(),
             projects: None,
@@ -441,6 +455,8 @@ impl AkraWorkHost {
             parts: None,
             answering: self.answering(),
             listening,
+            listen_failure,
+            listen_failure_version,
             old_codex: self.known_old_codex(),
             said: view.said,
             works,
@@ -505,6 +521,7 @@ impl AkraWorkHost {
             {
                 unverified.insert(w.work.id.clone());
                 hide_derived(&mut w.work);
+                w.model_failures.clear();
             }
             names.hide_work(&mut w.work);
         }

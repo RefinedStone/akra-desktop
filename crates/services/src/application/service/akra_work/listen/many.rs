@@ -154,7 +154,7 @@ impl Hearing<'_> {
             if !current.allows(Engine::Codex, None) || self.cancel.load(Ordering::Acquire) {
                 return Ok(None);
             }
-            let raw = listener.bot.read(
+            let raw = listener.call_model(
                 AkraWorkBotRequest {
                     instructions: &instructions,
                     data: &data,

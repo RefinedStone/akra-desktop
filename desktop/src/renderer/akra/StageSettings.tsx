@@ -1,8 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { t } from "../../shared/i18n";
+import type { ModelFailure } from "../../shared/akraWork";
 import { MODEL_STAGES, type EngineSettingsController, type ModelStage } from "../views/engineSettings";
 
-export function StageSettings({ source }: { source: EngineSettingsController }) {
+export function StageSettings({ source, failures = [] }: { source: EngineSettingsController; failures?: readonly ModelFailure[] }) {
   const [stage, setStage] = useState<ModelStage>("plan");
   const state = useSyncExternalStore(source.subscribe, source.snapshot);
   const catalog = useSyncExternalStore(source.models.subscribe, source.models.catalogSnapshot);
@@ -11,6 +12,12 @@ export function StageSettings({ source }: { source: EngineSettingsController }) 
   }, [source, state.phase]);
 
   const settings = state.value?.settings;
+  const visible = failures.filter((failure, i) => MODEL_STAGES.includes(failure.stage) &&
+    failures.findIndex(other => other.stage === failure.stage && other.kind === failure.kind && other.reason === failure.reason) === i);
+  const first = visible[0]?.stage;
+  useEffect(() => {
+    if (first) setStage(first);
+  }, [first]);
   const choice = stage === "plan" ? settings?.plan : settings?.stages?.[stage];
   const models = catalog.models.filter(model => model.efforts.length);
   const selected = models.find(model => model.model === choice?.model);
@@ -25,7 +32,26 @@ export function StageSettings({ source }: { source: EngineSettingsController }) 
       : catalog.phase === "failed" || catalog.phase === "ready" && !models.length ? t("engineSettings.modelsUnavailable")
       : choice && catalog.phase === "ready" && !supported ? t("engineSettings.savedPlanUnavailable") : null);
 
+  const reason = (failure: ModelFailure) => {
+    switch (failure.reason) {
+      case "unavailable": return t("akra.modelFailure.unavailable");
+      case "quota": return t("akra.modelFailure.quota");
+      case "transient": return t("akra.modelFailure.transient");
+      case "interrupted": return t("akra.modelFailure.interrupted");
+      case "needs_human": return t("akra.modelFailure.needs_human");
+      case "rejected": return t("akra.modelFailure.rejected");
+      case "result_invalid": return t("akra.modelFailure.result_invalid");
+      default: return t("akra.modelFailure.unknown");
+    }
+  };
   return <div className="akra-stage-settings" data-testid="akra-stage-settings">
+    {visible.length > 0 && <div className="akra-model-failure" data-testid="akra-model-failure" role="status">
+      {visible.map((failure, i) => <div key={i}>
+        <button type="button" onClick={() => setStage(failure.stage)}>{t("akra.modelFailure.select", { stage: t(`engineSettings.${failure.stage}`) })}</button>
+        <span>{t(failure.kind === "notSent" ? "akra.modelFailure.notSent" : failure.kind === "failed" ? "akra.modelFailure.failed" : "akra.modelFailure.uncertain")} {reason(failure)}</span>
+      </div>)}
+      <p>{t("akra.modelFailure.noRestart")}</p>
+    </div>}
     <select aria-label={t("engineSettings.stage")} data-testid="akra-model-stage" value={stage}
       onChange={event => setStage(event.target.value as ModelStage)}>
       {MODEL_STAGES.map(key => <option key={key} value={key}>{t(`engineSettings.${key}`)}</option>)}

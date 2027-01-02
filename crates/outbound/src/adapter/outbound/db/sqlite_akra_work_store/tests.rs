@@ -826,3 +826,53 @@ fn legacy_timestamp_is_upgraded_only_for_the_same_confirmed_message() {
         Err(AkraWorkStoreError::Stale)
     ));
 }
+
+#[test]
+fn reader_claim_survives_restart_and_never_reuses_a_lost_or_stale_generation() {
+    let home = Home::new();
+    let first = home.open();
+    let empty = first.reader_state().unwrap();
+    assert_eq!(empty, ReaderState::default());
+    let claim = first.claim_reader(empty).unwrap();
+    assert_eq!(claim.failure.unwrap().kind, ModelFailureKind::Unknown);
+    assert_eq!(first.read(schema_version).unwrap(), 11);
+    drop(first);
+    let reopened = home.open();
+    assert_eq!(reopened.reader_state().unwrap(), claim);
+    assert!(matches!(
+        reopened.claim_reader(claim),
+        Err(AkraWorkStoreError::Stale)
+    ));
+    assert!(matches!(
+        reopened.claim_reader(empty),
+        Err(AkraWorkStoreError::Stale)
+    ));
+    // Only a proven refusal from the owner can clear the uncertain claim.
+    let refusal = ModelFailure {
+        kind: ModelFailureKind::NotSent,
+        ..claim.failure.unwrap()
+    };
+    reopened.finish_reader(claim, Some(refusal)).unwrap();
+    let second = reopened
+        .claim_reader(reopened.reader_state().unwrap())
+        .unwrap();
+    assert_ne!(second.generation, claim.generation);
+    assert!(matches!(
+        reopened.finish_reader(claim, None),
+        Err(AkraWorkStoreError::Stale)
+    ));
+    reopened.finish_reader(second, None).unwrap();
+    assert_eq!(
+        reopened.reader_state().unwrap(),
+        ReaderState {
+            failure: None,
+            ..second
+        }
+    );
+    reopened.write(many::prepare).unwrap();
+    assert_eq!(reopened.read(schema_version).unwrap(), 12);
+    assert_eq!(
+        reopened.reader_state().unwrap().generation,
+        second.generation
+    );
+}

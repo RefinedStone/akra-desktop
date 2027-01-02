@@ -9,6 +9,29 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// 일, 시도, 영수증, 말의 장부이다 (#4439). 보내거나 부르기 전에 먼저 적는다.
 pub trait AkraWorkStorePort: Send + Sync {
+    /// Durable fence for the isolated conversation reader.
+    fn reader_state(&self) -> StoreResult<ReaderState> {
+        Err(AkraWorkStoreError::Storage(anyhow::anyhow!(
+            "reader state unavailable"
+        )))
+    }
+    fn claim_reader(&self, expected: ReaderState) -> StoreResult<ReaderState> {
+        let _ = expected;
+        Err(AkraWorkStoreError::Storage(anyhow::anyhow!(
+            "reader state unavailable"
+        )))
+    }
+    fn finish_reader(
+        &self,
+        claim: ReaderState,
+        failure: Option<crate::domain::akra_work::attempt::ModelFailure>,
+    ) -> StoreResult<()> {
+        let _ = (claim, failure);
+        Err(AkraWorkStoreError::Storage(anyhow::anyhow!(
+            "reader state unavailable"
+        )))
+    }
+
     /// V3 의 원자적 읽기와 쓰기. 각각의 save 로 대신하지 않는다.
     fn many(&self) -> Option<&dyn ManyProjectStore> {
         None
@@ -63,6 +86,13 @@ pub trait ManyProjectStore: Send + Sync {
 }
 
 pub type StoreResult<T> = Result<T, AkraWorkStoreError>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReaderState {
+    pub generation: u64,
+    pub failure: Option<crate::domain::akra_work::attempt::ModelFailure>,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkSnapshot {
