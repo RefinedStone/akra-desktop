@@ -183,6 +183,7 @@ pub struct Approval {
 #[serde(rename_all = "camelCase")]
 pub enum RepairState {
     Reserved,
+    AwaitingConfirmation,
     Sent,
     Received,
     PullReady,
@@ -280,6 +281,10 @@ pub enum WatchEvent {
         problem_id: u64,
     },
     ApproveOnce(Approval),
+    /// Keep the existing Work attempt, without issuing a new dispatch or extending the grant.
+    Reconfirm {
+        request_id: String,
+    },
     ReserveRepair {
         problem_id: u64,
         request_id: String,
@@ -629,6 +634,22 @@ impl Watch {
                 p.approval = None;
                 Ok(())
             }
+            WatchEvent::Reconfirm { request_id } => {
+                self.require_failure(access)?;
+                let basis = self.current_observation(access)?.clone();
+                let repair = self.repair_mut()?;
+                if repair.state != RepairState::AwaitingConfirmation
+                    || repair.request_id != request_id
+                    || !access.cycle_enabled
+                    || !access.allowed_dots.contains(&repair.builder)
+                    || repair.until <= access.now
+                {
+                    return Err(WatchError::Forbidden);
+                }
+                repair.basis = basis;
+                repair.state = RepairState::Reserved;
+                Ok(())
+            }
             WatchEvent::ApproveOnce(approval) => {
                 self.require_failure(access)?;
                 if approval.target != self.target
@@ -762,6 +783,13 @@ impl Watch {
             && observation.head.as_deref() == Some(&self.check.passed_commit)
             && self.original_sources(&observation.sources)
             && fresh(self.check.passed_at, access.now);
+        if !same
+            && let Ok(r) = self.repair_mut()
+            && r.state == RepairState::Reserved
+            && r.basis.head != observation.head
+        {
+            r.state = RepairState::AwaitingConfirmation;
+        }
         self.observation = Some(observation);
         if (!same || !known)
             && let Ok(r) = self.repair_mut()

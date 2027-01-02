@@ -68,7 +68,20 @@ fn matches_update(text: &str, patch: &str, pointer: &str, expected: &Value) -> O
     let start: usize = header.split([',', ' ']).next()?.parse().ok()?;
     let mut at = start.checked_sub(1)?;
     let (mut added, mut deleted) = (0, 0);
+    let mut marker_allowed = false;
     for line in hunk {
+        if line == r"\ No newline at end of file" {
+            if !marker_allowed {
+                return None;
+            }
+            marker_allowed = false;
+            continue;
+        }
+        marker_allowed = match line.as_bytes().first()? {
+            b'-' => at + 1 == lines.len() && !text.ends_with('\n'),
+            b'+' => at == lines.len(),
+            _ => false,
+        };
         let body = line.get(1..)?;
         match line.as_bytes().first()? {
             b' ' if lines.get(at) == Some(&body) => at += 1,
@@ -89,6 +102,29 @@ fn matches_update(text: &str, patch: &str, pointer: &str, expected: &Value) -> O
             && deleted == 1
             && serde_json::from_str::<Value>(&lines.join("\n")).ok()? == value,
     )
+}
+
+#[test]
+fn git_eof_markers_only_follow_the_last_changed_line() {
+    let text = r#"{"flag":false}"#;
+    let patch = "@@ -1 +1 @@\n-{\"flag\":false}\n\\ No newline at end of file\n+{\"flag\":true}\n\\ No newline at end of file";
+    assert_eq!(
+        matches_update(text, patch, "/flag", &Value::Bool(true)),
+        Some(true)
+    );
+    assert_eq!(
+        matches_update(&format!("{text}\n"), patch, "/flag", &Value::Bool(true)),
+        None
+    );
+    assert_eq!(
+        matches_update(
+            text,
+            &format!("{patch}\n\\ No newline at end of file"),
+            "/flag",
+            &Value::Bool(true)
+        ),
+        None
+    );
 }
 
 #[test]

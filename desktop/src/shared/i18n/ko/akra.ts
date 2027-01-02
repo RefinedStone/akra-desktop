@@ -1,4 +1,7 @@
 export const akra = {
+  "akra.guard.reconfirm": "dev가 바뀌어 수정을 멈췄습니다. 같은 설정에 문제가 남아 있습니다.",
+  "akra.guard.resume": "새 기준으로 기존 수정 계속하기",
+  "akra.guard.external": "현재 설정은 정상입니다. 이 수정 요청으로 복구됐는지는 확인하지 못했습니다.",
   "akra.guard.on": "켜짐",
   "akra.guard.off": "꺼짐",
   "akra.guard.watch": "완료 조건 지키기",

@@ -41,6 +41,7 @@ enum Action {
     List,
     Register,
     Once,
+    Reconfirm,
     Later,
     Grant,
     Revoke,
@@ -370,7 +371,8 @@ pub(in crate::application::service::akra_work) fn authorized(
         else {
             return false;
         };
-        if repair.basis.head.as_ref() != Some(&row.last_commit)
+        if repair.state != RepairState::Reserved
+            || repair.basis.head.as_ref() != Some(&row.last_commit)
             || row.watch.state() != WatchState::ReproducedFailure
             || now < row.checked_at
             || now - row.checked_at >= WEEK
@@ -523,7 +525,8 @@ impl AkraWorkHost {
                         dot.clone(),
                     )?;
                     ensure!(
-                        r.watch.version() == previous && w.stage == WorkStage::Done,
+                        r.watch.version() == previous
+                            && (w.stage == WorkStage::Done || q.action == Action::Reconfirm),
                         "check changed"
                     );
                     match q.action {
@@ -538,6 +541,24 @@ impl AkraWorkHost {
                             r.repairs_left = 2;
                             r.deadline = (now + WEEK).min(w.budget.until);
                             r.dot = dot;
+                        }
+                        Action::Reconfirm => {
+                            let request_id = r.follow_up.clone().context("missing reservation")?;
+                            ensure!(
+                                w.stage == WorkStage::Doing
+                                    && r.deadline > now
+                                    && !r.failed
+                                    && dot.is_some()
+                                    && r.dot == dot
+                                    && w.chunks.iter().any(|c| c.id == request_id
+                                        && !matches!(
+                                            c.state,
+                                            ChunkState::Merged | ChunkState::Dropped
+                                        )),
+                                "reservation not active"
+                            );
+                            apply(&mut r, &access, WatchEvent::Reconfirm { request_id })?;
+                            run = true;
                         }
                         Action::Once => {
                             reserve(&mut w, &mut r, &access, true)?;
@@ -648,10 +669,10 @@ impl AkraWorkHost {
         }
         let mut status = match state {
             Some(WatchState::Passed) => {
-                if r.watch.history().is_empty() {
-                    "healthy"
-                } else {
+                if r.watch.history().last().is_some_and(|p| p.repair.is_some()) {
                     "restored"
+                } else {
+                    "healthy"
                 }
             }
             Some(WatchState::ReproducedFailure)
@@ -697,6 +718,16 @@ impl AkraWorkHost {
                 } else {
                     "merged"
                 }
+            } else if state == Some(WatchState::Passed) {
+                "external"
+            } else if state != Some(WatchState::ReproducedFailure) {
+                "unknown"
+            } else if r.watch.problem().is_some_and(|p| {
+                p.repair
+                    .as_ref()
+                    .is_some_and(|repair| repair.state == RepairState::AwaitingConfirmation)
+            }) {
+                "reconfirm"
             } else if c.pull.is_some() {
                 "review"
             } else if self.store.attempts(Some(&w.id))?.iter().any(|a| {

@@ -504,6 +504,31 @@ fn delivery_unknown_never_reserves_again_and_receipt_order_is_explicit() {
 }
 
 #[test]
+fn a_changed_base_requires_confirmation_of_the_existing_dispatch() {
+    let (mut w, mut a) = regression();
+    approve(&mut w, &a);
+    apply(&mut w, &a, repair_event());
+    changed(&mut w, &mut a, 2, "c");
+    checked(&mut w, &a, "check-2", CheckOutcome::ReproducedFailure);
+    let mut w = roundtrip(&w);
+    let confirm = || WatchEvent::Reconfirm {
+        request_id: "repair-1".into(),
+    };
+    assert_eq!(
+        w.problem().unwrap().repair.as_ref().unwrap().state,
+        RepairState::AwaitingConfirmation
+    );
+    a.cycle_enabled = false;
+    reject(&mut w, &a, confirm(), WatchError::Forbidden);
+    a.cycle_enabled = true;
+    apply(&mut w, &a, confirm());
+    let repair = w.problem().unwrap().repair.as_ref().unwrap();
+    assert_eq!(repair.basis.head.as_deref(), Some("c"));
+    assert_eq!(repair.until, 500);
+    reject(&mut w, &a, confirm(), WatchError::Forbidden);
+}
+
+#[test]
 fn same_problem_across_versions_is_not_reopened_or_reassigned() {
     let (mut w, mut a) = regression();
     approve(&mut w, &a);

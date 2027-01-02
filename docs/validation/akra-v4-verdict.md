@@ -9,6 +9,15 @@
 - 사전 허용한 목표에서 설정이 바뀌자 DOTS 대역에 한 번만 요청했다. 별도 검토와 병합이 끝난 뒤에도 확인 중으로 남았다. 병합한 커밋을 가져와 같은 검사를 통과한 뒤에만 복구로 바뀌었다.
 - 재현 경로는 `desktop/test/e2e/akra-many-projects.mjs`의 `progress`, `cold`, `watch`, `auto`와 `akra_work::watch` 모듈이다. 로컬 Git과 장부는 실제다. 자동화 시험의 모델, DOTS와 GitHub는 대역이다.
 
+### 별도 회귀 실행
+
+일반 Desktop E2E 자동 수집에서는 이 시험을 제외한다. 테스트용 Gateway를 설정한 뒤 별도로 실행한다.
+`AKRA_GATEWAY_BIN`은 빌드한 Gateway를 가리킨다. `AKRA_WORK_GATEWAY_BIN`은
+`cargo test --locked --lib --no-run`이 출력한 루트 라이브러리 시험 실행 파일이다.
+`AKRA_CODEX_ENTRY`는 로컬 Codex CLI 진입점이다. `AKRA_E2E_ARTIFACT_DIR`은 별도 결과 폴더로 지정한다.
+`desktop`에서 `npm run e2e:akra-v4`를 실행한다. `moving`은 발신 후 다른 커밋이 들어오면
+낡은 승인을 거절하고, 새 기준으로 승인받은 기존 요청만 이어가는지 확인한다. 일반 자동 판정과 구분한다.
+
 ## 격리한 실제 복구
 
 시험 전에 한 저장소와 합성 설정 한 개로 한정했다. 총 10회까지 허용받았다. 리사2 요청과 Codex 독립 검증을 각 1회로 집계했다.

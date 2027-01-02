@@ -1,4 +1,7 @@
 export const akra = {
+  "akra.guard.reconfirm": "Repair paused because dev moved. The same setting still differs.",
+  "akra.guard.resume": "Continue this repair on the new base",
+  "akra.guard.external": "The setting now matches. Recovery by this request is unverified.",
   "akra.guard.on": "On",
   "akra.guard.off": "Off",
   "akra.guard.watch": "Monitor a completed check",

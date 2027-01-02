@@ -58,12 +58,14 @@ export function useWatches(source: AkraSurfaceSource, snapshot: ReadResult, work
   const shown = (v: WorkView) => many && !!v.work.projectId && visibleWork(v, owner(snapshot.projects!, v.work));
   const available = snapshot.works.filter(shown);
   const chosen = available.find(v => v.work.id === selected);
-  const decisions = cards.filter(c => c.status === "changed" && available.some(v => v.work.id === c.workId));
+  const decisions = cards.filter(c => (c.status === "changed" || c.status === "reconfirm") && available.some(v => v.work.id === c.workId));
   const card = cards.find(c => c.workId === selected);
   return { run, selected, select, chosen, card, decisions, cards, problem, busy, supported: !!rows && !!source.watch && many };
 }
 
 const statusLabels = {
+  external: "akra.guard.external",
+  reconfirm: "akra.guard.reconfirm",
   healthy: "akra.guard.healthy",
   unknown: "akra.guard.unknown",
   changed: "akra.guard.changed",
@@ -120,6 +122,8 @@ export function WatchSheet({ view, state, back }: { view: WorkView; state: Retur
       </>}
     </div>
     <div className="akra-options">
+      {card?.status === "reconfirm" && <button type="button" ref={first} className="primary" disabled={busy || !card.ready}
+        onClick={() => act("reconfirm")}>{t("akra.guard.resume")}</button>}
       {decide && card && <>
         <button type="button" ref={first} className="primary" disabled={busy || !card.ready} onClick={() => act("once")}>{t("akra.guard.once")}</button>
         <button type="button" disabled={busy} onClick={() => act("later")}>{t("akra.guard.later")}</button>

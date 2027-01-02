@@ -153,7 +153,7 @@ function model(s, request) {
     });
     return { result: "person", line: "위치를 골라 주세요.", artifact: coverage ? { plan, coverage } : plan };
   }
-  assert.match(request.data, s.label === "auto" ? /export const ready|rememberModel/ : /export const ready/);
+  assert.match(request.data, ["auto", "moving"].includes(s.label) ? /export const ready|rememberModel/ : /export const ready/);
   return { result: "pass", line: "검토를 통과했습니다.", artifact: { findings: [] } };
 }
 
@@ -389,8 +389,8 @@ function auditModel(s, input) {
 }
 
 function audit(s) {
-  if (s.label === "watch" || s.label === "auto") {
-    assert.equal(s.merged.length, s.label === "auto" ? 2 : 1);
+  if (["watch", "auto", "moving"].includes(s.label)) {
+    assert.equal(s.merged.length, s.label === "watch" ? 1 : 2);
     assert.equal(s.messages.filter(m => !m.fromDot).length, 2);
     assert.equal(s.jobs.size, 0);
     return [];
@@ -466,7 +466,7 @@ async function scenario(label, test) {
   try {
     // 맥락을 켜기 전후의 스위치를 검증한다. 빈 홈의 자동 켜기는 akra-context-gateway에서 따로 본다.
     writeFileSync(world.at("akra", "previous-install"), "", { mode: 0o600 });
-    s.repos = seed(world, label === "borrow", label === "watch" || label === "auto");
+    s.repos = seed(world, label === "borrow", ["watch", "auto", "moving"].includes(label));
     if (label !== "switches") await configure(s);
     await test(s);
     if (s.error) throw s.error;
@@ -1081,7 +1081,7 @@ async function watch(s) {
   await watch("register", {...base, version:0, path:"preferences.json", pointer:"/rememberModel"});
   const [card] = await watch("list");
   assert.equal(card.status,"healthy");
-  if (s.label === "auto") {
+  if (s.label === "auto" || s.label === "moving") {
     assert.equal(card.ready,true);
     await watch("grant", {...base,workVersion:(await s.get()).works[0].work.version,version:card.version});
   }
@@ -1096,9 +1096,24 @@ async function watch(s) {
   const [problem] = await watch("list");
   assert.equal(problem.expected,true);
   assert.equal(problem.observed,false);
-  if (s.label === "auto") {
+  if (s.label === "auto" || s.label === "moving") {
     await until(s, () => s.messages.length === 3,"one permitted repair",100_000);
     assert.match(s.messages[2].text,/rememberModel/);
+    if (s.label === "moving") {
+      const [old] = await watch("list");
+      git("commit","--allow-empty","-qm","unrelated development");
+      update();
+      const [paused] = await watch("list");
+      assert.equal(paused.status,"reconfirm");
+      assert.equal(paused.repairsLeft,old.repairsLeft);
+      assert.notEqual(paused.commit,old.commit);
+      const auth = {...base,workVersion:(await s.get()).works[0].work.version};
+      await assert.rejects(watch("reconfirm",{...auth,version:old.version}));
+      const [continued] = await watch("reconfirm",{...auth,version:paused.version});
+      assert.equal(continued.status,"sent");
+      assert.equal(continued.deadline,old.deadline);
+      assert.equal(s.messages.length,3);
+    }
     const repair = openPull(s,repo,"repair",git("rev-parse","HEAD"));
     s.messages.push({ id: "msg-4", text: "#" + repair.number, createdAt: new Date().toISOString(),
       fromDot: true, replyTo: s.messages[2].id });
@@ -1146,6 +1161,7 @@ async function watch(s) {
   passed("V4 observation, 647px sheet, defer, restart, one winner across two clients and revocation");
 }
 
+await scenario("moving", watch);
 await scenario("auto", watch);
 await scenario("watch", watch);
 await scenario("progress", progress);
