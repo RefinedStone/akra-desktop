@@ -5,6 +5,7 @@ use super::*;
 
 mod conversation;
 mod many_projects;
+mod watch_forget;
 use crate::domain::akra_work::attempt::{
     AttemptState, Candidate, Finding, LinkedBy, LinkedPull, ReceiptResult, SentMessage,
 };

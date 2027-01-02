@@ -90,6 +90,61 @@ impl SqliteAkraWorkStore {
     }
 }
 
+/// The marker snapshot is read while the writer holds its work transaction.
+/// A forget committed after that snapshot waits for this transaction and
+/// replays the new marker, including any watch committed by this writer.
+pub(super) fn set_watch_in(
+    tx: &Transaction<'_>,
+    work: &Work,
+    expected: u64,
+    next: Option<&WatchRecord>,
+    update_work: bool,
+    markers: &[ForgottenProject],
+) -> Result<()> {
+    if let Some(row) = next {
+        ensure!(!forgotten_watch(row, markers), AkraWorkStoreError::Stale);
+    }
+    prepare(tx)?;
+    if schema_version(tx)? == VERSION {
+        tx.execute_batch(SOURCES)?;
+        tx.pragma_update(None, "user_version", WITH_SOURCES)?;
+    }
+    if schema_version(tx)? == WITH_SOURCES {
+        tx.execute_batch(WATCH)?;
+        tx.pragma_update(None, "user_version", WITH_WATCH)?;
+        ensure_known_schema(tx)?;
+    }
+    let old = rows::<WatchRecord>(
+        tx,
+        "SELECT payload FROM work_watch WHERE work_id=?1",
+        [&work.id],
+    )?
+    .pop();
+    ensure!(
+        old.as_ref().map_or(0, |row| row.version) == expected,
+        AkraWorkStoreError::Stale
+    );
+    if update_work {
+        write_work(tx, work)?;
+    } else {
+        ensure!(
+            read_work(tx, &work.id)?.as_ref() == Some(work),
+            AkraWorkStoreError::Stale
+        );
+    }
+    if let Some(row) = next {
+        ensure!(
+            row.work_id == work.id && Some(row.version) == expected.checked_add(1),
+            AkraWorkStoreError::Stale
+        );
+        tx.execute("INSERT INTO work_watch VALUES(?1,?2) ON CONFLICT(work_id) DO UPDATE SET payload=excluded.payload", params![&work.id, payload(row)?])?;
+    } else if tx.execute("DELETE FROM work_watch WHERE work_id=?1", [&work.id])? > 0 {
+        // A poll or revoke can win the race with context replay.
+        rewrite_watch_table(tx)?;
+    }
+    Ok(())
+}
+
 impl ManyProjectStore for SqliteAkraWorkStore {
     fn watches(&self) -> StoreResult<Vec<WatchRecord>> {
         self.write(|tx| {
@@ -108,37 +163,14 @@ impl ManyProjectStore for SqliteAkraWorkStore {
         next: Option<&WatchRecord>,
         update_work: bool,
     ) -> StoreResult<()> {
-        self.write(|tx|{
+        self.write(|tx| {
             // A late observer cannot recreate a forgotten generation, even if
             // its original row is already gone and it retries version zero.
-            if let (Some(row), Some(context)) = (next, &self.1) {
-                ensure!(!forgotten_watch(row, &context.forgotten()?), AkraWorkStoreError::Stale);
-            }
-            prepare(tx)?;
-            if schema_version(tx)?==VERSION{
-                tx.execute_batch(SOURCES)?;
-                tx.pragma_update(None,"user_version",WITH_SOURCES)?;
-            }
-            if schema_version(tx)?==WITH_SOURCES{
-                tx.execute_batch(WATCH)?;
-                tx.pragma_update(None,"user_version",WITH_WATCH)?;
-                ensure_known_schema(tx)?;
-            }
-            let old=rows::<WatchRecord>(tx,"SELECT payload FROM work_watch WHERE work_id=?1",[&work.id])?.pop();
-            ensure!(old.as_ref().map_or(0,|row|row.version)==expected, AkraWorkStoreError::Stale);
-            if update_work {write_work(tx,work)?;}else{
-                ensure!(read_work(tx,&work.id)?.as_ref()==Some(work),AkraWorkStoreError::Stale);
-            }
-            if let Some(row)=next {
-                ensure!(row.work_id==work.id && Some(row.version)==expected.checked_add(1),AkraWorkStoreError::Stale);
-                tx.execute("INSERT INTO work_watch VALUES(?1,?2) ON CONFLICT(work_id) DO UPDATE SET payload=excluded.payload",params![&work.id,payload(row)?])?;
-            }else{
-                if tx.execute("DELETE FROM work_watch WHERE work_id=?1",[&work.id])? > 0 {
-                    // A poll or revoke can win the race with context replay.
-                    rewrite_watch_table(tx)?;
-                }
-            }
-            Ok(())
+            let markers = match (next, &self.1) {
+                (Some(_), Some(context)) => context.forgotten()?,
+                _ => Vec::new(),
+            };
+            set_watch_in(tx, work, expected, next, update_work, &markers)
         })
     }
 

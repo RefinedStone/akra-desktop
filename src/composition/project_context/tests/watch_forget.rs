@@ -202,7 +202,7 @@ fn forget_erases_old_target_and_source_but_not_lock_or_unrelated_generation_with
 }
 
 #[test]
-fn failed_cross_database_erase_reports_storage_and_replays_when_restarted_with_v4_off() {
+fn work_schema_failure_after_context_forget_reports_storage_and_replays_with_v4_off() {
     let mut world = World::new();
     world.turn_on();
     world.collected(3);
@@ -214,7 +214,8 @@ fn failed_cross_database_erase_reports_storage_and_replays_when_restarted_with_v
     drop(store);
     let work_dir = super::super::super::akra_work::work_directory(&world.home.0);
     let database = work_dir.join("akra-work.db");
-    // Inject a failure in the *synthetic* work DB after context committed.
+    // An unexpected schema object makes the work DB refuse access after the
+    // context commits. The partial-delete rollback is tested inside the adapter.
     let broken = rusqlite::Connection::open(&database).unwrap();
     broken
         .execute_batch(
