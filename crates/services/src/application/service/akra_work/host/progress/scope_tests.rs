@@ -285,3 +285,81 @@ fn singleton_stage_does_not_use_stale_or_unreadable_nonmatching_project() {
         assert!(ports.reads.lock().unwrap().iter().any(|r| r == "C:/dev/a"));
     }
 }
+
+#[test]
+fn local_progress_rows_are_bounded_and_exclude_stopped_locked_and_old_generations() {
+    use crate::domain::akra_work::{Budget, Work, WorkStage};
+    let a = project("a", "C:/dev/a");
+    let mut locked = project("b", "C:/dev/b");
+    locked.locked = true;
+    let known = vec![a.clone(), locked.clone()];
+    let mut entries = BTreeMap::from([
+        (key(&a), entry(&a, "C:/dev/a", 10)),
+        (key(&locked), entry(&locked, "C:/dev/b", 10)),
+    ]);
+    retain_authorized(
+        &mut entries,
+        &selected_projects(&known, None, None),
+        &known,
+        None,
+    );
+    let work = |id: String, p: &Project, stage: WorkStage| Work {
+        id,
+        version: 1,
+        revision: 1,
+        project: format!("owner/{}", p.id),
+        project_id: Some(key(p)),
+        repository: Some(WorkRepository {
+            id: "R_1".into(),
+            workspace: format!("C:/dev/{}", p.id).into(),
+            base_branch: "dev".into(),
+        }),
+        goal: "private goal".into(),
+        check: None,
+        stage,
+        decisions: vec![],
+        chunks: vec![],
+        questions: vec![],
+        sheet: vec![],
+        budget: Budget {
+            sends_left: 0,
+            until: 100,
+        },
+    };
+    let mut works: Vec<_> = (0..9)
+        .map(|i| work(format!("work-{i}"), &a, WorkStage::Doing))
+        .collect();
+    let mut old = a.clone();
+    old.generation -= 1;
+    works.push(work("old".into(), &old, WorkStage::Doing));
+    works.push(work("locked".into(), &locked, WorkStage::Doing));
+    works.push(work("stopped".into(), &a, WorkStage::Stopped));
+    let local = Local(Some(("owner/a".into(), "C:/dev/a".into(), "dev".into())));
+    let mut reads = 0;
+    let found = ledger::collect(
+        &works,
+        &entries,
+        &local,
+        &Query::Progress,
+        |w, _, _, _, _| {
+            reads += 1;
+            w.id.clone()
+        },
+    );
+    assert_eq!(
+        found.rows,
+        ["work-8", "work-7", "work-6", "work-5", "work-4", "work-3"]
+    );
+    assert_eq!(reads, 6);
+    assert_eq!(found.omitted, 3);
+    assert_eq!(found.projects, [key(&a)].into_iter().collect());
+    let no_decisions = ledger::collect(
+        &works,
+        &entries,
+        &local,
+        &Query::Decisions,
+        |_, _, _, _, _| panic!("no pending person question"),
+    );
+    assert!(no_decisions.rows.is_empty());
+    assert_eq!(no_decisions.omitted, 0);
+}
