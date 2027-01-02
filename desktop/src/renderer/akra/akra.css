@@ -81,8 +81,9 @@
 .akra-map > .akra-talk { flex: 1; }
 .akra-map-columns { flex: 2; display: flex; min-width: 0; min-height: 0; }
 .akra-map-columns > .akra-column + .akra-column { border-left: 1px solid var(--line); }
-.akra-map-columns h2 { padding: var(--space-4) var(--space-4) var(--space-2); font-size: var(--text-l); }
-.akra-map-columns h2 .akra-dim { margin-left: var(--space-1-half); font-weight: 400; }
+.akra-map-head { padding: var(--space-3) var(--space-4) var(--space-2); overflow-wrap: anywhere; }
+.akra-map-head h2 { font-size: var(--text-l); }
+.akra-map-head p { margin-top: var(--space-1); color: var(--text-2); font-size: var(--text-m); line-height: 1.4; }
 .akra-shelf { margin-bottom: var(--space-3); }
 .akra-shelf h3 { padding: 0 var(--space-1-half) var(--space-1); color: var(--text-3); }
 .akra-piece[data-lent] { background: var(--accent-bg); color: var(--text); }

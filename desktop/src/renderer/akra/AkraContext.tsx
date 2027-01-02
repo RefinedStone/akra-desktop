@@ -190,7 +190,11 @@ export function ContextMap({ said, works, context, source, projects }: { project
   const shelves = (projects ? projects.map(p => p.id) : [...new Set([...talkedProjects(said), ...lent.map(({ piece }) => piece.projectId)])])
     .flatMap((id) => projectOf(context, id) ?? []).filter((project) => !project.locked);
   return <div className="akra-map-columns" data-testid="akra-map">
-    <section className="akra-column"><h2>{t("akra.context.title")} <span className="akra-dim">{t("akra.map.kept")}</span></h2>
+    <section className="akra-column">
+      <header className="akra-map-head">
+        <h2>{t("akra.context.title")}</h2>
+        <p>{t("akra.map.kept")}</p>
+      </header>
       <div className="akra-scroll">
         {!shelves.length && <p className="akra-dim">{t("akra.map.noProjects")}</p>}
         {shelves.map((project) => <div key={project.id} className="akra-shelf"><h3>{project.name}</h3>
@@ -205,7 +209,11 @@ export function ContextMap({ said, works, context, source, projects }: { project
         {context.projects.some(({ project }) => project.locked) && <p className="akra-dim">{t("akra.context.hasLocked")}</p>}
       </div>
     </section>
-    <section className="akra-column"><h2>{t("akra.map.bots")} <span className="akra-dim">{t("akra.map.gone")}</span></h2>
+    <section className="akra-column">
+      <header className="akra-map-head">
+        <h2>{t("akra.map.bots")}</h2>
+        <p>{t("akra.map.gone")}</p>
+      </header>
       <div className="akra-scroll">
         {!bots.length && <p className="akra-dim">{t("akra.map.noBots")}</p>}
         {lends === "failed" && <div className="akra-line"><p role="alert">{t("akra.map.lendsFailed")}</p>

@@ -308,6 +308,9 @@ try {
   await map.getByText("잠긴 프로젝트가 있습니다.").waitFor();
   await plain(/조각|토막|장부|색인|영수증|thread|turn:|repo-/);
   await fits();
+  for (const name of ["맥락", "봇"]) await map.getByRole("heading", { name, exact: true, level: 2 }).waitFor();
+  await map.getByText("작업이 끝나도 맥락은 프로젝트에 남습니다.", { exact: true }).waitFor();
+  await map.getByText("작업이 끝나면 목록에서 사라집니다.", { exact: true }).waitFor();
   await shot("map-wide-light");
   passed("only the structure view shows bots, and it says what each one borrowed");
 
@@ -334,6 +337,14 @@ try {
   await at("akra-map-toggle").click();
   await bots.first().getByText("키캡에서 빌림").waitFor();
   await fits();
+  const headersFit = await map.locator("h2").evaluateAll(headings => headings.map(heading => {
+    const description = heading.nextElementSibling;
+    const scroll = heading.closest("section").querySelector(".akra-scroll");
+    return description.getBoundingClientRect().top >= heading.getBoundingClientRect().bottom &&
+      description.getBoundingClientRect().bottom <= scroll.getBoundingClientRect().top &&
+      description.scrollWidth <= description.clientWidth + 1 && scroll.clientHeight > 0;
+  }));
+  assert.deepEqual(headersFit, [true, true], "both descriptions fit between their heading and scrollable list");
   await shot("map-narrow-light");
   await at("akra-map-toggle").click();
   await plain(/봇|토막|장부|색인|영수증|Codex|Claude|thread|turn:|repo-/);
