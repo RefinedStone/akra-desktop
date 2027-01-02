@@ -2135,12 +2135,12 @@ checks the folder, remote and base branch before work leaves the Gateway.
   the listener's input. The first write of these source generations upgrades the work ledger to schema 3.
   Older versions that only understand schemas 1 and 2 can no longer open that ledger.
 
-For example, to answer a question while viewing a different project tab:
+You can answer a question from another project while keeping a particular project tab selected.
 
-1. Keep the other project tab open.
-2. Select the pending question for the project you want to answer in the **Decisions** list above the
-   conversation. Akra scrolls to and focuses that question.
-3. Choose an answer in the focused question. The other project tab remains selected.
+1. Select the project tab you want to keep in view.
+2. In **Decisions** above the conversation, select a pending question from another project.
+   Akra scrolls to the question and focuses it.
+3. Choose an answer. The tab you selected in step 1 stays selected.
 
 ### Verification and limits
 
