@@ -29,6 +29,29 @@ describe("engine settings", () => {
     expect(source.snapshot().value).toEqual(saved);
     expect(request.mock.calls.some(([method]) => method === AKRA_WORK_METHODS.updateEngines)).toBe(false);
   });
+  it.each([true, false])("clears a stage when Codex permission is %s without a catalog, preserving grants and other choices", async allowed => {
+    const choice = { model: model.model, effort: model.defaultReasoningEffort };
+    const saved: EnginesResult = { ready: ["dot", "codex"], settings: {
+      on: allowed ? ["codex", "dot"] : ["dot"], dotId: "dot-a", plan: choice,
+      stages: { build: choice, review: choice },
+    } };
+    const expected = { ...saved.settings, stages: { build: choice } };
+    const request = vi.fn(async (method: string) => {
+      if (method === "model/list") throw new Error("temporary");
+      if (method === AKRA_WORK_METHODS.updateEngines) return { ...saved, settings: expected };
+      return method === AKRA_WORK_METHODS.readEngines ? saved : list(method);
+    });
+    const source = new EngineSettingsController(request);
+    source.connectionChanged(true);
+    await source.refresh();
+    await vi.waitFor(() => expect(source.models.catalogSnapshot().phase).toBe(allowed ? "failed" : "offline"));
+    await source.selectStage("review", { ...choice, model: "unverified" });
+    expect(request.mock.calls.filter(([method]) => method === AKRA_WORK_METHODS.updateEngines)).toHaveLength(0);
+    await source.selectStage("review", null);
+    expect(request.mock.calls.filter(([method]) => method === AKRA_WORK_METHODS.updateEngines)).toHaveLength(1);
+    expect(request).toHaveBeenLastCalledWith(AKRA_WORK_METHODS.updateEngines, { ...expected, expected: saved.settings });
+    expect(source.snapshot().value?.settings).toEqual(expected);
+  });
   it.each([-32009, -32603])("does not repeat a stage write after error %i", async code => {
     const request = vi.fn(async (method: string) => {
       if (method === AKRA_WORK_METHODS.updateEngines) throw new JsonRpcError(code, "failed");

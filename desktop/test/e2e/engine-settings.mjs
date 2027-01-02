@@ -22,8 +22,15 @@ const read = () => {
   if (!modelsAvailable && !serverCatalogFailed) settings = { ...settings, plan: null };
   return { settings, ready: ["dot", "codex"] };
 };
+const workId = "fixture-work";
+const workSnapshot = () => ({
+  works: [{ work: { id: workId, version: 1, project: "Fixture Project", repository: null,
+    goal: "Fixture Work", check: null, revision: 1, stage: "doing", decisions: [], chunks: [], questions: [],
+    sheet: [], budget: { sendsLeft: 1, until: 0 } }, dotRoom: null }],
+  said: [{ number: 1, who: "me", text: "Fixture Work", at: 1, workId, workspace: null, answers: [] }],
+});
 const endpoint = uniqueTestEndpoint();
-const gateway = await startFakeGateway(endpoint, BASIC_RECORDING, { hosts: [], workSnapshot: () => ({ works: [], said: [] }), appServer(method, params) {
+const gateway = await startFakeGateway(endpoint, BASIC_RECORDING, { hosts: [], workSnapshot, appServer(method, params) {
   if (method === "akra/engines/read") return supported ? { result: read(), ...(readDelay ? { replyAfter: new Promise(done => setTimeout(done, readDelay)) } : {}) } : { error: { code: -32601, message: "unknown method" } };
   if (method === "akra/engines/update") {
     updates++;
@@ -55,7 +62,12 @@ try {
     const page = await app.firstWindow();
     await page.getByTestId("settings-open").waitFor({ timeout: 30_000 });
     await page.getByTestId("akra-open").click();
-    const stage = page.getByTestId("akra-stage");
+    const stage = page.getByTestId("akra-model-stage");
+    const workStage = page.getByTestId("akra-stage");
+    await workStage.waitFor();
+    assert.equal(await workStage.count(), 1);
+    assert.equal(await workStage.innerText(), language === "ko" ? "하는 중" : "Doing");
+    assert.equal(await stage.count(), 1);
     const model = page.getByTestId("akra-stage-model");
     const effort = page.getByTestId("akra-stage-effort");
     assert.equal(await stage.inputValue(), "plan");
@@ -169,8 +181,33 @@ try {
     await page.getByTestId("engine-plan").getByRole("status").waitFor();
     assert.equal(await page.getByTestId("engine-plan-manual").isDisabled(), true);
     assert.equal(await page.getByTestId("engine-codex").isDisabled(), false);
+    await close(page);
+    await stage.selectOption("review");
+    assert.equal(await model.inputValue(), "fixture-beta");
+    assert.equal(await effort.inputValue(), "medium");
+    assert.equal(await model.isEnabled(), true);
+    assert.equal(await effort.isEnabled(), true);
+    assert.equal(await model.locator('option[value="fixture-beta"]').isDisabled(), true);
+    assert.equal(await effort.locator('option[value="medium"]').isDisabled(), true);
+    const beforeReset = structuredClone(settings);
+    const beforeResetUpdates = updates;
+    await model.selectOption("");
+    await wait(() => !settings.stages.review);
+    delete beforeReset.stages.review;
+    assert.deepEqual(settings, beforeReset);
+    assert.equal(updates, beforeResetUpdates + 1);
+    await wait(async () => await model.inputValue() === "");
+    assert.equal(await model.isDisabled(), true);
+    assert.equal(await effort.isDisabled(), true);
+    await stage.selectOption("build");
+    await effort.selectOption("");
+    await wait(() => !settings.stages.build);
+    delete beforeReset.stages.build;
+    assert.deepEqual(settings, beforeReset);
+    assert.equal(updates, beforeResetUpdates + 2);
     catalogFailed = false;
-    check(`${language}: catalog failure leaves engine switches usable`);
+    await open(page);
+    check(`${language}: catalog failure permits explicit Auto only, preserving other stages and permissions`);
 
     // A different window revokes dot. The stale page's unrelated edit must not restore permission.
     await page.getByTestId("engine-refresh").click();
