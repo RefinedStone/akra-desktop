@@ -29,8 +29,9 @@ use crate::application::port::outbound::github_pr_validation_port::{
 use crate::application::port::outbound::github_pull_request_port::{
     GithubChangedFile, GithubListedPullRequest, GithubMergeMethod, GithubPullRequest,
     GithubPullRequestListing, GithubPullRequestMergeOutcome, GithubPullRequestMergeRequest,
-    GithubPullRequestObservation, GithubPullRequestPort, GithubRequiredCheck,
-    GithubRequiredCheckStatus, GithubRequiredChecks, GithubTestMerge,
+    GithubPullRequestObservation, GithubPullRequestPort, GithubRepairFileAttestation,
+    GithubRepairFileRequest, GithubRequiredCheck, GithubRequiredCheckStatus, GithubRequiredChecks,
+    GithubTestMerge,
 };
 use crate::domain::github_review::{GithubCommitSha, GithubPullRequestTarget};
 use crate::domain::parallel_mode::{
@@ -147,6 +148,13 @@ impl GithubPullRequestPort for GithubPullRequestAdapter {
             changed_files,
             required_checks,
         })
+    }
+
+    fn attest_repair_files(
+        &self,
+        request: &GithubRepairFileRequest,
+    ) -> Reading<GithubRepairFileAttestation> {
+        repair_files::attest(self, request)
     }
 
     fn merge(
@@ -920,6 +928,8 @@ struct StatusRow {
     context: String,
     state: String,
 }
+
+mod repair_files;
 
 #[cfg(test)]
 mod tests;
