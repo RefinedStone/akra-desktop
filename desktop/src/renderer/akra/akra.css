@@ -153,7 +153,8 @@
 .akra-focus-detail .akra-sheet { min-height: 130px; }
 .akra-focus-goal { margin-top: var(--space-1); font-size: var(--text-m); }
 .akra-correct { margin-top: var(--space-3); font-size: var(--text-m); }
-.akra-correct summary { cursor: pointer; color: var(--text-2); }
+.akra-correct summary { cursor: pointer; color: var(--text-2); font-weight: 600; padding: var(--space-2) 0; }
+.akra-correct summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .akra-correct[open] { display: grid; gap: var(--space-2); }
 .akra-correct .akra-options { margin-top: var(--space-2); }
 .akra-workspace[data-many][data-narrow]:not(.akra-alone) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 64fr) minmax(0, 36fr); }

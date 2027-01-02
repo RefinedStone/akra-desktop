@@ -125,7 +125,7 @@ export const akra = {
   "akra.many.stopped": "This work has stopped. Send a new message to start again.",
   "akra.many.noWork": "No work has been assigned to this project yet.",
   "akra.many.projectQuestion": "Which project is this about?",
-  "akra.many.reassign": "That belongs to another project",
+  "akra.many.reassign": "Change assigned project",
   "akra.many.reassignHelp": "Choosing another project stops this work. Existing pull requests and merged changes stay here.",
   "akra.many.noCandidate": "Name the project in the conversation.",
   "akra.many.assignFailed": "Could not confirm the result. Choose again if the question is still here.",
