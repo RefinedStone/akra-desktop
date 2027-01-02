@@ -224,6 +224,9 @@ pub enum Listening {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkView {
     pub work: Work,
+    /// Unresolved implementation lookups. These IDs never authorize an answer or a send.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub technical_question_ids: Vec<String>,
     /// 던진 적이 있으면 그 dot 방이다. 화면은 이 방을 여는 단추만 둔다.
     pub dot_room: Option<DotRoom>,
     /// 적기만 했고 기획을 시작하지 않았다. 참일 때만 보낸다.
