@@ -48,7 +48,8 @@ bash -n scripts/check_windows_portable.sh
 printf '\n==> validation tool argument checks\n'
 node --test \
   docs/plan/17-akra-desktop/scripts/client_count_validation.test.mjs \
-  docs/validation/akra-v2-*.test.mjs
+  docs/validation/akra-v2-*.test.mjs \
+  docs/validation/akra-v3-*.test.mjs
 
 printf '\n==> CI, agent planning, and approval-package tests\n'
 # Globs, so a new script test joins the gate without a second list.
