@@ -40,6 +40,22 @@ pub trait GithubPullRequestPort: Send + Sync {
             Ok(GithubPullRequestMergeOutcome::BlockedByRules)
         }
     }
+
+    /// A JSON watch repair may be sent only if the provider atomically compares
+    /// the verified repository, PR, head, target branch and exact base tip as
+    /// part of the merge itself, after the final local authority check.
+    ///
+    /// A preflight GET followed by a head-only merge is NOT this operation.
+    /// Err or AtomicBaseUnsupported means definitely no merge was sent.
+    /// A lost reply after dispatch must remain Unknown (or be reconciled by
+    /// read-only evidence); it must never be retried as an ordinary merge.
+    fn merge_exact_repair_if(
+        &self,
+        _request: &GithubExactRepairMergeRequest,
+        _allowed: &dyn Fn() -> bool,
+    ) -> Result<GithubPullRequestMergeOutcome, GithubPrValidationError> {
+        Ok(GithubPullRequestMergeOutcome::AtomicBaseUnsupported)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +161,17 @@ pub struct GithubPullRequestMergeRequest {
     pub method: GithubMergeMethod,
 }
 
+/// A repair-specific atomic merge request: no optional base or identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubExactRepairMergeRequest {
+    pub target: GithubPullRequestTarget,
+    pub repository_id: String,
+    pub base_branch: String,
+    pub base_sha: GithubCommitSha,
+    pub head_sha: GithubCommitSha,
+    pub method: GithubMergeMethod,
+}
+
 /// 저장소마다 허용하는 방법이 다르다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GithubMergeMethod {
@@ -177,6 +204,9 @@ pub enum GithubPullRequestMergeOutcome {
     },
     /// 브랜치 보호, 필수 검사, 허용하지 않는 합치기 방법처럼 저장소의 규칙이 막았다.
     BlockedByRules,
+    /// The provider cannot perform the exact compare-and-merge operation.
+    /// Definitely unsent; requires a person, not a generic merge fallback.
+    AtomicBaseUnsupported,
     Conflict,
     Draft,
     Closed,

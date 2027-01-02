@@ -87,6 +87,7 @@ fn ci_pending_attempt_is_reopened_and_cannot_be_published_after_revocation() {
         repairs_left: 0,
         deadline: 0,
         failed: false,
+        merge_refusal: None,
         ci: Some(CiWatch {
             baseline: baseline.clone(),
             current: None,

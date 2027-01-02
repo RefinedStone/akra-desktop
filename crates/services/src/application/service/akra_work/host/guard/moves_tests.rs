@@ -345,6 +345,7 @@ impl RecoveryEvidence {
                 ReceiptTarget::Integrated {
                     sha: sha.clone(),
                     repair_proof: Some(RepairIntegrationProof {
+                        atomic_base: true,
                         pull: pull.clone(),
                         base_sha: if moving { "f" } else { "b" }.repeat(40),
                         review_attempt_id: review.id.clone(),
@@ -552,5 +553,39 @@ fn restoration_requires_timely_merge_proof_and_preserves_old_rows() {
     assert_eq!(
         serde_json::to_value(old_target).unwrap(),
         json!({"kind":"integrated","sha":"legacy"})
+    );
+}
+
+#[test]
+fn legacy_direct_merge_receipt_is_readable_but_not_atomic_recovery_evidence() {
+    use crate::domain::akra_work::attempt::{Receipt, ReceiptTarget};
+    let mut evidence = RecoveryEvidence::fixture(false);
+    assert!(evidence.verified());
+    let mut old = serde_json::to_value(&evidence.receipts[1]).unwrap();
+    old["target"]["repairProof"]
+        .as_object_mut()
+        .unwrap()
+        .remove("atomicBase");
+    let decoded: Receipt = serde_json::from_value(old.clone()).unwrap();
+    let Some(ReceiptTarget::Integrated {
+        repair_proof: Some(proof),
+        ..
+    }) = &decoded.target
+    else {
+        panic!("legacy proof should remain readable");
+    };
+    assert!(!proof.atomic_base);
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), old);
+    evidence.receipts[1] = decoded;
+    assert!(!evidence.verified());
+    assert!(
+        evidence
+            .row
+            .watch
+            .history()
+            .last()
+            .unwrap()
+            .repair
+            .is_some()
     );
 }

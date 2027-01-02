@@ -86,6 +86,7 @@ fn seed(
         repairs_left: 0,
         deadline: 0,
         failed: false,
+        merge_refusal: None,
         ci: None,
     };
     store

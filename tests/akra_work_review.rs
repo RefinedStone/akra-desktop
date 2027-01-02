@@ -286,6 +286,15 @@ fn scenario(
     budget: u32,
     test: impl FnOnce(&Fake<'_>, &SqliteAkraWorkStore),
 ) {
+    scenario_with_home(change, fix, budget, |fake, db, _| test(fake, db));
+}
+
+fn scenario_with_home(
+    change: fn(&mut GithubPullRequestObservation),
+    fix: bool,
+    budget: u32,
+    test: impl FnOnce(&Fake<'_>, &SqliteAkraWorkStore, &std::path::Path),
+) {
     let home = std::env::temp_dir()
         .canonicalize()
         .unwrap()
@@ -342,7 +351,7 @@ fn scenario(
         initial: Mutex::new(clean()),
         sequence: Mutex::default(),
     };
-    test(&fake, &db);
+    test(&fake, &db, &home);
     drop(fake);
     drop(db);
     std::fs::remove_dir_all(home).unwrap();
@@ -1409,4 +1418,99 @@ fn dot_pass_needs_a_separate_budgeted_review_and_cannot_override_a_fix() {
             }
         },
     )
+}
+
+#[test]
+fn malformed_unrelated_watch_never_blocks_ordinary_merge_but_target_malformed_denies() {
+    use akra_domain::domain::akra_work::{speech::ProjectKey, watch::*};
+    use akra_domain::domain::project_context::SourceKind;
+    use akra_ports::application::port::outbound::akra_work_store_port::WatchRecord;
+
+    for target in [false, true] {
+        scenario_with_home(
+            |_| {},
+            false,
+            5,
+            |fake, db, home| {
+                let mut work = db.work("w-1").unwrap().unwrap();
+                if !target {
+                    work.id = "unrelated-work".into();
+                    work.version = 0;
+                    db.save(&mut work, WorkChange::default()).unwrap();
+                }
+                let project = ProjectKey {
+                    id: "fixture".into(),
+                    generation: 1,
+                };
+                let row = WatchRecord {
+                    work_id: work.id.clone(),
+                    version: 1,
+                    adoption_version: Some(work.version),
+                    path: "prefs.json".into(),
+                    pointer: "/flag".into(),
+                    expected: json!(true),
+                    watch: Watch::new(
+                        WatchTarget {
+                            project: project.clone(),
+                            repository_id: "repo-sample-1".into(),
+                            branch: "dev".into(),
+                            goal_id: work.id.clone(),
+                            revision: work.revision,
+                        },
+                        AdoptedCheck {
+                            id: "prefs.json#/flag".into(),
+                            method_version: "json-pointer-v1".into(),
+                            passed_commit: BASE.into(),
+                            passed_evidence: "fixture".into(),
+                            passed_at: 1,
+                            decision: DecisionVersion {
+                                id: work.id.clone(),
+                                version: 1,
+                            },
+                            sources: vec![AdoptedSource {
+                                project,
+                                kind: SourceKind::File,
+                                origin_ref: "prefs.json".into(),
+                                origin_version: BASE.into(),
+                                tracking_ref: "prefs.json".into(),
+                            }],
+                        },
+                        WatchPolicy::default(),
+                    )
+                    .unwrap(),
+                    last_commit: BASE.into(),
+                    checked_at: 1,
+                    follow_up: None,
+                    dot: None,
+                    repairs_left: 0,
+                    deadline: 10,
+                    failed: false,
+                    merge_refusal: None,
+                    ci: None,
+                };
+                db.set_watch(&work, 0, Some(&row), false).unwrap();
+                let raw = rusqlite::Connection::open(home.join("akra-work.db")).unwrap();
+                raw.execute(
+                    "UPDATE work_watch SET payload=?1 WHERE work_id=?2",
+                    ["malformed", &work.id],
+                )
+                .unwrap();
+                drop(raw);
+                assert!(
+                    db.watches().is_err(),
+                    "a global decode cannot identify this watch"
+                );
+                if target {
+                    assert_eq!(run(fake, db, true), ReviewOutcome::Next(Next::AskPerson));
+                    assert!(fake.sent.lock().unwrap().is_empty());
+                } else {
+                    assert_eq!(
+                        run(fake, db, true),
+                        ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
+                    );
+                    assert_eq!(fake.sent.lock().unwrap().len(), 1);
+                }
+            },
+        );
+    }
 }

@@ -81,6 +81,7 @@ fn candidate(store: &SqliteAkraWorkStore, id: &str, project: &Project) -> (Work,
         repairs_left: 1,
         deadline: i64::MAX,
         failed: false,
+        merge_refusal: None,
         ci: None,
     };
     (work, row)
@@ -200,4 +201,61 @@ fn a_fault_during_reinsertion_rolls_back_all_deletions_and_retry_erases_only_mat
     // using the still durable context tombstone without a second forget.
     SqliteAkraWorkStore::reconcile_existing(&work_dir, context).unwrap();
     assert_eq!(raw.watches().unwrap(), [kept]);
+}
+
+#[test]
+fn scoped_watch_lookup_ignores_corrupt_unrelated_payload_and_erases_forgotten_target() {
+    let home = Home::new();
+    let context = Arc::new(SqliteProjectContextStore::new(&home.0));
+    let kept = project("kept");
+    let corrupt = project("corrupt");
+    context
+        .add_projects(&[kept.clone(), corrupt.clone()])
+        .unwrap();
+    let store =
+        SqliteAkraWorkStore::open_with_context(&home.0.join("work"), context.clone()).unwrap();
+    let (_, expected) = seed(&store, "kept-watch", &kept);
+    let (_, other) = seed(&store, "corrupt-watch", &corrupt);
+    store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE work_watch SET payload=?1 WHERE work_id=?2",
+                ["malformed", &other.work_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(store.watches().is_err());
+    assert_eq!(
+        store.watch_for_work("kept-watch").unwrap(),
+        Some(expected.clone())
+    );
+    assert!(store.watch_for_work("absent").unwrap().is_none());
+    assert!(store.watch_for_work("corrupt-watch").is_err());
+
+    let mut mismatched = other;
+    mismatched.work_id = "another-work".into();
+    store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE work_watch SET payload=?1 WHERE work_id=?2",
+                rusqlite::params![payload(&mismatched)?, "corrupt-watch"],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(store.watch_for_work("corrupt-watch").is_err());
+    context.forget(&kept.id, kept.generation, &[]).unwrap();
+    assert!(store.watch_for_work("kept-watch").unwrap().is_none());
+    store
+        .read(|tx| {
+            let count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM work_watch WHERE work_id='kept-watch'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(count, 0, "forgotten target row must be physically removed");
+            Ok(())
+        })
+        .unwrap();
 }

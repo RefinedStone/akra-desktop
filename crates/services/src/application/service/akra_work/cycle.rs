@@ -615,6 +615,17 @@ impl CycleService<'_> {
             return Ok(barred);
         }
         let number = built.pull.number;
+        if let Some(refusal) = self.review.blocked_repair(work, built.builder) {
+            // Read only: a person may have integrated the blocked repair.
+            // Never replay the rejected merge or reserve another review.
+            if let Some(merged) = self.merged_outside(built, &self.read_pull(built)?)? {
+                return Ok(merged);
+            }
+            return Ok(Act::Ask(blocked_line(
+                number,
+                repair_refusal_line(&refusal),
+            )));
+        }
         let request = ReviewRequest {
             work_id: &work.id,
             builder_id: &built.builder.id,
@@ -648,6 +659,10 @@ impl CycleService<'_> {
             | ReviewOutcome::Blocked(PullMergeDecision::Rejected(
                 PullMergeRejection::LinkedHeadChanged,
             )) => self.look_again(built),
+            ReviewOutcome::Merge(Merge::AtomicBaseUnsupported) => Ok(Act::Ask(blocked_line(
+                number,
+                repair_refusal_line(&Merge::AtomicBaseUnsupported),
+            ))),
             ReviewOutcome::Merge(refused) => {
                 tracing::info!(?refused, number, "the pull request is not merged");
                 Ok(Act::Ask(blocked_line(
@@ -1322,6 +1337,14 @@ fn findings(review: &Attempt) -> String {
         .iter()
         .map(|it| format!("{} ({})", it.text, it.source));
     lines.collect::<Vec<_>>().join("; ")
+}
+
+fn repair_refusal_line(refusal: &Merge) -> &'static str {
+    if *refusal == Merge::AtomicBaseUnsupported {
+        "저장소가 확인한 기준 커밋을 고정한 자동 병합을 지원하지 않습니다"
+    } else {
+        "저장소가 합치기를 막았습니다"
+    }
 }
 
 fn blocked_line(number: u64, why: &str) -> String {
