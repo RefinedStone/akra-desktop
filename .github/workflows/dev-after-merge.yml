@@ -42,14 +42,14 @@ jobs:
       checkout_base_sha: ${{ steps.baseline.outputs.base_sha }}
     steps:
     - name: Check out policy
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ github.event.repository.default_branch }}
         path: policy
         fetch-depth: 0
         persist-credentials: false
     - name: Check out source
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ github.sha }}
         path: source
@@ -78,7 +78,7 @@ jobs:
       run: |-
         node policy/scripts/ci-dev-control.mjs baseline --source-path source --policy-path policy --head "$GITHUB_SHA" --out-dir ci-state
     - name: Check out baseline
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ steps.baseline.outputs.base_sha }}
         path: baseline
@@ -112,7 +112,7 @@ jobs:
       AKRA_CI_PROFILE: dev/test
     steps:
     - name: Check out policy
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.plan.outputs.policy_sha }}
         path: policy
@@ -120,14 +120,14 @@ jobs:
         fetch-depth: ${{ needs.plan.outputs.transfer_inventory == 'true' && '0' || '1' }}
         persist-credentials: false
     - name: Check out source
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.plan.outputs.source_sha }}
         path: source
         fetch-depth: 1
         persist-credentials: false
     - name: Check out baseline
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.plan.outputs.checkout_base_sha }}
         path: baseline
@@ -237,21 +237,21 @@ jobs:
       AKRA_CI_PROFILE: dev/test
     steps:
     - name: Check out policy
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.plan.outputs.policy_sha }}
         path: policy
         fetch-depth: 1
         persist-credentials: false
     - name: Check out source
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.plan.outputs.source_sha }}
         path: source
         fetch-depth: 1
         persist-credentials: false
     - name: Check out baseline
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.plan.outputs.checkout_base_sha }}
         path: baseline
@@ -323,21 +323,21 @@ jobs:
       AKRA_CI_PROFILE: dev/test
     steps:
     - name: Check out policy
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.plan.outputs.policy_sha }}
         path: policy
         fetch-depth: 1
         persist-credentials: false
     - name: Check out source
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.plan.outputs.source_sha }}
         path: source
         fetch-depth: 1
         persist-credentials: false
     - name: Check out baseline
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.plan.outputs.checkout_base_sha }}
         path: baseline
@@ -451,21 +451,21 @@ jobs:
       AKRA_CI_PROFILE: dev/test
     steps:
     - name: Check out policy
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.plan.outputs.policy_sha }}
         path: policy
         fetch-depth: 1
         persist-credentials: false
     - name: Check out source
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.plan.outputs.source_sha }}
         path: source
         fetch-depth: 1
         persist-credentials: false
     - name: Check out baseline
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.plan.outputs.checkout_base_sha }}
         path: baseline
@@ -576,14 +576,14 @@ jobs:
     timeout-minutes: 10
     steps:
     - name: Check out policy
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.plan.outputs.policy_sha || github.event.repository.default_branch }}
         path: policy
         fetch-depth: 0
         persist-credentials: false
     - name: Check out source
-      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ github.sha }}
         path: source
