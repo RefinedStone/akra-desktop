@@ -374,7 +374,7 @@ try {
   passed("locking hides an open edit and keeps its text");
 
   // 지난 답을 빌려 기획한 뒤에 잠그거나, 목록을 다시 읽지 못했다. 봇은 답을 풀어 쓰므로 봇이 쓴 부품을 통째로 가린다.
-  const copy = "내 컴퓨터에만 남긴다", sheet = at("akra-sheet"), covered = "지금 보일 수 없는 지난 답을 보고 쓴 글이라 가렸습니다.";
+  const copy = "내 컴퓨터에만 남긴다", sheet = at("akra-sheet"), covered = "이전 답변을 표시할 수 없어 관련 내용도 숨겼습니다.";
   const planned = structuredClone(view);
   planned.work.chunks[0].title = copy;
   planned.work.decisions[0] = { ...planned.work.decisions[0], ask: "어디에 두나요?", answer: "샘플은 로컬에 둔다.", by: "past", borrowed: { pieceId: "k-pay", projectId: "keycap" } };
@@ -399,7 +399,7 @@ try {
     await back();
     await sheet.getByText(covered).first().waitFor();
     assert.equal(await sheet.getByText(covered).count(), 2, name);
-    await sheet.getByText("가려진 물음").waitFor();
+    await sheet.getByText("숨긴 질문").waitFor();
     await shot(`past-${name}`);
     await at("akra-map-toggle").click();
     await bots.first().waitFor();
