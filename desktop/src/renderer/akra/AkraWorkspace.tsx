@@ -428,7 +428,7 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
           {watches.supported && project?.name && view.work.projectId && view.work.repository?.baseBranch === "dev"
             && (view.work.stage === "done" || watches.cards.some(c => c.workId === view.work.id)) &&
             <button type="button" data-testid="akra-watch-open" onClick={() => openWatch(view.work.id)}>
-              {t(watches.cards.some(c => c.workId === view.work.id) ? "akra.guard.manage" : "akra.guard.watch")}
+              {t(watches.cards.some(c => c.workId === view.work.id) ? "akra.guard.manage" : "akra.guard.watchCompletedWork")}
             </button>}
           {project?.name && <Correction snapshot={snapshot} work={view.work} source={source} />}
           {projectPieces}

@@ -1039,6 +1039,8 @@ try {
     await page.getByTestId("akra-watch-open").click();
     let sheet=page.getByTestId("akra-guard");
 
+    await sheet.getByText(language==="ko"?"완료 커밋의 JSON 값을 새 감시 기준으로 등록합니다. 값이 달라지면 알려드립니다. 완료 당시 이 설정의 동작을 시험했다는 근거는 아닙니다.":"Register a JSON value from the completed commit as a new watch criterion. Akra will notify you if its value changes. This does not show that the setting's behavior was tested when the work was completed.",{exact:true}).waitFor();
+    assert.equal(await sheet.getByText(language==="ko"?"완료 커밋 CI 통과":"CI pass on completed commit",{exact:true}).count(),0);
     const path=sheet.getByPlaceholder("preferences.json"), pointer=sheet.getByPlaceholder("/rememberModel");
     await path.fill("preferences.json");
     await pointer.fill("/rememberModel");
@@ -1085,6 +1087,9 @@ try {
     await sheet.getByText(language==="ko"?"등록한 CI 검사 실패":"The registered CI check failed",{exact:true}).waitFor();
     assert.match(await sheet.innerText(), /#42/);
     assert.match(await sheet.innerText(), /#12/);
+    await sheet.getByText(language==="ko"?"완료 커밋 CI 통과":"CI pass on completed commit",{exact:true}).waitFor();
+    await sheet.getByText(language==="ko"?"실행 #11, 시도 1":"Run #11, attempt 1",{exact:true}).waitFor();
+    assert.equal(await sheet.getByText(language==="ko"?"등록한 설정 기준":"Registered setting baseline",{exact:true}).count(),0);
     assert.equal(await sheet.locator("button.primary").count(),0,"CI cannot offer a repair or grant");
     assert.equal(await page.getByTestId("akra-guard-notice").count(),1);
     await sheet.getByRole("button",{name:language==="ko"?"다시 확인":"Check again",exact:true}).click();
@@ -1143,6 +1148,10 @@ try {
   assert.equal(await sheet.locator("button.primary").count(),0);
   await sheet.getByTestId("akra-watch-select").selectOption("json-b");
   await sheet.getByText(/evidence-json-b/).waitFor();
+  await sheet.getByText("Registered setting baseline",{exact:true}).waitFor();
+  await sheet.getByText("This value was read from the completed commit and newly registered. This does not show that the setting's behavior was tested when the work was completed.",{exact:true}).waitFor();
+  await sheet.getByText("The setting differs from its registered baseline",{exact:true}).waitFor();
+  assert.equal(await sheet.getByText("CI pass on completed commit",{exact:true}).count(),0);
   // A new work version (e.g. update from another window) invalidates the old watch until a fresh list returns.
   await page.evaluate(() => {
     const f=window.__akraSheetFixture, next=structuredClone(f.source.getSnapshot());
