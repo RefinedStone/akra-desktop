@@ -149,6 +149,7 @@ fn a_pull_pass_only_requests_a_merge_check_and_integrated_review_is_separate() {
     }
     let integrated = ReceiptTarget::Integrated {
         sha: "dev-sha".into(),
+        repair_proof: None,
     };
     let p = Progress {
         target: Some(&integrated),
@@ -413,8 +414,14 @@ fn stale_integrated_sha_and_foreign_attempt_cannot_verify_work() {
     a.revision = w.revision;
     r.revision = a.revision;
     r.result = Pass;
-    r.target = Some(ReceiptTarget::Integrated { sha: "old".into() });
-    let target = ReceiptTarget::Integrated { sha: "new".into() };
+    r.target = Some(ReceiptTarget::Integrated {
+        sha: "old".into(),
+        repair_proof: None,
+    });
+    let target = ReceiptTarget::Integrated {
+        sha: "new".into(),
+        repair_proof: None,
+    };
     let p = Progress {
         target: Some(&target),
         ..Progress::default()

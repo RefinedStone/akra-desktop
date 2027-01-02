@@ -31,7 +31,8 @@ use crate::application::port::outbound::github_pull_request_port::{
     GithubRequiredCheckStatus,
 };
 use crate::domain::akra_work::attempt::{
-    Attempt, AttemptState, MessageKind, PullRef, Receipt, ReceiptResult, ReceiptTarget, Role,
+    Attempt, AttemptState, MessageKind, PullRef, Receipt, ReceiptResult, ReceiptTarget,
+    RepairIntegrationProof, Role,
 };
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::next::{Next, Progress, after_merge, next};
@@ -632,10 +633,13 @@ impl CycleService<'_> {
                 result => result?,
             };
         match reviewed {
-            ReviewOutcome::Merge(Merge::Merged { merge_sha }) => {
-                self.merged(built, merge_sha.as_str())
+            ReviewOutcome::Merge(Merge::Merged { merge_sha } | Merge::Reconciled { merge_sha }) => {
+                self.merged(built, merge_sha.as_str(), None)
             }
             // 우리가 합친 것이 아니다. 다음 호출이 닫힌 PR 을 읽고 어디에 합쳤는지 본다.
+            ReviewOutcome::VerifiedRepairMerge { merge_sha, proof } => {
+                self.merged(built, merge_sha.as_str(), Some(proof))
+            }
             ReviewOutcome::Merge(Merge::AlreadyMerged { .. }) => Ok(Act::Moved),
             ReviewOutcome::Merge(Merge::Unknown) | ReviewOutcome::Next(Next::Wait) => {
                 self.wait_for_review(built)
@@ -839,7 +843,7 @@ impl CycleService<'_> {
                 "PR #{} 이 이 일의 개발 브랜치가 아닌 곳에 합쳐졌습니다. 어떻게 할지 말씀해 주세요.",
                 built.pull.number
             )),
-            Some(sha) => self.merged(built, sha.as_str())?,
+            Some(sha) => self.merged(built, sha.as_str(), None)?,
             None => Act::Again((self.now)() + RECHECK_MS),
         };
         Ok(Some(act))
@@ -859,7 +863,12 @@ impl CycleService<'_> {
     }
 
     /// 합친 것을 적는다. 합친 SHA 의 순서는 이 영수증에서 읽는다.
-    fn merged(&self, built: &Built<'_>, sha: &str) -> Result<Act> {
+    fn merged(
+        &self,
+        built: &Built<'_>,
+        sha: &str,
+        repair_proof: Option<RepairIntegrationProof>,
+    ) -> Result<Act> {
         let Now {
             mut work, attempts, ..
         } = self.read(&built.now.work.id)?;
@@ -870,6 +879,17 @@ impl CycleService<'_> {
         };
         chunk.state = ChunkState::Merged;
         chunk.note = None;
+        // Keep the actual successful merge permit with the integrated receipt
+        // only if it still belongs to this exact builder and pull. An external
+        // or lost-response merge is general integration, not attributed repair.
+        let repair_proof = repair_proof.filter(|proof| {
+            &proof.pull == built.pull
+                && chunk.pull.as_ref() == Some(&proof.pull)
+                && attempts.iter().any(|attempt| {
+                    attempt.id == *builder_id
+                        && attempt.linked.as_ref().map(|linked| &linked.pull) == Some(&proof.pull)
+                })
+        });
         let mut passed: Vec<Attempt> = attempts
             .into_iter()
             .filter(|attempt| {
@@ -883,7 +903,10 @@ impl CycleService<'_> {
             attempt.state = AttemptState::Passed;
         }
         let line = format!("PR #{}, 합쳐짐", built.pull.number);
-        let target = ReceiptTarget::Integrated { sha: sha.into() };
+        let target = ReceiptTarget::Integrated {
+            sha: sha.into(),
+            repair_proof,
+        };
         let receipt = built.receipt(ReceiptResult::Done, line, Some(target));
         let change = WorkChange {
             attempts: &passed,
@@ -1008,7 +1031,7 @@ impl Now {
         self.receipts.iter().rev().find_map(|receipt| {
             let builder = self.attempt(&receipt.attempt_id)?;
             match &receipt.target {
-                Some(ReceiptTarget::Integrated { sha }) if builder.role == Role::Build => {
+                Some(ReceiptTarget::Integrated { sha, .. }) if builder.role == Role::Build => {
                     Some(sha.as_str())
                 }
                 _ => None,

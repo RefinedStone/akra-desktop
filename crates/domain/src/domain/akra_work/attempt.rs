@@ -257,6 +257,20 @@ pub enum ReceiptTarget {
     },
     /// 합친 뒤의 개발 브랜치이다.
     Integrated {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repair_proof: Option<RepairIntegrationProof>,
         sha: String,
     },
+}
+
+/// Only the successful guarded repair merge path records this fact; the API
+/// confirmed integration of the exact CAS-protected PR head before this time.
+/// A merged PR discovered later has no such proof.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepairIntegrationProof {
+    pub pull: PullRef,
+    pub base_sha: String,
+    pub review_attempt_id: String,
+    pub confirmed_at: i64,
 }

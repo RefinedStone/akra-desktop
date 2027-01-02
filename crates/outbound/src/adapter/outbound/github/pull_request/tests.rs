@@ -836,7 +836,7 @@ fn a_refused_merge_reads_the_pull_request_for_the_reason() {
 #[test]
 fn a_lost_answer_is_settled_by_reading_and_never_by_sending_again() {
     use GithubPullRequestMergeOutcome::*;
-    let done = Merged {
+    let done = Reconciled {
         merge_sha: sha(MERGE),
     };
     for answer in [
@@ -1088,4 +1088,35 @@ fn a_stop_while_reading_the_pull_prevents_the_merge_write() {
         );
     });
     assert_eq!(api.sent(), 0);
+}
+
+#[test]
+fn lost_same_head_merge_reconciliation_is_not_a_direct_acknowledgement() {
+    let (port, api) = FakeGithub::default()
+        .on(PULL, [open(), merged()])
+        .on_merge(lost())
+        .port();
+    let outcome = port.merge(&request()).unwrap();
+    assert_eq!(
+        outcome,
+        GithubPullRequestMergeOutcome::Reconciled {
+            merge_sha: sha(MERGE)
+        }
+    );
+    assert_eq!(api.sent(), 1);
+    assert_eq!(port.merge(&request()).unwrap(), already_merged());
+    assert_eq!(api.sent(), 1);
+
+    let (port, api) = FakeGithub::default()
+        .on(PULL, [open(), with(merged(), "/head/sha", json!(NEW_HEAD))])
+        .on_merge(lost())
+        .port();
+    assert_eq!(
+        port.merge(&request()).unwrap(),
+        GithubPullRequestMergeOutcome::AlreadyMerged {
+            head_sha: sha(NEW_HEAD),
+            merge_sha: sha(MERGE),
+        }
+    );
+    assert_eq!(api.sent(), 1);
 }

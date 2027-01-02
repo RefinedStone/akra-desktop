@@ -144,6 +144,7 @@ pub(super) fn adopt(
     Ok(Row {
         work_id: w.id.clone(),
         version: 1,
+        adoption_version: Some(w.version),
         path: String::new(),
         pointer: String::new(),
         expected: Value::Null,

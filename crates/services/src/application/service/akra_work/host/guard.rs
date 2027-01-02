@@ -24,6 +24,7 @@ pub(in crate::application::service::akra_work) mod dispatch;
 #[cfg(test)]
 mod moves_tests;
 mod patch;
+mod restoration;
 mod strict_json;
 #[cfg(test)]
 mod test_fixture;
@@ -204,6 +205,7 @@ fn track(
     Ok(Row {
         work_id: w.id.clone(),
         version: 1,
+        adoption_version: Some(w.version),
         path,
         pointer,
         expected,
@@ -386,6 +388,30 @@ fn observe(
     Ok(access)
 }
 
+/// Row versions and problem numbers start again when a check is re-adopted.
+/// Scope a new repair to the durable adoption and the exact adopted check,
+/// not those reusable counters alone. Never rewrite an existing follow-up.
+fn new_repair_identity(w: &Work, row: &Row, problem_id: u64) -> Result<(u64, String)> {
+    use sha2::{Digest, Sha256};
+
+    let adoption = row.adoption_version.unwrap_or(w.version);
+    ensure!(
+        adoption > 0 && adoption <= w.version,
+        "invalid watch adoption"
+    );
+    let scope = serde_json::to_vec(&(row.watch.target(), row.watch.check(), adoption))?;
+    let digest = Sha256::digest(scope);
+    let id = format!(
+        "{}{PREFIX}{adoption}-{digest:x}-{}-{problem_id}",
+        w.id, row.version
+    );
+    ensure!(
+        !w.chunks.iter().any(|chunk| chunk.id == id),
+        "repair identity already used"
+    );
+    Ok((adoption, id))
+}
+
 fn reserve(w: &mut Work, row: &mut Row, access: &WatchAccess, once: bool) -> Result<()> {
     ensure!(
         row.ci.is_none() && !has_relocated(row) && strict_json::supported_scalar(&row.expected),
@@ -417,6 +443,7 @@ fn reserve(w: &mut Work, row: &mut Row, access: &WatchAccess, once: bool) -> Res
         "no grant"
     );
     let problem_id = problem.id;
+    let (adoption_version, id) = new_repair_identity(w, row, problem_id)?;
     let until = if once { now + DAY } else { row.deadline }.min(w.budget.until);
     let approval = Approval {
         target: access.target.clone(),
@@ -427,7 +454,6 @@ fn reserve(w: &mut Work, row: &mut Row, access: &WatchAccess, once: bool) -> Res
         until,
     };
     apply(row, access, WatchEvent::ApproveOnce(approval))?;
-    let id = format!("{}{PREFIX}{}-{problem_id}", w.id, row.version);
     apply(
         row,
         access,
@@ -437,6 +463,9 @@ fn reserve(w: &mut Work, row: &mut Row, access: &WatchAccess, once: bool) -> Res
             builder: builder.clone(),
         },
     )?;
+    // An inactive legacy watch obtains its adoption version in the same
+    // ledger CAS that saves the reservation and its new Work chunk.
+    row.adoption_version = Some(adoption_version);
     w.budget.sends_left = w.budget.sends_left.min(10);
     w.budget.until = until;
     let task = format!(
@@ -592,7 +621,7 @@ impl AkraWorkHost {
             .iter()
             .rev()
             .find_map(|r| {
-                let ReceiptTarget::Integrated { sha } = r.target.as_ref()? else {
+                let ReceiptTarget::Integrated { sha, .. } = r.target.as_ref()? else {
                     return None;
                 };
                 let a = attempts.iter().find(|a| a.id == r.attempt_id)?;
@@ -837,14 +866,23 @@ impl AkraWorkHost {
             reserve(&mut w, &mut r, &access, false)?;
             run = true;
         }
+        let restored = state == Some(WatchState::Passed)
+            && r.watch.history().last().is_some_and(|p| p.repair.is_some())
+            && self
+                .store
+                .attempts(Some(&w.id))
+                .ok()
+                .zip(self.store.receipts(&w.id).ok())
+                .is_some_and(|(attempts, receipts)| {
+                    restoration::verified(&w, &r, &access, &attempts, &receipts)
+                })
+            && self
+                .store
+                .work(&w.id)
+                .is_ok_and(|latest| latest.as_ref() == Some(&w));
         let mut status = match state {
-            Some(WatchState::Passed) => {
-                if r.watch.history().last().is_some_and(|p| p.repair.is_some()) {
-                    "restored"
-                } else {
-                    "healthy"
-                }
-            }
+            Some(WatchState::Passed) if restored => "restored",
+            Some(WatchState::Passed) => "healthy",
             Some(WatchState::ReproducedFailure)
                 if r.watch.problem().is_some_and(|p| p.deferred) =>
             {
@@ -854,10 +892,14 @@ impl AkraWorkHost {
             _ if r.watch.state() == WatchState::Replaced => "replaced",
             _ => "unknown",
         };
-        if let Some(id) = &r.follow_up
+        if restored {
+            r.follow_up = None;
+        } else if let Some(id) = &r.follow_up
             && let Some(c) = w.chunks.iter().find(|c| &c.id == id)
         {
-            status = if w.stage == WorkStage::Stopped || r.deadline <= now || r.dot.is_none() {
+            status = if state == Some(WatchState::Passed) {
+                "external"
+            } else if w.stage == WorkStage::Stopped || r.deadline <= now || r.dot.is_none() {
                 "stopped"
             } else if c.state == ChunkState::Merged {
                 let sha = self
@@ -870,15 +912,12 @@ impl AkraWorkHost {
                             return None;
                         }
                         match receipt.target? {
-                            ReceiptTarget::Integrated { sha } => Some(sha),
+                            ReceiptTarget::Integrated { sha, .. } => Some(sha),
                             _ => None,
                         }
                     });
                 if w.stage == WorkStage::Done && sha.is_some() && sha == access.current_head {
-                    if state == Some(WatchState::Passed) {
-                        r.follow_up = None;
-                        "restored"
-                    } else if state == Some(WatchState::ReproducedFailure) {
+                    if state == Some(WatchState::ReproducedFailure) {
                         r.failed = true;
                         r.repairs_left = 0;
                         "failed"
@@ -888,8 +927,6 @@ impl AkraWorkHost {
                 } else {
                     "merged"
                 }
-            } else if state == Some(WatchState::Passed) {
-                "external"
             } else if state != Some(WatchState::ReproducedFailure) {
                 "unknown"
             } else if r.watch.problem().is_some_and(|p| {
@@ -911,7 +948,7 @@ impl AkraWorkHost {
                 "approved"
             };
         }
-        if r.failed {
+        if r.failed && state != Some(WatchState::Passed) {
             status = "failed"
         }
         if r != old {

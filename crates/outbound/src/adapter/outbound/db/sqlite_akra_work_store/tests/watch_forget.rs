@@ -69,6 +69,7 @@ fn candidate(store: &SqliteAkraWorkStore, id: &str, project: &Project) -> (Work,
     let row = WatchRecord {
         work_id: work.id.clone(),
         version: 1,
+        adoption_version: None,
         path: "settings.json".into(),
         pointer: "/enabled".into(),
         expected: serde_json::json!(true),

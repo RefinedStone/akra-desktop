@@ -195,6 +195,9 @@ fn fixture(lookup: DuringLookup) -> (World, Arc<WatchCode>, Attempt) {
     });
     world.service.watch_code.set(code.clone()).ok().unwrap();
     let mut work = work();
+    // The fixture bypasses SqliteAkraWorkStore::save: a persisted work
+    // has already advanced from its initial version zero.
+    work.version = 1;
     work.project_id = Some(ProjectKey {
         id: "p1".into(),
         generation: 1,

@@ -210,6 +210,7 @@ mod cycle;
 mod listen;
 pub(super) mod many_gateway;
 mod plan;
+mod watch_identity;
 use cycle::FakeReviewBot;
 
 pub(crate) struct World {
@@ -647,6 +648,7 @@ impl GithubPullRequestPort for FakeGithub {
                 merge_sha: GithubCommitSha::new(format!("{:c>40}", request.target.number)),
             });
         if let GithubPullRequestMergeOutcome::Merged { merge_sha }
+        | GithubPullRequestMergeOutcome::Reconciled { merge_sha }
         | GithubPullRequestMergeOutcome::AlreadyMerged { merge_sha, .. } = &outcome
         {
             let mut pulls = self.pulls.lock().unwrap();
