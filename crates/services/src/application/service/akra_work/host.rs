@@ -24,7 +24,7 @@ use tokio::sync::watch;
 
 use super::dot_throw::DotThrowService;
 use super::look::LookService;
-use super::unclean::{may_hold, may_show};
+use super::unclean::{Origins, may_show};
 use crate::application::port::inbound::akra_work_host_port::{
     AkraWorkHostPort, AkraWorkRequestError, AnswerRequest, DOTS_LOOK_METHOD, DOTS_THROW_METHOD,
     DOTS_THROWS_METHOD, Listening, LookRequest, ThrowRecord, ThrowRequest, ThrowsResponse,
@@ -245,48 +245,76 @@ impl AkraWorkHost {
         self.throws.projects.get().map(|p| p.lock_changes())
     }
 
-    /// 전송 기록에는 보낸 원문도 있다. 여러 프로젝트의 일은 목록과 개별 조회에 같은 범위를 쓴다.
-    fn throw_visibility(&self) -> impl Fn(&Work, &Attempt) -> bool + '_ {
-        let catalog = OnceCell::new();
+    /// 전송 기록에는 보낸 원문도 있다. 한 일의 기획과 결정을 쓴 시도까지 함께 읽되 장부 순서를 지킨다.
+    fn visible_throws(&self, works: &[Work], attempts: Vec<Attempt>) -> Vec<Attempt> {
         let changes = self.throw_lock_changes();
-        move |work, attempt| {
+        let mut grouped = BTreeMap::<_, Vec<_>>::new();
+        for (index, attempt) in attempts.iter().enumerate() {
+            grouped
+                .entry(&attempt.work_id)
+                .or_default()
+                .push((index, attempt));
+        }
+        let catalog = OnceCell::new();
+        let mut visible = vec![false; attempts.len()];
+        let mut protected = Vec::new();
+        for work in works {
+            let Some(rows) = grouped.get(&work.id) else {
+                continue;
+            };
             let Some(key) = &work.project_id else {
-                return true;
+                for &(index, attempt) in rows {
+                    visible[index] = attempt.throw.is_some();
+                }
+                continue;
             };
             let Some(known) = catalog.get_or_init(|| {
                 self.many_projects()?;
                 self.project_context()?.known_for_display().ok()
             }) else {
-                return false;
+                continue;
             };
-            let open = known
+            if !known
                 .iter()
-                .any(|p| p.id == key.id && p.generation == key.generation && !p.locked);
-            let mut seen = may_hold(attempt);
-            seen.extend(attempt.granted_projects.iter().flatten().cloned());
-            open && may_show(known, seen, None) && changes == self.throw_lock_changes()
+                .any(|p| p.id == key.id && p.generation == key.generation && !p.locked)
+            {
+                continue;
+            }
+            let history = || rows.iter().map(|&(_, a)| a);
+            let origins = Origins::of(work, history());
+            for &(index, attempt) in rows {
+                let Some(seen) = origins.of_throw(work, attempt, history()) else {
+                    continue;
+                };
+                if may_show(known, seen, None) {
+                    protected.push(index);
+                }
+            }
         }
+        // 뒤의 기록을 읽을 때 잠금이 바뀌면 앞에서 고른 여러 프로젝트의 기록도 내보내지 않는다.
+        if changes == self.throw_lock_changes() {
+            for index in protected {
+                visible[index] = true;
+            }
+        }
+        attempts
+            .into_iter()
+            .zip(visible)
+            .filter_map(|(a, show)| show.then_some(a))
+            .collect()
     }
 
     fn all_throws(&self) -> Result<ThrowsResponse, AkraWorkStoreError> {
         let mut receipts = Vec::new();
-        let mut works = BTreeMap::new();
-        for work in self.store.works()? {
+        let works = self.store.works()?;
+        for work in &works {
             receipts.extend(self.store.receipts(&work.id)?);
-            works.insert(work.id.clone(), work);
         }
-        let attempts = self.store.attempts(None)?;
-        let changes = self.throw_lock_changes();
-        let visible = self.throw_visibility();
-        let mut throws: Vec<_> = attempts
+        let attempts = self.visible_throws(&works, self.store.attempts(None)?);
+        let throws = attempts
             .into_iter()
-            .filter(|a| a.throw.is_some() && works.get(&a.work_id).is_some_and(|w| visible(w, a)))
             .map(|attempt| with_receipts(attempt, &receipts))
             .collect();
-        // 뒤의 기록을 읽을 때 잠금이 바뀌면 앞에서 고른 기록도 내보내지 않는다.
-        if changes != self.throw_lock_changes() {
-            throws.retain(|r| works[&r.attempt.work_id].project_id.is_none());
-        }
         Ok(ThrowsResponse { throws })
     }
 

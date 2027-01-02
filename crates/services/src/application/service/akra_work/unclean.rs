@@ -188,6 +188,43 @@ impl Origins {
         texts.flat_map(|id| self.text(id)).collect()
     }
 
+    /// 보낸 원문을 다시 보여 줄 때는 조각과 당시 지킬 결정의 출처가 남아 있어야 한다.
+    pub(super) fn of_throw<'a>(
+        &self,
+        work: &Work,
+        attempt: &Attempt,
+        history: impl Iterator<Item = &'a Attempt>,
+    ) -> Option<Projects> {
+        attempt.throw.as_ref()?;
+        let id = attempt.chunk_id.as_ref()?;
+        let chunk = work
+            .chunks
+            .iter()
+            .find(|c| &c.id == id && c.revision == attempt.revision)?;
+        let missing = |id: &str, kind| {
+            id.rsplit_once(kind)
+                .is_some_and(|(writer, _)| !self.attempts.contains_key(writer))
+        };
+        if missing(id, "/chunk/") {
+            return None;
+        }
+        for kept in &chunk.keeps {
+            let decision = work.decisions.iter().find(|d| &d.id == kept)?;
+            if decision.locked || decision.revision > chunk.revision || missing(kept, "/decision/")
+            {
+                return None;
+            }
+        }
+        let mut seen = self.of_chunk(chunk);
+        seen.extend(may_hold(attempt));
+        seen.extend(attempt.granted_projects.iter().flatten().cloned());
+        if quotes_change(chunk) {
+            // 고칠 이유에는 앞서 만든 변경을 인용할 수 있다.
+            seen.extend(history.filter(|a| built(a)).flat_map(may_hold));
+        }
+        Some(seen)
+    }
+
     /// 이 일의 봇들이 본 프로젝트이다.
     pub(super) fn into_all(self) -> Projects {
         self.all
@@ -283,13 +320,16 @@ pub(super) fn may_hold(attempt: &Attempt) -> Projects {
 
 /// 변경을 만들었을 수 있는 시도이다. 고치거나 넘긴 뒤에도 앞 시도의 코드가 남으므로 닫힌 시도까지 모두 본다. 보내지 않은 것이
 /// 분명한 시도는 만든 코드가 없다.
+fn built(attempt: &Attempt) -> bool {
+    attempt.role == Role::Build
+        && !attempt
+            .throw
+            .as_ref()
+            .is_some_and(|it| it.messages.iter().all(|message| message.not_sent))
+}
+
 pub(super) fn builders(attempts: &[Attempt]) -> impl Iterator<Item = &Attempt> {
-    let never_sent = |it: &Attempt| {
-        let throw = it.throw.as_ref();
-        throw.is_some_and(|it| it.messages.iter().all(|message| message.not_sent))
-    };
-    let builds = attempts.iter().filter(|it| it.role == Role::Build);
-    builds.filter(move |it| !never_sent(it))
+    attempts.iter().filter(|it| built(it))
 }
 
 /// 이 시도가 검토한 변경에 글이 있을 수 있는 프로젝트이다. 변경을 검토하지 않았으면 없다.
