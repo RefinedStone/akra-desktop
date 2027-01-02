@@ -230,6 +230,8 @@ impl SpecialistService<'_> {
         self.verify_project(&work)?;
         // Routing questions and local-only borrowed context stay with the orchestrator.
         let local_only = !seen.is_empty()
+            || (attempt.role == Role::Review
+                && work.chunks.iter().any(|c| c.id.contains("/watch/")))
             || matches!(
                 input,
                 SpecialistInput::PlanWithContext { .. } | SpecialistInput::DotAsks { .. }
@@ -326,7 +328,7 @@ impl SpecialistService<'_> {
                 current.stages.get(&stage)
             };
             dispatched_model = model.cloned();
-            let raw = self.bot.read(
+            self.bot.read(
                 AkraWorkBotRequest {
                     instructions: &prompt.instructions,
                     data: &prompt.data,
@@ -335,8 +337,7 @@ impl SpecialistService<'_> {
                 },
                 cancellation,
                 timeout,
-            )?;
-            raw
+            )?
         };
         // Only retry the local transaction. Never issue a second turn or apply
         // the same artifact twice to a partially mutated copy of the work.

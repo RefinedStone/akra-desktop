@@ -5,13 +5,15 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 use crate::application::port::outbound::akra_work_store_port::{
-    CommitResult, PendingPiece, StoreResult, WorkBatch, WorkSnapshot,
+    CommitResult, PendingPiece, StoreResult, WatchRecord, WorkBatch, WorkSnapshot,
 };
 use crate::domain::akra_work::share::{Limits, Place};
 use crate::domain::akra_work::speech::{PartState, ProjectKey, SpeechPart, legacy_part};
 
 pub(super) const VERSION: i64 = 2;
 pub(super) const WITH_SOURCES: i64 = 3;
+pub(super) const WITH_WATCH: i64 = 4;
+pub(super) const WATCH: &str = "CREATE TABLE work_watch (work_id TEXT PRIMARY KEY NOT NULL REFERENCES work(id), payload TEXT NOT NULL)";
 pub(super) const SOURCES: &str = "CREATE TABLE work_source (number INTEGER PRIMARY KEY REFERENCES said(number), payload TEXT NOT NULL)";
 // 이름 순서로 첫 판의 표 뒤에 이어진다. 앞 버전의 데이터를 고쳐 쓰지 않는다.
 pub(super) const TABLES: [&str; 4] = [
@@ -32,6 +34,48 @@ pub(super) fn prepare(tx: &Transaction<'_>) -> Result<()> {
 }
 
 impl ManyProjectStore for SqliteAkraWorkStore {
+    fn watches(&self) -> StoreResult<Vec<WatchRecord>> {
+        self.read(|tx| {
+            if schema_version(tx)? < WITH_WATCH {
+                return Ok(Vec::new());
+            }
+            rows(tx, "SELECT payload FROM work_watch ORDER BY work_id", [])
+        })
+    }
+
+    fn set_watch(
+        &self,
+        work: &Work,
+        expected: u64,
+        next: Option<&WatchRecord>,
+        update_work: bool,
+    ) -> StoreResult<()> {
+        self.write(|tx|{
+            prepare(tx)?;
+            if schema_version(tx)?==VERSION{
+                tx.execute_batch(SOURCES)?;
+                tx.pragma_update(None,"user_version",WITH_SOURCES)?;
+            }
+            if schema_version(tx)?==WITH_SOURCES{
+                tx.execute_batch(WATCH)?;
+                tx.pragma_update(None,"user_version",WITH_WATCH)?;
+                ensure_known_schema(tx)?;
+            }
+            let old=rows::<WatchRecord>(tx,"SELECT payload FROM work_watch WHERE work_id=?1",[&work.id])?.pop();
+            ensure!(old.as_ref().map_or(0,|row|row.version)==expected, AkraWorkStoreError::Stale);
+            if update_work {write_work(tx,work)?;}else{
+                ensure!(read_work(tx,&work.id)?.as_ref()==Some(work),AkraWorkStoreError::Stale);
+            }
+            if let Some(row)=next {
+                ensure!(row.work_id==work.id && Some(row.version)==expected.checked_add(1),AkraWorkStoreError::Stale);
+                tx.execute("INSERT INTO work_watch VALUES(?1,?2) ON CONFLICT(work_id) DO UPDATE SET payload=excluded.payload",params![&work.id,payload(row)?])?;
+            }else{
+                tx.execute("DELETE FROM work_watch WHERE work_id=?1",[&work.id])?;
+            }
+            Ok(())
+        })
+    }
+
     fn snapshot(&self, after: u64) -> StoreResult<WorkSnapshot> {
         self.read(|tx| {
             let mut view = conversation(tx, 0)?;
@@ -250,7 +294,7 @@ fn commit(tx: &Transaction<'_>, batch: &WorkBatch, limits: Limits) -> Result<Com
     }
     for said in &batch.said {
         let number = write_said(tx, said)?;
-        if !said.read_pieces.is_empty() && !batch.source_projects.is_empty() {
+        if said.who == Speaker::Akra && !batch.source_projects.is_empty() {
             write_sources(tx, number, said, &batch.source_projects)?;
         }
         result.numbers.push(number);

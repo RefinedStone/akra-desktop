@@ -397,6 +397,11 @@ impl CycleService<'_> {
     }
 
     fn hand_over(&self, work_id: &str, chunk_id: &str) -> Result<Act> {
+        if chunk_id.contains("/watch/") {
+            return Ok(Act::Ask(
+                "허용한 DOTS에 보낼 수 없어 수정을 중단했습니다.".into(),
+            ));
+        }
         if let Some(barred) = self.barred(None)? {
             return Ok(barred);
         }

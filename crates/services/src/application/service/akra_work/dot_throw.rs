@@ -864,6 +864,9 @@ impl Permission<'_> {
 
 mod specialist;
 pub struct DotThrowService {
+    pub(super) watch_code: OnceLock<
+        Arc<dyn crate::application::port::outbound::akra_work_code_port::AkraWorkCodePort>,
+    >,
     specialist: OnceLock<specialist::Grant>,
     pub(super) projects: OnceLock<
         Arc<dyn crate::application::port::outbound::akra_work_project_port::AkraWorkProjectPort>,
@@ -874,7 +877,7 @@ pub struct DotThrowService {
     settings: Arc<dyn EngineSettingsPort>,
     dots: Arc<dyn DotsPort>,
     account: AccountReader,
-    now: Clock,
+    pub(super) now: Clock,
     /// 이 service 를 연 시각이다. 앞의 실행이 보낸, 시각을 모르는 말은 늦어도 이때 갔다.
     opened_at: i64,
     /// 마지막으로 보내 본 시각이다. 부르는 동안 잡고 있다: 한 번에 하나만 보낸다.
@@ -906,6 +909,7 @@ impl DotThrowService {
     ) -> Self {
         Self {
             specialist: OnceLock::new(),
+            watch_code: OnceLock::new(),
             projects: OnceLock::new(),
             choices: Mutex::default(),
             project_context: OnceLock::new(),
@@ -1314,6 +1318,15 @@ impl DotThrowService {
             .map_err(|_| DotThrowError::DotNotReady("akra_repository_changed"))?;
         let attempts = self.store.attempts(Some(&work.id))?;
         let known = find_attempt(&attempts, &work.id, &attempt.id)?;
+        if !super::host::guard::authorized(
+            self.store.as_ref(),
+            &work,
+            (self.now)(),
+            self.chosen_dot().ok().as_deref(),
+            self.watch_code.get().map(|c| c.as_ref()),
+        ) {
+            return Err(DotThrowError::WorkEnded);
+        }
         let chunk = work
             .chunks
             .iter()
@@ -1463,7 +1476,7 @@ impl DotThrowService {
         self.store.work(id)?.ok_or(DotThrowError::Missing("work"))
     }
 
-    fn chosen_dot(&self) -> Result<String, DotThrowError> {
+    pub(super) fn chosen_dot(&self) -> Result<String, DotThrowError> {
         let settings = self.settings.load();
         if !settings.on.contains(&Engine::Dot) {
             return Err(DotThrowError::DotOff);

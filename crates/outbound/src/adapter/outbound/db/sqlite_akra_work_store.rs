@@ -248,12 +248,14 @@ fn ensure_known_schema(tx: &Transaction<'_>) -> Result<()> {
     ensure!(
         match version {
             SCHEMA_VERSION => tables(tx)? == TABLES,
-            many::VERSION | many::WITH_SOURCES => {
-                let sources = (version == many::WITH_SOURCES).then_some(many::SOURCES);
-                tables(tx)?
-                    .iter()
-                    .map(String::as_str)
-                    .eq(TABLES.into_iter().chain(many::TABLES).chain(sources))
+            many::VERSION | many::WITH_SOURCES | many::WITH_WATCH => {
+                let sources = (version >= many::WITH_SOURCES).then_some(many::SOURCES);
+                let watches = (version == many::WITH_WATCH).then_some(many::WATCH);
+                tables(tx)?.iter().map(String::as_str).eq(TABLES
+                    .into_iter()
+                    .chain(many::TABLES)
+                    .chain(sources)
+                    .chain(watches))
             }
             _ => false,
         },

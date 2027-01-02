@@ -411,7 +411,13 @@ impl AkraWorkHost {
         // GitHub 을 읽는 동안 사람이 그만두거나 계정을 바꿀 수 있다.
         let latest = self.store.work(&work.id)?.context("akra_work_missing")?;
         let account = self.look.account();
-        Ok(project == work.project
+        Ok(super::guard::authorized(
+            self.store.as_ref(),
+            &latest,
+            (self.now)(),
+            self.throws.chosen_dot().ok().as_deref(),
+            self.throws.watch_code.get().map(|c| c.as_ref()),
+        ) && project == work.project
             && found == *repository
             && latest.repository == work.repository
             && !matches!(latest.stage, WorkStage::Done | WorkStage::Stopped)

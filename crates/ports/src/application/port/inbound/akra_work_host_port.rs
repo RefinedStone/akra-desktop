@@ -14,6 +14,8 @@ use crate::domain::akra_work::speech::{PartId, PartState, ProjectKey, SpeechPart
 use crate::domain::akra_work::{Said, Work};
 
 /// `SayRequest` -> `SayResponse`. 말을 적고 바로 답한다. 모델을 기다리지 않는다.
+pub const WORK_PREPARE_METHOD: &str = "akra/work/prepare";
+pub const WORK_WATCH_METHOD: &str = "akra/work/watch";
 pub const WORK_SAY_METHOD: &str = "akra/work/say";
 /// `AnswerRequest` -> `SayResponse`. 고른 선택지도 대화의 말로 적는다.
 pub const WORK_ANSWER_METHOD: &str = "akra/work/answer";

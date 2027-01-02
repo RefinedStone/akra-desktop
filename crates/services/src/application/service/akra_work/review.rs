@@ -229,7 +229,9 @@ impl ReviewService<'_> {
             return Ok(ReviewOutcome::blocked(ready, patch));
         }
         let files = read.changed_files.as_ref().map_err(Clone::clone)?;
-        if !is_complete(files) {
+        if !is_complete(files)
+            || !super::host::guard::within_scope(&current.work, self.specialist.dots, &read)
+        {
             return Ok(ReviewOutcome::Next(Next::AskPerson));
         }
         // Delimit file names as data even when a path contains newlines.
@@ -379,6 +381,7 @@ impl ReviewService<'_> {
         // same base tip again immediately before dispatch.
         if read.body != fresh.body
             || read.changed_files != fresh.changed_files
+            || !super::host::guard::within_scope(&current.work, self.specialist.dots, &fresh)
             || current.review_key(&input, &read).ok().as_ref() != Some(&binding)
         {
             return Ok(ReviewOutcome::Next(Next::AskPerson));
@@ -573,7 +576,9 @@ impl ReviewService<'_> {
                         w.version == current.work.version && w.stage == WorkStage::Doing
                     })
                 });
-            active && !cancel.load(Ordering::Acquire)
+            active
+                && !cancel.load(Ordering::Acquire)
+                && super::host::guard::within_scope(&current.work, self.specialist.dots, fresh)
         };
         let result = if allowed && !cancel.load(Ordering::Acquire) {
             Some(self.github.merge_if(

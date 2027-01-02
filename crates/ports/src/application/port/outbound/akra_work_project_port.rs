@@ -6,6 +6,11 @@ pub trait AkraWorkProjectPort: Send + Sync {
     /// Gateway 가 켜진 뒤 잠금, 잊기와 맥락 켜기가 바뀐 횟수이다. 읽기와 쓰기의 앞뒤에서 확인한다.
     fn lock_changes(&self) -> u64;
 
+    /// Only a previously registered checkout. Never fetch or resolve an id over the network.
+    fn local(&self, _key: &ProjectKey) -> Result<(String, String, String), RepositoryIssue> {
+        Err(RepositoryIssue::ProjectUnavailable)
+    }
+
     /// 선택한 프로젝트의 원래 폴더 한 곳만 확인한다. 첫 값은 GitHub 의 owner/name 이다.
     /// 다시 읽을 때는 저장한 폴더, GitHub id 와 브랜치가 그대로여야 한다.
     fn resolve(

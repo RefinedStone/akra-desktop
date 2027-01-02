@@ -38,7 +38,40 @@ pub trait AkraWorkStorePort: Send + Sync {
 }
 
 /// 같은 장부의 여러 프로젝트 기능이다. 하나라도 빠진 구현으로 시작하지 않는다.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WatchRecord {
+    pub work_id: String,
+    pub version: u64,
+    pub path: String,
+    pub pointer: String,
+    pub expected: serde_json::Value,
+    pub watch: crate::domain::akra_work::watch::Watch,
+    pub last_commit: String,
+    pub checked_at: i64,
+    pub follow_up: Option<String>,
+    pub dot: Option<String>,
+    pub repairs_left: u32,
+    pub deadline: i64,
+
+    pub failed: bool,
+}
+
 pub trait ManyProjectStore: Send + Sync {
+    fn watches(&self) -> StoreResult<Vec<WatchRecord>> {
+        Ok(Vec::new())
+    }
+    /// The prior row version and work version must both match. Save a new repair and its grant together.
+    fn set_watch(
+        &self,
+        _work: &Work,
+        _expected: u64,
+        _next: Option<&WatchRecord>,
+        _update_work: bool,
+    ) -> StoreResult<()> {
+        Err(AkraWorkStoreError::Stale)
+    }
+
     /// 말, 말의 출처 세대와 일의 상태를 같은 시점에서 읽는다. 말과 그 출처 세대만 after 로 거른다. 예전 말은 legacy_part 로 읽는다.
     fn snapshot(&self, after: u64) -> StoreResult<WorkSnapshot>;
 
