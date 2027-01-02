@@ -95,21 +95,24 @@ fn matches_update(text: &str, patch: &str, pointer: &str, expected: &Value) -> O
             b'-' if lines.get(at) == Some(&body) => {
                 lines.remove(at);
                 deleted += 1;
-                removed_line = Some(body);
+                removed_line = Some((at, body));
             }
             b'+' if at <= lines.len() => {
                 lines.insert(at, body);
+                inserted_line = Some((at, body));
                 at += 1;
                 added += 1;
-                inserted_line = Some(body);
             }
             _ => return None,
         }
     }
+    let (removed_at, removed_line) = removed_line?;
+    let (inserted_at, inserted_line) = inserted_line?;
     Some(
         added == 1
             && deleted == 1
-            && one_scalar_replacement(removed_line?, inserted_line?, &previous, &replacement)
+            && removed_at == inserted_at
+            && one_scalar_replacement(removed_line, inserted_line, &previous, &replacement)
             && strict_json::parse(&lines.join("\n"))? == value,
     )
 }
@@ -311,6 +314,21 @@ mod scope_tests {
                 "/flag",
                 &json!(true)
             ),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn changed_line_must_not_move_across_unchanged_context() {
+        let before = "{\n  \"flag\": false,\n  \"theme\": \"dark\",\n  \"other\": 1\n}\n";
+        let inline = "@@ -1,5 +1,5 @@\n {\n-  \"flag\": false,\n+  \"flag\": true,\n   \"theme\": \"dark\",\n   \"other\": 1\n }";
+        let moved = "@@ -1,5 +1,5 @@\n {\n-  \"flag\": false,\n   \"theme\": \"dark\",\n+  \"flag\": true,\n   \"other\": 1\n }";
+        assert_eq!(
+            matches_update(before, inline, "/flag", &json!(true)),
+            Some(true)
+        );
+        assert_ne!(
+            matches_update(before, moved, "/flag", &json!(true)),
             Some(true)
         );
     }

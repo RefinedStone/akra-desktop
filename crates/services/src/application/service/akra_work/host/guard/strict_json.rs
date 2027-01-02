@@ -5,6 +5,9 @@ use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 use std::fmt;
 
+#[cfg(test)]
+mod legacy_tests;
+
 pub(super) fn parse(text: &str) -> Option<Value> {
     serde_json::from_str::<UniqueValue>(text).ok().map(|v| v.0)
 }
