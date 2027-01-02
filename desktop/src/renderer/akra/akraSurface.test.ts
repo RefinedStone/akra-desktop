@@ -465,7 +465,7 @@ describe("project context", () => {
     for (const snapshot of [talk, ...Object.values(samples)]) expect(view(snapshot, null)).toBe(view(snapshot));
     const button = /<button type="button" aria-pressed="false" data-testid="akra-map-toggle">[^<]*<\/button>/;
     // 이 일들의 폴더는 목록에 없다. 잠긴 프로젝트일 수 있으므로 이름만 다르다.
-    const unnamed = (snapshot: ReadResult): ReadResult => ({ ...snapshot, works: snapshot.works.map((each) => ({ ...each, work: { ...each.work, project: "알 수 없는 프로젝트" } })) });
+    const unnamed = (snapshot: ReadResult): ReadResult => ({ ...snapshot, works: snapshot.works.map((each) => ({ ...each, work: { ...each.work, project: "프로젝트 이름 미확인" } })) });
     for (const snapshot of Object.values(samples)) expect(view(snapshot, listed).replace(button, "")).toBe(view(unnamed(snapshot)));
   });
 

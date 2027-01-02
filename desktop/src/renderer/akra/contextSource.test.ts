@@ -79,7 +79,7 @@ it.each([0, 7])("hides a new repository after the first lock on a connection tha
   // 첫 대화가 생겨 목록에 들어온 뒤에 잠그거나 잊는다. 그 사이에 화면이 목록을 다시 읽지 못했을 수도 있다.
   const known = { ...project, project: { ...project.project, id: "p-new", places: [{ kind: "folder" as const, path: folder }] } };
   const locked: ListContextResult = { projects: [{ ...known, project: { ...known.project, locked: true } }], pieces: [] };
-  for (const [after, name] of [[locked, "잠긴 프로젝트"], [{ projects: [], pieces: [] }, "알 수 없는 프로젝트"]] as const) {
+  for (const [after, name] of [[locked, "잠긴 프로젝트"], [{ projects: [], pieces: [] }, "프로젝트 이름 미확인"]] as const) {
     const g = setup();
     g.source.observeLocks(prior);
     const seen: string[] = [];
