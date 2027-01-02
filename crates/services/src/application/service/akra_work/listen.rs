@@ -299,6 +299,61 @@ struct Second<'a> {
 }
 
 impl ListenService {
+    fn call_model(
+        &self,
+        request: AkraWorkBotRequest<'_>,
+        cancel: &AtomicBool,
+        timeout: Duration,
+    ) -> Result<String> {
+        if !self.bot.tracks_dispatch() {
+            return self.bot.read(request, cancel, timeout);
+        }
+        use crate::domain::akra_work::attempt::{ModelFailure, ModelFailureKind, Role};
+        use crate::domain::delegation::EndReason;
+        let before = self.ledger.reader_state()?;
+        if let Some(failure) = before
+            .failure
+            .filter(|failure| failure.kind == ModelFailureKind::Unknown)
+        {
+            return Err(failure.into());
+        }
+        let through = self.owed()?.last().map_or(0, |said| said.number);
+        let claim = self.ledger.claim_reader(before, through)?;
+        if cancel.load(Ordering::Acquire)
+            || !self
+                .settings
+                .try_load()
+                .is_ok_and(|settings| settings.allows(Engine::Codex, None))
+        {
+            let failure = ModelFailure {
+                stage: Role::Read,
+                kind: ModelFailureKind::NotSent,
+                reason: EndReason::Interrupted,
+            };
+            self.ledger.finish_reader(claim, Some(failure))?;
+            return Err(failure.into());
+        }
+        match self.bot.read(request, cancel, timeout) {
+            Ok(text) => {
+                self.ledger.record_reader_reply(claim)?;
+                Ok(text)
+            }
+            Err(error) => {
+                let failure =
+                    error
+                        .downcast_ref::<ModelFailure>()
+                        .copied()
+                        .unwrap_or(ModelFailure {
+                            stage: Role::Read,
+                            kind: ModelFailureKind::Unknown,
+                            reason: EndReason::Unknown,
+                        });
+                self.ledger.finish_reader(claim, Some(failure))?;
+                Err(failure.into())
+            }
+        }
+    }
+
     pub fn new(
         ledger: Arc<dyn AkraWorkStorePort>,
         bot: Arc<dyn AkraWorkBotPort>,
@@ -486,7 +541,7 @@ impl ListenService {
             if !current.allows(Engine::Codex, None) || cancel.load(Ordering::Acquire) {
                 break;
             }
-            let output = self.bot.read(
+            let output = self.call_model(
                 AkraWorkBotRequest {
                     instructions: &instructions,
                     data: &data,
@@ -1014,6 +1069,7 @@ impl ListenService {
                 throw: None,
                 candidates: vec![],
                 granted_projects: None,
+                model_failure: None,
                 linked: None,
                 observation: None,
                 findings: vec![],

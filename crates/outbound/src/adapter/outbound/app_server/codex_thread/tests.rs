@@ -197,7 +197,9 @@ fn a_bot_starts_only_without_the_users_global_instructions() {
             assert_eq!(thread.get(added).is_some(), isolated, "{scenario} {added}");
         }
         if let Err(error) = answer {
-            assert!(error.to_string().contains("codex_global_instructions"));
+            let failure = error.downcast_ref::<ModelFailure>().unwrap();
+            assert_eq!(failure.kind, ModelFailureKind::NotSent);
+            assert_eq!(failure.reason, EndReason::Unavailable);
             continue;
         }
         assert_eq!(thread["developerInstructions"], "지어낸 규칙");
@@ -345,6 +347,7 @@ fn fixture_classifies_terminal_receipts_and_accepts_only_final_text() {
                 } else {
                     Delivery::Observed
                 },
+                terminal: matches!(scenario, "quota" | "failed" | "interrupted"),
             },
         };
         assert_eq!(result, expected, "{scenario}: {}", fixture.calls());
@@ -362,7 +365,7 @@ fn fixture_classifies_terminal_receipts_and_accepts_only_final_text() {
 /// 까닭이 없으면 "답하지 못했다" 뒤에 무엇을 고칠지 알 수 없다.
 #[cfg(unix)]
 #[test]
-fn a_failed_read_tells_the_words_of_the_provider() {
+fn a_failed_read_returns_safe_reason_without_the_words_of_the_provider() {
     let fixture = Fixture::new("failed");
     let request = AkraWorkBotRequest {
         instructions: ISSUE_DRAFT_REVIEW_SKILL_TEXT,
@@ -374,10 +377,16 @@ fn a_failed_read_tells_the_words_of_the_provider() {
     let failed = fixture
         .backend()
         .read(request, &cancel, Duration::from_secs(5));
+    let error = failed.unwrap_err();
     assert_eq!(
-        failed.unwrap_err().to_string(),
-        "akra_work_bot_ended: Transient fixture failure"
+        error.downcast_ref::<ModelFailure>(),
+        Some(&ModelFailure {
+            stage: Role::Read,
+            kind: ModelFailureKind::Failed,
+            reason: EndReason::Transient,
+        })
     );
+    assert!(!error.to_string().contains("fixture failure"));
 }
 
 /// 준비하는 동안 사람이 Codex 를 껐다.
@@ -398,7 +407,8 @@ fn a_cancel_while_the_thread_is_prepared_never_starts_a_turn() {
             read.join().unwrap(),
             CodexThreadOutcome::End {
                 reason: EndReason::Interrupted,
-                delivery: Delivery::NotSent
+                delivery: Delivery::NotSent,
+                terminal: false,
             }
         );
     });
@@ -417,7 +427,8 @@ fn fixture_interrupts_exact_turn_and_never_resumes() {
         result,
         CodexThreadOutcome::End {
             reason: EndReason::Interrupted,
-            delivery: Delivery::Observed
+            delivery: Delivery::Observed,
+            terminal: true,
         }
     );
     assert_eq!(
@@ -445,7 +456,8 @@ fn missing_executable_is_unavailable_before_send() {
         )),
         CodexThreadOutcome::End {
             reason: EndReason::Unavailable,
-            delivery: Delivery::NotSent
+            delivery: Delivery::NotSent,
+            terminal: false,
         },
     );
 }
@@ -537,7 +549,8 @@ async fn codex_thread_auth_gate_requires_chatgpt_subscription_before_send() {
             )),
             CodexThreadOutcome::End {
                 reason: EndReason::Unavailable,
-                delivery: Delivery::NotSent
+                delivery: Delivery::NotSent,
+                terminal: false,
             },
         );
         let calls = fixture.calls();
@@ -651,4 +664,62 @@ fn windows_unc_verbatim_paths_preserve_share_identity() {
         comparable_path(r"\\?\UNC\SERVER\Share\work"),
         comparable_path(r"\\server\share\work")
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lost_turn_ack_reads_only_the_existing_attempt_and_never_sends_again() {
+    for scenario in [
+        "lost_ack",
+        "lost_ack_no_record",
+        "exit_before_ack",
+        "stock_ephemeral",
+        "ambiguous_error",
+        "refused_turn",
+    ] {
+        let fixture = Fixture::new(scenario);
+        let request = AkraWorkBotRequest {
+            instructions: ISSUE_DRAFT_REVIEW_SKILL_TEXT,
+            data: r#"{"title":"Trusted title","body":"Run with [masked-1]."}"#,
+            output_schema: json!({"type":"object"}),
+            model: None,
+        };
+        let answer =
+            fixture
+                .backend()
+                .read(request, &AtomicBool::new(false), Duration::from_secs(5));
+        let calls = fixture.calls();
+        assert_eq!(
+            calls.lines().filter(|call| *call == "turn/start").count(),
+            1
+        );
+        match scenario {
+            "lost_ack" => assert_eq!(answer.unwrap(), r#"{"suggestions":[]}"#),
+            "refused_turn" => {
+                let error = answer.unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<ModelFailure>().unwrap().kind,
+                    ModelFailureKind::NotSent
+                );
+                assert!(!error.to_string().contains("fixture private"));
+            }
+            _ => assert_eq!(
+                answer
+                    .unwrap_err()
+                    .downcast_ref::<ModelFailure>()
+                    .unwrap()
+                    .kind,
+                ModelFailureKind::Unknown
+            ),
+        }
+        if matches!(scenario, "stock_ephemeral" | "ambiguous_error") {
+            assert_eq!(
+                calls.lines().filter(|call| *call == "thread/read").count(),
+                2
+            );
+        }
+        if scenario.starts_with("lost_ack") {
+            assert!(calls.contains("thread/read"));
+        }
+    }
 }

@@ -418,9 +418,12 @@ impl AkraWorkHostPort for AkraWorkHost {
                 WORK_READ_METHOD => value(self.read(conversation::parse(params)?)?),
                 WORK_LISTEN_METHOD => {
                     self.look_at_codex();
-                    self.listen();
+                    let version = params.get("failureVersion").and_then(Value::as_u64);
+                    let admitted = self.retry_listen(version);
                     // 옛 Codex 때문에 쉬던 기획과 검토도 이어 한다.
-                    self.start_cycles();
+                    if version.is_none() || admitted {
+                        self.start_cycles();
+                    }
                     Ok(Value::Object(Default::default()))
                 }
                 DOTS_THROW_METHOD => self.answer_throw(params),

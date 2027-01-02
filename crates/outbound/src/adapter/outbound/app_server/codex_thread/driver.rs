@@ -160,6 +160,7 @@ impl CodexThreadDriver {
                             outcome = CodexThreadOutcome::End {
                                 reason: EndReason::ResultInvalid,
                                 delivery: Delivery::Observed,
+                                terminal: true,
                             };
                         }
                         *state.outcome.lock().unwrap() = Some(outcome);
@@ -222,7 +223,9 @@ impl AgentBackendPort for CodexThreadDriver {
                 Some(CodexThreadOutcome::Complete(_)) => {
                     observation(Delivery::Observed, Phase::Complete, None, true)
                 }
-                Some(CodexThreadOutcome::End { reason, delivery }) => {
+                Some(CodexThreadOutcome::End {
+                    reason, delivery, ..
+                }) => {
                     let (phase, label) = match reason {
                         EndReason::Unavailable => (Phase::Failed, "unavailable"),
                         EndReason::Quota => (Phase::Failed, "quota"),

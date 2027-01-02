@@ -223,7 +223,12 @@ impl PlanService<'_> {
                 self.fail(&latest, stored)
             }
             AttemptState::Sending if latest.work.version == work.version => Err(error),
-            AttemptState::Thrown if cancelled(cancel) => {
+            AttemptState::Thrown
+                if cancelled(cancel)
+                    && !stored.model_failure.is_some_and(|failure| {
+                        failure.kind == crate::domain::akra_work::attempt::ModelFailureKind::Unknown
+                    }) =>
+            {
                 self.close(&latest.work, stored, AttemptState::Dropped)
             }
             _ => {
@@ -512,13 +517,26 @@ impl PlanService<'_> {
             target: (attempt.role == Role::Review).then_some(&reviewed),
             ..Progress::default()
         };
-        match next(&now.work, attempt, None, &progress) {
+        let uncertain = attempt.model_failure.is_some_and(|failure| {
+            failure.kind == crate::domain::akra_work::attempt::ModelFailureKind::Unknown
+        });
+        let action = if uncertain {
+            Next::AskPerson
+        } else {
+            next(&now.work, attempt, None, &progress)
+        };
+        match action {
             Next::Ignore => self.close(&now.work, attempt, AttemptState::Dropped),
             Next::RetryFresh(role) => self.reserve(now, Some(attempt), role),
             _ => {
                 let mut work = now.work.clone();
                 // 예산이 끝나 새로 부르지 못한 것은 버린다. 사람이 이어서 하기를 고르면 새 시도로 다시 부른다.
-                let (why, state) = if work.budget.can_send(progress.now) {
+                let (why, state) = if uncertain {
+                    (
+                        "기존 모델 시도의 결과를 확인하지 못했습니다. 확인되기 전에는 같은 시도를 다시 실행하지 않습니다.",
+                        AttemptState::Failed,
+                    )
+                } else if work.budget.can_send(progress.now) {
                     (TWICE, AttemptState::Failed)
                 } else {
                     (SPENT, AttemptState::Dropped)
@@ -620,6 +638,7 @@ pub(super) fn reserved(
         throw: None,
         candidates: Vec::new(),
         granted_projects: None,
+        model_failure: None,
         linked: None,
         findings: Vec::new(),
         observation: None,

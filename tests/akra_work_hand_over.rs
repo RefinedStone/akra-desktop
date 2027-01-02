@@ -627,12 +627,17 @@ fn an_unknown_answer_resends_the_same_id_until_the_kernel_accepts() {
         detail: "no answer".into(),
     };
     assert_eq!(world.start("c-write").unwrap(), unknown);
+    assert_eq!(
+        world.attempt(CODEX_ID).model_failure.unwrap().kind,
+        ModelFailureKind::Unknown
+    );
     assert_eq!(world.look("c-write").unwrap(), unknown);
     assert_eq!(world.attempt(CODEX_ID).state, AttemptState::Sending);
 
     world.on_call(OnCall::Accept);
     let accepted = going(world.look("c-write"));
     assert_eq!(accepted.state, AttemptState::Thrown);
+    assert_eq!(accepted.model_failure, None);
     assert_eq!(*world.kernel.calls.lock().unwrap(), [CODEX_ID; 3]);
     assert_eq!((world.jobs().len(), world.attempts().len()), (1, 2));
     assert_eq!(world.work().budget.sends_left, 0);
@@ -647,11 +652,19 @@ fn a_refusal_and_a_failed_run_close_the_attempt_with_one_receipt() {
     assert!(receipt.line.contains("base_branch_mismatch"));
     assert_eq!(failed(refused.start("c-write")), receipt);
     assert_eq!(refused.calls(), 1);
+    assert_eq!(
+        refused.attempt(CODEX_ID).model_failure.unwrap().kind,
+        ModelFailureKind::NotSent
+    );
 
     let ran = World::new(|_, _| {});
     going(ran.start("c-write"));
     ran.kernel_has(KernelWork::Failed(HandedWorkFailure::NoPullRequest));
     let lost = failed(ran.look("c-write"));
+    assert_eq!(
+        ran.attempt(CODEX_ID).model_failure.unwrap().kind,
+        ModelFailureKind::Failed
+    );
     assert_eq!(failed(ran.look("c-write")), lost);
 
     for (world, receipt) in [(refused, receipt), (ran, lost)] {

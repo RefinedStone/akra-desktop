@@ -120,6 +120,7 @@ impl CycleService<'_> {
             throw: None,
             candidates: Vec::new(),
             granted_projects: None,
+            model_failure: None,
             linked: None,
             findings: Vec::new(),
             observation: None,

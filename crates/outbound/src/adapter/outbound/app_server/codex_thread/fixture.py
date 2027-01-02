@@ -186,7 +186,25 @@ for line in sys.stdin:
         else:
             assert json.loads(params["input"][0]["text"]) == {
                 "title": "Trusted title", "body": "Run with [masked-1]."}
-        result = {"turn": {"id": "turn", "items": [], "status": "inProgress"}}
+        if scenario in ("refused_turn", "ambiguous_error"):
+            send({"id": request["id"], "error": {"code": -32602 if scenario == "refused_turn" else -32603, "message": "fixture private provider text"}})
+            continue
+        if scenario == "exit_before_ack":
+            sys.exit(0)
+        result = {"turn": {"id": "" if scenario in ("lost_ack", "lost_ack_no_record", "stock_ephemeral") else "turn", "items": [], "status": "inProgress"}}
+    elif method == "thread/read" and scenario in ("stock_ephemeral", "ambiguous_error"):
+        if params.get("includeTurns"):
+            send({"id": request["id"], "error": {"code": -32602, "message": "ephemeral does not support history"}})
+            continue
+        result = {"thread": {"id": "thread", "ephemeral": True, "path": None, "preview": "",
+                             "cwd": str(cwd), "source": "appServer", "modelProvider": "openai", "updatedAt": 1,
+                             "status": {"type": "idle"}}}
+    elif method == "thread/read" and scenario in ("lost_ack", "lost_ack_no_record"):
+        assert params == {"threadId": "thread", "includeTurns": True}
+        result = {"thread": {"id": "thread", "ephemeral": True, "path": None, "preview": "",
+                             "cwd": str(cwd), "source": "appServer", "modelProvider": "openai", "updatedAt": 1,
+                             "status": {"type": "active"},
+                             "turns": [] if scenario == "lost_ack_no_record" else [{"id": "turn", "status": "inProgress", "items": []}]}}
     elif method == "turn/interrupt":
         assert params == {"threadId": "thread", "turnId": "turn"}
         result = {}
@@ -195,7 +213,14 @@ for line in sys.stdin:
     send({"id": request["id"], "result": result})
     if method == "turn/interrupt":
         terminal("interrupted")
+    if method == "thread/read" and scenario == "lost_ack":
+        notify("item/completed", {"threadId": "thread", "turnId": "turn", "completedAtMs": 1,
+                                  "item": {"type": "agentMessage", "id": "final", "phase": "final_answer", "text": '{"suggestions":[]}'}})
+        terminal("completed")
+        continue
     if method != "turn/start":
+        continue
+    if scenario in ("lost_ack", "lost_ack_no_record", "stock_ephemeral"):
         continue
     if scenario in ("exit_after_start", "specialist_exit"):
         sys.exit(0)

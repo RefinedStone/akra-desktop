@@ -92,6 +92,7 @@ impl Fixture {
                 }),
                 candidates: vec![],
                 granted_projects: None,
+                model_failure: None,
                 linked: None,
                 observation: None,
                 findings: vec![],

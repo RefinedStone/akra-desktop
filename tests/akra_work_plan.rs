@@ -35,6 +35,7 @@ struct World {
     db: SqliteAkraWorkStore,
     settings: Mutex<EngineSettings>,
     final_settings: Mutex<Option<Result<EngineSettings>>>,
+    track_dispatch: AtomicBool,
     files: Vec<(String, String)>,
     /// 봇이 차례로 할 답이다. `null` 이면 답하지 못한다.
     answers: Mutex<VecDeque<Value>>,
@@ -98,6 +99,9 @@ impl AkraWorkCodePort for World {
 }
 
 impl AkraWorkBotPort for World {
+    fn tracks_dispatch(&self) -> bool {
+        self.track_dispatch.load(SeqCst)
+    }
     fn read(&self, request: AkraWorkBotRequest<'_>, _: &AtomicBool, _: Duration) -> Result<String> {
         self.outbound.lock().unwrap().push(serde_json::json!({"instructions": request.instructions, "data": request.data, "schema": request.output_schema, "model": request.model}).to_string());
         let mut data: Value = serde_json::from_str(request.data)?;
@@ -127,6 +131,7 @@ impl World {
             home,
             settings: Mutex::default(),
             final_settings: Mutex::default(),
+            track_dispatch: AtomicBool::new(false),
             files: vec![
                 ("app/reserve.rs".into(), "fn cancelled() {}".into()),
                 ("app/review.rs".into(), "fn write() {}".into()),
@@ -237,6 +242,7 @@ fn say_plan(db: &SqliteAkraWorkStore, work: &mut Work, id: &str) {
         throw: None,
         candidates: vec![],
         granted_projects: None,
+        model_failure: None,
         linked: None,
         findings: vec![],
         observation: None,
@@ -3374,3 +3380,116 @@ fn two_past_questions_with_one_meaning_fill_one_decision_only_when_their_answers
 
 #[path = "akra_work_plan/repeated_past.rs"]
 mod repeated_past;
+
+#[test]
+fn unknown_plan_claim_is_not_retried_by_model_change_or_budget_extension() {
+    use akra_domain::domain::akra_work::attempt::{ModelFailure, ModelFailureKind};
+    use akra_domain::domain::delegation::EndReason;
+    let world = World::new([plan("small", json!([]))]);
+    let mut left = world.db.attempts(None).unwrap().remove(0);
+    left.state = Thrown;
+    left.model_failure = Some(ModelFailure {
+        stage: Role::Plan,
+        kind: ModelFailureKind::Unknown,
+        reason: EndReason::Interrupted,
+    });
+    let mut work = world.work();
+    work.budget.sends_left = 0;
+    world
+        .db
+        .save(
+            &mut work,
+            WorkChange {
+                attempts: &[left],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    world.run();
+    assert!(world.calls().is_empty());
+    assert_eq!(world.attempts(), [(Plan, Failed)]);
+    let mut later = world.work();
+    later.budget.sends_left = 9;
+    later.questions.clear();
+    world.db.save(&mut later, WorkChange::default()).unwrap();
+    world.settings.lock().unwrap().plan = Some(ModelChoice {
+        model: "fixture-reselect".into(),
+        effort: "high".into(),
+    });
+    world.run();
+    assert!(world.calls().is_empty());
+    assert_eq!(world.attempts(), [(Plan, Failed)]);
+    assert_eq!(world.work().budget.sends_left, 9);
+}
+
+#[test]
+fn a_past_revalidation_failure_after_claim_is_definitely_unsent_and_prepaid() {
+    struct ClaimLedger<'a>(&'a World);
+    impl AkraWorkStorePort for ClaimLedger<'_> {
+        fn many(&self) -> Option<&dyn ManyProjectStore> {
+            self.0.db.many()
+        }
+        fn say(&self, s: &Said) -> StoreResult<u64> {
+            self.0.db.say(s)
+        }
+        fn said(&self, after: u64) -> StoreResult<Vec<Said>> {
+            self.0.db.said(after)
+        }
+        fn works(&self) -> StoreResult<Vec<Work>> {
+            self.0.db.works()
+        }
+        fn work(&self, id: &str) -> StoreResult<Option<Work>> {
+            self.0.db.work(id)
+        }
+        fn attempts(&self, id: Option<&str>) -> StoreResult<Vec<Attempt>> {
+            self.0.db.attempts(id)
+        }
+        fn receipts(&self, id: &str) -> StoreResult<Vec<Receipt>> {
+            self.0.db.receipts(id)
+        }
+        fn save_and_say(&self, work: &mut Work, a: &[Attempt], s: &Said) -> StoreResult<u64> {
+            self.0.db.save_and_say(work, a, s)
+        }
+        fn save(&self, work: &mut Work, change: WorkChange<'_>) -> StoreResult<()> {
+            self.0.db.save(work, change)?;
+            if change
+                .attempts
+                .iter()
+                .any(|a| a.state == Thrown && a.model_failure.is_some())
+            {
+                self.0.context.as_ref().unwrap().state.lock().unwrap().fails = Some("status");
+            }
+            Ok(())
+        }
+    }
+    let world = with_context(borrowed_plan());
+    world.track_dispatch.store(true, SeqCst);
+    let budget = world.work().budget;
+    let ledger = ClaimLedger(&world);
+    let context = world.context.as_ref().unwrap();
+    let result = PlanService {
+        specialist: SpecialistService {
+            dots: None,
+            check_project: None,
+            ledger: &ledger,
+            bot: &world,
+        },
+        settings: &world,
+        code: &world,
+        building: false,
+        now: &|| NOW,
+    }
+    .step_with_context("said-1", &world.cancel, Some(context.as_ref()));
+    assert!(result.is_err());
+    let attempts = world.db.attempts(Some("said-1")).unwrap();
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].state, AttemptState::Deferred);
+    assert!(attempts[0].model_failure.is_none());
+    assert!(world.calls().is_empty());
+    assert_eq!(world.work().budget, budget);
+    context.state.lock().unwrap().fails = None;
+    assert_eq!(world.step().unwrap(), Step::Moved);
+    world.step().unwrap();
+    assert_eq!(world.calls().len(), 1);
+    assert_eq!(world.work().budget, budget);
+}

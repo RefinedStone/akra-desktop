@@ -145,6 +145,10 @@ pub struct ReadResponse {
     /// 듣고 있지도 실패하지도 않았으면 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listening: Option<Listening>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen_failure: Option<crate::domain::akra_work::attempt::ModelFailure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen_failure_version: Option<u64>,
     /// 설치한 Codex 가 봇에게 너무 오래되어 봇을 부르지 않는다. 그 판이다. 사람이 올린 뒤 `WORK_LISTEN_METHOD` 로 다시 한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_codex: Option<String>,
@@ -235,6 +239,8 @@ pub struct WorkView {
     /// 지금 부른 봇이다. 구조 보기만 쓴다. 비어 있으면 보내지 않는다. 채우는 일은 #4570 이다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bots: Vec<CalledBot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_failures: Vec<crate::domain::akra_work::attempt::ModelFailure>,
     /// 한 장의 부분, 조각, 결정의 id 마다 그 글을 쓴 봇이 맥락에서 본 프로젝트이다. 없으면 보지 않았다. 그 가운데 지금
     /// 잠겼거나 잊은 것이 있으면 화면은 그 글을 가린다.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

@@ -50,7 +50,7 @@ impl ListenService {
         if !ready {
             return Ok(QuoteCheck::Unchanged);
         }
-        let output = self.bot.read(
+        let output = self.call_model(
             AkraWorkBotRequest {
                 instructions: &(super::instructions(super::super::INSTRUCTIONS) + AGAIN),
                 data,

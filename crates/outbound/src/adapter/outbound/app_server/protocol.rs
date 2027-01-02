@@ -715,6 +715,15 @@ pub(super) struct ThreadRecord {
 }
 
 impl ThreadRecord {
+    /// An isolated bot thread has no earlier turns. A missing or ambiguous
+    /// observation cannot authorize another start.
+    pub(super) fn only_turn(&self) -> Option<String> {
+        let [turn] = self.turns.as_slice() else {
+            return None;
+        };
+        (!turn.id.is_empty() && turn.id.len() <= 4096).then(|| turn.id.clone())
+    }
+
     pub(super) fn shows_ended_turn(&self, turn_id: &str) -> bool {
         self.turns.iter().any(|turn| {
             turn.id == turn_id

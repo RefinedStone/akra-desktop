@@ -172,6 +172,9 @@
 .akra-stage-settings select { min-width: 0; max-width: 100%; padding: var(--space-1); background: var(--bg-elevated); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius-m); font: inherit; }
 .akra-stage-settings span { overflow-wrap: anywhere; }
 
+.akra-stage-settings .akra-model-failure { flex-basis: 100%; min-width: 0; }
+.akra-stage-settings .akra-model-failure button { margin-inline-end: var(--space-1); }
+
 /* A closed overview must not reserve an empty grid track. Below 740px the default is conversation-only. */
 .akra-workspace[data-many][data-panel-collapsed]:not(.akra-alone) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .akra-workspace[data-many][data-panel-collapsed] > .akra-projects { display: none; }

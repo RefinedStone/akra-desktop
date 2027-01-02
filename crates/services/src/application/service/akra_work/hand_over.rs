@@ -9,10 +9,12 @@ use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, EngineSettingsPort, WorkChange,
 };
 use crate::domain::akra_work::attempt::{
-    Attempt, AttemptState, LinkedBy, LinkedPull, MessageKind, PullRef, Receipt, ReceiptResult, Role,
+    Attempt, AttemptState, LinkedBy, LinkedPull, MessageKind, ModelFailure, ModelFailureKind,
+    PullRef, Receipt, ReceiptResult, Role,
 };
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::{Chunk, ChunkState, Said, Speaker, Work, WorkRepository, WorkStage};
+use crate::domain::delegation::EndReason;
 use crate::domain::handed_work::HandedWorkFailure;
 
 const SAVE_TRIES: usize = 8;
@@ -98,7 +100,8 @@ impl From<AkraWorkStoreError> for HandOverError {
 enum Seen<'a> {
     Accepted,
     Pull(&'a PullRef),
-    Failed(&'a str),
+    Failed(&'a str, ModelFailure),
+    Unknown,
 }
 
 fn withdrawn(work_id: &str, at: i64) -> Said {
@@ -230,7 +233,15 @@ impl HandOverService<'_> {
             };
             if let Some(handed) = started {
                 return match handed.state {
-                    AttemptState::Sending | AttemptState::Deferred => self.send(&current, handed),
+                    AttemptState::Sending => self.look_at_kernel(work_id, chunk_id, Some(now)),
+                    AttemptState::Thrown
+                        if handed
+                            .model_failure
+                            .is_some_and(|failure| failure.kind == ModelFailureKind::Unknown) =>
+                    {
+                        self.look_at_kernel(work_id, chunk_id, Some(now))
+                    }
+                    AttemptState::Deferred => self.send(&current, handed),
                     AttemptState::Failed => self.failed(handed),
                     _ => Ok(HandOver::Going(Box::new(handed.clone()))),
                 };
@@ -326,15 +337,51 @@ impl HandOverService<'_> {
                 detail: "the kernel does not know the attempt".into(),
             }),
             KernelWork::Waiting | KernelWork::Running => {
-                Ok(HandOver::Going(Box::new(handed.clone())))
+                self.record(work_id, chunk_id, handed, Seen::Accepted)
             }
             KernelWork::Failed(HandedWorkFailure::ProjectLocked) => match sends_at {
                 Some(now) => self.start_codex(work_id, chunk_id, Why::Withdrawn(&handed.id), now),
                 None => Ok(HandOver::Going(Box::new(handed.clone()))),
             },
+            KernelWork::Pull(pull)
+                if current.attempts.iter().any(|prior| {
+                    prior.id != handed.id
+                        && prior.linked.as_ref().is_some_and(|known| {
+                            known.pull.repository_id == pull.repository_id
+                                && known.pull.number == pull.number
+                        })
+                }) =>
+            {
+                // The exact attempt is known to the kernel, but an older
+                // attempt already owns this PR. Do not link it twice or resend.
+                self.record(work_id, chunk_id, handed, Seen::Accepted)
+            }
             KernelWork::Pull(pull) => self.record(work_id, chunk_id, handed, Seen::Pull(&pull)),
             KernelWork::Failed(failure) => {
-                let line = Seen::Failed(failure_line(failure));
+                let kind = match failure {
+                    HandedWorkFailure::StartupFailed => ModelFailureKind::NotSent,
+                    HandedWorkFailure::RunInterrupted => ModelFailureKind::Unknown,
+                    _ => ModelFailureKind::Failed,
+                };
+                let reason = match failure {
+                    HandedWorkFailure::StartupFailed => EndReason::Unavailable,
+                    HandedWorkFailure::RunInterrupted => EndReason::Interrupted,
+                    HandedWorkFailure::NoPullRequest => EndReason::ResultInvalid,
+                    HandedWorkFailure::StartCommitUnavailable
+                    | HandedWorkFailure::BaseBranchChanged
+                    | HandedWorkFailure::ProjectLocked
+                    | HandedWorkFailure::DeliveryBlocked
+                    | HandedWorkFailure::TaskClosed => EndReason::NeedsHuman,
+                    _ => EndReason::Unknown,
+                };
+                let line = Seen::Failed(
+                    failure_line(failure),
+                    ModelFailure {
+                        stage: Role::Build,
+                        kind,
+                        reason,
+                    },
+                );
                 self.record(work_id, chunk_id, handed, line)
             }
         }
@@ -440,7 +487,19 @@ impl HandOverService<'_> {
                 // 영수증에는 code 만 둔다. kernel 의 글에 비밀로 보이는 것이 있으면 장부가 거절한다.
                 tracing::warn!(%reason, detail = %message, attempt = %attempt.id, "the kernel refused the work");
                 let line = format!("Codex 에게 맡기지 못했습니다 ({reason})");
-                let saved = self.record(&current.work.id, &chunk.id, attempt, Seen::Failed(&line));
+                let saved = self.record(
+                    &current.work.id,
+                    &chunk.id,
+                    attempt,
+                    Seen::Failed(
+                        &line,
+                        ModelFailure {
+                            stage: Role::Build,
+                            kind: ModelFailureKind::NotSent,
+                            reason: EndReason::Rejected,
+                        },
+                    ),
+                );
                 if current.work.project_id.is_some()
                     && matches!(saved, Err(HandOverError::WorkEnded))
                 {
@@ -448,7 +507,10 @@ impl HandOverService<'_> {
                 }
                 saved
             }
-            HandOverOutcome::Unknown { detail } => Ok(HandOver::Unknown { detail }),
+            HandOverOutcome::Unknown { detail } => {
+                self.record(&current.work.id, &chunk.id, attempt, Seen::Unknown)?;
+                Ok(HandOver::Unknown { detail })
+            }
         }
     }
 
@@ -502,15 +564,20 @@ impl HandOverService<'_> {
             }
             let mut receipt = None;
             match seen {
-                Seen::Accepted if attempt.state == AttemptState::Sending => {
+                Seen::Accepted
+                    if attempt.state == AttemptState::Sending
+                        || attempt.model_failure.is_some() =>
+                {
                     attempt.state = AttemptState::Thrown;
+                    attempt.model_failure = None;
                 }
                 Seen::Accepted => return Ok(HandOver::Going(Box::new(attempt))),
                 // 묻는 사이에 이었으면 늦은 답이다. 그 뒤에 적은 새 커밋을 덮거나 시도를 닫지 않는다.
-                Seen::Pull(_) | Seen::Failed(_) if attempt.linked.is_some() => {
+                Seen::Pull(_) | Seen::Failed(..) | Seen::Unknown if attempt.linked.is_some() => {
                     return Ok(HandOver::Going(Box::new(attempt)));
                 }
                 Seen::Pull(pull) => {
+                    attempt.model_failure = None;
                     attempt.state = AttemptState::Looking;
                     attempt.linked = Some(LinkedPull {
                         pull: pull.clone(),
@@ -523,7 +590,19 @@ impl HandOverService<'_> {
                         state.unread_looks = 0;
                     }
                 }
-                Seen::Failed(line) => {
+                Seen::Unknown => {
+                    let failure = ModelFailure {
+                        stage: Role::Build,
+                        kind: ModelFailureKind::Unknown,
+                        reason: EndReason::Unknown,
+                    };
+                    if attempt.model_failure == Some(failure) {
+                        return Ok(HandOver::Going(Box::new(attempt)));
+                    }
+                    attempt.model_failure = Some(failure);
+                }
+                Seen::Failed(line, failure) => {
+                    attempt.model_failure = Some(failure);
                     attempt.state = AttemptState::Failed;
                     receipt = Some(Receipt {
                         attempt_id: attempt.id.clone(),
@@ -720,6 +799,7 @@ impl Current {
             observation: None,
             findings: Vec::new(),
             granted_projects: None,
+            model_failure: None,
         };
         Ok((attempt, changed))
     }

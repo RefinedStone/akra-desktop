@@ -2,7 +2,7 @@
 //! 한 번에 하나만 듣는다. 듣는 동안 적힌 말은 같은 고리가 장부에서 다시 읽는다.
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -25,6 +25,7 @@ pub(super) struct Listener {
     bot: Arc<dyn AkraWorkBotPort>,
     settings: Arc<dyn EngineSettingsPort>,
     state: Mutex<State>,
+    generation: AtomicU64,
 }
 
 #[derive(Default)]
@@ -37,7 +38,7 @@ enum State {
         again: bool,
         cancel: Arc<AtomicBool>,
     },
-    Failed,
+    Failed(Option<crate::domain::akra_work::attempt::ModelFailure>, u64),
 }
 
 impl State {
@@ -58,7 +59,7 @@ impl Listener {
     fn cancel(&self) -> Option<Arc<AtomicBool>> {
         match &*self.state() {
             State::Now { cancel, .. } => Some(cancel.clone()),
-            State::Idle | State::Failed => None,
+            State::Idle | State::Failed(..) => None,
         }
     }
 
@@ -79,13 +80,61 @@ impl AkraWorkHost {
         bot: Arc<dyn AkraWorkBotPort>,
         settings: Arc<dyn EngineSettingsPort>,
     ) {
+        let service = ListenService::new(self.store.clone(), bot.clone(), settings.clone());
+        let initial = if bot.tracks_dispatch() {
+            match self.read_reader_application(&service, true) {
+                Ok(saved) => saved.failure.map_or(State::Idle, |failure| {
+                    State::Failed(Some(failure), saved.generation)
+                }),
+                Err(_) => State::Failed(
+                    Some(crate::domain::akra_work::attempt::ModelFailure {
+                        stage: crate::domain::akra_work::attempt::Role::Read,
+                        kind: crate::domain::akra_work::attempt::ModelFailureKind::Unknown,
+                        reason: crate::domain::delegation::EndReason::Unknown,
+                    }),
+                    0,
+                ),
+            }
+        } else {
+            State::Idle
+        };
         let _ = self.listener.set(Listener {
-            service: ListenService::new(self.store.clone(), bot.clone(), settings.clone()),
+            service,
             bot,
             settings,
-            state: Mutex::default(),
+            state: Mutex::new(initial),
+            generation: AtomicU64::default(),
         });
         self.listen();
+    }
+
+    /// Clear the known reply fence only after the durable speech ledger has
+    /// acknowledged every outstanding input. A lost process leaves a visible
+    /// retryable failure rather than silently issuing another model call.
+    fn read_reader_application(
+        &self,
+        service: &ListenService,
+        reconcile: bool,
+    ) -> Result<crate::application::port::outbound::akra_work_store_port::ReaderState> {
+        let saved = self.store.reader_state()?;
+        if reconcile
+            && saved.pending_application
+            && !service
+                .owed()?
+                .iter()
+                .any(|said| saved.through == 0 || said.number <= saved.through)
+        {
+            self.store.finish_reader(saved, None)?;
+            Ok(
+                crate::application::port::outbound::akra_work_store_port::ReaderState {
+                    pending_application: false,
+                    failure: None,
+                    ..saved
+                },
+            )
+        } else {
+            Ok(saved)
+        }
     }
 
     pub(super) fn answering(&self) -> bool {
@@ -96,7 +145,22 @@ impl AkraWorkHost {
         match *self.listener.get()?.state() {
             State::Idle => None,
             State::Now { .. } => Some(Listening::Now),
-            State::Failed => Some(Listening::Failed),
+            State::Failed(..) => Some(Listening::Failed),
+        }
+    }
+
+    pub(super) fn listener_failure(
+        &self,
+    ) -> (
+        Option<crate::domain::akra_work::attempt::ModelFailure>,
+        Option<u64>,
+    ) {
+        let Some(listener) = self.listener.get() else {
+            return (None, None);
+        };
+        match *listener.state() {
+            State::Failed(Some(failure), generation) => (Some(failure), Some(generation)),
+            _ => (None, None),
         }
     }
 
@@ -115,19 +179,50 @@ impl AkraWorkHost {
 
     /// 답하지 않은 말이 있으면 듣기 시작하고 바로 돌아온다.
     pub(super) fn listen(self: &Arc<Self>) {
+        self.listen_inner(false, None);
+    }
+    pub(super) fn retry_listen(self: &Arc<Self>, version: Option<u64>) -> bool {
+        self.listen_inner(true, version)
+    }
+    fn listen_inner(self: &Arc<Self>, explicit: bool, version: Option<u64>) -> bool {
         let Some(listener) = self.listener.get().filter(|listener| !listener.off()) else {
-            return;
+            return false;
         };
         {
             let mut state = listener.state();
+            if matches!(*state, State::Failed(Some(failure), generation) if !explicit || version != Some(generation) || failure.kind == crate::domain::akra_work::attempt::ModelFailureKind::Unknown)
+            {
+                return false;
+            }
+            if version.is_some()
+                && !matches!(*state, State::Failed(Some(_), generation) if version == Some(generation))
+            {
+                return false; // a retry token is consumed by its first admission
+            }
             if let State::Now { again, .. } = &mut *state {
                 *again = true;
-                return;
+                return true;
             }
             // 장부를 읽지 못하면 듣기가 실패로 알린다.
             if listener.service.owed().is_ok_and(|owed| owed.is_empty()) {
+                if listener.bot.tracks_dispatch() {
+                    let Ok(saved) = self.store.reader_state() else {
+                        return false;
+                    };
+                    if let Some(failure) = saved.failure {
+                        if failure.kind
+                            == crate::domain::akra_work::attempt::ModelFailureKind::Unknown
+                        {
+                            *state = State::Failed(Some(failure), saved.generation);
+                            return false;
+                        }
+                        if self.store.finish_reader(saved, None).is_err() {
+                            return false;
+                        }
+                    }
+                }
                 *state = State::Idle;
-                return;
+                return false;
             }
             *state = State::now();
         }
@@ -142,6 +237,7 @@ impl AkraWorkHost {
                 host.listen_until_quiet(listener);
             }
         });
+        true
     }
 
     fn listen_until_quiet(self: &Arc<Self>, listener: &Listener) {
@@ -154,14 +250,66 @@ impl AkraWorkHost {
             let mut state = listener.state();
             // 실패하면 듣는 동안 온 부름으로 다시 부르지 않는다: 그 말을 이미 듣고 실패했을 수 있다.
             let again = heard.is_ok() && matches!(*state, State::Now { again: true, .. });
-            if again || cancel.load(Ordering::Acquire) {
+            let durable = if listener.bot.tracks_dispatch() {
+                use crate::domain::akra_work::attempt::{ModelFailure, ModelFailureKind, Role};
+                use crate::domain::delegation::EndReason;
+                let failed_state =
+                    || crate::application::port::outbound::akra_work_store_port::ReaderState {
+                        generation: 0,
+                        pending_application: false,
+                        through: 0,
+                        failure: Some(ModelFailure {
+                            stage: Role::Read,
+                            kind: ModelFailureKind::Unknown,
+                            reason: EndReason::Unknown,
+                        }),
+                    };
+                let reconciled = self.read_reader_application(&listener.service, heard.is_ok());
+                Some(match reconciled {
+                    Ok(saved)
+                        if saved.pending_application
+                            && heard
+                                .as_ref()
+                                .err()
+                                .is_some_and(|error| error.is::<serde_json::Error>()) =>
+                    {
+                        let failure = ModelFailure {
+                            stage: Role::Read,
+                            kind: ModelFailureKind::Failed,
+                            reason: EndReason::ResultInvalid,
+                        };
+                        match self.store.finish_reader(saved, Some(failure)) {
+                            Ok(()) => crate::application::port::outbound::akra_work_store_port::ReaderState { pending_application: false, failure: Some(failure), ..saved },
+                            Err(_) => failed_state(),
+                        }
+                    }
+                    Ok(saved) => saved,
+                    Err(_) => failed_state(),
+                })
+            } else {
+                None
+            };
+            let generation = durable.map_or_else(
+                || listener.generation.fetch_add(1, Ordering::AcqRel) + 1,
+                |saved| saved.generation,
+            );
+            let failure = durable.and_then(|saved| saved.failure).or_else(|| {
+                heard
+                    .as_ref()
+                    .err()
+                    .and_then(|error| {
+                        error.downcast_ref::<crate::domain::akra_work::attempt::ModelFailure>()
+                    })
+                    .copied()
+            });
+            if failure.is_none() && (again || cancel.load(Ordering::Acquire)) {
                 *state = State::now();
                 continue;
             }
-            *state = if heard.is_ok() {
+            *state = if heard.is_ok() && failure.is_none() {
                 State::Idle
             } else {
-                State::Failed
+                State::Failed(failure, generation)
             };
             break;
         }

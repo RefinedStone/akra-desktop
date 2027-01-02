@@ -38,6 +38,7 @@ pub(super) fn planner(work: &Work, id: &str, seen: Option<&PieceRef>) -> Attempt
         throw: None,
         candidates: Vec::new(),
         granted_projects: None,
+        model_failure: None,
         linked: None,
         findings: past.into_iter().collect(),
         observation: None,

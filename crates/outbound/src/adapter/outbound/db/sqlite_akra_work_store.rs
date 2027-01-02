@@ -6,17 +6,18 @@ mod many;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use rusqlite::{OptionalExtension, Params, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::application::port::outbound::akra_work_store_port::{
-    AkraWorkStoreError, AkraWorkStorePort, ManyProjectStore, WorkChange,
+    AkraWorkStoreError, AkraWorkStorePort, ManyProjectStore, ReaderState, StoreResult, WorkChange,
 };
 use crate::domain::akra_work::attempt::{
-    Attempt, MessageKind, RECEIPT_LINE_MAX_CHARS, Receipt, ThrowMessage,
+    Attempt, MessageKind, ModelFailure, ModelFailureKind, RECEIPT_LINE_MAX_CHARS, Receipt, Role,
+    ThrowMessage,
 };
 use crate::domain::akra_work::{Said, Speaker, Work};
 use crate::domain::issue_masking::IssueTextField;
@@ -30,6 +31,11 @@ const FILES: DatabaseFiles = DatabaseFiles::new(
     "akra-work.db-shm",
 );
 const SCHEMA_VERSION: i64 = 1;
+// Each historic schema has a corresponding reader-fenced version; V1 does not
+// acquire V3 tables just because a reader was invoked.
+const READER_VERSION_OFFSET: i64 = 10;
+const READER_TABLE: &str =
+    "CREATE TABLE listener (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)";
 /// 이름 순서이다. 장부의 표가 이것과 다르면 손상된 것으로 본다.
 const TABLES: [&str; 5] = [
     "CREATE TABLE attempt (id TEXT PRIMARY KEY NOT NULL, work_id TEXT NOT NULL REFERENCES work(id), payload TEXT NOT NULL)",
@@ -97,6 +103,74 @@ impl SqliteAkraWorkStore {
 }
 
 impl AkraWorkStorePort for SqliteAkraWorkStore {
+    fn reader_state(&self) -> StoreResult<ReaderState> {
+        self.read(read_reader)
+    }
+    fn claim_reader(&self, expected: ReaderState, through: u64) -> StoreResult<ReaderState> {
+        self.write(|tx| {
+            ensure!(read_reader(tx)? == expected, AkraWorkStoreError::Stale);
+            ensure!(
+                expected
+                    .failure
+                    .is_none_or(|failure| failure.kind != ModelFailureKind::Unknown),
+                AkraWorkStoreError::Stale
+            );
+            let version = schema_version(tx)?;
+            if version < READER_VERSION_OFFSET {
+                tx.execute_batch(READER_TABLE)?;
+                tx.pragma_update(None, "user_version", version + READER_VERSION_OFFSET)?;
+                ensure_known_schema(tx)?;
+            }
+            let claim = ReaderState {
+                generation: expected
+                    .generation
+                    .checked_add(1)
+                    .ok_or(AkraWorkStoreError::Stale)?,
+                pending_application: false,
+                through,
+                failure: Some(ModelFailure {
+                    stage: Role::Read,
+                    kind: ModelFailureKind::Unknown,
+                    reason: crate::domain::delegation::EndReason::Unknown,
+                }),
+            };
+            write_reader(tx, claim)?;
+            Ok(claim)
+        })
+    }
+    fn record_reader_reply(&self, claim: ReaderState) -> StoreResult<()> {
+        self.write(|tx| {
+            ensure!(read_reader(tx)? == claim, AkraWorkStoreError::Stale);
+            // Provider execution completed, but the application has not
+            // committed the resulting speech. Recovery requires a human retry.
+            write_reader(
+                tx,
+                ReaderState {
+                    pending_application: true,
+                    failure: Some(ModelFailure {
+                        stage: Role::Read,
+                        kind: ModelFailureKind::Failed,
+                        reason: crate::domain::delegation::EndReason::Interrupted,
+                    }),
+                    ..claim
+                },
+            )
+        })
+    }
+    fn finish_reader(&self, claim: ReaderState, failure: Option<ModelFailure>) -> StoreResult<()> {
+        self.write(|tx| {
+            ensure!(read_reader(tx)? == claim, AkraWorkStoreError::Stale);
+            write_reader(
+                tx,
+                ReaderState {
+                    pending_application: false,
+                    failure,
+                    ..claim
+                },
+            )
+        })
+    }
+
     fn many(&self) -> Option<&dyn ManyProjectStore> {
         Some(self)
     }
@@ -243,21 +317,45 @@ fn tables(tx: &Transaction<'_>) -> Result<Vec<String>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
+fn base_schema_version(tx: &Transaction<'_>) -> Result<i64> {
+    Ok(schema_version(tx)? % READER_VERSION_OFFSET)
+}
+fn set_base_schema_version(tx: &Transaction<'_>, version: i64) -> Result<()> {
+    let offset = schema_version(tx)? / READER_VERSION_OFFSET * READER_VERSION_OFFSET;
+    Ok(tx.pragma_update(None, "user_version", offset + version)?)
+}
+fn read_reader(tx: &Transaction<'_>) -> Result<ReaderState> {
+    if schema_version(tx)? < READER_VERSION_OFFSET {
+        return Ok(ReaderState::default());
+    }
+    Ok(rows(tx, "SELECT payload FROM listener WHERE id=1", [])?
+        .pop()
+        .context("reader claim missing")?)
+}
+fn write_reader(tx: &Transaction<'_>, state: ReaderState) -> Result<()> {
+    tx.execute(
+        "INSERT INTO listener VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
+        [payload(&state)?],
+    )?;
+    Ok(())
+}
 fn ensure_known_schema(tx: &Transaction<'_>) -> Result<()> {
     let version = schema_version(tx)?;
+    let base = version % READER_VERSION_OFFSET;
+    ensure!(matches!(version, 1..=3 | 11..=13), "unknown work schema");
+    let mut expected = TABLES.to_vec();
+    if version >= READER_VERSION_OFFSET {
+        expected.insert(1, READER_TABLE);
+    }
+    if base >= many::VERSION {
+        expected.extend(many::TABLES);
+    }
+    if base >= many::WITH_SOURCES {
+        expected.push(many::SOURCES);
+    }
     ensure!(
-        match version {
-            SCHEMA_VERSION => tables(tx)? == TABLES,
-            many::VERSION | many::WITH_SOURCES => {
-                let sources = (version == many::WITH_SOURCES).then_some(many::SOURCES);
-                tables(tx)?
-                    .iter()
-                    .map(String::as_str)
-                    .eq(TABLES.into_iter().chain(many::TABLES).chain(sources))
-            }
-            _ => false,
-        },
-        "모르거나 손상된 일의 장부입니다 (schema {version}) · 읽거나 바꾸지 않습니다"
+        tables(tx)? == expected,
+        "unknown or damaged work schema {version}"
     );
     Ok(())
 }

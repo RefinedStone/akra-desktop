@@ -50,7 +50,34 @@ pub struct Attempt {
     /// 시도와 옛 장부의 시도에는 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted_projects: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_failure: Option<ModelFailure>,
 }
+
+/// Closed, display-safe failure metadata. Provider text never enters this record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelFailure {
+    pub stage: Role,
+    pub kind: ModelFailureKind,
+    pub reason: crate::domain::delegation::EndReason,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelFailureKind {
+    NotSent,
+    Unknown,
+    Failed,
+}
+
+impl std::fmt::Display for ModelFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "model call {:?}: {:?}", self.kind, self.reason)
+    }
+}
+
+impl std::error::Error for ModelFailure {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

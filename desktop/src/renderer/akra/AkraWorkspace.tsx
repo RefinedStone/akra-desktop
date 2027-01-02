@@ -146,7 +146,7 @@ function Note({ snapshot, source }: { snapshot: ReadResult; source: AkraSurfaceS
   const failed = text === "akra.listenFailed";
   return <div className="akra-line">
     <p className="akra-dim" role="status" data-testid="akra-note">{failed && snapshot.oldCodex ? botCodexNote(snapshot.oldCodex) : t(text)}</p>
-    {failed && <button type="button" className="akra-link" data-testid="akra-listen"
+    {failed && snapshot.listenFailure?.kind !== "unknown" && <button type="button" className="akra-link" data-testid="akra-listen"
       onClick={() => void source.listen().catch(() => undefined)}>{t("common.retry")}</button>}
   </div>;
 }
@@ -327,6 +327,11 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
     event.preventDefault();
     void sendDraft(source, target);
   };
+  const modelFailures = [
+    ...(snapshot.listenFailure ? [snapshot.listenFailure] : []),
+    ...(many ? snapshot.works.filter(view => visibleWork(view, owner(snapshot.projects!, view.work)))
+      .flatMap(view => view.modelFailures ?? []) : work?.modelFailures ?? []),
+  ];
   const pieces = contextProject !== undefined && source.context && <ContextList projectId={contextProject} context={context} source={source.context} open={openSource} />;
   const hasPanel = many ? !!snapshot.projects?.length || snapshot.works.some(v => !v.work.projectId) : sheet || pieces;
   return <section className={map && !many ? "akra-workspace akra-map" : hasPanel ? "akra-workspace" : "akra-workspace akra-alone"}
@@ -374,9 +379,9 @@ export function AkraWorkspace({ source, engineSettings, workspace, picker, paral
           {offer ? <button type="button" className="primary" disabled={!offer.submitted && !draft.trim()}
             onClick={() => void sendDraft(source, target, offer.id)}>{t("akra.resend")}</button>
             : <button type="submit" className="primary" title={t("akra.sendShortcut", { key: sendShortcut })} disabled={!draft.trim() || sending || failed === "unknown"} data-testid="akra-send">{t(sending ? "akra.sending" : "akra.say")}</button>}</div>
-        {engineSettings && (many ? <details className="akra-focus-settings">
-          <summary>{t("akra.focus.modelSettings")}</summary><StageSettings source={engineSettings} />
-        </details> : <StageSettings source={engineSettings} />)}
+        {engineSettings && (many ? <details className="akra-focus-settings" open={modelFailures.length > 0 || undefined}>
+          <summary>{t("akra.focus.modelSettings")}</summary><StageSettings source={engineSettings} failures={modelFailures} />
+        </details> : <StageSettings source={engineSettings} failures={modelFailures} />)}
         <Note snapshot={snapshot} source={source} />
         {offer ? <p role="alert" className="akra-resend">{t("akra.notDelivered")} {offer.submitted
           ? offer.submitted.params.text !== draft && t("akra.previousMessage", { text: offer.submitted.params.text })

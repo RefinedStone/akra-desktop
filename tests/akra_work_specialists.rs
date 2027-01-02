@@ -7,7 +7,7 @@ use std::sync::{Barrier, Mutex, atomic::AtomicBool};
 use std::time::Duration;
 
 use akra_domain::domain::akra_work::attempt::{
-    Attempt, AttemptState, Receipt, ReceiptResult, ReceiptTarget, Role,
+    Attempt, AttemptState, ModelFailureKind, Receipt, ReceiptResult, ReceiptTarget, Role,
 };
 use akra_domain::domain::akra_work::engine::{EngineSettings, ModelChoice};
 use akra_domain::domain::akra_work::{ChunkState, Said, Work, WorkStage};
@@ -454,13 +454,23 @@ fn malformed_oversized_and_interrupted_turns_never_save_partial_results() {
                 error.contains(match failure {
                     "shape" => "akra_invalid_artifact",
                     "length" => "akra_invalid_receipt_line",
-                    _ => "akra_work_bot_ended",
+                    _ => "model call Unknown",
                 }),
                 "{role:?} {failure} {error}"
             );
             let saved = ledger.snapshot();
             assert!(saved.receipt.is_none());
             assert_eq!(saved.attempt.state, AttemptState::Thrown);
+            let model_failure = saved.attempt.model_failure.unwrap();
+            assert_eq!(model_failure.stage, role);
+            assert_eq!(
+                model_failure.kind,
+                if failure == "disconnect" {
+                    ModelFailureKind::Unknown
+                } else {
+                    ModelFailureKind::Failed
+                }
+            );
             assert!(saved.attempt.findings.is_empty());
             assert_eq!(saved.work.decisions, ledger.work.decisions);
             assert!(ledger.run(&fixture, &[]).is_err());

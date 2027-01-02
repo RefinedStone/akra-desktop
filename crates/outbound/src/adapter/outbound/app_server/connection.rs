@@ -1259,10 +1259,17 @@ impl AppServerEventSender for StopAwareEventSender<'_> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum IsolatedTurnStartFailure {
+    NotSent,
+    Refused,
+    Uncertain,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ResponseWaitFailureKind {
     // A matching JSON-RPC error proves that the peer consumed this exact request,
     // so a bounded retry cannot be confused with a late response from the prior id.
-    ExplicitRemoteError,
+    ExplicitRemoteError { code: Option<i64> },
     // A matching response id proves request ownership even when its result
     // violates the method schema. The caller fails, but the stream stays usable.
     CorrelatedResponseInvalid,
@@ -1289,9 +1296,9 @@ impl ResponseWaitFailure {
         }
     }
 
-    fn explicit_remote_error(error: impl Into<anyhow::Error>) -> Self {
+    fn explicit_remote_error(error: impl Into<anyhow::Error>, code: Option<i64>) -> Self {
         Self {
-            kind: ResponseWaitFailureKind::ExplicitRemoteError,
+            kind: ResponseWaitFailureKind::ExplicitRemoteError { code },
             error: error.into(),
         }
     }
@@ -1733,21 +1740,32 @@ impl AppServerConnection {
         params: Value,
         event_sender: &dyn AppServerEventSender,
         signal: &AppServerTurnInterruptSignal,
-    ) -> Result<TurnStartResponse> {
-        self.ensure_initialized()?;
-        anyhow::ensure!(
-            self.config.isolated_cwd.is_some(),
-            "isolated connection required"
-        );
-        self.send_request_with_event_sender_and_interrupt(
+    ) -> std::result::Result<TurnStartResponse, IsolatedTurnStartFailure> {
+        if self.ensure_initialized().is_err() || self.config.isolated_cwd.is_none() {
+            return Err(IsolatedTurnStartFailure::NotSent);
+        }
+        let response_timeout = self.config.response_timeout;
+        self.send_request_with_approval_context_classified(
             "turn/start",
             params,
-            event_sender,
-            ApprovalInterruptContext {
+            Some(event_sender),
+            None,
+            (!self.config.uses_shared_gateway()).then_some(RequestInterruptContext {
                 signal,
                 observed_generation: 0,
-            },
+                method: "turn/start",
+            }),
+            response_timeout,
         )
+        .map_err(|failure| match failure.kind {
+            // Only protocol-level invalid request/method/params necessarily
+            // precedes turn execution. A generic internal/server error may
+            // have occurred after acceptance.
+            ResponseWaitFailureKind::ExplicitRemoteError {
+                code: Some(-32600 | -32601 | -32602),
+            } => IsolatedTurnStartFailure::Refused,
+            _ => IsolatedTurnStartFailure::Uncertain,
+        })
     }
 
     #[tracing::instrument(
@@ -2343,7 +2361,7 @@ impl AppServerConnection {
                     Err(error.to_string()),
                 );
                 match failure_kind {
-                    ResponseWaitFailureKind::ExplicitRemoteError => {
+                    ResponseWaitFailureKind::ExplicitRemoteError { .. } => {
                         self.diagnostics.record_warning(
                             "app-server rejected turn/steer; the active stream remains connected"
                                 .to_string(),
@@ -2980,6 +2998,7 @@ impl AppServerConnection {
                                     error,
                                     diagnostic,
                                 ),
+                                error.get("code").and_then(Value::as_i64),
                             ));
                         }
 
