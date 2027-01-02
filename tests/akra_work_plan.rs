@@ -157,6 +157,7 @@ impl World {
     fn step(&self) -> Result<Step> {
         PlanService {
             specialist: SpecialistService {
+                dots: None,
                 check_project: None,
                 ledger: &self.db,
                 bot: self,
@@ -702,6 +703,7 @@ fn a_work_that_was_only_noted_and_a_work_that_ended_are_not_planned() {
     world.run();
     let service = PlanService {
         specialist: SpecialistService {
+            dots: None,
             check_project: None,
             ledger: &world.db,
             bot: &world,

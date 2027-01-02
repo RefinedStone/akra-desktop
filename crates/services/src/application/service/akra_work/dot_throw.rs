@@ -837,7 +837,9 @@ impl Permission<'_> {
     }
 }
 
+mod specialist;
 pub struct DotThrowService {
+    specialist: OnceLock<specialist::Grant>,
     pub(super) projects: OnceLock<
         Arc<dyn crate::application::port::outbound::akra_work_project_port::AkraWorkProjectPort>,
     >,
@@ -878,6 +880,7 @@ impl DotThrowService {
         now: Clock,
     ) -> Self {
         Self {
+            specialist: OnceLock::new(),
             projects: OnceLock::new(),
             choices: Mutex::default(),
             project_context: OnceLock::new(),

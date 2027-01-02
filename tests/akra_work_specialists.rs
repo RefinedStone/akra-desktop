@@ -175,6 +175,7 @@ impl Ledger {
         models: &[ModelChoice],
     ) -> anyhow::Result<Receipt> {
         SpecialistService {
+            dots: None,
             check_project: None,
             ledger: self,
             bot,

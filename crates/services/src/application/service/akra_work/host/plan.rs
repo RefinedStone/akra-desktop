@@ -46,6 +46,7 @@ impl AkraWorkHost {
         }
         let service = PlanService {
             specialist: SpecialistService {
+                dots: Some(self.throws.as_ref()),
                 ledger: self.store.as_ref(),
                 bot: planner.bot.as_ref(),
                 check_project: Some(&self.project_check(work)),

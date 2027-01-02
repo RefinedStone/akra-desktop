@@ -592,6 +592,7 @@ impl World {
         CycleService {
             review: ReviewService {
                 specialist: SpecialistService {
+                    dots: None,
                     check_project: None,
                     ledger: &*self.ledger,
                     bot: &self.bot,
